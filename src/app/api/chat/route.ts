@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { strictChatGate } from '@/lib/connectors/strict-chat';
 import { v4 as uuidv4 } from 'uuid';
 import { getCurrentUser } from '@/lib/auth';
 import { getUserByEmail, getEffectiveModelForThread, getProcessingDocumentsByCategory } from '@/lib/db/compat';
@@ -48,6 +49,9 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json() as ChatRequest;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ error: 'INVALID_JSON', code: 'INVALID_JSON' }, { status: 400 });
+    const strictResponse = await strictChatGate(request, body as unknown as Record<string, unknown>, false);
+    if (strictResponse) return strictResponse;
     const { message, threadId, activeCategoryId } = body;
 
     if (!message || typeof message !== 'string') {

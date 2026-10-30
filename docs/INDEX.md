@@ -55,6 +55,10 @@ Detailed guides for specific features and capabilities.
 | Document | Description | Key Topics |
 |----------|-------------|------------|
 | [features/Tools.md](features/Tools.md) | Tools system documentation | Web search, document generation, HTML pages, DOCX/PDF to HTML, data sources, charts, task planning, YouTube, thread sharing, email |
+| [features/connectors.md](features/connectors.md) | External account connectors | Legacy REST connectors and hosted capability boundaries |
+| [features/notion-mcp-foundation.md](features/notion-mcp-foundation.md) | Hosted Notion MCP foundation | Separate OAuth/PKCE, encrypted account-scoped credentials, migrations, feature gates and acceptance limits |
+| [features/authoritative-kb-readonly.md](features/authoritative-kb-readonly.md) | Selected-source main chat | Explicit Notion/Drive/OneDrive grants, extractive citations, supported formats, retries and validation results |
+| [features/notion-authoring.md](features/notion-authoring.md) | Scoped Notion draft tasks | Separate write grants, exact create/append tasks, durable receipts and uncertain outcomes |
 | [tech/html-rendering.md](tech/html-rendering.md) | Server-side HTML chart & diagram rendering | Playwright/Chromium server-side rendering, Chart.js PNG output, Mermaid SVG output, Gantt/project-plan charts, client-side fallback, Docker setup |
 
 ### Progressive Web App

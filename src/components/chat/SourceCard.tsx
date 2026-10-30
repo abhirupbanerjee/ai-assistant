@@ -57,9 +57,9 @@ export default function SourceCard({ source }: SourceCardProps) {
             <span className="text-gray-500 text-xs shrink-0">Page {source.pageNumber}</span>
           )}
         </div>
-        <div className={`px-2 py-0.5 rounded-full text-xs font-medium shrink-0 ${getRelevanceColor(source.score)}`}>
+        {source.evidence ? <span className="text-xs text-gray-500">{source.evidence.coverage} evidence</span> : <div className={`px-2 py-0.5 rounded-full text-xs font-medium shrink-0 ${getRelevanceColor(source.score)}`}>
           {relevancePercent}% {getRelevanceLabel(source.score)}
-        </div>
+        </div>}
       </div>
       <p className="text-gray-600 text-xs line-clamp-2">
         {source.chunkText}

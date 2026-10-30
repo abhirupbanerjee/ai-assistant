@@ -12,6 +12,7 @@
  */
 
 import { NextRequest } from 'next/server';
+import { assertUnsupportedSourceSurface } from '@/lib/connectors/knowledge-policy';
 import { v4 as uuidv4 } from 'uuid';
 import { getCurrentUser } from '@/lib/auth';
 import { getUserByEmail } from '@/lib/db/compat';
@@ -120,6 +121,11 @@ export async function POST(
 
         // ============ Phase 1: Validation ============
         const body = await request.json() as WorkspaceChatRequest;
+        try { assertUnsupportedSourceSurface((body as unknown as Record<string, unknown>).sourcePolicy); }
+        catch {
+          send({ type: 'error', code: 'VALIDATION_ERROR', message: 'SOURCE_SURFACE_UNSUPPORTED: selected sources are not supported in workspace chat.', recoverable: false });
+          cleanup(); controller.close(); return;
+        }
         const { message, sessionId, threadId, attachments } = body;
 
         if (!message || !sessionId) {

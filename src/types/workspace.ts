@@ -203,6 +203,8 @@ export interface CreateWorkspaceInput {
   name: string;
   type: WorkspaceType;
   category_ids: number[];
+  // Omitted/null uses the DEFAULT organization for legacy admin callers.
+  organization_id?: number | null;
 
   // Optional branding
   primary_color?: string;

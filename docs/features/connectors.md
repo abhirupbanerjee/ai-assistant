@@ -4,6 +4,16 @@ Connect external services (GitHub, Notion, Slack, Google Drive, OneDrive) to
 your AI assistant workspaces. Each user authenticates with their own account via
 OAuth, and the assistant accesses their data with per-user permissions.
 
+## Hosted Notion and authoritative main-chat sources
+
+The legacy REST connector flow below remains distinct from the new, **default-off** hosted capability. Connecting the legacy Notion integration does not authorize hosted Notion MCP or enable writes.
+
+- [Hosted Notion foundation](notion-mcp-foundation.md): separate per-user OAuth/PKCE, encrypted credentials, migrations, feature gates and validation limits.
+- [Selected-source main chat](authoritative-kb-readonly.md): explicit Notion pages or Google Drive/OneDrive text-file grants, per-thread source controls, buffered extractive answers and scoped citations. Source selection grants no write permission. Unsupported formats and identities fail explicitly instead of falling back to web, memory or a service account.
+- [Notion draft authoring](notion-authoring.md): separately granted, exact create/append tasks with durable execution records and readback receipts. General page editing, approval promotion and Proposal KB automation are not implemented by this initial slice.
+
+These paths are not yet production-accepted: live OAuth/catalog, real PostgreSQL concurrency, browser/mobile and standalone runtime checks remain pending. Use the handoffs above for current configuration and limitations; do not infer hosted guarantees from the older microservice descriptions below.
+
 ---
 
 ## Table of Contents

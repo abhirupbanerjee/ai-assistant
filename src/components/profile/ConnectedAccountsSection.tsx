@@ -14,6 +14,7 @@ import {
   Unplug,
 } from 'lucide-react';
 import Button from '@/components/ui/Button';
+import HostedKnowledgeSection from './HostedKnowledgeSection';
 
 /**
  * Connect/Disconnect UI for Drive connectors (§8 Task 8).
@@ -278,6 +279,7 @@ export default function ConnectedAccountsSection() {
 
   return (
     <div className="bg-white rounded-lg border shadow-sm">
+      <HostedKnowledgeSection />
       {/* Header */}
       <div className="px-6 py-4 border-b">
         <div className="flex items-center gap-3">

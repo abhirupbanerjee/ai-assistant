@@ -282,6 +282,7 @@ const MessageInput = memo(function MessageInput({
 
   // Preference change handlers
   const handleWebSearchToggle = useCallback((enabled: boolean) => {
+    if (preferences.sourcePolicy?.mode === 'selected') return;
     onPreferencesChange({ ...preferences, webSearchEnabled: enabled });
   }, [preferences, onPreferencesChange]);
 
@@ -814,6 +815,7 @@ const MessageInput = memo(function MessageInput({
             onModelStatusChange={onModelStatusChange}
             onModelInfoChange={handleModelInfoChange}
             lastAutoPick={lastAutoPick}
+            requireStrictSourceModel={preferences.sourcePolicy?.mode === 'selected'}
           />
 
           {/* Right action: Send or Stop (during streaming) */}

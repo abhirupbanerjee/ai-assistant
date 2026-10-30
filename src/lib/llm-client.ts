@@ -568,6 +568,11 @@ function isDeepSeekModel(model: string): boolean {
  * - All models route directly via their native SDK/API.
  * - Route 3 models (Ollama) always go direct.
  */
+export function supportsInternalCompletionModel(model: string): boolean {
+  return isClaudeModel(model) || isFireworksModel(model) || isMoonshotModel(model) || isDeepSeekModel(model) ||
+    isMistralModel(model) || isGeminiModel(model) || isOpenAIModel(model) || isOllamaModel(model) || isOllamaCloudModelFn(model);
+}
+
 export async function createInternalCompletion(opts: InternalCompletionOptions): Promise<string> {
   const model = opts.model || (await getLlmSettings()).model;
   // Internal utilities append an assistant prefix to steer JSON generation.

@@ -818,7 +818,7 @@ export interface WorkspacesTable {
   auth_required: Generated<number>;
   web_search_enabled: Generated<number>;
   sources_enabled: Generated<number>;
-  organization_id: number | null;
+  organization_id: number;
 }
 
 // ============ Workspace Categories ============
@@ -1459,6 +1459,25 @@ export interface ArtifactPreviewCommentsTable {
   page_number: number | null; client_token: string; created_at: Generated<string>;
 }
 export interface DB {
+  drive_bindings: import('./drive-bindings-types').DriveBindingsTable;
+  strict_source_read_runs: import('./strict-source-reads-types').StrictSourceReadRunsTable;
+  thread_source_policies: {
+    thread_id: string; owner_id: number; organization_id: number; revision: number; policy: string;
+    provider_bindings: Generated<string>;
+    binding_id: string | null; updated_at: Generated<string>;
+  };
+  mcp_connections: import('./hosted-connectors-types').McpConnectionsTable;
+  mcp_oauth_pending: import('./hosted-connectors-types').McpOAuthPendingTable;
+  knowledge_bindings: import('./hosted-connectors-types').KnowledgeBindingsTable;
+  knowledge_runs: import('./hosted-connectors-types').KnowledgeRunsTable;
+  chat_source_turns: import('./hosted-connectors-types').ChatSourceTurnsTable;
+  connector_evidence: import('./hosted-connectors-types').ConnectorEvidenceTable;
+  connector_task_authorizations: import('./hosted-connectors-types').ConnectorTaskAuthorizationsTable;
+  connector_mutations: import('./hosted-connectors-types').ConnectorMutationsTable;
+  notion_write_grants: import('./notion-authoring-types').NotionWriteGrantsTable;
+  notion_draft_tasks: import('./notion-authoring-types').NotionDraftTasksTable;
+  notion_draft_locks: import('./notion-authoring-types').NotionDraftLocksTable;
+  notion_app_drafts: import('./notion-authoring-types').NotionAppDraftsTable;
   artifact_previews: ArtifactPreviewsTable;
   artifact_preview_comments: ArtifactPreviewCommentsTable;
   artifact_preview_converter: { id: number; token: string | null; lease_until: string };

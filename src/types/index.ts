@@ -118,6 +118,8 @@ export interface ToolCall {
 }
 
 export interface MessageMetadata {
+  sourceTurnId?: string;
+  sourcePolicy?: import('./hosted-connectors').SourcePolicy;
   model?: string;            // e.g. "gpt-4o-mini"
   totalMs?: number;          // Total wall-clock time from request to done
   llmMs?: number;            // Time spent inside generateResponseWithTools
@@ -229,7 +231,9 @@ export interface Source {
   readonly pageNumber: number;
   readonly chunkText: string;
   readonly score: number;
-  readonly retrievalMethod?: 'vector';
+  readonly retrievalMethod?: 'vector' | 'connector';
+  /** Connector scores are not relevance estimates; use evidence coverage instead. */
+  readonly evidence?: import('./hosted-connectors').ConnectorCitation;
   /** URL for web search sources; undefined for RAG/knowledge base sources */
   readonly url?: string;
 }
@@ -278,6 +282,9 @@ export interface ChunkMetadata {
 // ============ API Request Types ============
 
 export interface ChatRequest {
+  sourcePolicy?: import('./hosted-connectors').SourcePolicy;
+  sourcePolicyRevision?: number;
+  submissionId?: string;
   message: string;
   threadId: string;
   /** Scope memory retrieval/extraction to a single category */

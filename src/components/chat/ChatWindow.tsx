@@ -18,6 +18,8 @@ import AttachmentChipsRow from './AttachmentChipsRow';
 import ProcessingIndicator from './ProcessingIndicator';
 
 import { useStreamingChat } from '@/hooks/useStreamingChat';
+import { useThreadSources } from '@/hooks/useThreadSources';
+import SourcePolicyControls from './SourcePolicyControls';
 import { useScrollHide } from '@/hooks/useScrollHide';
 import { useScrollMemory } from '@/hooks/useScrollMemory';
 import { useChatArtifacts } from '@/hooks/useChatArtifacts';
@@ -169,7 +171,10 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   // Persist chat preferences to localStorage on change
   const setChatPreferences = useCallback((prefs: ChatPreferences | ((prev: ChatPreferences) => ChatPreferences)) => {
     setChatPreferencesState(prev => {
-      const newPrefs = typeof prefs === 'function' ? prefs(prev) : prefs;
+      const rawPrefs = typeof prefs === 'function' ? prefs(prev) : prefs;
+      // Source policy is thread-owned, never part of cross-thread browser preferences.
+      const { sourcePolicy: transientSourcePolicy, sourcePolicyRevision: _revision, ...cleanPrefs } = rawPrefs;
+      const newPrefs = { ...cleanPrefs, webSearchEnabled: transientSourcePolicy?.mode === 'selected' ? prev.webSearchEnabled : cleanPrefs.webSearchEnabled };
       try {
         localStorage.setItem('policybot:pref:chatSettings', JSON.stringify(newPrefs));
       } catch {
@@ -362,6 +367,8 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
         const m = prev[i];
         if (m.role === 'user' && m.id.startsWith('user-')) {
           if (m.id === serverMessageId) return prev;
+          // Completed strict-turn replay can name a user message already loaded.
+          if (prev.some(existing => existing.id === serverMessageId)) return prev.filter((_, idx) => idx !== i);
           return prev.map((msg, idx) => idx === i ? { ...msg, id: serverMessageId } : msg);
         }
       }
@@ -455,6 +462,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
 
   // Effective display flags (admin override AND-gated with user preference)
   const effectiveShowSources = displaySettings.sourcesEnabled && chatPreferences.showSources;
+  const sourceControls = useThreadSources(threadId, chatPreferences.webSearchEnabled);
   const effectiveShowCitationTrajectory = displaySettings.citationTrajectoryEnabled && chatPreferences.showCitationTrajectory;
 
   // Ref to track if a send is in progress (prevents race condition with activeThread change)
@@ -869,6 +877,9 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
 
   const sendMessage = useCallback(async (content: string, mode?: ChatMode, preferences?: ChatPreferences, options?: { truncateFromMessageId?: string; artifactComments?: ArtifactComment[] }) => {
     setError(null);
+    if (sourceControls.blocked) { setError('Select valid sources and wait for this conversation’s source settings to finish loading.'); return; }
+    // Snapshot before thread creation can trigger a parent thread switch.
+    const prepareSources = sourceControls.prepareSubmission;
 
     // Set sending flag BEFORE createThread (which may trigger onThreadCreated → activeThread change)
     isSendingRef.current = true;
@@ -884,6 +895,10 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       }
       currentThreadId = createdThread.id;
     }
+
+    let sourceSubmission;
+    try { sourceSubmission = await prepareSources(currentThreadId); }
+    catch (e) { isSendingRef.current = false; setError(e instanceof Error ? e.message : 'Source settings failed'); return; }
 
     const userMessage: Message = {
       id: `user-${Date.now()}`,
@@ -915,6 +930,9 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     // Include activeCategoryId derived from the thread's first category for memory isolation
     const prefsToUse = {
       ...(preferences || chatPreferences),
+      sourcePolicy: sourceSubmission.sourcePolicy,
+      sourcePolicyRevision: sourceSubmission.sourcePolicyRevision,
+      webSearchEnabled: sourceSubmission.sourcePolicy?.mode === 'selected' ? false : (preferences || chatPreferences).webSearchEnabled,
       activeCategoryId: resolveChatCategoryId(createdThread, activeThread),
     };
     const sendOptions = {
@@ -931,7 +949,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     setPendingUploads([]);
     setPendingUrlSources([]);
     onClearArtifactComments?.();
-  }, [threadId, createThread, sendStreamingMessage, chatPreferences, activeThread, artifactComments, onClearArtifactComments]);
+  }, [threadId, createThread, sendStreamingMessage, chatPreferences, activeThread, artifactComments, onClearArtifactComments, sourceControls]);
 
 
 
@@ -1510,9 +1528,10 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
 
        {/* Input (wrapped in ErrorBoundary for resilience) */}
        <ErrorBoundary moduleName="MessageInput" fallback={<InputFallback />}>
+         <SourcePolicyControls controls={sourceControls} disabled={loading} categoryId={resolveChatCategoryId(null, activeThread) ?? pendingCategoryId} />
          <MessageInput
            onSend={sendMessage}
-           disabled={loading}
+           disabled={loading || sourceControls.blocked}
            modelReady={modelReady}
            pendingModelId={pendingModelId}
            onPendingModelChange={setPendingModelId}
@@ -1521,7 +1540,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
            currentUploads={pendingUploads}
            onUploadComplete={handleUploadComplete}
            onUrlSourceAdded={handleUrlSourceAdded}
-           preferences={chatPreferences}
+           preferences={sourceControls.selection.policy.mode === 'selected' ? { ...chatPreferences, webSearchEnabled: false, sourcePolicy: sourceControls.selection.policy } : chatPreferences}
            onPreferencesChange={setChatPreferences}
            autonomousAdminDisabled={autonomousAdminDisabled}
            adminSourcesDisabled={!displaySettings.sourcesEnabled}

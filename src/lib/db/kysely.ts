@@ -1,3 +1,4 @@
+import { migrateStrictSourceRetry } from './strict-source-retry-migration';
 /**
  * Kysely Database Instance Factory
  *
@@ -16,6 +17,13 @@ import type { DB } from './db-types';
 import { assertFeatureFlagCombinations, readFeatureFlagCombinations } from '../feature-flag-combinations';
 import { correctPersistedModelMetadata } from './compat/model-metadata-migration';
 import { migrateArtifactPreviews } from './artifact-preview-migration';
+import { migrateHostedConnectors } from './hosted-connectors-migration';
+import { migrateKnowledgeReads } from './knowledge-read-migration';
+import { migrateStrictSourceReads } from './strict-source-reads-migration';
+import { migrateProviderBindingsPolicy } from './provider-bindings-policy-migration';
+import { migrateDriveBindings } from './drive-bindings-migration';
+import { migrateDriveBindingAuthorization } from './drive-bindings-authorization-migration';
+import { migrateNotionAuthoring } from './notion-authoring-migration';
 
 // Parse PostgreSQL TIMESTAMP / TIMESTAMPTZ columns as strings instead of Date objects.
 // The entire codebase (types, interfaces, compat layer) expects ISO date strings.
@@ -26,6 +34,7 @@ pgTypes.setTypeParser(1184, (val: string) => val); // timestamptz
 
 // Singleton instance
 let db: Kysely<DB> | null = null;
+let initialization: Promise<void> | null = null;
 
 /**
  * Get or create the Kysely database instance
@@ -57,9 +66,27 @@ export async function getDb(): Promise<Kysely<DB>> {
   });
 
   // Run idempotent PostgreSQL migrations for existing databases
-  await runPostgresMigrations(db);
+  const candidate = db;
+  initialization = runPostgresMigrations(candidate);
+  try {
+    await initialization;
+  } catch (error) {
+    db = null;
+    await candidate.destroy();
+    throw error;
+  } finally {
+    initialization = null;
+  }
 
   return db;
+}
+
+/** Hosted stores must wait for startup; legacy migration hooks re-enter getDb(). */
+export async function getReadyDb(): Promise<Kysely<DB>> {
+  const database = await getDb();
+  if (initialization) await initialization;
+  if (database !== db) throw new Error('[Kysely] Database initialization failed');
+  return database;
 }
 
 /**
@@ -2692,6 +2719,14 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   // guards also protect rows created or edited after this migration.
   await runMigration(database, '2026-09-26-exact-model-metadata-v1', correctPersistedModelMetadata);
   await runMigration(database, '2026-09-27-artifact-preview-v1', migrateArtifactPreviews);
+  await migrateHostedConnectors(database);
+  await migrateKnowledgeReads(database);
+  await migrateProviderBindingsPolicy(database);
+  await migrateDriveBindings(database);
+  await migrateDriveBindingAuthorization(database);
+  await migrateStrictSourceReads(database);
+  await migrateNotionAuthoring(database);
+  await migrateStrictSourceRetry(database);
 
   // ── Phase B: durable extracted-source storage for chat uploads ──────
   // Originals live on disk (thread_uploads.filepath); these tables persist
@@ -2802,13 +2837,14 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
  * Check if the database is initialized
  */
 export function isDatabaseInitialized(): boolean {
-  return db !== null;
+  return db !== null && initialization === null;
 }
 
 /**
  * Close the database connection
  */
 export async function closeDb(): Promise<void> {
+  if (initialization) await initialization;
   if (db) {
     await db.destroy();
     db = null;

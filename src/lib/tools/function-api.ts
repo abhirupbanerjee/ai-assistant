@@ -14,7 +14,6 @@ import {
   findConfigForFunction,
   getFunctionAPIConfigsForCategories,
 } from '../db/compat';
-import { hashQuery, getCachedQuery, cacheQuery } from '../redis';
 import { getRequestContext } from '../request-context';
 import { fetchWithSsrfGuard, getSsrfAllowedHosts, validateUrlIsPublic } from '../ssrf-guard';
 import {
@@ -202,24 +201,11 @@ async function executeFunction(
 
   const { config, endpoint } = match;
 
-  // Check cache first
-  const cacheKey = `function_api:${config.id}:${functionName}:${hashQuery(JSON.stringify(args))}`;
-  try {
-    const cached = await getCachedQuery(cacheKey);
-    if (cached) {
-      const cachedResult = JSON.parse(cached) as FunctionExecutionResult;
-      return formatResponseForLLM({
-        ...cachedResult,
-        metadata: {
-          ...cachedResult.metadata!,
-          cached: true,
-          executionTimeMs: Date.now() - startTime,
-        },
-      });
-    }
-  } catch {
-    // Cache miss or error, continue to fetch
-  }
+  // Deliberately no Function API result cache. This registry has no trusted
+  // read-only/product/account/generation classification, and HTTP 200 wrappers
+  // can contain nested failures. Do not reuse old actor-less/lowercased keys.
+  // Re-enable only behind server-owned operation metadata + full authorization
+  // before lookup, a scoped case-sensitive digest, and semantic-success checks.
 
   try {
     // Build request URL
@@ -299,13 +285,6 @@ async function executeFunction(
         cached: false,
       },
     };
-
-    // Cache the result
-    try {
-      await cacheQuery(cacheKey, JSON.stringify(result), config.cacheTTLSeconds);
-    } catch {
-      // Cache write failure is not critical
-    }
 
     return formatResponseForLLM(result);
   } catch (error) {

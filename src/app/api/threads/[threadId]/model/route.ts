@@ -6,6 +6,7 @@ import { getActiveModels, getDefaultModel, getEnabledModel } from '@/lib/db/comp
 import { getRoutesSettings } from '@/lib/db/compat/config';
 import { isRoute2Model, isRoute3Model, isRoute5Model } from '@/lib/llm-fallback';
 import { isAutoSentinel } from '@/lib/auto-model-selector';
+import { supportsInternalCompletionModel } from '@/lib/llm-client';
 import type { ApiError } from '@/types';
 
 interface RouteParams {
@@ -70,7 +71,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       effectiveModel,
       effectiveModelValid,
       globalDefault,
-      availableModels,
+      availableModels: availableModels.map(model => ({ ...model,
+        strictSourceCompatible: supportsInternalCompletionModel(model.id) })),
     });
   } catch (error) {
     console.error('[API] Error getting thread model:', error);

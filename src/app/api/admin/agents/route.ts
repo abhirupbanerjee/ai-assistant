@@ -15,9 +15,11 @@ import {
   getAgentsForCategory,
   getAgentsByRoleFamily,
   createAgent,
+  getAgentModelOptions,
+  validateAgentReferences,
   type AgentRoleFamily,
-  type CreateAgentInput,
 } from '@/lib/db/compat';
+import { agentMutationError, parseAgentInput } from '@/lib/agent-registry/admin-validation';
 import { getEnabledModel } from '@/lib/db/compat/enabled-models';
 import { AVAILABLE_TOOLS } from '@/lib/tools';
 import type { ApiError } from '@/types';
@@ -29,15 +31,6 @@ const VALID_ROLES: AgentRoleFamily[] = [
   'researcher',
   'presenter',
 ];
-
-/**
- * Agent ids become OpenAI function tool names via `agent__<id>` (see
- * src/lib/agent-registry/agent-tools.ts). OpenAI requires function names to
- * match `^[a-zA-Z0-9_-]+$` and be ≤64 chars. The `agent__` prefix is 7 chars,
- * so the id itself must be ≤57 chars and match the same charset.
- */
-const AGENT_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
-const AGENT_ID_MAX_LENGTH = 57;
 
 /**
  * Validate that the bound model satisfies tool capability requirements.
@@ -85,6 +78,10 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
+    // Query mode avoids reserving an agent ID such as "models" for a static route.
+    if (searchParams.get('view') === 'model-options') {
+      return NextResponse.json({ models: await getAgentModelOptions() });
+    }
     const categoryIdParam = searchParams.get('categoryId');
     const roleParam = searchParams.get('role');
 
@@ -140,43 +137,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = (await request.json()) as CreateAgentInput;
-
-    if (!body.id || !body.name || !body.roleFamily) {
-      return NextResponse.json<ApiError>(
-        {
-          error: 'id, name, and roleFamily are required',
-          code: 'VALIDATION_ERROR',
-        },
-        { status: 400 }
-      );
-    }
-
-    if (!VALID_ROLES.includes(body.roleFamily)) {
-      return NextResponse.json<ApiError>(
-        {
-          error: `roleFamily must be one of: ${VALID_ROLES.join(', ')}`,
-          code: 'VALIDATION_ERROR',
-        },
-        { status: 400 }
-      );
-    }
-
-    // Agent ids are used to build OpenAI function tool names (`agent__<id>`),
-    // so they must match the function-name charset and length budget.
-    if (
-      typeof body.id !== 'string' ||
-      !AGENT_ID_PATTERN.test(body.id) ||
-      body.id.length > AGENT_ID_MAX_LENGTH
-    ) {
-      return NextResponse.json<ApiError>(
-        {
-          error: `id must match ${AGENT_ID_PATTERN} and be ≤${AGENT_ID_MAX_LENGTH} chars (used to build the agent__<id> OpenAI function name)`,
-          code: 'VALIDATION_ERROR',
-        },
-        { status: 400 }
-      );
-    }
+    const body = parseAgentInput(await request.json(), 'create');
+    await validateAgentReferences(body);
 
     // Soft capability validation — warns if bound model can't satisfy tool requirements
     const warnings = await validateModelCapabilities(body.toolAllowlist, body.modelId);
@@ -186,13 +148,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ agent, warnings: warnings.length > 0 ? warnings : undefined }, { status: 201 });
   } catch (error) {
     console.error('[Agent Registry] POST error:', error);
-    return NextResponse.json<ApiError>(
-      {
-        error: 'Failed to create agent',
-        code: 'SERVICE_ERROR',
-        details: error instanceof Error ? error.message : undefined,
-      },
-      { status: 500 }
-    );
+    const { status, ...body } = agentMutationError(error, 'Failed to create agent');
+    return NextResponse.json<ApiError>(body, { status });
   }
 }

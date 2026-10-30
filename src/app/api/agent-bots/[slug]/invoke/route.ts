@@ -8,6 +8,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { assertUnsupportedSourceSurface } from '@/lib/connectors/knowledge-policy';
 import {
   authenticateRequest,
   isAuthError,
@@ -127,6 +128,8 @@ export async function POST(
     let body: InvokeRequest;
     try {
       body = await request.json();
+      try { assertUnsupportedSourceSurface((body as unknown as Record<string, unknown>).sourcePolicy); }
+      catch { return NextResponse.json({ error: 'Selected sources are not supported for agent bots', code: 'SOURCE_SURFACE_UNSUPPORTED' }, { status: 422 }); }
     } catch {
       return agentBotErrors.inputValidationError('Invalid JSON in request body');
     }

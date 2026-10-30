@@ -1113,6 +1113,9 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         body: JSON.stringify({
           message,
           threadId,
+          sourcePolicy: preferences?.sourcePolicy,
+          sourcePolicyRevision: preferences?.sourcePolicyRevision,
+          submissionId: crypto.randomUUID(),
           activeCategoryId: preferences?.activeCategoryId,
           mode,
           // Include chat preferences if provided

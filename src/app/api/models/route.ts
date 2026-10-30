@@ -3,6 +3,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { getActiveModels } from '@/lib/db/compat/enabled-models';
 import { getRoutesSettings } from '@/lib/db/compat/config';
 import { isRoute2Model, isRoute3Model, isRoute5Model } from '@/lib/llm-fallback';
+import { supportsInternalCompletionModel } from '@/lib/llm-client';
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -20,5 +21,6 @@ export async function GET() {
     return routesSettings.route2Enabled;
   });
 
-  return NextResponse.json({ models: filteredModels });
+  return NextResponse.json({ models: filteredModels.map(model => ({ ...model,
+    strictSourceCompatible: supportsInternalCompletionModel(model.id) })) });
 }

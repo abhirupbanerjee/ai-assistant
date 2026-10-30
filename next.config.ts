@@ -104,6 +104,9 @@ const nextConfig: NextConfig = {
     ];
   },
   serverExternalPackages: [
+    // SDK uses runtime schema compilation; preserve its Node package boundaries.
+    '@modelcontextprotocol/sdk',
+    'ajv',
     'pdf-parse',
     '@xenova/transformers',
     'onnxruntime-node',

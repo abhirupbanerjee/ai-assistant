@@ -12,6 +12,26 @@
 
 import { getDb } from '../kysely';
 import type { Agent, NewAgent } from '../db-types';
+import { getActiveModels } from './enabled-models';
+import { assertAgentReferences, filterAgentModels } from '../../agent-registry/admin-validation';
+
+/** Only offer active models that satisfy the agent table's legacy model FK. */
+export async function getAgentModelOptions() {
+  const db = await getDb();
+  const [models, legacy] = await Promise.all([
+    getActiveModels(),
+    db.selectFrom('enabled_models').select('id').execute(),
+  ]);
+  return filterAgentModels(models, new Set(legacy.map(row => row.id)));
+}
+
+export async function validateAgentReferences(input: UpdateAgentInput, existing?: AgentRecord): Promise<void> {
+  const db = await getDb();
+  await assertAgentReferences(input, existing, {
+    categoryExists: async id => !!(await db.selectFrom('categories').select('id').where('id', '=', id).executeTakeFirst()),
+    modelIsSelectable: async id => (await getAgentModelOptions()).some(model => model.id === id),
+  });
+}
 
 // ============ Types ============
 

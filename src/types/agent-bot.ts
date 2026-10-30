@@ -385,6 +385,7 @@ export interface UploadResponse {
 // ============================================================================
 
 export type AgentBotErrorCode =
+  | 'SOURCE_SURFACE_UNSUPPORTED'
   | 'INVALID_API_KEY'
   | 'API_KEY_EXPIRED'
   | 'API_KEY_REVOKED'

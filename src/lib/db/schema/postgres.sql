@@ -1,6 +1,17 @@
 -- AI Assistant Database Schema (PostgreSQL)
 -- Converted from SQLite schema for PostgreSQL compatibility
 
+-- Tenant prerequisite (matches the runtime organization migration).
+CREATE TABLE IF NOT EXISTS organizations (
+  id SERIAL PRIMARY KEY, name TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'ENTITY' CHECK (type IN ('DEFAULT','ENTITY','INDIVIDUAL')),
+  is_default BOOLEAN NOT NULL DEFAULT FALSE,
+  credential_mode TEXT NOT NULL DEFAULT 'PLATFORM_MANAGED' CHECK (credential_mode IN ('PLATFORM_MANAGED','ORGANIZATION_BYOK')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled','suspended','archived')),
+  isolation_mode TEXT NOT NULL DEFAULT 'SOFT' CHECK (isolation_mode IN ('SOFT','HARD')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- ============ Users & Roles ============
 
 CREATE TABLE IF NOT EXISTS users (
@@ -11,6 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
   added_by TEXT,
   password_hash TEXT,
   credentials_enabled INTEGER DEFAULT 1,
+  active_organization_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
   created_at TIMESTAMP DEFAULT NOW(),
   updated_at TIMESTAMP DEFAULT NOW()
 );
@@ -18,10 +30,23 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
 
+-- Drive binding tenant prerequisite (matches runtime organization migration).
+CREATE TABLE IF NOT EXISTS organization_memberships (
+  organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('org_admin', 'member')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (organization_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_organization_memberships_user ON organization_memberships(user_id);
+
 -- ============ Categories ============
 
 CREATE TABLE IF NOT EXISTS categories (
   id SERIAL PRIMARY KEY,
+  organization_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
   name TEXT UNIQUE NOT NULL,
   slug TEXT UNIQUE NOT NULL,
   description TEXT,
@@ -1846,3 +1871,191 @@ CREATE TABLE IF NOT EXISTS artifact_preview_comments (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS artifact_comment_upload_token ON artifact_preview_comments(owner_id, upload_id, source_version, client_token) WHERE upload_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS artifact_comment_output_token ON artifact_preview_comments(owner_id, output_id, source_version, client_token) WHERE output_id IS NOT NULL;
+
+-- Hosted connectors foundation: 2026-10-25-hosted-connectors-v1
+
+CREATE TABLE IF NOT EXISTS mcp_connections (
+  id TEXT PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL DEFAULT 'notion_mcp' CHECK (provider = 'notion_mcp'),
+  resource TEXT NOT NULL CHECK (resource = 'https://mcp.notion.com/mcp'),
+  issuer TEXT NOT NULL CHECK (issuer = 'https://mcp.notion.com'),
+  status TEXT NOT NULL CHECK (status IN ('pending','connected','identity_unresolved','reconnect_required','disconnected')),
+  remote_user_id TEXT, remote_workspace_id TEXT,
+  generation INTEGER NOT NULL DEFAULT 1 CHECK (generation > 0),
+  token_revision INTEGER NOT NULL DEFAULT 0,
+  registration_ciphertext TEXT, grant_ciphertext TEXT,
+  expires_at TIMESTAMPTZ,
+  refresh_lease TEXT, refresh_lease_until TIMESTAMPTZ,
+  oauth_started_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (id, owner_id, organization_id),
+  CHECK ((remote_user_id IS NULL) = (remote_workspace_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS mcp_connection_remote_identity ON mcp_connections(owner_id, organization_id, resource, remote_user_id, remote_workspace_id) WHERE remote_user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS mcp_connection_owner ON mcp_connections(owner_id, organization_id);
+CREATE TABLE IF NOT EXISTS mcp_oauth_pending (
+  state_hash TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL,
+  owner_id INTEGER NOT NULL, organization_id INTEGER NOT NULL,
+  generation INTEGER NOT NULL, session_hash TEXT NOT NULL,
+  context_ciphertext TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL, consumed_at TIMESTAMPTZ,
+  FOREIGN KEY (connection_id, owner_id, organization_id) REFERENCES mcp_connections(id, owner_id, organization_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS mcp_oauth_pending_expiry ON mcp_oauth_pending(expires_at);
+CREATE TABLE IF NOT EXISTS knowledge_bindings (
+  id TEXT PRIMARY KEY, connection_id TEXT NOT NULL,
+  owner_id INTEGER NOT NULL, organization_id INTEGER NOT NULL,
+  revision INTEGER NOT NULL CHECK (revision > 0), contract TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (id, owner_id, organization_id),
+  FOREIGN KEY (connection_id, owner_id, organization_id) REFERENCES mcp_connections(id, owner_id, organization_id)
+);
+CREATE TABLE IF NOT EXISTS knowledge_runs (
+  id TEXT PRIMARY KEY, binding_id TEXT NOT NULL,
+  owner_id INTEGER NOT NULL, organization_id INTEGER NOT NULL,
+  submission_id TEXT NOT NULL, contract TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created','active','succeeded','failed','uncertain','canceled')),
+  checkpoint TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (owner_id, organization_id, submission_id), UNIQUE (id, owner_id, organization_id),
+  FOREIGN KEY (binding_id, owner_id, organization_id) REFERENCES knowledge_bindings(id, owner_id, organization_id)
+);
+CREATE TABLE IF NOT EXISTS chat_source_turns (
+  id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id),
+  organization_id INTEGER NOT NULL REFERENCES organizations(id),
+  thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  submission_id TEXT NOT NULL, policy TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (owner_id, organization_id, thread_id, submission_id), UNIQUE (id, owner_id, organization_id)
+);
+CREATE TABLE IF NOT EXISTS connector_evidence (
+  id TEXT PRIMARY KEY, turn_id TEXT NOT NULL, owner_id INTEGER NOT NULL, organization_id INTEGER NOT NULL,
+  record TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  FOREIGN KEY (turn_id, owner_id, organization_id) REFERENCES chat_source_turns(id, owner_id, organization_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS connector_evidence_turn ON connector_evidence(turn_id);
+CREATE INDEX IF NOT EXISTS connector_evidence_expiry ON connector_evidence(expires_at);
+CREATE TABLE IF NOT EXISTS connector_task_authorizations (
+  id TEXT PRIMARY KEY, run_id TEXT NOT NULL, owner_id INTEGER NOT NULL, organization_id INTEGER NOT NULL,
+  contract TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL, revoked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (id, owner_id, organization_id),
+  FOREIGN KEY (run_id, owner_id, organization_id) REFERENCES knowledge_runs(id, owner_id, organization_id)
+);
+CREATE TABLE IF NOT EXISTS connector_mutations (
+  id TEXT PRIMARY KEY, authorization_id TEXT NOT NULL, owner_id INTEGER NOT NULL, organization_id INTEGER NOT NULL,
+  operation_key TEXT NOT NULL, manifest_digest TEXT NOT NULL, manifest TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('prepared','dispatched','queued','accepted_unverified','succeeded','failed_no_side_effect','partial','canceled_before_dispatch','uncertain')),
+  claim_token TEXT, lease_until TIMESTAMPTZ, receipt TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (authorization_id, operation_key),
+  FOREIGN KEY (authorization_id, owner_id, organization_id) REFERENCES connector_task_authorizations(id, owner_id, organization_id)
+);
+CREATE INDEX IF NOT EXISTS connector_mutations_unsettled ON connector_mutations(outcome, lease_until) WHERE outcome IN ('dispatched','queued','accepted_unverified','partial','uncertain');
+
+-- Additive knowledge read/source policy v2
+
+CREATE TABLE IF NOT EXISTS thread_source_policies (
+  thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+  owner_id INTEGER NOT NULL REFERENCES users(id), organization_id INTEGER NOT NULL REFERENCES organizations(id),
+  revision INTEGER NOT NULL CHECK (revision > 0), policy TEXT NOT NULL,
+  binding_id TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  FOREIGN KEY (binding_id, owner_id, organization_id) REFERENCES knowledge_bindings(id, owner_id, organization_id)
+);
+-- Additive per-provider selection; binding_id remains the Notion-only legacy alias.
+ALTER TABLE thread_source_policies ADD COLUMN IF NOT EXISTS provider_bindings TEXT NOT NULL DEFAULT '{}';
+
+
+-- Additive bounded Notion draft authoring v3
+
+CREATE TABLE IF NOT EXISTS notion_write_grants (
+  binding_id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL, organization_id INTEGER NOT NULL,
+  binding_revision INTEGER NOT NULL CHECK (binding_revision > 0), revision INTEGER NOT NULL CHECK (revision > 0),
+  enabled BOOLEAN NOT NULL, root_ids TEXT NOT NULL, scope_digest TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  FOREIGN KEY (binding_id, owner_id, organization_id) REFERENCES knowledge_bindings(id, owner_id, organization_id)
+);
+CREATE TABLE IF NOT EXISTS notion_draft_tasks (
+  id TEXT NOT NULL, owner_id INTEGER NOT NULL, organization_id INTEGER NOT NULL,
+  binding_id TEXT NOT NULL, connection_id TEXT NOT NULL, request_digest TEXT NOT NULL,
+  envelope_ciphertext TEXT NOT NULL, manifest_ciphertext TEXT, manifest_digest TEXT,
+  outcome TEXT NOT NULL CHECK (outcome IN ('prepared','dispatched','queued','accepted_unverified','succeeded','failed_no_side_effect','partial','canceled_before_dispatch','uncertain')),
+  receipt TEXT, expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (id, owner_id, organization_id),
+  FOREIGN KEY (binding_id, owner_id, organization_id) REFERENCES knowledge_bindings(id, owner_id, organization_id),
+  FOREIGN KEY (connection_id, owner_id, organization_id) REFERENCES mcp_connections(id, owner_id, organization_id)
+);
+CREATE TABLE IF NOT EXISTS notion_draft_locks (
+  connection_id TEXT NOT NULL, target_id TEXT NOT NULL, task_id TEXT NOT NULL,
+  owner_id INTEGER NOT NULL, organization_id INTEGER NOT NULL,
+  PRIMARY KEY (connection_id, target_id),
+  FOREIGN KEY (task_id, owner_id, organization_id) REFERENCES notion_draft_tasks(id, owner_id, organization_id),
+  FOREIGN KEY (connection_id, owner_id, organization_id) REFERENCES mcp_connections(id, owner_id, organization_id)
+);
+CREATE TABLE IF NOT EXISTS notion_app_drafts (
+  connection_id TEXT NOT NULL, page_id TEXT NOT NULL, binding_id TEXT NOT NULL,
+  owner_id INTEGER NOT NULL, organization_id INTEGER NOT NULL,
+  generation INTEGER NOT NULL, binding_revision INTEGER NOT NULL, grant_revision INTEGER NOT NULL,
+  record_ciphertext TEXT NOT NULL, PRIMARY KEY (connection_id, page_id),
+  FOREIGN KEY (binding_id, owner_id, organization_id) REFERENCES knowledge_bindings(id, owner_id, organization_id),
+  FOREIGN KEY (connection_id, owner_id, organization_id) REFERENCES mcp_connections(id, owner_id, organization_id)
+);
+
+-- Existing per-user OAuth vault prerequisite (same stable IDs and uniqueness as runtime).
+CREATE TABLE IF NOT EXISTS user_connected_accounts (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL CHECK (provider IN ('google', 'microsoft', 'github', 'notion', 'slack', 'gitbook')),
+  user_email TEXT NOT NULL,
+  display_name TEXT,
+  access_token TEXT,
+  refresh_token TEXT,
+  scopes TEXT NOT NULL,
+  token_expiry TIMESTAMPTZ,
+  revoked BOOLEAN DEFAULT FALSE,
+  last_error TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_connected_accounts_unique ON user_connected_accounts(user_email, provider);
+CREATE INDEX IF NOT EXISTS idx_user_connected_accounts_user ON user_connected_accounts(user_email);
+CREATE INDEX IF NOT EXISTS idx_user_connected_accounts_provider ON user_connected_accounts(provider);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_drive_category_tenant ON categories(id, organization_id);
+CREATE TABLE IF NOT EXISTS drive_bindings (
+  id TEXT PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES users(id),
+  organization_id INTEGER NOT NULL REFERENCES organizations(id),
+  revision INTEGER NOT NULL CHECK (revision > 0),
+  provider TEXT NOT NULL CHECK (provider IN ('google_drive', 'onedrive')),
+  category_id INTEGER NOT NULL,
+  resource_ids TEXT NOT NULL CHECK (jsonb_typeof(resource_ids::jsonb) = 'array' AND jsonb_array_length(resource_ids::jsonb) BETWEEN 1 AND 12),
+  account_id TEXT NOT NULL REFERENCES user_connected_accounts(id) ON DELETE CASCADE,
+  account_fingerprint TEXT NOT NULL CHECK (account_fingerprint ~ '^[a-f0-9]{64}$'),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (id, owner_id, organization_id),
+  FOREIGN KEY (category_id, organization_id) REFERENCES categories(id, organization_id) ON DELETE CASCADE,
+  FOREIGN KEY (owner_id, organization_id) REFERENCES organization_memberships(user_id, organization_id)
+);
+CREATE INDEX IF NOT EXISTS idx_drive_bindings_owner ON drive_bindings(owner_id, organization_id);
+CREATE INDEX IF NOT EXISTS idx_drive_bindings_account ON drive_bindings(account_id);
+
+-- Generic, read-only multi-provider execution bookkeeping.
+
+CREATE TABLE IF NOT EXISTS strict_source_read_runs (
+  id TEXT PRIMARY KEY, turn_id TEXT NOT NULL,
+  owner_id INTEGER NOT NULL, organization_id INTEGER NOT NULL,
+  submission_id TEXT NOT NULL, contract TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created','active','succeeded','failed','canceled')),
+  checkpoint TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (turn_id, owner_id, organization_id),
+  UNIQUE (owner_id, organization_id, submission_id),
+  FOREIGN KEY (turn_id, owner_id, organization_id) REFERENCES chat_source_turns(id, owner_id, organization_id) ON DELETE CASCADE
+);
+
+-- Additive strict-turn retry checkpoint (historical attempts stay non-replayable).
+
+ALTER TABLE chat_source_turns ADD COLUMN IF NOT EXISTS request_digest TEXT;
+ALTER TABLE chat_source_turns ADD COLUMN IF NOT EXISTS output_checkpoint TEXT;

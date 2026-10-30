@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Bot, Check, ChevronDown, Loader2, Wrench, Eye, AlertTriangle, Brain, Sparkles } from 'lucide-react';
 import { AUTO_MODEL_SENTINEL } from '@/lib/auto-model-constants';
+import { strictSourceModelError } from '@/lib/connectors/source-model-policy';
 
 interface EnabledModel {
   id: string;
@@ -14,6 +15,7 @@ interface EnabledModel {
   maxInputTokens: number | null;
   isDefault: boolean;
   enabled: boolean;
+  strictSourceCompatible?: boolean;
 }
 
 interface ModelSelectorProps {
@@ -25,6 +27,7 @@ interface ModelSelectorProps {
   onModelInfoChange?: (model: EnabledModel | null, ready: boolean) => void;
   /** Display name of the last model Auto picked — shown as subtitle when Auto is selected */
   lastAutoPick?: string | null;
+  requireStrictSourceModel?: boolean;
 }
 
 export default function ModelSelector({
@@ -35,6 +38,7 @@ export default function ModelSelector({
   onModelStatusChange,
   onModelInfoChange,
   lastAutoPick,
+  requireStrictSourceModel = false,
 }: ModelSelectorProps) {
   const [availableModels, setAvailableModels] = useState<EnabledModel[]>([]);
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
@@ -61,17 +65,19 @@ export default function ModelSelector({
   // Notify parent of model readiness
   const updateModelStatus = useCallback((models: EnabledModel[], isValid: boolean, modelId?: string | null) => {
     // Ready if: models available AND effective model is valid (or no thread yet but models exist)
-    const ready = models.length > 0 && isValid;
-    onModelStatusChange?.(ready);
     const currentModel = modelId
       ? models.find((m) => m.id === modelId) ?? null
       : models.find((m) => m.isDefault) ?? null;
+    const ready = models.length > 0 && isValid && !strictSourceModelError(requireStrictSourceModel,
+      modelId || currentModel?.id, currentModel?.strictSourceCompatible === true);
+    onModelStatusChange?.(ready);
     onModelInfoChange?.(ready ? currentModel : null, ready);
-  }, [onModelInfoChange, onModelStatusChange]);
+  }, [onModelInfoChange, onModelStatusChange, requireStrictSourceModel]);
 
   // Load thread model when thread changes
   const loadThreadModel = useCallback(async () => {
     setIsLoading(true);
+    onModelStatusChange?.(false);
     try {
       if (!threadId) {
         // No thread yet (welcome screen) — just load the available model list
@@ -129,7 +135,7 @@ export default function ModelSelector({
     } finally {
       setIsLoading(false);
     }
-  }, [pendingModelId, threadId, updateModelStatus]);
+  }, [pendingModelId, threadId, updateModelStatus, onModelStatusChange]);
 
   useEffect(() => {
     loadThreadModel();
@@ -173,6 +179,7 @@ export default function ModelSelector({
     }
 
     setIsChanging(true);
+    onModelStatusChange?.(false);
     try {
       // 'default' means null (use global default)
       const modelToSet = newModelId === 'default' ? null : newModelId;
@@ -198,9 +205,11 @@ export default function ModelSelector({
       } else {
         const error = await response.json();
         console.error('Failed to change model:', error);
+        updateModelStatus(availableModels, effectiveModelValid, effectiveModel);
       }
     } catch (error) {
       console.error('Error changing model:', error);
+      updateModelStatus(availableModels, effectiveModelValid, effectiveModel);
     } finally {
       setIsChanging(false);
       setShowDropdown(false);
@@ -246,9 +255,12 @@ export default function ModelSelector({
   // Check if using non-default model (Auto counts as non-default for styling)
   const isNonDefault = selectedModel !== null;
   const isAutoSelected = selectedModel === AUTO_MODEL_SENTINEL;
+  const strictError = strictSourceModelError(requireStrictSourceModel, effectiveModel,
+    availableModels.some(model => model.id === effectiveModel && model.strictSourceCompatible === true));
 
   return (
     <div className="relative" ref={dropdownRef}>
+      {strictError && !isLoading && <p role="alert" className="mb-2 max-w-sm text-xs text-amber-800">{strictError}</p>}
       <button
         type="button"
         onClick={() => setShowDropdown(!showDropdown)}
@@ -400,6 +412,9 @@ export default function ModelSelector({
                     )}
                   </div>
                   <div className="text-xs text-gray-400 truncate">{model.providerId}</div>
+                  {requireStrictSourceModel && <span className="block text-xs text-gray-500">
+                    {model.strictSourceCompatible ? 'Supports Selected sources' : 'Not supported for Selected sources'}
+                  </span>}
                 </div>
                 {selectedModel === model.id && <Check size={16} className="flex-shrink-0" />}
               </button>

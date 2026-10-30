@@ -1264,6 +1264,8 @@ export {
   getAgentsForCategory,
   getAgentsByRoleFamily,
   getAgentById,
+  getAgentModelOptions,
+  validateAgentReferences,
   createAgent,
   updateAgent,
   deleteAgent,
@@ -1349,3 +1351,10 @@ export {
   markActive,
 } from './vector-index-generations';
 export * from './artifact-previews';
+export * from './mcp-connections';
+export * from './knowledge-foundation';
+export * from './knowledge-read';
+export * from './notion-authoring';
+export * from './drive-bindings';
+export * from './strict-source-reads';
+export * from './strict-source-messages';

@@ -418,6 +418,8 @@ export type PipelineMode = 'auto' | 'strict';
  * Chat preferences that can be set per-thread
  */
 export interface ChatPreferences {
+  sourcePolicy?: import('./hosted-connectors').SourcePolicy;
+  sourcePolicyRevision?: number;
   webSearchEnabled: boolean;
   targetLanguage: string;
   responseTone: string;
@@ -468,6 +470,9 @@ export interface DisplaySettings {
  * Request body for streaming endpoint
  */
 export interface StreamChatRequest {
+  sourcePolicy?: import('./hosted-connectors').SourcePolicy;
+  sourcePolicyRevision?: number;
+  submissionId?: string;
   message: string;
   threadId: string;
   /** Scope memory retrieval/extraction to a single category */

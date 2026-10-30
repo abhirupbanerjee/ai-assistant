@@ -12,9 +12,9 @@ import {
   getAgentById,
   updateAgent,
   deleteAgent,
-  type AgentRoleFamily,
-  type UpdateAgentInput,
+  validateAgentReferences,
 } from '@/lib/db/compat';
+import { agentMutationError, effectiveAgentModel, parseAgentInput } from '@/lib/agent-registry/admin-validation';
 import { getEnabledModel } from '@/lib/db/compat/enabled-models';
 import { AVAILABLE_TOOLS } from '@/lib/tools';
 import type { ApiError } from '@/types';
@@ -51,14 +51,6 @@ async function validateModelCapabilities(
 
   return warnings;
 }
-
-const VALID_ROLES: AgentRoleFamily[] = [
-  'planner',
-  'executor',
-  'critic',
-  'researcher',
-  'presenter',
-];
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -111,26 +103,22 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     }
 
     const { id } = await params;
-    const body = (await request.json()) as UpdateAgentInput;
-
-    if (body.roleFamily !== undefined && !VALID_ROLES.includes(body.roleFamily)) {
+    const body = parseAgentInput(await request.json(), 'update');
+    const existing = await getAgentById(id);
+    if (!existing) {
       return NextResponse.json<ApiError>(
-        {
-          error: `roleFamily must be one of: ${VALID_ROLES.join(', ')}`,
-          code: 'VALIDATION_ERROR',
-        },
-        { status: 400 }
+        { error: 'Agent not found', code: 'NOT_FOUND' },
+        { status: 404 }
       );
     }
+    await validateAgentReferences(body, existing);
 
     // Soft capability validation — warns if bound model can't satisfy tool requirements.
-    // When modelId is not provided in the update, fall back to the existing agent's bound model.
-    let modelIdToCheck = body.modelId;
-    if (modelIdToCheck === undefined || modelIdToCheck === null) {
-      const existing = await getAgentById(id);
-      modelIdToCheck = existing?.modelId ?? null;
-    }
-    const warnings = await validateModelCapabilities(body.toolAllowlist, modelIdToCheck);
+    // Explicit null clears the binding; only an omitted field retains the old model.
+    const warnings = await validateModelCapabilities(
+      body.toolAllowlist ?? existing.toolAllowlist,
+      effectiveAgentModel(body, existing),
+    );
 
     const agent = await updateAgent(id, body);
 
@@ -144,14 +132,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     return NextResponse.json({ agent, warnings: warnings.length > 0 ? warnings : undefined });
   } catch (error) {
     console.error('[Agent Registry] PUT error:', error);
-    return NextResponse.json<ApiError>(
-      {
-        error: 'Failed to update agent',
-        code: 'SERVICE_ERROR',
-        details: error instanceof Error ? error.message : undefined,
-      },
-      { status: 500 }
-    );
+    const { status, ...body } = agentMutationError(error, 'Failed to update agent');
+    return NextResponse.json<ApiError>(body, { status });
   }
 }
 

@@ -1,4 +1,5 @@
 import { resolveChatComments } from '@/lib/artifact-preview/chat';
+import { strictChatGate } from '@/lib/connectors/strict-chat';
 import { PreviewError, expectedArtifactOrigin } from '@/lib/artifact-preview/policy';
 /**
  * Streaming Chat API
@@ -65,6 +66,13 @@ export async function POST(request: NextRequest) {
     return rateLimitResponse;
   }
 
+  let parsedBody: StreamChatRequest;
+  try { parsedBody = await request.json() as StreamChatRequest; }
+  catch { return Response.json({ error: 'INVALID_JSON', code: 'INVALID_JSON' }, { status: 400 }); }
+  if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) return Response.json({ error: 'INVALID_JSON', code: 'INVALID_JSON' }, { status: 400 });
+  const strictResponse = await strictChatGate(request, parsedBody as unknown as Record<string, unknown>, true);
+  if (strictResponse) return strictResponse;
+
   const encoder = createSSEEncoder();
   let keepAliveInterval: NodeJS.Timeout | null = null;
 
@@ -125,7 +133,7 @@ export async function POST(request: NextRequest) {
         // tenancy and usage attribution are scoped to the right tenant.
         const organizationId = await resolveUserOrganizationId(user);
 
-        const body = await request.json() as StreamChatRequest;
+        const body = parsedBody;
         const {
           message,
           threadId,

@@ -148,7 +148,7 @@ export default function AgentRegistryTab({ readOnly = false }: { readOnly?: bool
     try {
       const [catRes, modelRes, toolRes] = await Promise.all([
         fetch('/api/admin/categories'),
-        fetch('/api/admin/llm/models'),
+        fetch('/api/admin/agents?view=model-options'),
         fetch('/api/admin/tools'),
       ]);
       if (catRes.ok) {
@@ -458,6 +458,11 @@ export default function AgentRegistryTab({ readOnly = false }: { readOnly?: bool
         title={editing ? 'Edit Agent' : 'New Agent'}
       >
         <div className="space-y-4">
+          {error && (
+            <div role="alert" className="p-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-md">
+              {error}
+            </div>
+          )}
           {/* ID (only editable on create) */}
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -543,6 +548,9 @@ export default function AgentRegistryTab({ readOnly = false }: { readOnly?: bool
               className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
             >
               <option value="">None (use default)</option>
+              {form.modelId && !models.some(m => m.id === form.modelId) && (
+                <option value={form.modelId}>{form.modelId} — existing binding (unavailable for new selection)</option>
+              )}
               {models.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.displayName} — {TIER_LABELS[m.capabilityTier]}
