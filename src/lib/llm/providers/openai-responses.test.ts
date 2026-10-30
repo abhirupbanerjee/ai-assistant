@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import OpenAI from 'openai';
 import { classifyFallbackError } from '../../llm-fallback-policy';
+import { buildThinkingRequestProfile } from '../../llm-thinking';
 import type { ResponseInput, ResponseOutputItem } from 'openai/resources/responses/responses';
 import {
   buildOpenAIResponsesRequest, callOpenAIResponses, copyOpenAIResponsesState,
@@ -184,6 +185,27 @@ test('exact routing, sampling omission, explicit effort, and structured format t
   const params = buildOpenAIResponsesRequest('gpt-6-astra', [], { responseSchema: { ignored: true },
     responseFormat: { type: 'json_schema', json_schema: { name: 'answer', schema: { type: 'object' }, strict: true } } });
   assert.deepEqual(params.text?.format, { type: 'json_schema', name: 'answer', schema: { type: 'object' }, strict: true });
+});
+
+test('GPT-6.1 Sol workspace defaults and stale off settings never send unsupported reasoning', async () => {
+  // Workspace chat omits the thinking argument, so the shared generator defaults
+  // it to false. The model policy must take precedence, including for tool turns.
+  const profile = buildThinkingRequestProfile({
+    modelId: 'gpt-6.1-sol', thinkingEnabled: false, thinkingCapable: false, toolsEnabled: true,
+  });
+  assert.equal(profile.enabled, true);
+  assert.equal(profile.requestParams.reasoning_effort, 'medium');
+  for (const run of [callOpenAIResponses, streamOpenAIResponses]) {
+    for (const requested of [undefined, 'none', 'invalid', 'low', 'medium', 'high', 'xhigh', 'max']) {
+      const mock = mockClient([run === callOpenAIResponses ? Response.json(response()) : sse([completed()])]);
+      const result = await run(mock.client, 'openai/gpt-6.1-sol', [], { tools, reasoningEffort: requested });
+      assert.equal(result.content, 'Done.');
+      assert.equal(mock.requests.length, 1);
+      assert.deepEqual(mock.requests[0].reasoning, {
+        effort: !requested || requested === 'none' || requested === 'invalid' ? 'medium' : requested,
+      });
+    }
+  }
 });
 
 test('streamed refusal is visible, returned, and preserved natively without duplication', async () => {

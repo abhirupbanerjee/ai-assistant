@@ -316,6 +316,27 @@ test('actual OpenAI completion/fallback wrappers preserve native Responses state
   for (const output of mock.outputs.flat()) assert.deepEqual(input.find(item => item.id === output.id), output);
 });
 
+for (const capped of [false, true]) {
+  test(`GPT-6.1 Sol workspace-style call keeps mandatory reasoning through ${capped ? 'capped' : 'normal'} tool turns`, async () => {
+    const mock = responsesMock();
+    const api = harness({ streamOpenAICompletion: mock.stream,
+      getLimitsSettings: async () => ({ maxTotalToolCalls: capped ? 2 : 10, maxPerToolCalls: 10 }) });
+    // Same argument boundary as the workspace route: model override supplied,
+    // no thinking preference. Stale DB thinking=false is supplied by the harness.
+    const result = await api.generateResponseWithTools('system', [], 'policy context', 'inspect', true, [],
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'gpt-6.1-sol');
+    assert.equal(result.content, 'done');
+    assert.equal(mock.requests.length, 3);
+    for (const request of mock.requests) {
+      assert.equal(request.model, 'gpt-6.1-sol');
+      assert.deepEqual(request.reasoning, { effort: 'medium' });
+      assert.ok(!('temperature' in request));
+    }
+    assert.ok(Array.isArray(mock.requests[0].tools));
+    if (capped) assert.equal(mock.requests[2].tool_choice, 'none');
+  });
+}
+
 test('legacy Claude main tool turns still disable thinking', async () => {
   const mock = claudeMock([claudeMessage(1, 'end_turn')]);
   const api = harness({ getAnthropicClient: async () => mock.client, isModelThinkingCapable: async () => true });

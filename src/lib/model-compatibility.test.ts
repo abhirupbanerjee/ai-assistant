@@ -13,6 +13,7 @@ import {
 const MODELS = [
   ['gpt-6-astra', true, 'medium', 'effort'],
   ['gpt-6-sol', false, 'medium', 'effort'],
+  ['gpt-6.1-sol', true, 'medium', 'effort'],
   ['gpt-6-luna', false, 'medium', 'effort'],
   ['claude-fable-5-1', true, 'high', 'adaptive'],
   ['claude-opus-5-5', true, 'medium', 'adaptive'],
@@ -108,8 +109,8 @@ test('GPT-6 point releases resolve the generation family; lookalikes stay unreso
     const compatibility = getModelCompatibility(model);
     assert.ok(compatibility, model);
     assert.equal(compatibility.toolEndpoint, 'responses', model);
-    assert.equal(compatibility.defaultEffort, model.endsWith('-astra') ? 'medium' : 'medium', model);
-    assert.equal(compatibility.alwaysThinking, model.endsWith('-astra'), model);
+    assert.equal(compatibility.defaultEffort, 'medium', model);
+    assert.equal(compatibility.alwaysThinking, model.endsWith('-astra') || model === 'gpt-6.1-sol', model);
     assert.ok(Object.isFrozen(compatibility));
     assert.equal(getModelCompatibility(`openai/${model}`), compatibility, model);
   }

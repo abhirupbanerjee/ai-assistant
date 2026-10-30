@@ -9,6 +9,7 @@ import { createEmbeddings, generateResponseWithTools } from './openai';
 import { createInternalCompletion } from './llm-client';
 import type { OpenAI } from 'openai';
 import { getVectorStore, resolveActiveCollectionNames } from './vector-store';
+import { passesSimilarityThreshold } from './vector-store/scoring';
 import {
   getCachedQuery,
   cacheQuery,
@@ -660,18 +661,17 @@ export async function buildContext(
       text: doc,
       documentName: results.metadatas[i]?.documentName || 'Unknown',
       pageNumber: results.metadatas[i]?.pageNumber || 1,
-      score: results.scores[i] || 0, // Already similarity score from abstraction
+      score: results.scores[i] || 0,
       source: 'global' as const,
-    }));
+    })).filter(chunk => passesSimilarityThreshold(chunk.score, similarityThreshold, results.scoreKind));
 
     allGlobalChunks.push(...chunks);
   }
 
-  // Deduplicate and filter by similarity threshold
+  // Similarity filtering happens above, before scores from different queries
+  // are deduplicated. RRF ranks must never be compared to a cosine threshold.
   const beforeFilter = deduplicateChunks(allGlobalChunks);
-  const globalChunks = beforeFilter
-    .filter(chunk => chunk.score >= similarityThreshold)
-    .slice(0, maxContextChunks);
+  const globalChunks = beforeFilter.slice(0, maxContextChunks);
 
   logger.debug('After filtering', {
     beforeDedup: allGlobalChunks.length,

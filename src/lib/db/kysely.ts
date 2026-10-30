@@ -24,6 +24,7 @@ import { migrateProviderBindingsPolicy } from './provider-bindings-policy-migrat
 import { migrateDriveBindings } from './drive-bindings-migration';
 import { migrateDriveBindingAuthorization } from './drive-bindings-authorization-migration';
 import { migrateNotionAuthoring } from './notion-authoring-migration';
+import { migrateLegacyMemorySql, migrateLegacyMemoryVectors, migrateOutputFileTypes, runVersionedMigration } from './compat/startup-migrations';
 
 // Parse PostgreSQL TIMESTAMP / TIMESTAMPTZ columns as strings instead of Date objects.
 // The entire codebase (types, interfaces, compat layer) expects ISO date strings.
@@ -106,25 +107,7 @@ async function runMigration(
   id: string,
   fn: (trx: Kysely<DB>) => Promise<void>,
 ): Promise<void> {
-  const already = await database
-    .selectFrom('_migrations' as never)
-    .select('id' as never)
-    .where('id' as never, '=', id as never)
-    .executeTakeFirst();
-
-  if (already) {
-    return; // already applied
-  }
-
-  console.log(`[Kysely] Applying migration "${id}"...`);
-  await database.transaction().execute(async (trx) => {
-    await fn(trx);
-    await trx
-      .insertInto('_migrations' as never)
-      .values({ id: id as never, applied_at: new Date().toISOString() as never } as never)
-      .execute();
-  });
-  console.log(`[Kysely] Migration "${id}" applied`);
+  await runVersionedMigration(database, id, fn);
 }
 
 /**
@@ -149,8 +132,9 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
 
   // Personal + Shared Category Memory, Phase 1 foundation. This is an authorized
   // clean reset: the legacy per-user/per-category fact table is deliberately not
-  // migrated. Statements are idempotent for both upgraded and fresh databases.
-  await sql`DROP TABLE IF EXISTS user_memories CASCADE`.execute(database);
+  // migrated. Version-gate the destructive transition; the additive table
+  // checks below can still replay without clearing any replacement memory.
+  await migrateLegacyMemorySql(database);
   await sql`ALTER TABLE categories ADD COLUMN IF NOT EXISTS memory_enabled BOOLEAN NOT NULL DEFAULT TRUE`.execute(database);
   await sql`
     CREATE TABLE IF NOT EXISTS personal_preference_profiles (
@@ -320,16 +304,14 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   `.execute(database);
   await sql`CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_id, read_at, created_at DESC)`.execute(database);
 
-  console.log('[Kysely] Reset legacy memory and ensured Personal/Category Memory tables');
+  console.log('[Kysely] Ensured Personal/Category Memory tables');
 
   // The replacement uses separate collections in later phases. Removing the
-  // legacy collection is idempotent; QdrantVectorStore also tolerates a missing
-  // collection. A Qdrant outage must not prevent the SQL migration or startup.
+  // legacy collection has its own durable marker, so outages remain retryable
+  // without replaying SQL cleanup or preventing startup.
   try {
     const { qdrantStore } = await import('../vector-store/qdrant');
-    if (await qdrantStore.healthCheck()) {
-      await qdrantStore.deleteCollection('user_memories');
-    }
+    await migrateLegacyMemoryVectors(database, qdrantStore);
   } catch (error) {
     console.warn('[Kysely] Could not remove legacy user_memories vector collection:', error);
   }
@@ -341,21 +323,8 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   // for threads that exist only in SQLite (hybrid mode).
   await sql`ALTER TABLE thread_categories DROP CONSTRAINT IF EXISTS thread_categories_thread_id_fkey`.execute(database);
 
-  // Migration: Update thread_outputs file_type CHECK constraint to include audio and html formats
-  // This matches the SQLite migration in index.ts lines 641-729
-  await sql`
-    ALTER TABLE thread_outputs
-    DROP CONSTRAINT IF EXISTS thread_outputs_file_type_check
-  `.execute(database);
-  await sql`
-    UPDATE thread_outputs SET file_type = 'md' WHERE file_type NOT IN ('image', 'pdf', 'docx', 'xlsx', 'pptx', 'md', 'mp3', 'wav', 'html')
-  `.execute(database);
-  await sql`
-    ALTER TABLE thread_outputs
-    ADD CONSTRAINT thread_outputs_file_type_check
-    CHECK (file_type IN ('image', 'pdf', 'docx', 'xlsx', 'pptx', 'md', 'mp3', 'wav', 'html'))
-  `.execute(database);
-  console.log('[Kysely] Updated thread_outputs file_type constraint for audio and html formats');
+  // One atomic, versioned upgrade replaces the older audio/HTML/ZIP rewrites.
+  await migrateOutputFileTypes(database);
 
   // Migration: Add credentials authentication columns to users table
   // password_hash stores bcrypt-hashed passwords
@@ -1116,68 +1085,6 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
       AND max_output_tokens = 64000
   `.execute(database);
   console.log('[Kysely] Fixed Gemini max output tokens to 65,536');
-
-  // Migration: Update thread_outputs and workspace_outputs file_type CHECK constraints to include 'html'
-  // First, update any rows with file_types that would violate the new constraint to a valid type
-  await sql`
-    UPDATE thread_outputs SET file_type = 'md' WHERE file_type NOT IN ('image', 'pdf', 'docx', 'xlsx', 'pptx', 'md', 'mp3', 'wav', 'html')
-  `.execute(database);
-  await sql`
-    UPDATE workspace_outputs SET file_type = 'md' WHERE file_type NOT IN ('pdf', 'docx', 'image', 'chart', 'md', 'xlsx', 'pptx', 'html')
-  `.execute(database);
-  // Drop old constraints and add updated ones
-  await sql`
-    ALTER TABLE thread_outputs DROP CONSTRAINT IF EXISTS thread_outputs_file_type_check
-  `.execute(database);
-  await sql`
-    ALTER TABLE thread_outputs ADD CONSTRAINT thread_outputs_file_type_check
-      CHECK (file_type IN ('image', 'pdf', 'docx', 'xlsx', 'pptx', 'md', 'mp3', 'wav', 'html'))
-  `.execute(database);
-  await sql`
-    ALTER TABLE workspace_outputs DROP CONSTRAINT IF EXISTS workspace_outputs_file_type_check
-  `.execute(database);
-  await sql`
-    ALTER TABLE workspace_outputs ADD CONSTRAINT workspace_outputs_file_type_check
-      CHECK (file_type IN ('pdf', 'docx', 'image', 'chart', 'md', 'xlsx', 'pptx', 'html'))
-  `.execute(database);
-  console.log('[Kysely] Updated file_type constraints to include html format');
-
-  // Migration: Add 'zip' file_type to thread_outputs and workspace_outputs for site_gen website packaging
-  // Repair any site_gen rows previously mislabeled as 'html' (filename ends in .zip)
-  await sql`
-    UPDATE thread_outputs SET file_type = 'zip'
-    WHERE file_type = 'html' AND filename LIKE '%.zip'
-  `.execute(database);
-  await sql`
-    UPDATE workspace_outputs SET file_type = 'zip'
-    WHERE file_type = 'html' AND filename LIKE '%.zip'
-  `.execute(database);
-  // Safety: normalize any unknown file_type to 'md' before re-adding the CHECK constraint
-  await sql`
-    UPDATE thread_outputs SET file_type = 'md'
-    WHERE file_type NOT IN ('image', 'pdf', 'docx', 'xlsx', 'pptx', 'md', 'mp3', 'wav', 'html', 'zip')
-  `.execute(database);
-  await sql`
-    UPDATE workspace_outputs SET file_type = 'md'
-    WHERE file_type NOT IN ('pdf', 'docx', 'image', 'chart', 'md', 'xlsx', 'pptx', 'mp3', 'wav', 'html', 'zip')
-  `.execute(database);
-  await sql`
-    ALTER TABLE thread_outputs DROP CONSTRAINT IF EXISTS thread_outputs_file_type_check
-  `.execute(database);
-  await sql`
-    ALTER TABLE thread_outputs
-    ADD CONSTRAINT thread_outputs_file_type_check
-      CHECK (file_type IN ('image', 'pdf', 'docx', 'xlsx', 'pptx', 'md', 'mp3', 'wav', 'html', 'zip'))
-  `.execute(database);
-  await sql`
-    ALTER TABLE workspace_outputs DROP CONSTRAINT IF EXISTS workspace_outputs_file_type_check
-  `.execute(database);
-  await sql`
-    ALTER TABLE workspace_outputs
-    ADD CONSTRAINT workspace_outputs_file_type_check
-      CHECK (file_type IN ('pdf', 'docx', 'image', 'chart', 'md', 'xlsx', 'pptx', 'mp3', 'wav', 'html', 'zip'))
-  `.execute(database);
-  console.log('[Kysely] Added zip file_type to thread_outputs and workspace_outputs');
 
   // Migration: Create citation_trajectories table if it doesn't exist
   await sql`

@@ -20,12 +20,10 @@ import {
   generationOfPhysicalName,
 } from './collection-names';
 import { buildVectorPayload, ORGANIZATION_ID_PAYLOAD_KEY } from './payload-contract';
+import { mergeWithRRF } from './scoring';
 
 // Default vector size (used as fallback)
 const DEFAULT_VECTOR_SIZE = 3072;
-
-// RRF constant for hybrid search merging
-const RRF_K = 60;
 
 /**
  * Tokenize text and compute sparse vector representation for BM25-style search.
@@ -58,51 +56,6 @@ function tokenizeForSparseVector(text: string): { indices: number[]; values: num
   }
 
   return { indices, values };
-}
-
-/**
- * Merge two ranked result lists using Reciprocal Rank Fusion (RRF).
- * k=60 is the standard constant.
- */
-type SearchResultPoint = Awaited<ReturnType<QdrantClient['search']>>[number];
-
-function mergeWithRRF(
-  denseResults: SearchResultPoint[],
-  sparseResults: SearchResultPoint[],
-  k: number = RRF_K
-): SearchResultPoint[] {
-  const scores = new Map<string | number, number>();
-
-  // Helper to accumulate RRF score by rank
-  const addRanked = (results: SearchResultPoint[]) => {
-    for (let rank = 0; rank < results.length; rank++) {
-      const id = results[rank].id;
-      const score = 1 / (k + rank + 1);
-      scores.set(id, (scores.get(id) || 0) + score);
-    }
-  };
-
-  addRanked(denseResults);
-  addRanked(sparseResults);
-
-  // Deduplicate and sort by combined RRF score
-  const seen = new Set<string | number>();
-  const merged: SearchResultPoint[] = [];
-
-  for (const results of [denseResults, sparseResults]) {
-    for (const r of results) {
-      if (!seen.has(r.id)) {
-        seen.add(r.id);
-        merged.push({
-          ...r,
-          score: scores.get(r.id) || 0,
-        });
-      }
-    }
-  }
-
-  merged.sort((a, b) => b.score - a.score);
-  return merged;
 }
 
 /**
@@ -743,11 +696,13 @@ export class QdrantVectorStore implements VectorStoreClient {
     hybridSearch?: boolean,
     queryText?: string
   ): Promise<VectorQueryResult> {
+    const useHybrid = Boolean(hybridSearch && queryText);
+    const scoreKind = useHybrid ? 'rrf' : 'similarity';
     // Check if collection exists — silently return empty results.
     // Missing collections are expected when no documents have been ingested
     // into global_documents or organizational_documents yet.
     if (!(await this.collectionExists(collectionName))) {
-      return { ids: [], documents: [], metadatas: [], scores: [], collections: [] };
+      return { ids: [], documents: [], metadatas: [], scores: [], collections: [], scoreKind };
     }
 
     const qdrant = getClient();
@@ -777,11 +732,13 @@ export class QdrantVectorStore implements VectorStoreClient {
 
     const denseResults = await qdrant.search(collectionName, searchParams);
 
-    let mergedResults = denseResults;
+    // Even a sparse failure must retain the same score domain as other hybrid
+    // collections. Mixing raw cosine scores with RRF biases cross-collection ranking.
+    let mergedResults = useHybrid ? mergeWithRRF(denseResults, []) : denseResults;
 
-    if (hybridSearch && queryText) {
+    if (useHybrid) {
       try {
-        const sparseVec = tokenizeForSparseVector(queryText);
+        const sparseVec = tokenizeForSparseVector(queryText!);
         // Build sparse search params with NamedSparseVector
         const sparseSearchParams = {
           vector: {
@@ -817,6 +774,7 @@ export class QdrantVectorStore implements VectorStoreClient {
         return metadata as unknown as ChunkMetadata;
       }),
       scores: mergedResults.map(r => r.score),
+      scoreKind,
       collections: mergedResults.map(() => collectionName),
     };
   }
@@ -875,6 +833,7 @@ export class QdrantVectorStore implements VectorStoreClient {
       documents: sorted.map(r => r.document),
       metadatas: sorted.map(r => r.metadata),
       scores: sorted.map(r => r.score),
+      scoreKind: hybridSearch && queryText ? 'rrf' : 'similarity',
       collections: sorted.map(r => r.collection),
     };
   }

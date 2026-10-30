@@ -59,6 +59,13 @@ const MODEL_COMPATIBILITY: Readonly<Record<string, ModelCompatibility>> = Object
     allowedEfforts: Object.freeze(['low', 'medium', 'high', 'xhigh', 'max'] as const),
   }),
   'gpt-6-sol': GPT6,
+  // This point release rejects "none" even though the base Sol model allows it.
+  // Keep the override exact: do not infer the contract of other Sol releases.
+  'gpt-6.1-sol': Object.freeze({
+    ...GPT6,
+    alwaysThinking: true,
+    allowedEfforts: Object.freeze(['low', 'medium', 'high', 'xhigh', 'max'] as const),
+  }),
   'gpt-6-luna': GPT6,
   'claude-fable-5-1': CLAUDE,
   'claude-opus-5-5': Object.freeze({

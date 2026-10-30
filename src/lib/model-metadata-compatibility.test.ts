@@ -319,18 +319,31 @@ test('new correction is registered after catalog seed through transactional vers
   const js = ts.transpileModule(declaration.getText(parsed), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
-  const runMigration = new Function('console', `${js}; return runMigration;`)({ log: () => {} });
   let applied = false;
   let transactions = 0;
   let corrections = 0;
-  const trx = { insertInto: () => ({ values: () => ({ execute: async () => { applied = true; } }) }) };
+  const events: string[] = [];
+  const versioned = load('./db/compat/startup-migrations.ts', {
+    kysely: { sql: (parts: TemplateStringsArray) => ({ execute: async () => {
+      const query = parts.join('');
+      if (query.includes('pg_advisory_xact_lock')) events.push('lock');
+      if (query.startsWith('SELECT id FROM _migrations')) {
+        events.push('check');
+        return { rows: applied ? [{ id: 'done' }] : [] };
+      }
+      if (query.startsWith('INSERT INTO _migrations')) applied = true;
+      return { rows: [] };
+    } }) },
+  }, { console: { log: () => {} } });
+  const runMigration = new Function('runVersionedMigration', `${js}; return runMigration;`)(versioned.runVersionedMigration);
+  const trx = {};
   const database = {
-    selectFrom: () => ({ select: () => ({ where: () => ({ executeTakeFirst: async () => applied ? { id: 'done' } : undefined }) }) }),
-    transaction: () => ({ execute: async (callback: Dynamic) => { transactions++; await callback(trx); } }),
+    transaction: () => ({ execute: async (callback: Dynamic) => { transactions++; return callback(trx); } }),
   };
   const correct = async (transaction: unknown) => { assert.equal(transaction, trx); corrections++; };
   await runMigration(database, 'offline-id', correct);
   await runMigration(database, 'offline-id', correct);
-  assert.equal(transactions, 1);
+  assert.equal(transactions, 2, 'the marker check is protected by a transaction on every call');
+  assert.deepEqual(events, ['lock', 'check', 'lock', 'check']);
   assert.equal(corrections, 1);
 });

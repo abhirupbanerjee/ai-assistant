@@ -69,7 +69,7 @@ test('internal optional none survives disabled profiles; mandatory thinking keep
     const params = await api.getThinkingCompletionParams(model, 100, 'disabled');
     assert.deepEqual(params, { enabled: false, maxTokens: 100, requestParams: { reasoning_effort: 'none' } });
   }
-  for (const model of ['gpt-6-astra', 'claude-fable-5-1', 'anthropic/claude-opus-5-5']) {
+  for (const model of ['gpt-6-astra', 'gpt-6.1-sol', 'claude-fable-5-1', 'anthropic/claude-opus-5-5']) {
     const params = await api.getThinkingCompletionParams(model, 100, 'disabled');
     assert.equal(params.enabled, true);
     assert.ok(params.maxTokens >= 2148);

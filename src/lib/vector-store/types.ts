@@ -16,8 +16,10 @@ export interface VectorQueryResult {
   ids: string[];
   documents: string[];
   metadatas: ChunkMetadata[];
-  /** Similarity scores (0-1, higher = more similar) */
+  /** Scores in scoreKind's domain (higher is better); RRF is NOT similarity. */
   scores: number[];
+  /** Omitted by legacy callers/mocks: interpret as cosine similarity. */
+  scoreKind?: 'similarity' | 'rrf';
   /**
    * Physical source collection for each hit (parallel to `ids`).
    * Added for read-path provenance (G13) so callers can report the actual
