@@ -53,6 +53,30 @@ export type BrowserAction =
   | { type: 'fill'; selector: string; value: string }
   | { type: 'select'; selector: string; value: string };
 
+/**
+ * A single human input event captured in the viewer during takeover.
+ * Coordinates are in page-image space (the worker's viewport), already mapped
+ * from the visible image bounds by the client. Payloads (typed text, paste
+ * contents) are forwarded to the worker and never logged or persisted.
+ */
+export type BrowserInputEvent =
+  | { type: 'click'; x: number; y: number }
+  | { type: 'scroll'; x: number; y: number; deltaX: number; deltaY: number }
+  | { type: 'type'; text: string }
+  | { type: 'paste'; text: string }
+  | { type: 'key'; key: 'Backspace' | 'Tab' | 'Enter' | 'Shift+Tab' };
+
+/** Result of a takeover input dispatch (epoch-stamped so stale input is detectable). */
+export interface BrowserInputResult {
+  success: boolean;
+  accepted: number;
+  epoch: number;
+  state: BrowserSessionState;
+  checkpoint: BrowserCheckpoint | null;
+  /** Set when the dispatch was rejected (stale epoch or not in takeover). */
+  message?: string;
+}
+
 /** A sanitized accessibility node. `value` attributes are always stripped. */
 export interface BrowserAriaNode {
   role: string;

@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { updateBrowserSession } from '@/lib/db/compat';
 import { getBrowserWorkerClient } from '@/lib/browser/client';
 import type { BrowserAction } from '@/types/browser';
-import { requireOwnedSession, toErrorResponse } from '../../_helpers';
+import { isSameOrigin, requireOwnedSession, toErrorResponse } from '../../_helpers';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -18,6 +18,13 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
     await requireOwnedSession(id);
+
+    if (!isSameOrigin(request)) {
+      return NextResponse.json(
+        { error: 'Cross-origin request is not allowed', code: 'ORIGIN_MISMATCH' },
+        { status: 403 }
+      );
+    }
 
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const action = body.action as BrowserAction | undefined;

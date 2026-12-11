@@ -10,8 +10,9 @@ import * as http from 'http';
 import * as crypto from 'crypto';
 import { loadConfig, WorkerConfig } from './config';
 import { logger, setLogLevel } from './logger';
+import { isValidInputEvent } from './input';
 import { BrowserSessionManager } from './playwright';
-import type { Action, StreamEvent } from './types';
+import type { Action, InputEvent, StreamEvent } from './types';
 
 const config: WorkerConfig = loadConfig();
 setLogLevel(config.logLevel);
@@ -75,6 +76,9 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 function sendError(res: http.ServerResponse, status: number, message: string): void {
   sendJson(res, status, { error: message, code: status });
 }
+
+// isValidInputEvent is imported from ./input (pure, unit-tested module).
+// Input payloads are validated here but never logged.
 
 /** Extract `/sessions/<id>[/<op>]` route parts. */
 function parseSessionPath(pathname: string): { id: string; op: string | null } | null {
@@ -207,8 +211,30 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return;
     }
 
+    if (req.method === 'POST' && op === 'input') {
+      const body = await readJsonBody(req);
+      const events = Array.isArray(body.events) ? body.events : null;
+      const epoch = typeof body.epoch === 'number' ? body.epoch : null;
+      if (!events || epoch === null || events.length === 0 || events.length > 100) {
+        sendError(res, 400, 'events (1..100) and epoch are required');
+        return;
+      }
+      if (!events.every(isValidInputEvent)) {
+        sendError(res, 400, 'Malformed input event');
+        return;
+      }
+      const result = await manager.applyHumanInput(id, events as InputEvent[], epoch);
+      sendJson(res, 200, result);
+      return;
+    }
+
     if (req.method === 'POST' && op === 'takeover') {
       sendJson(res, 200, await manager.takeover(id));
+      return;
+    }
+
+    if (req.method === 'GET' && op === 'snapshot') {
+      sendJson(res, 200, manager.getSnapshot(id));
       return;
     }
 

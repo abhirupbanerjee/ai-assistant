@@ -18,6 +18,8 @@ import type {
   BrowserState,
   Checkpoint,
   CommandResult,
+  InputEvent,
+  InputResult,
   Observation,
   SessionSnapshot,
 } from './types';
@@ -37,6 +39,13 @@ interface Session {
   lastTitle: string;
   lastActivity: number;
   ttlTimer: NodeJS.Timeout;
+  /**
+   * Takeover generation. Incremented on every takeover()/resume() transition;
+   * human input must carry the current epoch or it is rejected as stale.
+   */
+  takeoverEpoch: number;
+  /** Queued human input for ordered application during the current takeover. */
+  pendingInput: InputEvent[];
 }
 
 /** Selectors that the agent is NEVER allowed to fill (credential/payment data). */
@@ -102,6 +111,8 @@ export class BrowserSessionManager extends EventEmitter {
       lastTitle: '',
       lastActivity: Date.now(),
       ttlTimer: this.scheduleTtl(sessionId),
+      takeoverEpoch: 0,
+      pendingInput: [],
     };
     this.sessions.set(sessionId, session);
 
@@ -139,6 +150,7 @@ export class BrowserSessionManager extends EventEmitter {
       checkpoint: session.checkpoint,
       url: session.lastUrl,
       title: session.lastTitle,
+      takeoverEpoch: session.takeoverEpoch,
     };
   }
 
@@ -239,6 +251,20 @@ export class BrowserSessionManager extends EventEmitter {
       session.checkpoint = null;
     }
 
+    // Privacy: during takeover the agent gets checkpoint status only — no page
+    // text, no ARIA tree, no screenshots, no full URL/title. Live frames stay
+    // available exclusively to the authorized human viewer via the SSE stream.
+    if (session.state === 'takeover') {
+      return {
+        url: this.redactUrl(session.page.url()),
+        title: '',
+        state: session.state,
+        checkpoint: session.checkpoint,
+        aria: [],
+        message: 'Session is in user takeover. Observation content is withheld from the agent.',
+      };
+    }
+
     const aria = await this.buildAria(session.page);
     let screenshotDataUrl: string | undefined;
     if (includeScreenshot) {
@@ -253,6 +279,15 @@ export class BrowserSessionManager extends EventEmitter {
       aria,
       screenshotDataUrl,
     };
+  }
+
+  /** Redact a URL to its hostname for agent-facing status during takeover. */
+  private redactUrl(url: string): string {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return '(unreachable url)';
+    }
   }
 
   private async captureFrame(session: Session): Promise<string> {
@@ -399,7 +434,25 @@ export class BrowserSessionManager extends EventEmitter {
     if (detected.state === 'takeover') {
       session.state = 'takeover';
       session.checkpoint = 'takeover';
+      session.takeoverEpoch += 1; // entering a new takeover period
+      session.pendingInput = [];
       this.emit('state', session.appSessionId);
+
+      // Privacy: checkpoint status only — no page text, aria, or screenshots
+      // from the sensitive page reach the agent.
+      return {
+        success: true,
+        state: session.state,
+        checkpoint: session.checkpoint,
+        observation: {
+          url: this.redactUrl(session.lastUrl),
+          title: '',
+          state: session.state,
+          checkpoint: session.checkpoint,
+          aria: [],
+          message: 'Session entered user takeover. Observation content is withheld from the agent.',
+        },
+      };
     }
 
     const aria = await this.buildAria(session.page);
@@ -421,16 +474,133 @@ export class BrowserSessionManager extends EventEmitter {
     const session = this.getSession(sessionId);
     session.state = 'takeover';
     session.checkpoint = 'takeover';
+    // A new takeover period: stale input from any previous period is invalid.
+    session.takeoverEpoch += 1;
+    session.pendingInput = [];
     this.emit('state', sessionId);
     return this.getSnapshot(sessionId);
   }
 
+  /**
+   * Return control to the agent. Stops accepting human input first, discards
+   * pending events and private frames, then rechecks the page: if it is still
+   * a sensitive sign-in screen, takeover stays active; otherwise resume with a
+   * fresh observation cycle (the next observe() call builds full content).
+   */
   async resume(sessionId: string): Promise<SessionSnapshot> {
     const session = this.getSession(sessionId);
+    // Handback: invalidate any in-flight/late input events immediately.
+    session.takeoverEpoch += 1;
+    session.pendingInput = [];
+    session.lastFrame = undefined;
+
+    const detected = await this.detectSensitiveState(session.page);
+    if (detected.state === 'takeover') {
+      // Still a sensitive sign-in screen — keep takeover active.
+      session.state = 'takeover';
+      session.checkpoint = 'takeover';
+      session.takeoverEpoch += 1; // fresh period for the continued takeover
+      this.emit('state', sessionId);
+      return this.getSnapshot(sessionId);
+    }
+
     session.state = 'observing';
     session.checkpoint = null;
     this.emit('state', sessionId);
     return this.getSnapshot(sessionId);
+  }
+
+  /**
+   * Apply ordered human input events during takeover. Every event is checked
+   * against the current takeover epoch at dispatch time; late events after
+   * handback are rejected. Input payloads are never logged.
+   */
+  async applyHumanInput(sessionId: string, events: InputEvent[], epoch: number): Promise<InputResult> {
+    const session = this.getSession(sessionId);
+
+    if (session.state !== 'takeover') {
+      return {
+        success: false,
+        accepted: 0,
+        epoch: session.takeoverEpoch,
+        state: session.state,
+        checkpoint: session.checkpoint,
+        message: 'Session is not in user takeover. Input events are not accepted.',
+      };
+    }
+    if (epoch !== session.takeoverEpoch) {
+      return {
+        success: false,
+        accepted: 0,
+        epoch: session.takeoverEpoch,
+        state: session.state,
+        checkpoint: session.checkpoint,
+        message: 'Input was captured in a previous takeover period and was discarded.',
+      };
+    }
+
+    let accepted = 0;
+    for (const event of events) {
+      try {
+        await this.applyInputEvent(session, event);
+        accepted += 1;
+      } catch (err) {
+        // Log the event type and failure only — never the payload.
+        logger.warn('Human input event failed', {
+          sessionId,
+          eventType: event.type,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    session.lastActivity = Date.now();
+    await this.refreshMeta(session);
+    return {
+      success: true,
+      accepted,
+      epoch: session.takeoverEpoch,
+      state: session.state,
+      checkpoint: session.checkpoint,
+      message: `${accepted} input event(s) applied.`,
+    };
+  }
+
+  private async applyInputEvent(session: Session, event: InputEvent): Promise<void> {
+    const page = session.page;
+    switch (event.type) {
+      case 'click': {
+        if (!Number.isFinite(event.x) || !Number.isFinite(event.y)) return;
+        await page.mouse.click(event.x, event.y);
+        return;
+      }
+      case 'scroll': {
+        await page.mouse.move(event.x, event.y);
+        await page.mouse.wheel(event.deltaX, event.deltaY);
+        return;
+      }
+      case 'type': {
+        await page.keyboard.type(event.text, { delay: 10 });
+        return;
+      }
+      case 'paste': {
+        // Insert explicitly-pasted content in one shot (no clipboard access).
+        await page.keyboard.insertText(event.text);
+        return;
+      }
+      case 'key': {
+        if (event.key === 'Shift+Tab') {
+          await page.keyboard.press('Shift+Tab');
+        } else {
+          await page.keyboard.press(event.key);
+        }
+        return;
+      }
+      default: {
+        const exhaustive: never = event;
+        throw new Error(`Unsupported input event: ${JSON.stringify((exhaustive as { type: string }).type)}`);
+      }
+    }
   }
 
   async terminate(sessionId: string): Promise<void> {

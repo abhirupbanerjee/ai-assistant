@@ -32,6 +32,8 @@ export async function requireOwnedSession(sessionId: string): Promise<BrowserSes
   return session;
 }
 
+export { isSameOrigin } from '@/lib/http-origin';
+
 /** Normalize an error into a JSON response. */
 export function toErrorResponse(err: unknown): { status: number; body: Record<string, unknown> } {
   const status = err instanceof ApiError ? err.status : 500;

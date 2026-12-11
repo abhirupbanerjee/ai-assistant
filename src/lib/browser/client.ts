@@ -10,6 +10,8 @@ import type { BrowserWorkerClient, BrowserWorkerSnapshot } from './interface';
 import type {
   BrowserAction,
   BrowserCommandResult,
+  BrowserInputEvent,
+  BrowserInputResult,
   BrowserObservation,
 } from '@/types/browser';
 
@@ -89,6 +91,19 @@ class HttpBrowserWorkerClient implements BrowserWorkerClient {
   resume(sessionId: string): Promise<BrowserWorkerSnapshot> {
     return request<BrowserWorkerSnapshot>(`/sessions/${encodeURIComponent(sessionId)}/resume`, {
       method: 'POST',
+    });
+  }
+
+  sendInput(sessionId: string, events: BrowserInputEvent[], epoch: number): Promise<BrowserInputResult> {
+    return request<BrowserInputResult>(`/sessions/${encodeURIComponent(sessionId)}/input`, {
+      method: 'POST',
+      body: JSON.stringify({ events, epoch }),
+    });
+  }
+
+  async getSnapshot(sessionId: string): Promise<BrowserWorkerSnapshot> {
+    return request<BrowserWorkerSnapshot>(`/sessions/${encodeURIComponent(sessionId)}/snapshot`, {
+      method: 'GET',
     });
   }
 

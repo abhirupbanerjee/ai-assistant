@@ -9,10 +9,12 @@
 
 import type {
   BrowserAction,
+  BrowserCheckpoint,
   BrowserCommandResult,
+  BrowserInputEvent,
+  BrowserInputResult,
   BrowserObservation,
   BrowserSessionState,
-  BrowserCheckpoint,
 } from '@/types/browser';
 
 /** Snapshot of a live worker session (not the persisted DB record). */
@@ -22,6 +24,8 @@ export interface BrowserWorkerSnapshot {
   checkpoint: BrowserCheckpoint | null;
   url: string;
   title: string;
+  /** Current takeover generation; input events must carry a matching epoch. */
+  takeoverEpoch: number;
 }
 
 export interface BrowserWorkerClient {
@@ -34,5 +38,13 @@ export interface BrowserWorkerClient {
   ): Promise<BrowserCommandResult>;
   takeover(sessionId: string): Promise<BrowserWorkerSnapshot>;
   resume(sessionId: string): Promise<BrowserWorkerSnapshot>;
+  /** Read-only live snapshot (no state change) — used for takeover epoch sync. */
+  getSnapshot(sessionId: string): Promise<BrowserWorkerSnapshot>;
+  /**
+   * Forward validated human input events for the current takeover period.
+   * The worker re-verifies takeover state + epoch at dispatch time and rejects
+   * stale events after handback.
+   */
+  sendInput(sessionId: string, events: BrowserInputEvent[], epoch: number): Promise<BrowserInputResult>;
   terminate(sessionId: string): Promise<void>;
 }

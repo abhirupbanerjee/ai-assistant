@@ -5,21 +5,35 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { updateBrowserSession } from '@/lib/db/compat';
 import { getBrowserWorkerClient } from '@/lib/browser/client';
-import { requireOwnedSession, toErrorResponse } from '../../_helpers';
+import { isSameOrigin, requireOwnedSession, toErrorResponse } from '../../_helpers';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
 }
 
-export async function POST(_request: NextRequest, { params }: RouteParams) {
+export async function POST(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
     await requireOwnedSession(id);
 
-    await getBrowserWorkerClient().resume(id);
-    await updateBrowserSession(id, { state: 'observing', pendingCheckpoint: null });
+    if (!isSameOrigin(request)) {
+      return NextResponse.json(
+        { error: 'Cross-origin request is not allowed', code: 'ORIGIN_MISMATCH' },
+        { status: 403 }
+      );
+    }
 
-    return NextResponse.json({ success: true, state: 'observing', checkpoint: null });
+    // The worker rechecks the page: if it is still a sensitive sign-in screen,
+    // takeover stays active and the snapshot reflects that.
+    const snap = await getBrowserWorkerClient().resume(id);
+    await updateBrowserSession(id, {
+      state: snap.state,
+      pendingCheckpoint: snap.checkpoint,
+      currentUrl: snap.url,
+      pageTitle: snap.title,
+    });
+
+    return NextResponse.json({ success: true, state: snap.state, checkpoint: snap.checkpoint });
   } catch (err) {
     const { status, body } = toErrorResponse(err);
     return NextResponse.json(body, { status });
