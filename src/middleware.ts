@@ -1,7 +1,37 @@
 import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse } from 'next/server';
+import { hostingConfig, resolveSiteHost } from './lib/site-hosting/policy';
+import { sessionTokenCookieName } from './lib/auth-cookie';
 
 export default async function middleware(req: NextRequest) {
+  const path = req.nextUrl.pathname;
+  if (process.env.SITE_HOSTING_ENABLED === 'true') {
+    try {
+      const { base, app } = hostingConfig();
+      const host = (req.headers.get('host') || '').toLowerCase();
+      const site = resolveSiteHost(host, base);
+      if (site && host !== app.host) {
+        const destination = req.nextUrl.clone();
+        destination.pathname = `/api/site-runtime/${site.subdomain}`;
+        destination.searchParams.set('__site_path', path);
+        return NextResponse.rewrite(destination);
+      }
+      if (host !== app.host) return new NextResponse('Unknown host', { status: 404 });
+      // Sibling subdomains are same-site, NOT same-origin. Block their mutations
+      // even for legacy application APIs that predate explicit CSRF checks.
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+        const origin = req.headers.get('origin');
+        // These intentionally cross-origin surfaces validate workspace scope,
+        // bearer tokens, report bodies or OAuth state in their own handlers.
+        const publicMutation = /^\/api\/(?:w\/|agent-bots(?:\/|$)|csp-report(?:\/|$)|auth\/callback\/)/.test(path);
+        if (origin && origin !== app.origin && !publicMutation) return new NextResponse('Origin denied', { status: 403 });
+      }
+    } catch { return new NextResponse('Site hosting configuration unavailable', { status: 503 }); }
+  }
+  // Runtime routes cannot be called on the main assistant host, even while disabled.
+  if (path.startsWith('/api/site-runtime/')) return new NextResponse('Not found', { status: 404 });
+  // Preserve the original public-route exclusions, but only AFTER host isolation.
+  if (/^\/(?:api\/(?:auth|w\/|agent-bots|branding|settings\/(?:autonomous|display)|share-target|connectors|csp-report)|auth\/(?:signin|error)|privacy-policy|service-terms|_next\/|favicon\.ico|manifest\.webmanifest|sw\.js|icons)/.test(path)) return NextResponse.next();
   // Embed routes: skip auth (these are public embeddable chat widgets)
   if (req.nextUrl.pathname.startsWith('/e/')) {
     return NextResponse.next();
@@ -9,13 +39,13 @@ export default async function middleware(req: NextRequest) {
 
   // Landing page: authenticated users → /chat, unauthenticated → show landing
   if (req.nextUrl.pathname === '/') {
-    const token = await getToken({ req });
+    const token = await getToken({ req, cookieName: sessionTokenCookieName });
     if (token) return NextResponse.redirect(new URL('/chat', req.url));
     return NextResponse.next();
   }
 
   // All other protected routes: require auth
-  const token = await getToken({ req });
+  const token = await getToken({ req, cookieName: sessionTokenCookieName });
   if (!token) {
     const signInUrl = new URL('/auth/signin', req.url);
     signInUrl.searchParams.set('callbackUrl', req.nextUrl.pathname + req.nextUrl.search);
@@ -26,12 +56,9 @@ export default async function middleware(req: NextRequest) {
 
 export const config = {
   matcher: [
-    // Include /e/ routes (for embed CSP headers) + all protected routes.
-    //
-    // `api/csp-report` MUST stay excluded: the browser posts CSP violation
-    // reports there without credentials, so running the auth check would
-    // redirect them to /auth/signin and silently discard all CSP telemetry
-    // whenever CSP_REPORT_URI is configured (see report-uri in next.config.ts).
-    '/((?!api/auth|api/w/|api/agent-bots|api/branding|api/settings/autonomous|api/settings/display|api/share-target|api/connectors|api/csp-report|auth/signin|auth/error|privacy-policy|service-terms|_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icons).*)',
+    // Inspect every host/path before applying public-route exemptions above.
+    // CSP reports remain unauthenticated on the assistant host; site hosts
+    // must never inherit that or any other assistant API exemption.
+    '/:path*',
   ],
 };

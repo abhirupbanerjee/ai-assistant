@@ -56,6 +56,8 @@ test('session binding changes across logins, status is private, callback has no 
   const restore = configure();
   try {
     assert.notEqual(hostedSessionHash(request('status')), hostedSessionHash(request('status', { headers: { cookie: '__Secure-next-auth.session-token=another-login' } })));
+    const hostCookie = '__Host-next-auth.session-token=host-session';
+    assert.equal(hostedSessionHash(request('status', { headers: { cookie: hostCookie } })), hostedSessionHash(request('status', { headers: { cookie: `${hostCookie}; __Secure-next-auth.session-token=untrusted-parent-cookie` } })));
     const svc = services();
     const status = await notionMcpRoute('status', request('status'), svc);
     assert.equal(status.headers.get('cache-control'), 'private, no-store');

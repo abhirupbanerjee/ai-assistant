@@ -52,6 +52,8 @@ Detailed guides for specific features and capabilities.
 
 ### Tools & Integrations
 
+See [Hosted website projects](features/site-hosting.md) for the per-website Plan → Design → Build → Preview → Deploy → Maintain workflow, SQLite, optional login and wildcard hosting setup.
+
 | Document | Description | Key Topics |
 |----------|-------------|------------|
 | [features/Tools.md](features/Tools.md) | Tools system documentation | Web search, document generation, HTML pages, DOCX/PDF to HTML, data sources, charts, task planning, YouTube, thread sharing, email |

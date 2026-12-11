@@ -1458,7 +1458,27 @@ export interface ArtifactPreviewCommentsTable {
   comment_text: string; selected_text: string | null; surrounding_context: string | null;
   page_number: number | null; client_token: string; created_at: Generated<string>;
 }
+export interface SiteProjectsTable {
+  id: string;
+  owner_id: number;
+  subdomain: string;
+  name: string;
+  stage: 'plan' | 'design' | 'build' | 'preview' | 'deploy' | 'maintain';
+  brief: string;
+  plan: string;
+  design: string;
+  draft_revision: string | null;
+  live_revision: string | null;
+  approved_revision: string | null;
+  paused: Generated<boolean>;
+  version: Generated<number>;
+  history_json: Generated<string>;
+  created_at: Generated<string>;
+  updated_at: Generated<string>;
+}
+
 export interface DB {
+  site_projects: SiteProjectsTable;
   drive_bindings: import('./drive-bindings-types').DriveBindingsTable;
   strict_source_read_runs: import('./strict-source-reads-types').StrictSourceReadRunsTable;
   thread_source_policies: {

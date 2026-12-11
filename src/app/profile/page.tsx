@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { ArrowLeft, Brain, AlertTriangle, Loader2, Download, Plug, FolderOpen, type LucideIcon } from 'lucide-react';
@@ -88,6 +89,7 @@ export default function ProfilePage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
+      <div className="bg-blue-50 px-6 py-2 text-right"><Link href="/sites" className="font-medium text-blue-700 underline">My websites — plan, build, preview and deploy</Link></div>
       {/* Header */}
       <header className="bg-white border-b">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4">

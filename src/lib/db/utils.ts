@@ -383,6 +383,7 @@ export const TOOL_DEFAULTS: Record<string, { enabled: boolean; config: Record<st
       darkMode: 'css-only',
     },
   },
+  site_project: { enabled: false, config: {} },
   pptx_gen: {
     enabled: true,
     config: {

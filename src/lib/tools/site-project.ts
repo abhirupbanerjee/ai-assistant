@@ -1,0 +1,50 @@
+import type { ToolDefinition } from '../tools';
+import { getRequestContext } from '../request-context';
+import { getUserByEmail, getThreadOwner, getToolConfig } from '../db/compat';
+import { manageSiteProject } from '../site-hosting/lifecycle';
+import { SiteError } from '../site-hosting/policy';
+
+export const siteProjectTool: ToolDefinition = {
+  name: 'site_project', displayName: 'Website Projects', category: 'autonomous',
+  description: 'Build persistent, multi-page websites and dashboards through Plan → Design → Build → Preview → Deploy → Maintain, with SQLite and optional login.',
+  defaultConfig: {}, configSchema: { type: 'object', properties: {}, additionalProperties: false },
+  validateConfig: () => ({ valid: true, errors: [] }),
+  definition: {
+    type: 'function', function: {
+      name: 'site_project',
+      description: `Manage a hosted WEBSITE PROJECT, not just a downloadable artifact. Always follow EACH project's lifecycle:
+create (brief/name, optional subdomain; absent generates random name) → plan (requirements/pages/data/acceptance criteria in content) → design (navigation/theme/login/data policies in content) → build (actual front-end source, not placeholders) → preview. Each result contains project.id/version; pass the latest version to mutations. inspect/list recover context across threads. Store the full plan/design, not a summary that omits requested features. Do not skip requirements or falsely claim a URL is live.
+Build accepts either files (path→HTML/CSS/JS/JSON as UTF-8 text, or PNG/JPG/WebP/GIF/ICO/WOFF2 as {base64:'...'} with a matching magic-byte signature) or pages [{slug:'index',title:'Home',content:'<section>...</section>'},...] + theme (portfolio/product/company/blog/documentation/dashboard/store/event/nonprofit/education), reusing site_gen themes and shared navigation. Include all requested pages with working links. For a dashboard use meaningful interactive JS, not fabricated live integrations. index.html is required for raw files. Files are front-end only: no generated server execution, SQL, package installation or remote server fetches.
+Every build has its own preview SQLite DB and a persistent live SQLite DB on deployment. Declare collections [{name:'quotes',access:'public-read',seed:[{text:'...',author:'...'}]}]. Read via GET /__site/data/quotes → {records:[{id,data:{...}}]}. Private collections require login:true and are user-scoped; write via POST /__site/data/name with JSON {data:{...},id?:'existing-record-id'} and delete via DELETE /__site/data/name/{id}; no public visitor writes or deletes. Additive public seeds do not overwrite production data. Private seeds are not supported. For site login set login:true; owner provisions accounts in Websites (live and preview test accounts). GET /__site/me reports authenticated/preview; POST /__site/logout signs out; /__site/login shows built-in login. For login-enabled sites, preview mirrors the real login flow against the preview DB, so recommend the owner create a preview test account and verify sign-in before approving. External scripts/CDNs/iframes and service workers are blocked; use local JS/CSS or inline scripts, not React build tooling.
+After build, direct the owner to /sites to open the isolated preview and explicitly approve/deploy. This tool CANNOT approve, deploy, delete, or manage passwords. feedback records requested changes; build can replace a preview. revise returns to Plan while keeping the previous live release intact. Site creation/building requires the authenticated main-chat owner's thread; not available to public workspace/bot surfaces. Reuse html_gen/chart_gen/image_gen for supporting assets where applicable, but this runtime accepts UTF-8 source, not arbitrary zip uploads.`,
+      parameters: {
+        type: 'object', properties: {
+          action: { type: 'string', enum: ['list', 'create', 'inspect', 'plan', 'design', 'build', 'feedback', 'revise'] },
+          id: { type: 'string' }, version: { type: 'integer' }, name: { type: 'string' }, brief: { type: 'string' }, subdomain: { type: 'string' }, content: { type: 'string' },
+          build: {
+            type: 'object', properties: {
+              login: { type: 'boolean' }, theme: { type: 'string' },
+              files: { type: 'object', additionalProperties: { type: ['string', 'object'], properties: { base64: { type: 'string' } } } },
+              pages: { type: 'array', items: { type: 'object', properties: { slug: { type: 'string' }, title: { type: 'string' }, content: { type: 'string' } }, required: ['slug', 'title', 'content'], additionalProperties: false } },
+              collections: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, access: { type: 'string', enum: ['public-read', 'private'] }, seed: { type: 'array', items: { type: 'object', additionalProperties: true } } }, required: ['name', 'access', 'seed'], additionalProperties: false } },
+            }, additionalProperties: false,
+          },
+        }, required: ['action'], additionalProperties: false,
+      },
+    },
+  },
+  execute: async (args: Record<string, unknown>) => {
+    try {
+      const ctx = getRequestContext();
+      if (!ctx.userId || !ctx.threadId) throw new SiteError('MAIN_CHAT_REQUIRED', 403);
+      const user = await getUserByEmail(ctx.userId);
+      const owner = await getThreadOwner(ctx.threadId);
+      if (!user || owner?.user_id !== user.id) throw new SiteError('MAIN_CHAT_REQUIRED', 403);
+      if (!(await getToolConfig('site_project'))?.isEnabled) throw new SiteError('TOOL_DISABLED', 403);
+      return JSON.stringify(await manageSiteProject(user.id, args));
+    } catch (e) {
+      if (!(e instanceof SiteError)) console.error('[SiteProject] Tool failed', e);
+      return JSON.stringify({ error: e instanceof SiteError ? e.message : 'Website project failed', code: e instanceof SiteError ? e.code : 'SITE_INTERNAL_ERROR' });
+    }
+  },
+};

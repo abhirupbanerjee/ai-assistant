@@ -24,6 +24,7 @@ import { loadTestingTool } from './tools/loadtest';
 import { fileToHtmlTool } from './tools/file-to-html';
 import { htmlGenTool, getHtmlGenDescriptionWithDate } from './tools/html-gen';
 import { siteGenTool } from './tools/site-gen';
+import { siteProjectTool } from './tools/site-project';
 import { kbSummaryTool } from './tools/kb-summary';
 import { kbSearchTool } from './tools/kb-search';
 import { kbReadTool } from './tools/kb-read';
@@ -217,6 +218,9 @@ export const AVAILABLE_TOOLS: Record<string, ToolDefinition> = {
   html_gen: { ...htmlGenTool, subagentSafe: false, tags: ['documents', 'html'],
     modelRequirements: { requiresToolCalling: true, prefersLargeContext: true, prefersCodeQuality: true },
     slashCommand: { commandKey: 'html', label: 'Generate HTML', description: 'Create an HTML page or report', aliases: ['html'], icon: 'Code' } },
+  site_project: { ...siteProjectTool, subagentSafe: false, tags: ['documents', 'html', 'site'],
+    modelRequirements: { requiresToolCalling: true, prefersLargeContext: true, prefersCodeQuality: true },
+    slashCommand: { commandKey: 'website', label: 'Website Project', description: 'Plan, design, build and preview a hosted website', aliases: ['website-project', 'build-site'], icon: 'Globe' } },
   site_gen: { ...siteGenTool, subagentSafe: false, tags: ['documents', 'html', 'site'],
     modelRequirements: { requiresToolCalling: true, prefersLargeContext: true, prefersCodeQuality: true },
     slashCommand: { commandKey: 'site', label: 'Generate Website', description: 'Create a multi-page themed website', aliases: ['site', 'website', 'web'], icon: 'Globe' } },

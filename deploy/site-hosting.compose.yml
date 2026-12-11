@@ -1,0 +1,35 @@
+# Opt-in example: docker compose -f docker-compose.yml -f deploy/site-hosting.compose.yml up -d --build
+# Requires a Cloudflare-managed DNS zone and a least-privilege DNS API token.
+# Keep SITE_BASE_HOST / SITE_BASE_DOMAIN_REGEX in sync with SITE_BASE_URL.
+services:
+  traefik:
+    environment:
+      CF_DNS_API_TOKEN: ${CF_DNS_API_TOKEN:?Set a DNS-01 token before enabling site hosting}
+    # Compose replaces (does not append) this command list.
+    command:
+      - --api.dashboard=false
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.web.http.redirections.entryPoint.to=websecure
+      - --entrypoints.web.http.redirections.entryPoint.scheme=https
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge=true
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.sites.acme.dnschallenge=true
+      - --certificatesresolvers.sites.acme.dnschallenge.provider=cloudflare
+      - --certificatesresolvers.sites.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.sites.acme.storage=/letsencrypt/sites-acme.json
+      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=1800s
+      - --entrypoints.websecure.transport.respondingTimeouts.writeTimeout=1800s
+      - --entrypoints.websecure.transport.respondingTimeouts.idleTimeout=1800s
+  app:
+    labels:
+      - traefik.http.routers.sites.rule=HostRegexp(`^[a-z0-9-]+[.]${SITE_BASE_DOMAIN_REGEX:-ai[.]abhirup[.]app}$$`)
+      - traefik.http.routers.sites.entrypoints=websecure
+      - traefik.http.routers.sites.tls.certresolver=sites
+      - traefik.http.routers.sites.tls.domains[0].main=${SITE_BASE_HOST:-ai.abhirup.app}
+      - traefik.http.routers.sites.tls.domains[0].sans=*.${SITE_BASE_HOST:-ai.abhirup.app}
+      - traefik.http.routers.sites.service=app

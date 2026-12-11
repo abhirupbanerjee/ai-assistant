@@ -1,4 +1,5 @@
 import { NextAuthOptions } from 'next-auth';
+import { sessionTokenCookieName } from './auth-cookie';
 import AzureADProvider from 'next-auth/providers/azure-ad';
 import GoogleProvider from 'next-auth/providers/google';
 import CredentialsProvider from 'next-auth/providers/credentials';
@@ -183,7 +184,7 @@ export async function getAuthOptions(): Promise<NextAuthOptionsWithTrustHost> {
     pages,
     cookies: {
       sessionToken: {
-        name: `__Secure-next-auth.session-token`,
+        name: sessionTokenCookieName,
         options: {
           httpOnly: true,
           sameSite: 'lax',
@@ -205,7 +206,7 @@ export const authOptions: NextAuthOptionsWithTrustHost = {
   pages,
   cookies: {
     sessionToken: {
-      name: `__Secure-next-auth.session-token`,
+      name: sessionTokenCookieName,
       options: {
         httpOnly: true,
         sameSite: 'lax',

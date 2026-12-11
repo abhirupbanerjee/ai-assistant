@@ -8,7 +8,9 @@ const headers = { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-r
 export function privateConnectorJson(value: unknown, status = 200) { return NextResponse.json(value, { status, headers }); }
 /** Bind to the actual NextAuth session cookie (including chunked JWT cookies), not email alone. */
 export function hostedSessionHash(request: NextRequest) {
-  const cookies = request.cookies.getAll().filter(c => /^(?:__Secure-)?next-auth\.session-token(?:\.\d+)?$/.test(c.name))
+  const all = request.cookies.getAll();
+  const hostOnly = all.filter(c => /^__Host-next-auth\.session-token(?:\.\d+)?$/.test(c.name));
+  const cookies = (hostOnly.length ? hostOnly : all.filter(c => /^(?:__Secure-)?next-auth\.session-token(?:\.\d+)?$/.test(c.name)))
     .sort((a, b) => a.name.localeCompare(b.name));
   if (!cookies.length) throw new HostedConnectorError('SESSION_REQUIRED', 401);
   return connectorDigest(cookies);

@@ -1,0 +1,133 @@
+import { getSiteProject, createSiteProject, listSiteProjects, updateSiteProject, removeSiteProject, siteHistory, initializeSiteDatabase, provisionSiteUser, readSiteHits } from '../db/compat';
+import { assertStage, hostingConfig, SiteError, siteOrigin } from './policy';
+import { saveSiteBuild, readSiteManifest, removeSiteFiles, removeSiteRevision, siteDiskUsage, listRevisionFiles } from './store';
+import { makePreviewToken } from './tokens';
+import { assembleHostedPages } from './assemble';
+import { transitionSite } from './lifecycle-policy';
+import { packageWebsite } from '../site-gen/packager/zip';
+import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
+import { join, dirname } from 'node:path';
+import { releaseDir } from './paths';
+import { LIMITS } from './policy';
+
+export type ProjectInput = Record<string, unknown>;
+function text(value: unknown, max = 20000): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) throw new SiteError('TEXT_REQUIRED_OR_TOO_LONG');
+  return value.trim();
+}
+export async function manageSiteProject(ownerId: number, input: ProjectInput, ownerAction = false) {
+  hostingConfig();
+  const action = input.action;
+  if (action === 'list') return { projects: await listSiteProjects(ownerId) };
+  if (action === 'create') return { project: await createSiteProject(ownerId, text(input.name, 100), text(input.brief), input.subdomain === undefined ? undefined : text(input.subdomain, 40)) };
+  const project = await getSiteProject(text(input.id, 40), ownerId);
+  if (action === 'inspect') return { project, liveUrl: project.live_revision ? siteOrigin(project.subdomain) : null };
+  if (!Number.isInteger(input.version) || input.version !== project.version) throw new SiteError('SITE_CHANGED_RELOAD', 409);
+  switch (action) {
+    case 'plan':
+      return { project: await updateSiteProject(project, { ...transitionSite(project, 'plan'), plan: text(input.content) }, 'plan') };
+    case 'design':
+      return { project: await updateSiteProject(project, { ...transitionSite(project, 'design'), design: text(input.content) }, 'design') };
+    case 'build': {
+      assertStage(project.stage, ['build', 'preview']);
+      let source = input.build;
+      if (source && typeof source === 'object' && 'pages' in source) {
+        const themed = source as Record<string, unknown>;
+        source = { ...themed, files: assembleHostedPages(project.name, String(themed.theme || 'company'), themed.pages) };
+      }
+      const build = await saveSiteBuild(project.id, source);
+      try {
+        initializeSiteDatabase(project.id, build.manifest, build.revision);
+        return { project: await updateSiteProject(project, transitionSite(project, 'build', build.revision), 'build'), next: 'Open Websites to preview and approve this revision. It is NOT live.' };
+      } catch (e) { await removeSiteRevision(project.id, build.revision); throw e; }
+    }
+    case 'feedback':
+      return { project: await updateSiteProject(project, transitionSite(project, 'feedback'), 'feedback', text(input.content, 4000)) };
+    case 'revise':
+      return { project: await updateSiteProject(project, transitionSite(project, 'revise'), 'revise', text(input.content, 4000)) };
+  }
+  // Never grant deployment or approval authority to LLM tool arguments.
+  if (!ownerAction) throw new SiteError('EXPLICIT_OWNER_ACTION_REQUIRED', 403);
+  switch (action) {
+    case 'preview': {
+      if (!project.draft_revision) throw new SiteError('BUILD_REQUIRED', 409);
+      const token = makePreviewToken(project.id, project.draft_revision);
+      return { previewUrl: `${siteOrigin(project.subdomain, true)}/?__preview=${encodeURIComponent(token)}` };
+    }
+    case 'approve':
+      return { project: await updateSiteProject(project, transitionSite(project, 'approve', input.revision, ownerAction), 'approved') };
+    case 'deploy': {
+      if (!project.draft_revision) throw new SiteError('BUILD_REQUIRED', 409);
+      const patch = transitionSite(project, 'deploy', undefined, ownerAction);
+      const manifest = await readSiteManifest(project.id, project.draft_revision);
+      initializeSiteDatabase(project.id, manifest);
+      return { project: await updateSiteProject(project, { ...patch, paused: false }, 'deployed'), liveUrl: siteOrigin(project.subdomain) };
+    }
+    case 'stats': {
+      // Hit analytics and disk usage are maintenance signals, not visitor data.
+      const hits = project.live_revision ? readSiteHits(project.id) : [];
+      return { hits, diskBytes: await siteDiskUsage(project.id), limits: { revisions: LIMITS.revisions, bytes: LIMITS.bytes } };
+    }
+    case 'export': {
+      const revision = (typeof input.revision === 'string' ? text(input.revision, 40) : undefined) || project.live_revision || project.draft_revision;
+      if (!revision) throw new SiteError('BUILD_REQUIRED', 409);
+      const manifest = await readSiteManifest(project.id, revision);
+      // A disposable copy so the zip contains only the front-end files plus a
+      // manifest, never the SQLite databases or preview tokens.
+      const staging = join(releaseDir(project.id, revision), 'export.tmp');
+      await mkdir(staging, { recursive: true });
+      try {
+        for (const entry of await listRevisionFiles(project.id, revision)) {
+          const destination = join(staging, entry.path);
+          await mkdir(dirname(destination), { recursive: true });
+          await writeFile(destination, await readFile(entry.absolute));
+        }
+        await writeFile(join(staging, 'site-manifest.json'), JSON.stringify({ name: project.name, subdomain: project.subdomain, revision, login: manifest.login, collections: manifest.collections }, null, 2));
+        return { zipBase64: (await packageWebsite(staging, project.subdomain)).toString('base64'), filename: `${project.subdomain}-${revision.slice(0, 8)}.zip` };
+      } finally { await rm(staging, { recursive: true, force: true }); }
+    }
+    case 'rollback': {
+      const revision = text(input.revision, 40);
+      if (!siteHistory(project).some(event => (event.action === 'deployed' || event.action === 'rolled_back') && event.revision === revision)) throw new SiteError('DEPLOYED_REVISION_REQUIRED', 409);
+      await readSiteManifest(project.id, revision);
+      return { project: await updateSiteProject(project, { live_revision: revision }, 'rolled_back', `Restored ${revision}`) };
+    }
+    case 'pause':
+      return { project: await updateSiteProject(project, { paused: input.paused !== false }, input.paused === false ? 'resumed' : 'paused') };
+    case 'account': {
+      if (input.preview === true) {
+        // Test account for the preview database so the real login flow can be
+        // exercised before approval; never touches the live database.
+        if (!project.draft_revision) throw new SiteError('BUILD_REQUIRED', 409);
+        const manifest = await readSiteManifest(project.id, project.draft_revision);
+        if (!manifest.login) throw new SiteError('SITE_LOGIN_NOT_ENABLED', 409);
+        await provisionSiteUser(project.id, text(input.username, 100), text(input.password, 100), project.draft_revision);
+        return { success: true, preview: true };
+      }
+      if (!project.live_revision) throw new SiteError('DEPLOY_FIRST', 409);
+      const manifest = await readSiteManifest(project.id, project.live_revision);
+      if (!manifest.login) throw new SiteError('SITE_LOGIN_NOT_ENABLED', 409);
+      await provisionSiteUser(project.id, text(input.username, 100), text(input.password, 100));
+      return { success: true };
+    }
+    case 'delete':
+      // Files first, registry row last: a crash leaves an unreachable orphan
+      // (reconcilable) instead of a live-looking project with missing data.
+      await removeSiteFiles(project.id);
+      await removeSiteProject(project);
+      return { success: true };
+    case 'cleanup': {
+      // Only remove revisions previously referenced by this owner's history;
+      // never touch a concurrent, not-yet-registered build or any deployed release.
+      const history = siteHistory(project);
+      const keep = new Set(history.filter(e => e.action === 'deployed' || e.action === 'rolled_back').map(e => e.revision));
+      keep.add(project.draft_revision); keep.add(project.live_revision); keep.add(project.approved_revision);
+      const candidates = [...new Set(history.filter(e => e.action === 'build').map(e => e.revision))].filter((r): r is string => !!r && !keep.has(r));
+      // Reserve state first so a concurrent stale owner action fails its version check.
+      const updated = await updateSiteProject(project, {}, 'cleanup');
+      for (const revision of candidates) await removeSiteRevision(project.id, revision);
+      return { project: updated, removed: candidates.length };
+    }
+    default: throw new SiteError('UNKNOWN_SITE_ACTION');
+  }
+}

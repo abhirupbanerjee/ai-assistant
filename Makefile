@@ -2,7 +2,7 @@
 # Use `make help` to see all targets.
 
 .PHONY: help up down build up-app down-app build-app up-connector down-connector build-connector logs-connector status backfill-tenancy \
-        up-preview build-preview down-preview logs-preview stats-preview
+        up-preview build-preview down-preview logs-preview stats-preview backup-sites
 
 COMPOSE_FILES := -f docker-compose.yml -f services/drive-connector/docker-compose.connector.yml
 BASE_COMPOSE_FILE := -f docker-compose.yml
@@ -67,3 +67,6 @@ stats-preview: ## Live CPU/memory for the converter (watch while converting a la
 
 backfill-tenancy: ## Run idempotent PostgreSQL and Qdrant organization-tenancy backfills
 	bash scripts/run-tenancy-backfills.sh
+
+backup-sites: ## Coherent backup of hosted website data (SQLite online-backup API + registry dump)
+	DATA_DIR=data sh scripts/backup-sites.sh

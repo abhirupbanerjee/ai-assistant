@@ -37,6 +37,7 @@ data/app/
 data/chroma/
 data/redis/
 data/threads/
+data/sites/
 data/postgres/
 data/qdrant/
 data/transformers_cache/

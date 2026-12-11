@@ -104,6 +104,7 @@ const nextConfig: NextConfig = {
     ];
   },
   serverExternalPackages: [
+    'better-sqlite3',
     // SDK uses runtime schema compilation; preserve its Node package boundaries.
     '@modelcontextprotocol/sdk',
     'ajv',
@@ -157,6 +158,8 @@ const nextConfig: NextConfig = {
   // Include vendor bundles for self-contained HTML generation (Chart.js, Mermaid, datalabels plugin)
   outputFileTracingIncludes: {
     '/api/**': [
+      // Per-site SQLite native binding is resolved dynamically by bindings.
+      './node_modules/better-sqlite3/build/Release/*.node',
       './node_modules/pdfkit/js/data/**/*',
       './node_modules/chart.js/dist/chart.umd.min.js',
       './node_modules/chartjs-plugin-datalabels/dist/chartjs-plugin-datalabels.min.js',
