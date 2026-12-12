@@ -27,7 +27,8 @@ build: ## Build all services (app + connector)
 	docker compose $(COMPOSE_FILES) up -d --build
 
 build-nocache: ## Rebuild all services from scratch, ignoring the Docker layer cache
-	docker compose $(COMPOSE_FILES) up -d --build --no-cache
+	docker compose $(COMPOSE_FILES) build --no-cache
+	docker compose $(COMPOSE_FILES) up -d
 
 up-app: ## Start app + infrastructure only (connector keeps running)
 	docker compose $(BASE_COMPOSE_FILE) up -d
@@ -39,7 +40,8 @@ build-app: ## Build and start app + infrastructure only (connector keeps running
 	docker compose $(BASE_COMPOSE_FILE) up -d --build
 
 build-app-nocache: ## Rebuild app + infrastructure from scratch, ignoring the Docker layer cache
-	docker compose $(BASE_COMPOSE_FILE) up -d --build --no-cache
+	docker compose $(BASE_COMPOSE_FILE) build --no-cache
+	docker compose $(BASE_COMPOSE_FILE) up -d
 
 up-connector: ## Start only drive-connector (assumes app/infrastructure already running)
 	docker compose $(COMPOSE_FILES) up -d drive-connector
