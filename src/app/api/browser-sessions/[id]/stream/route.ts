@@ -7,6 +7,7 @@
 
 import { NextRequest } from 'next/server';
 import { getSSEHeaders } from '@/lib/streaming';
+import { sessionEventStream } from '@/lib/browser/session-event-stream';
 import { requireOwnedSession, toErrorResponse } from '../../_helpers';
 
 interface RouteParams {
@@ -48,53 +49,5 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     );
   }
 
-  const upstreamBody = upstream.body;
-  const encoder = new TextEncoder();
-  const decoder = new TextDecoder();
-
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const reader = upstreamBody.getReader();
-      let buffer = '';
-
-      const pushLine = (line: string): void => {
-        const trimmed = line.trim();
-        if (!trimmed) return;
-        if (trimmed.startsWith(':')) {
-          controller.enqueue(encoder.encode(`${trimmed}\n\n`)); // keep-alive comment
-          return;
-        }
-        if (!trimmed.startsWith('data:')) return;
-        const payload = trimmed.slice('data:'.length).trim();
-        try {
-          const event = JSON.parse(payload) as Record<string, unknown>;
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify({ ...event, sessionId: id })}\n\n`)
-          );
-        } catch {
-          /* skip malformed frame */
-        }
-      };
-
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const parts = buffer.split('\n\n');
-          buffer = parts.pop() ?? '';
-          for (const part of parts) pushLine(part);
-        }
-        if (buffer) pushLine(buffer);
-        controller.close();
-      } catch (err) {
-        controller.error(err);
-      }
-    },
-    cancel() {
-      void upstreamBody.cancel();
-    },
-  });
-
-  return new Response(stream, { headers: getSSEHeaders() });
+  return new Response(sessionEventStream(upstream.body, id), { headers: getSSEHeaders() });
 }
