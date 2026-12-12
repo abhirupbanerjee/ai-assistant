@@ -707,7 +707,7 @@ export interface FunctionApiCategoriesTable {
 
 export interface UserConnectedAccountsTable {
   id: string;
-  provider: Generated<'google' | 'microsoft' | 'github' | 'notion' | 'slack' | 'gitbook'>;
+  provider: Generated<'google' | 'microsoft' | 'github' | 'notion'>;
   user_email: string;
   display_name: string | null;
   access_token: string | null;

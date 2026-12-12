@@ -1,6 +1,6 @@
 # Connectors
 
-Connect external services (GitHub, Notion, Slack, Google Drive, OneDrive) to
+Connect external services (GitHub, Notion, Google Drive, OneDrive) to
 your AI assistant workspaces. Each user authenticates with their own account via
 OAuth, and the assistant accesses their data with per-user permissions.
 
@@ -36,7 +36,7 @@ These paths are not yet production-accepted: live OAuth/catalog, real PostgreSQL
 ## Overview
 
 Connectors bridge external services into your AI assistant so users can query
-their own GitHub repositories, search Notion databases, browse Slack channels,
+their own GitHub repositories, search Notion databases,
 read Google Drive files, and more — all from within a chat workspace.
 
 Each connector follows a consistent pattern:
@@ -64,8 +64,6 @@ User connects account (OAuth) → Token stored encrypted →
 | **OneDrive / SharePoint** | Microsoft Entra ID | 1 hour (refreshable) | OneDrive, Excel, Teams, Outlook, SharePoint (35 tools) | 8090 |
 | **GitHub** | GitHub OAuth App | Never (revoke only) | Repos, Issues, PRs, Code Search (12 tools) | 8091 |
 | **Notion** | Notion OAuth | Never (revoke only) | Pages, Databases, Search, Users (7 tools) | 8092 |
-| **Slack** | Slack OAuth | Never (revoke only) | Messages, Channels, Users (5 tools) | 8093 |
-| **GitBook** | GitBook OAuth 2.0 | 1 hour (refreshable) | Spaces, Pages, Search, Comments, Users (8 tools) | 8094 |
 
 ---
 
@@ -95,8 +93,6 @@ flowchart TD
         Drive["drive-connector :8090"]
         GitHub["github-connector :8091"]
         Notion["notion-connector :8092"]
-        Slack["slack-connector :8093"]
-        GitBook["gitbook-connector :8094"]
     end
 
     Profile -->|"Connect"| OAuth
@@ -155,15 +151,13 @@ All connectors request **minimal read-oriented scopes**:
 |---|---|---|
 | GitHub | `repo`, `read:org`, `workflow`, `user:email` | Read/write repos, read orgs |
 | Notion | Read content, read comments, read user info | Read-only |
-| Slack | `channels:read`, `channels:history`, `search:read`, `users:read` | Read-only |
-| GitBook | `read:spaces`, `read:content`, `read:comments` | Read-only |
 | Google Drive | `drive.file`, `spreadsheets`, `documents`, `presentations` | App-created files + shared |
 | OneDrive | `Files.Read`, `Files.ReadWrite`, `Sites.Read.All` | Read/write user files |
 
 ### Disconnect & Revocation
 
 When a user disconnects:
-1. GitHub/Slack: token is revoked at the provider via API call
+1. GitHub: token is revoked at the provider via API call
 2. Notion: no revocation endpoint — local record deleted (token still valid at Notion, user must revoke manually)
 3. Google/Microsoft: refresh token is revoked
 4. Local DB row is deleted regardless of revocation outcome
@@ -190,14 +184,14 @@ decrypted only when fetched by the vault endpoint for connector use.
 
 ### In Transit
 
-- OAuth token exchange: HTTPS to provider (GitHub, Notion, Slack)
+- OAuth token exchange: HTTPS to provider (GitHub, Notion)
 - Vault endpoint: internal Docker network (http://app:3000 → connector container)
 - Connector ↔ Provider API: HTTPS
 
 ### In Memory
 
 - Connectors cache decrypted access tokens in a `Map<string, Token>` with TTL
-- GitHub/Notion/Slack tokens (never expire): cached for 24 hours
+- GitHub/Notion tokens (never expire): cached for 24 hours
 - Google/Microsoft tokens (1h expiry): cached until 60s before expiry
 - Negative cache (no connected account): 30 seconds
 
@@ -213,8 +207,6 @@ For each connector you want to enable, register an OAuth application:
 |---|---|---|
 | GitHub | https://github.com/settings/developers | `{NEXTAUTH_URL}/api/connectors/github/callback` |
 | Notion | https://www.notion.so/my-integrations | `{NEXTAUTH_URL}/api/connectors/notion/callback` |
-| Slack | https://api.slack.com/apps | `{NEXTAUTH_URL}/api/connectors/slack/callback` |
-| GitBook | https://app.gitbook.com/account/developer | `{NEXTAUTH_URL}/api/connectors/gitbook/callback` |
 | Google | https://console.cloud.google.com/apis/credentials | `{NEXTAUTH_URL}/api/connectors/google/callback` |
 | Microsoft | Azure Portal → App registrations | `{NEXTAUTH_URL}/api/connectors/microsoft/callback` |
 
@@ -230,9 +222,6 @@ NOTION_CLIENT_ID=your_notion_client_id
 NOTION_CLIENT_SECRET=your_notion_client_secret
 NOTION_CONNECTOR_BEARER_TOKEN=$(openssl rand -hex 32)
 
-SLACK_CLIENT_ID=your_slack_client_id
-SLACK_CLIENT_SECRET=your_slack_client_secret
-SLACK_CONNECTOR_BEARER_TOKEN=$(openssl rand -hex 32)
 
 # Shared across all connectors:
 CONNECTOR_HMAC_SECRET=$(openssl rand -hex 32)
@@ -245,10 +234,10 @@ New connectors use Docker Compose profiles. Add to `COMPOSE_PROFILES`:
 
 ```bash
 # Enable specific connectors:
-COMPOSE_PROFILES=postgres,qdrant,github,notion,slack
+COMPOSE_PROFILES=postgres,qdrant,github,notion
 
 # Or enable all:
-COMPOSE_PROFILES=postgres,qdrant,github,notion,slack
+COMPOSE_PROFILES=postgres,qdrant,github,notion
 ```
 
 ### 4. Assign Categories
@@ -315,7 +304,7 @@ join table. A superuser can:
 4. Only users in those categories see the connector's tools
 
 This allows:
-- An "Engineering" category to have GitHub + Slack tools
+- An "Engineering" category to have GitHub tools
 - A "Research" category to have Notion + Google Drive tools
 - A "Management" category to have all connectors
 
@@ -331,8 +320,6 @@ Since each user connects their own account, rate limits are **per-user** (not sh
 |---|---|---|
 | GitHub | 5,000 req/hour (authenticated) | Per user token |
 | Notion | 3 req/second | Per integration |
-| Slack | Tiered by workspace plan | Per workspace |
-| GitBook | 100 req/minute | Per OAuth app |
 | Google Drive | 12,000 req/minute (per user) | Per user token |
 | Microsoft Graph | 10,000 req/minute | Per app + user |
 

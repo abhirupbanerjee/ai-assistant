@@ -46,7 +46,7 @@ AI Assistant has **two separate OAuth systems** that serve different purposes:
 | | Login OAuth (NextAuth) | Connector OAuth |
 |---|---|---|
 | **Purpose** | Authenticate user identity | Authorize access to external services |
-| **Providers** | Azure AD, Google, Credentials | GitHub, Notion, Slack, Google Drive, OneDrive |
+| **Providers** | Azure AD, Google, Credentials | GitHub, Notion, Google Drive, OneDrive |
 | **Routes** | `/api/auth/*` | `/api/connectors/{provider}/*` |
 | **Middleware** | Protected (requires auth) | Excluded (`api/connectors` in matcher) |
 | **Session** | NextAuth session (JWT) | Route-level `getCurrentUser()` call |

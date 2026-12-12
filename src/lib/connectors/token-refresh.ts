@@ -9,8 +9,8 @@
  * revoked connection and surfaced as RECONNECT_REQUIRED.
  *
  * Providers supported: `google` and `microsoft` (the only two connectors
- * that issue expiring access tokens + refresh tokens). Slack, GitHub, and
- * Notion tokens do not expire, so they never reach this module.
+ * that issue expiring access tokens + refresh tokens). GitHub and Notion
+ * tokens do not expire, so they never reach this module.
  *
  * Security:
  *   - Refresh tokens never leave the trusted app backend (the connector
@@ -82,7 +82,7 @@ function resolveProviderConfig(provider: ConnectedAccountProvider): ProviderOAut
       };
     }
     default:
-      // Non-expiring-token providers (slack/github/notion/gitbook) should
+      // Non-expiring-token providers (github/notion) should
       // never reach here — callers filter them out before calling.
       return { clientId: undefined, clientSecret: undefined, tokenUrl: '' };
   }

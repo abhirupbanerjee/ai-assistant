@@ -111,7 +111,7 @@ Built with enterprise-grade, open-source technologies:
 - **Analytics** - Usage tracking per workspace (sessions, messages, tokens)
 
 ### Tools
-- **Connectors** — Per-user OAuth for GitHub, Notion, Slack, Google Drive, OneDrive. Access repos, databases, messages, and files from chat.
+- **Connectors** — Per-user OAuth for GitHub, Notion, Google Drive, OneDrive. Access repos, databases, messages, and files from chat.
 - **Web Search** - Tavily integration for current information
 - **Data Sources** - Query external APIs and CSV files
 - **Aggregate Data** - Server-side aggregation (group, count, sum, avg) across data sources
@@ -180,7 +180,7 @@ ai-assistant/
 │   ├── app/                    # Next.js App Router
 │   │   ├── api/                # REST API endpoints
 │   │   │   ├── chat/           # RAG chat (streaming + HITL)
-│   │   │   ├── connectors/     # OAuth flows for external services (GitHub, Notion, Slack, etc.)
+│   │   │   ├── connectors/     # OAuth flows for external services (GitHub, Notion, etc.)
 │   │   │   ├── threads/        # Thread CRUD + file uploads + sharing
 │   │   │   ├── admin/          # Admin endpoints (documents, users, categories, settings, agent-bots)
 │   │   │   ├── superuser/      # Superuser endpoints (global scope)
@@ -239,7 +239,7 @@ ai-assistant/
 │   ├── API/
 │   │   └── API_SPECIFICATION.md        # Full REST API reference
 │   ├── features/
-│   │   ├── connectors.md               # Connector framework (GitHub, Notion, Slack, Drive)
+│   │   ├── connectors.md               # Connector framework (GitHub, Notion, Drive)
 │   │   ├── Tools.md                    # Tool system documentation
 │   │   ├── PROMPTS.md                  # Prompts system guide
 │   │   ├── SKILLS.md                   # Skills system guide (includes tool routing)
@@ -307,30 +307,27 @@ docker compose --profile qdrant --profile ollama up -d --build
 > To act on the app and infrastructure **without** touching the connector, use
 > `make up-app`, `make down-app`, and `make build-app`.
 
-### Optional: Connectors (GitHub, Notion, Slack, Google Drive, OneDrive)
+### Optional: Connectors (GitHub, Notion, Google Drive, OneDrive)
 
 Connect external services so users can query their own accounts from chat.
 Each connector uses per-user OAuth — users connect from Profile → Connected Accounts.
 
 ```bash
 # Enable connectors by setting COMPOSE_PROFILES in .env:
-COMPOSE_PROFILES=postgres,qdrant,github,notion,slack
+COMPOSE_PROFILES=postgres,qdrant,github,notion
 
 # Or start individual connectors:
 docker compose --profile github up -d
 docker compose --profile notion up -d
-docker compose --profile slack up -d
 ```
 
 Set up OAuth credentials per connector:
 ```bash
 GITHUB_CLIENT_ID=...          GITHUB_CLIENT_SECRET=...
 NOTION_CLIENT_ID=...          NOTION_CLIENT_SECRET=...
-SLACK_CLIENT_ID=...           SLACK_CLIENT_SECRET=...
 # Bearer tokens for connector auth (generate: openssl rand -hex 32)
 GITHUB_CONNECTOR_BEARER_TOKEN=...
 NOTION_CONNECTOR_BEARER_TOKEN=...
-SLACK_CONNECTOR_BEARER_TOKEN=...
 ```
 
 See [`docs/features/connectors.md`](docs/features/connectors.md) for full setup,
@@ -372,7 +369,6 @@ See [scaling.md](docs/tech/scaling.md) for detailed architecture diagrams, confi
 | **drive-connector** | Google Drive / OneDrive / Teams / Outlook / SharePoint (port 8090) | Default |
 | **github-connector** | GitHub repos, issues, PRs, code search (port 8091) | `--profile github` |
 | **notion-connector** | Notion pages, databases, search (port 8092) | `--profile notion` |
-| **slack-connector** | Slack messages, channels, users (port 8093) | `--profile slack` |
 
 ## External API Keys & Licenses
 
@@ -488,9 +484,6 @@ GITHUB_CONNECTOR_BEARER_TOKEN=... # openssl rand -hex 32
 NOTION_CLIENT_ID=...              # Notion integration
 NOTION_CLIENT_SECRET=...
 NOTION_CONNECTOR_BEARER_TOKEN=...
-SLACK_CLIENT_ID=...               # Slack App
-SLACK_CLIENT_SECRET=...
-SLACK_CONNECTOR_BEARER_TOKEN=...
 CONNECTOR_HMAC_SECRET=...         # Shared across all connectors
 
 # Optional Enhancements

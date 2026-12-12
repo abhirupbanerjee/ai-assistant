@@ -39,7 +39,7 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-const VALID_PROVIDERS: ReadonlySet<string> = new Set(['google', 'microsoft', 'github', 'notion', 'slack', 'gitbook']);
+const VALID_PROVIDERS: ReadonlySet<string> = new Set(['google', 'microsoft', 'github', 'notion']);
 
 /**
  * In-process per-(userEmail, provider) refresh lock.

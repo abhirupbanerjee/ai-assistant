@@ -33,18 +33,6 @@ export interface ConnectedAccountsStatus {
     revoked: boolean;
     scopes?: string;
   };
-  slack: {
-    connected: boolean;
-    displayName?: string;
-    revoked: boolean;
-    scopes?: string;
-  };
-  gitbook: {
-    connected: boolean;
-    displayName?: string;
-    revoked: boolean;
-    scopes?: string;
-  };
 }
 
 export function useConnectedAccounts() {
@@ -80,7 +68,6 @@ export function useConnectedAccounts() {
     microsoftConnected: accounts?.microsoft?.connected ?? false,
     githubConnected: accounts?.github?.connected ?? false,
     notionConnected: accounts?.notion?.connected ?? false,
-    slackConnected: accounts?.slack?.connected ?? false,
     accounts,
     loading,
     error,

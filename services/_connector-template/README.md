@@ -1,7 +1,7 @@
 # Connector Microservice Template
 
 Copy this directory to create a new connector for any external service
-(GitHub, Notion, Slack, Jira, Figma, SonarQube, etc.).
+(GitHub, Notion, Jira, Figma, SonarQube, etc.).
 
 ## Quick Start
 

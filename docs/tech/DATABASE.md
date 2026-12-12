@@ -83,7 +83,7 @@ PostgreSQL stores all structured metadata with ACID transactions. The database i
 │ user_connected_accounts│  (Connectors — per-user OAuth tokens)
 │──────────────────────│
 │ id (PK)              │
-│ provider             │  Google, Microsoft, GitHub, Notion, Slack
+│ provider             │  Google, Microsoft, GitHub, Notion
 │ user_email (FK)      │
 │ display_name         │
 │ access_token (ENC)   │  AES-256-GCM encrypted

@@ -2006,7 +2006,7 @@ CREATE TABLE IF NOT EXISTS notion_app_drafts (
 -- Existing per-user OAuth vault prerequisite (same stable IDs and uniqueness as runtime).
 CREATE TABLE IF NOT EXISTS user_connected_accounts (
   id TEXT PRIMARY KEY,
-  provider TEXT NOT NULL CHECK (provider IN ('google', 'microsoft', 'github', 'notion', 'slack', 'gitbook')),
+  provider TEXT NOT NULL CHECK (provider IN ('google', 'microsoft', 'github', 'notion')),
   user_email TEXT NOT NULL,
   display_name TEXT,
   access_token TEXT,

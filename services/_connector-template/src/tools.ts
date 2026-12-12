@@ -32,7 +32,7 @@ export interface ToolDef {
  * REPLACE: Define your service's tool operations here.
  *
  * Each tool should use a prefix matching your service name
- * (e.g., github_list_repos, notion_search, slack_list_channels).
+ * (e.g., github_list_repos, notion_search).
  *
  * The optional `userId` param is automatically handled by the server.
  */
