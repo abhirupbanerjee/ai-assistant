@@ -4,74 +4,74 @@
 .PHONY: help up down build build-nocache up-app down-app build-app build-app-nocache up-connector down-connector build-connector logs-connector status backfill-tenancy \
         up-preview build-preview down-preview logs-preview stats-preview backup-sites
 
-COMPOSE_FILES := -f docker-compose.yml -f services/drive-connector/docker-compose.connector.yml
-BASE_COMPOSE_FILE := -f docker-compose.yml
-
-# Artifact preview (PDF/PPTX/XLSX) needs the Gotenberg LibreOffice sidecar.
-# Kept opt-in: Gotenberg (3G) and Ollama (4G) together exceed an 8GB VM budget,
-# so `make up` must never start the converter implicitly.
-PREVIEW_PROFILE := --profile gotenberg
+# PYTHONDONTWRITEBYTECODE keeps the checkout free of __pycache__ artifacts.
+RELEASE := PYTHONDONTWRITEBYTECODE=1 python3 scripts/release-compose.py
 
 help: ## Show available make targets
 	@echo "AI Assistant — Docker Compose shortcuts"
-	@echo "========================================"
+	@echo "Release targets retain hosting from the Compose environment; preview adds Gotenberg."
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-18s %s\n", $$1, $$2}'
 
 up: ## Start app + infrastructure + drive-connector
-	docker compose $(COMPOSE_FILES) up -d
+	@$(RELEASE) up
 
 down: ## Stop app + infrastructure + drive-connector
-	docker compose $(COMPOSE_FILES) down
+	@$(RELEASE) down
 
 build: ## Build all services (app + connector)
-	docker compose $(COMPOSE_FILES) up -d --build
+	@$(RELEASE) build
 
 build-nocache: ## Rebuild all services from scratch, ignoring the Docker layer cache
-	docker compose $(COMPOSE_FILES) build --no-cache
-	docker compose $(COMPOSE_FILES) up -d
+	@$(RELEASE) build-nocache
 
 up-app: ## Start app + infrastructure only (connector keeps running)
-	docker compose $(BASE_COMPOSE_FILE) up -d
+	@$(RELEASE) up-app
 
 down-app: ## Stop app + infrastructure only (connector keeps running)
-	docker compose $(BASE_COMPOSE_FILE) down
+	@$(RELEASE) down-app
 
 build-app: ## Build and start app + infrastructure only (connector keeps running)
-	docker compose $(BASE_COMPOSE_FILE) up -d --build
+	@$(RELEASE) build-app
 
 build-app-nocache: ## Rebuild app + infrastructure from scratch, ignoring the Docker layer cache
-	docker compose $(BASE_COMPOSE_FILE) build --no-cache
-	docker compose $(BASE_COMPOSE_FILE) up -d
+	@$(RELEASE) build-app-nocache
 
 up-connector: ## Start only drive-connector (assumes app/infrastructure already running)
-	docker compose $(COMPOSE_FILES) up -d drive-connector
+	@$(RELEASE) up-connector
 
 down-connector: ## Stop only drive-connector
-	docker compose $(COMPOSE_FILES) down drive-connector
+	@$(RELEASE) down-connector
 
 build-connector: ## Rebuild and restart only drive-connector
-	docker compose $(COMPOSE_FILES) up -d --build drive-connector
+	@$(RELEASE) build-connector
 
 logs-connector: ## Tail drive-connector logs
-	docker compose $(COMPOSE_FILES) logs -f drive-connector
+	@$(RELEASE) logs-connector
 
 status: ## Show running containers for this project
-	docker compose $(COMPOSE_FILES) ps
+	@$(RELEASE) status
 
 up-preview: ## Start app + infrastructure + Gotenberg artifact preview converter
-	docker compose $(BASE_COMPOSE_FILE) $(PREVIEW_PROFILE) up -d
+	@$(RELEASE) up-preview
 
 build-preview: ## Rebuild and start app + infrastructure + Gotenberg converter
-	docker compose $(BASE_COMPOSE_FILE) $(PREVIEW_PROFILE) up -d --build
+	@$(RELEASE) build-preview
 
 down-preview: ## Stop only the Gotenberg converter (app keeps running)
-	docker compose $(BASE_COMPOSE_FILE) $(PREVIEW_PROFILE) stop gotenberg
+	@$(RELEASE) down-preview
 
 logs-preview: ## Tail Gotenberg conversion logs
-	docker compose $(BASE_COMPOSE_FILE) $(PREVIEW_PROFILE) logs -f gotenberg
+	@$(RELEASE) logs-preview
 
 stats-preview: ## Live CPU/memory for the converter (watch while converting a large deck)
-	docker stats policy-bot-gotenberg
+	@$(RELEASE) stats-preview
+
+.PHONY: site-preflight site-diagnose
+site-preflight: ## Validate full release file order, profiles and hosting semantics without a daemon
+	@$(RELEASE) site-preflight
+
+site-diagnose: ## Owner: inspect running router, verified TLS and worker (PREVIEW_HOST=hostname only)
+	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/site-diagnose.py
 
 backfill-tenancy: ## Run idempotent PostgreSQL and Qdrant organization-tenancy backfills
 	bash scripts/run-tenancy-backfills.sh

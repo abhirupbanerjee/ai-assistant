@@ -145,11 +145,12 @@ function handleStream(res: http.ServerResponse, sessionId: string): void {
 
 // ============ Routing ============
 
-async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+export async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
   if (req.method === 'GET' && url.pathname === '/health') {
-    sendJson(res, 200, { ok: true });
+    // Capability only: never disclose allowlists, secrets, sessions or browsers.
+    sendJson(res, 200, { ok: true, capabilities: { siteSmoke: true } });
     return;
   }
 
@@ -261,13 +262,15 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
 // ============ Bootstrap ============
 
-const server = http.createServer((req, res) => {
+export const server = http.createServer((req, res) => {
   void handleRequest(req, res);
 });
 
-server.listen(config.port, () => {
-  logger.info('Browser worker listening', { port: config.port });
-});
+if (require.main === module) {
+  server.listen(config.port, () => {
+    logger.info('Browser worker listening', { port: config.port });
+  });
+}
 
 async function shutdown(signal: string): Promise<void> {
   logger.info('Shutting down', { signal });
@@ -276,5 +279,7 @@ async function shutdown(signal: string): Promise<void> {
   process.exit(0);
 }
 
-process.on('SIGTERM', () => void shutdown('SIGTERM'));
-process.on('SIGINT', () => void shutdown('SIGINT'));
+if (require.main === module) {
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+}

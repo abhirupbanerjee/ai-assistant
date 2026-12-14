@@ -12,7 +12,7 @@ const migrations = require('../src/lib/db/site-hosting-migration');
 const {saveSiteBuild} = require('../src/lib/site-hosting/store');
 const {initializeSiteDatabase} = require('../src/lib/db/compat/site-runtime');
 
-test('restore locked registry and three distinct online SQLite snapshots; incomplete backups never publish', async t => {
+test('mixed healthy and cleaned-up projects back up and restore; incomplete backups never publish', async t => {
   const root = process.env.SITE_TEST_ROOT;
   assert.match(root || '', /^\/tmp\/site-consistency-test\.[a-zA-Z0-9]{8}$/);
   assert.equal(process.cwd(), fs.realpathSync(join(root,'app')));
@@ -27,6 +27,13 @@ test('restore locked registry and three distinct online SQLite snapshots; incomp
     return db;
   }
   const source = await registry('backup_fixture'), restored = await registry('restore_fixture');
+  // Project B reaches its cleaned-up state through the real lifecycle (plan,
+  // design, build, revise, cleanup under the storage lock) on the same registry
+  // and site tree the backup then has to capture alongside a healthy project.
+  function substitute(path,exports){const key=require.resolve(path);require.cache[key]={id:key,filename:key,loaded:true,exports};}
+  substitute('../src/lib/db/kysely',{getReadyDb:async()=>source,sql});
+  Object.assign(process.env,{SITE_HOSTING_ENABLED:'true',SITE_BASE_URL:'https://sites.example.test',NEXTAUTH_URL:'https://app.example.test',SITE_SIGNING_SECRET:'x'.repeat(40)});
+  const {manageSiteProject}=require('../src/lib/site-hosting/lifecycle');
   const id = randomUUID(), data = join(process.cwd(),'data/app'), out = join(root,'output');
   process.env.DATA_DIR = data;
   const revisions = [], dbs = [];
@@ -45,6 +52,18 @@ test('restore locked registry and three distinct online SQLite snapshots; incomp
   }
   t.after(() => dbs.forEach(db => db.close()));
   await sql`insert into site_projects(id,owner_id,subdomain,name,brief,draft_revision,live_revision,seed_epoch,version) values(${id},1,'backup','fixture','test',${b},${a},4,9)`.execute(source);
+  let emptied=(await manageSiteProject(1,{action:'create',name:'emptied',brief:'superseded draft',subdomain:'emptied'})).project;
+  for (const [action,content] of [['plan','fixture plan'],['design','fixture design']]) {
+    emptied=(await manageSiteProject(1,{id:emptied.id,version:emptied.version,action,content})).project;
+  }
+  emptied=(await manageSiteProject(1,{id:emptied.id,version:emptied.version,action:'build',
+    build:{files:{'index.html':'<!doctype html><html><body><nav>Menu</nav><main>draft</main></body></html>'}}})).project;
+  const superseded=emptied.draft_revision;
+  emptied=(await manageSiteProject(1,{id:emptied.id,version:emptied.version,action:'revise',content:'start over'})).project;
+  const cleaned=await manageSiteProject(1,{id:emptied.id,version:emptied.version,action:'cleanup'},true);
+  assert.equal(cleaned.removed,1);
+  assert.deepEqual(fs.readdirSync(join(data,'sites',emptied.id,'revisions')),[]);
+  assert.equal((await manageSiteProject(1,{id:emptied.id,version:cleaned.project.version,action:'cleanup'},true)).removed,0);
   const env = {...process.env,DATABASE_URL:url('backup_fixture'),OUTPUT_DIR:out}; delete env.DATA_DIR;
   function run(extra={},cmd=['make','backup-sites'],ok=false) {
     const result = spawnSync(cmd[0],cmd.slice(1),{env:{...env,...extra},encoding:'utf8'});
@@ -60,6 +79,7 @@ test('restore locked registry and three distinct online SQLite snapshots; incomp
   assert.deepEqual(names,revisions.flatMap(r=>['manifest.json','files/index.html'].map(f=>`sites/${id}/revisions/${r}/${f}`)).sort());
   execFileSync('tar',['-xzf',immutable,'-C',restore]);
   fs.cpSync(join(restore,'databases/sites'),join(restore,'sites'),{recursive:true});
+  assert.deepEqual(fs.readdirSync(join(restore,'sites',emptied.id,'revisions')),[]);
   execFileSync('psql',['-X','-w','--single-transaction','-v','ON_ERROR_STOP=1','-d',url('restore_fixture'),'-f',join(restore,'site_projects.sql')],{stdio:'ignore'});
   assert.deepEqual(await restored.selectFrom('site_projects').selectAll().execute(),await source.selectFrom('site_projects').selectAll().execute());
   for (const rel of paths) {
@@ -79,6 +99,11 @@ test('restore locked registry and three distinct online SQLite snapshots; incomp
     const path = join(mount,'sites',id,rel), away = join(root,'absent');
     fs.renameSync(path,away); try { run({DATA_DIR:mount}); } finally { fs.renameSync(away,path); }
   }
+  // An empty revisions directory is legitimate only without a required
+  // revision: a draft pointing at a missing revision is still incomplete.
+  await sql`update site_projects set draft_revision=${randomUUID()} where id=${emptied.id}`.execute(source);
+  run({DATA_DIR:mount});
+  await sql`update site_projects set draft_revision=null where id=${emptied.id}`.execute(source);
   const fake = join(root,'fakebin');fs.mkdirSync(fake);
   for (const cmd of ['pg_dump','tar']) {
     fs.writeFileSync(join(fake,cmd),'#!/bin/sh\nexit 1\n',{mode:0o700});

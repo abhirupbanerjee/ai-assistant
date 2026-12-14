@@ -47,7 +47,14 @@ export async function removeSiteFiles(id: string) {
   });
   if (parent) try { await parent.sync(); } finally { await parent.close(); }
 }
-export async function removeSiteRevision(id: string, revision: string) { await rm(releaseDir(id, revision), { recursive: true, force: true }); }
+/** Removes one revision directory; reports whether it existed so repeated
+ * cleanup counts real removals and an interrupted retry stays idempotent. */
+export async function removeSiteRevision(id: string, revision: string): Promise<boolean> {
+  const dir = releaseDir(id, revision);
+  const present = await stat(dir).then(() => true, (e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return false; throw e; });
+  await rm(dir, { recursive: true, force: true });
+  return present;
+}
 /** Byte count for the whole project directory, for owner disk-usage reporting. Never follows symlinks. */
 export async function siteDiskUsage(id: string): Promise<number> {
   let total = 0;

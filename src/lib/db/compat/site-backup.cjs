@@ -83,7 +83,13 @@ async function backup() {
       if (!dirs.includes(id)) { need(!required.length && !history.some(e => e.action === 'build')); continue; } // registry-only plan
       step = `checking revisions of ${id}`;
       const revs = fs.readdirSync(path.join(root,id,'revisions'));
-      need(revs.length && required.every(rev => revs.includes(rev)));
+      // A project whose only (never deployed) builds were superseded and cleaned
+      // up legitimately has an empty revisions directory; only a revision that is
+      // still required (live/draft/approved/retained release) must exist on disk.
+      need(required.every(rev => revs.includes(rev)));
+      // Preserve the empty directory in the archive so a restore recreates it
+      // and the restored tree stays a valid input for the next backup.
+      if (!revs.length) fs.mkdirSync(path.join(stage,'databases','sites',id,'revisions'),{recursive:true});
       if (row.live_revision || fs.existsSync(path.join(root,id,'site.sqlite'))) await snapshot(`${id}/site.sqlite`);
       for (const rev of revs) {
         step = `checking immutable files of ${id}`;

@@ -1,4 +1,4 @@
-# Opt-in example: docker compose -f docker-compose.yml -f deploy/site-hosting.compose.yml up -d --build
+# Production release overlay: selected last by the Make release targets.
 # Requires a Cloudflare-managed DNS zone and a least-privilege DNS API token.
 # Keep SITE_BASE_HOST / SITE_BASE_DOMAIN_REGEX in sync with SITE_BASE_URL.
 services:

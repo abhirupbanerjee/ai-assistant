@@ -58,6 +58,12 @@ services:
       dockerfile: Dockerfile
     container_name: policy-bot-app
     environment:
+      # environment overrides env_file, including explicit shell/Compose overrides.
+      - CF_DNS_API_TOKEN=
+      - SITE_HOSTING_ENABLED=${SITE_HOSTING_ENABLED:-false}
+      - SITE_BASE_URL=${SITE_BASE_URL:-}
+      - SITE_SIGNING_SECRET=${SITE_SIGNING_SECRET:-}
+      - NEXTAUTH_URL=${NEXTAUTH_URL:-}
       - NODE_ENV=production
       # Vector Store Configuration
       - QDRANT_HOST=qdrant

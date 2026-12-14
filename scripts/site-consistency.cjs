@@ -1,7 +1,7 @@
 // Only the connection factory is substituted: migrations, registry SQL, CAS, locks,
 // lifecycle, files and SQLite are real. Hooks live here, never in the deployed app.
 const assert = require('node:assert/strict');
-const {existsSync, realpathSync} = require('node:fs');
+const {existsSync, realpathSync, readdirSync} = require('node:fs');
 const {rm} = require('node:fs/promises');
 const {spawnSync} = require('node:child_process');
 const root = process.env.SITE_TEST_ROOT;
@@ -50,8 +50,13 @@ if(process.argv[2]){
   compat.prepareLiveSeeds=(...args)=>{sqlite.prepareLiveSeeds(...args);process.exit(77);};
   const remove=store.removeSiteFiles;
   store.removeSiteFiles=async id=>{await remove(id);process.exit(77);};
+  if(process.argv[2]==='cleanup'){
+    const removeRevision=store.removeSiteRevision;
+    // Exit after one real file removal but before the registry commit.
+    store.removeSiteRevision=async(id,rev)=>{const existed=await removeRevision(id,rev);if(existed)process.exit(77);return existed;};
+  }
   get({id:process.argv[3]}).then(row=>act(row,process.argv[2])).catch(e=>{console.error(e);process.exit(1);});
-} else require('node:test')('release visibility, concurrent writes and deletion recovery on independent PG connections',async t=>{
+} else require('node:test')('release visibility, concurrent writes, cleanup fencing and deletion recovery on independent PG connections',async t=>{
   t.after(()=>db.destroy());
   const info=(await sql`select current_setting('data_directory') as dir, version() as version`.execute(db)).rows[0];
   assert.equal(info.dir,root+'/cluster');console.log(info.version.split(' on ')[0]);
@@ -79,7 +84,7 @@ if(process.argv[2]){
   await sqlite.provisionSiteUser(row.id,'visitor','synthetic-password');
   const token=await sqlite.loginSiteUser(row.id,'visitor','synthetic-password');
   const visitor=sqlite.siteSession(row.id,token);
-  row=await draft(row,'abandoned');crash(row,'deploy');
+  row=await draft(row,'abandoned');const abandoned=row.draft_revision;crash(row,'deploy');
   assert.deepEqual(await get(row),row);assert.deepEqual(visible(row),['first']);
   row=await draft(row,'first','second','third');
   // Real SQLite abort after one insert. The whole candidate, not just that insert, rolls back.
@@ -134,6 +139,47 @@ if(process.argv[2]){
   assert.deepEqual(visible(row),['first','second','third']);assert.equal(sqlite.siteSession(row.id,token),visitor);
   assert.deepEqual(sqlite.readSiteRecords(row.id,'notes',visitor),[saved]);assert.equal(sqlite.readSiteHits(row.id)[0].count,1);
   assert.ok(existsSync(releaseDir(row.id,first.live_revision)+'/manifest.json'));
+  // Revision cleanup: fenced against a concurrent backup capture, counts only
+  // real removals, and an interrupted run rolls back to a retryable state.
+  const latest=row.draft_revision;
+  const backupRun=out=>spawnSync('sh',['scripts/backup-sites.sh',out],{env:{...process.env,
+    DATABASE_URL:`postgresql://site_fixture@localhost:55439/consistency_fixture?host=${root}/socket`,OUTPUT_DIR:out},encoding:'utf8',timeout:120000});
+  const fence=root+'/fenced-backup';
+  const held=gate(),resume=gate();
+  const removeRevision=store.removeSiteRevision;
+  store.removeSiteRevision=async(id,rev)=>{held.release();await resume.promise;return await removeRevision(id,rev);};
+  const cleaning=act(row,'cleanup');await held.promise;
+  const fenced=backupRun(fence);
+  assert.notEqual(fenced.status,0,fenced.stderr);
+  assert.match(fenced.stderr,/Site backup failed while opening registry/);
+  assert.doesNotMatch(fenced.stdout,/Complete site backup:/);
+  assert.deepEqual(readdirSync(fence),[]);
+  const pausing=act(row,'pause');
+  resume.release();store.removeSiteRevision=removeRevision;
+  const done=await cleaning;
+  assert.equal(done.removed,1);
+  await assert.rejects(pausing,/SITE_CHANGED_RELOAD/);
+  assert.ok(!existsSync(releaseDir(row.id,abandoned)));
+  assert.ok(existsSync(releaseDir(row.id,first.live_revision)+'/manifest.json'));
+  assert.ok(existsSync(releaseDir(row.id,latest)+'/manifest.json'));
+  row=done.project;
+  const repeat=await act(row,'cleanup');
+  assert.equal(repeat.removed,0);assert.equal(repeat.project.version,row.version+1);
+  row=repeat.project;
+  // Crash after a real file removal but before the registry commit: the row is
+  // unchanged and a retry converges without counting phantom removals.
+  row=await draft(row,'superseded');const superseded=row.draft_revision;
+  row=(await act(row,'revise',{content:'start over'})).project;
+  crash(row,'cleanup');
+  assert.deepEqual(await get(row),row);
+  assert.ok(!existsSync(releaseDir(row.id,superseded)));
+  const recovered=await act(row,'cleanup');
+  assert.equal(recovered.removed,0);
+  row=recovered.project;
+  // A complete mixed-project backup and restore of a tree containing a
+  // cleaned-up project is covered by site-backup.test.cjs on its own isolated
+  // data root; this suite shares DATA_DIR with the release-guards build.
+  row=await draft(row,'final');
   // Partially removed tree. Registry must still reserve the slug and reject non-delete operations.
   const remove=store.removeSiteFiles;store.removeSiteFiles=async id=>{await rm(releaseDir(id,row.draft_revision),{recursive:true});throw Error('fixture-cleanup-error');};
   await assert.rejects(act(row,'delete'),/fixture-cleanup-error/);store.removeSiteFiles=remove;

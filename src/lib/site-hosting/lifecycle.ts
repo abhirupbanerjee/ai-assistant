@@ -123,18 +123,22 @@ export async function manageSiteProject(ownerId: number, input: ProjectInput, ow
       await finishSiteDeletion(reserved, () => removeSiteFiles(reserved.id));
       return { success: true };
     }
-    case 'cleanup': {
+    case 'cleanup': return withSiteStorageLock(project, async update => {
       // Only remove revisions previously referenced by this owner's history;
       // never touch a concurrent, not-yet-registered build or any deployed release.
       const history = siteHistory(project);
       const keep = new Set(history.filter(e => e.action === 'deployed' || e.action === 'rolled_back').map(e => e.revision));
       keep.add(project.draft_revision); keep.add(project.live_revision); keep.add(project.approved_revision);
       const candidates = [...new Set(history.filter(e => e.action === 'build').map(e => e.revision))].filter((r): r is string => !!r && !keep.has(r));
-      // Reserve state first so a concurrent stale owner action fails its version check.
-      const updated = await updateSiteProject(project, {}, 'cleanup');
-      for (const revision of candidates) await removeSiteRevision(project.id, revision);
-      return { project: updated, removed: candidates.length };
-    }
+      // The row lock is held across removal and the version update commits in the
+      // same transaction: a backup (EXCLUSIVE registry lock) fences file removal
+      // instead of capturing a half-removed tree, a concurrent stale owner action
+      // blocks on the row lock and then fails its version check, and a crash rolls
+      // everything back so a retry just finishes removing what is left.
+      let removed = 0;
+      for (const revision of candidates) if (await removeSiteRevision(project.id, revision)) removed++;
+      return { project: await update({}, 'cleanup'), removed };
+    });
     default: throw new SiteError('UNKNOWN_SITE_ACTION');
   }
 }
