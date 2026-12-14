@@ -21,7 +21,7 @@ import {
   formatSummaryForContext,
 } from '@/lib/summarization';
 import { getMemorySettings, getSummarizationSettings } from '@/lib/db/compat';
-import { browserMode } from '@/lib/browser/routing';
+import { chatBrowser } from '@/lib/browser/policy';
 import { runWithContextAsync } from '@/lib/request-context';
 import { resolveUserOrganizationId } from '@/lib/org-membership';
 import {
@@ -54,7 +54,8 @@ export async function POST(request: NextRequest) {
     const strictResponse = await strictChatGate(request, body as unknown as Record<string, unknown>, false);
     if (strictResponse) return strictResponse;
     const { message, threadId, activeCategoryId } = body;
-    const selectedBrowser = body.sourcePolicy?.webEnabled === false ? 'off' : browserMode(body.browserMode);
+    const {selectedBrowser, desktopGrant, error: browserError} = await chatBrowser(body);
+    if (browserError) return NextResponse.json({error:browserError,code:'FEATURE_DISABLED'}, {status:403});
 
     if (!message || typeof message !== 'string') {
       return NextResponse.json<ApiError>(
@@ -208,8 +209,7 @@ export async function POST(request: NextRequest) {
               browserMode: selectedBrowser,
               browserEvidence: new Map(),
               userMessage: message,
-              desktopGrant: typeof body.desktopGrant === 'string' && ['auto','desktop'].includes(selectedBrowser)
-                ? body.desktopGrant : undefined,
+              desktopGrant,
               categoryIds: categoryIds,
               userId: user.id,
               organizationId: organizationId ?? undefined,

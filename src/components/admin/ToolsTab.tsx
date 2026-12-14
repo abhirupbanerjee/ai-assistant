@@ -2316,7 +2316,7 @@ export default function ToolsTab({ readOnly = false, isSuperuser = false }: Tool
     } else {
       setExpandedTool(tool.name);
       setEditedConfig(tool.name === 'browser_task_start'
-        ? { cloudEnabled: true, readOnly: true, ...tool.config } : tool.config);
+        ? { autoEnabled: true, cloudEnabled: true, readOnly: true, ...tool.config } : tool.config);
     }
   };
 

@@ -2,7 +2,7 @@ import { getBrowserWorkerClient, isBrowserWorkerConfigured } from './client';
 import { ownedGrant, readDesktop } from './desktop';
 import { BrowserPolicyError } from './routing';
 import { audit, policy } from './policy';
-import type { BrowserAction, BrowserCommandResult, BrowserSessionInfo } from '../../types/browser';
+import type { BrowserMode, BrowserAction, BrowserCommandResult, BrowserSessionInfo } from '../../types/browser';
 import type { BrowserAdapter } from './interface';
 
 type Access = Awaited<ReturnType<typeof policy>>;
@@ -30,9 +30,10 @@ export function adapter(p: Access, session: BrowserSessionInfo): BrowserAdapter 
   }
   if (session.provider !== 'cloud' || !isBrowserWorkerConfigured()) throw new BrowserPolicyError('Cloud browser unavailable.');
   const worker = getBrowserWorkerClient();
-  const readOnly = p.config.readOnly ?? p.config.desktopEnabled;
+  // Only an explicit administrator opt-in enables cloud interaction on legacy installations.
+  const readOnly = p.config.readOnly !== false;
   return {
-    capabilities: ['observe', 'navigate', ...(readOnly === true ? [] : ['click','fill','select'] as const)],
+    capabilities: ['observe', 'navigate', ...(readOnly ? [] : ['click','fill','select'] as const)],
     async initialize(ttl) { return (await worker.createSession(id,p.domains,ttl)).workerSessionId; },
     async execute(action, images) {
       if (action.type === 'navigate') p.origin(action.url);
@@ -61,10 +62,11 @@ export function validAction(action: unknown): action is BrowserAction {
   }
 }
 
-export async function command(userId: number, session: BrowserSessionInfo, action: unknown, images = false): Promise<BrowserCommandResult> {
+export async function command(userId: number, session: BrowserSessionInfo, action: unknown, images = false, mode?: BrowserMode): Promise<BrowserCommandResult> {
   if (!validAction(action)) throw new BrowserPolicyError('Invalid browser action.');
   const start = Date.now();
   const p = await policy(userId,session.threadId,session.provider,true,session);
+  if (mode === 'auto' && p.config.autoEnabled === false) throw new BrowserPolicyError('Select Desktop or Cloud explicitly.');
   const {provider, sessionId} = session;
   try {
     const result = await adapter(p,session).execute(action, images);

@@ -52,6 +52,7 @@ export async function startBrowserSession(userId: number, threadId: string | nul
   const started = Date.now();
   const provider = routeBrowser(mode, Boolean(grantId), message, startUrl);
   const p = await policy(userId,threadId,provider);
+  if (mode === 'auto' && p.config.autoEnabled === false) throw new BrowserPolicyError('Select Desktop or Cloud explicitly.');
   const ttlMs = timeoutMs(p.config.sessionTtlMinutes);
   const desktop = provider === 'desktop';
   if (desktop && startUrl) throw new BrowserPolicyError('Desktop reads the shared snapshot only. Omit startUrl.');
@@ -130,12 +131,13 @@ export const browserTaskStartTool: ToolDefinition = {
   defaultConfig: {
     allowlist: '',
     screenshotEnabled: true,
-    desktopEnabled: false, cloudEnabled: true, desktopInternal: false, readOnly: true,
+    autoEnabled: true, desktopEnabled: false, cloudEnabled: true, desktopInternal: false, readOnly: true,
     sessionTtlMinutes: 15,
   },
   configSchema: {
     type: 'object',
     properties: {
+      autoEnabled: { type: 'boolean', title: 'Allow automatic browser routing', default: true },
       desktopEnabled: { type: 'boolean', title: 'Enable desktop snapshots', default: false },
       desktopOrganizations: { type: 'string', title: 'Desktop organization IDs (comma separated, empty for all)' },
       desktopInternal: { type: 'boolean', title: 'Allow explicitly listed private desktop hosts', default: false },
@@ -169,7 +171,7 @@ export const browserTaskStartTool: ToolDefinition = {
     ) {
       errors.push('Allowed domains must be a comma-separated string or an array of strings');
     }
-    for (const key of ['cloudEnabled','desktopEnabled','desktopInternal','screenshotEnabled','readOnly']) {
+    for (const key of ['autoEnabled','cloudEnabled','desktopEnabled','desktopInternal','screenshotEnabled','readOnly']) {
       if (config[key] !== undefined && typeof config[key] !== 'boolean') errors.push(key + ' must be a boolean');
     }
     try { timeoutMs(config.sessionTtlMinutes); }
@@ -267,7 +269,7 @@ export const browserTaskContinueTool: ToolDefinition = {
           (session.provider === 'desktop' && session.grantId !== ctx.desktopGrant)) {
         return fail('BROWSER_DISABLED', 'The selected browser does not match this session.');
       }
-      const result = await command(userId,session,args.action,true);
+      const result = await command(userId,session,args.action,true,ctx.browserMode ?? 'auto');
       await persistCommandResult(sessionId, result);
 
       return JSON.stringify({

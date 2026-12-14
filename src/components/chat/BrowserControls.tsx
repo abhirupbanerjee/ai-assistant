@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { Globe } from 'lucide-react';
+import { browserMode } from '@/lib/browser/routing';
 import type { BrowserMode } from '@/types/browser';
 import type { ChatPreferences } from '@/types/stream';
 
-type Settings = {enabled: boolean; desktop: boolean; cloud: boolean};
+type Settings = {enabled: boolean; auto: boolean; desktop: boolean; cloud: boolean};
 type Pair = {id: string; code: string; until: number};
 
 async function desktop<T>(action: string, threadId?: string | null, id?: string): Promise<T> {
@@ -25,7 +26,7 @@ export default function BrowserControls({threadId, preferences, change, disabled
   const [origin,setOrigin] = useState('');
   const [notice,setNotice] = useState('');
   const [copy,setCopy] = useState(false);
-  const mode = preferences.browserMode ?? 'auto';
+  const mode = browserMode(preferences.browserMode, settings?.auto);
   const grant = preferences.desktopGrant;
   useEffect(() => { desktop<Settings>('settings').then(setSettings).catch(()=>{}); }, []);
   useEffect(() => {
@@ -80,7 +81,7 @@ export default function BrowserControls({threadId, preferences, change, disabled
       <select className="ml-1 rounded-md border border-slate-200 bg-white px-2 py-1" value={mode}
         disabled={disabled || !!grant}
         onChange={e=>{ setNotice(''); change({...preferences,browserMode:e.target.value as BrowserMode}); }}>
-        <option value="auto">Auto</option>
+        {settings.auto && <option value="auto">Auto</option>}
         {settings.desktop && <option value="desktop">Desktop</option>}
         {settings.cloud && <option value="cloud">Cloud</option>}
         <option value="off">Off</option>

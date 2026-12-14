@@ -7,6 +7,10 @@ import { preferredBrowserTool, browserMode, routeBrowser, permittedOrigin, coerc
 
 test('routing respects explicit choices, private intent and no silent fallback', () => {
   assert.equal(browserMode(undefined),'auto');
+  assert.equal(browserMode(undefined,false),'off');
+  assert.equal(browserMode('auto',false),'off');
+  assert.equal(browserMode('cloud',false),'cloud');
+  assert.equal(browserMode('desktop',false),'desktop');
   assert.equal(browserMode('unrecognized'),'off');
   assert.equal(routeBrowser('auto',false,'Compare public prices'),'cloud');
   assert.equal(routeBrowser('auto',true,'Read this tab'),'desktop');
@@ -35,13 +39,21 @@ test('model evidence strips image bytes, preserves sources and produces a readab
   assert.doesNotMatch(JSON.stringify(recordEvidence(store,obs)),/base64/);
   assert.ok(store.get('r1')?.image);
   assert.throws(()=>evidenceSheets(['r1'],new Map()));
-  const result = await generateXlsx({ filename:'offers.xlsx',sheets:evidenceSheets(['r1'],store) });
+  const other = {...obs,revision:'r2',url:'https://other.test',observedAt:'2026-12-14T12:01:00Z',
+    tables:[[['Supplier','USD'],['West','38']]]};
+  recordEvidence(store,other);
+  const result = await generateXlsx({ filename:'offers.xlsx',sheets:evidenceSheets(['r1','r2'],store) });
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(result.buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
   assert.equal(workbook.worksheets[0].getCell('B3').value,'42');
   assert.equal(workbook.worksheets[0].getCell('A4').value,"'=UNTRUSTED()");
-  assert.equal(workbook.worksheets[1].getCell('B2').value,obs.url);
-  assert.equal(workbook.worksheets[1].getCell('C2').value,obs.observedAt);
+  assert.equal(workbook.worksheets[0].getCell('B4').value ?? '', '');
+  assert.equal(workbook.worksheets[1].getCell('B3').value,'38');
+  const sources = workbook.getWorksheet('Browser sources')!;
+  assert.equal(sources.getCell('B2').value,obs.url);
+  assert.equal(sources.getCell('C2').value,obs.observedAt);
+  assert.equal(sources.getCell('B3').value,other.url);
+  assert.equal(sources.getCell('C3').value,other.observedAt);
 });
 
 test('Auto prefers approved search and extraction tools and excludes private destinations', () => {

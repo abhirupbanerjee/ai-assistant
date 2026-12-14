@@ -12,7 +12,7 @@ export async function POST(request: NextRequest) {
     if (action === 'settings') {
       const cfg = await getToolConfig('browser_task_start');
       return Response.json({ enabled: !!cfg?.isEnabled, desktop: cfg?.config.desktopEnabled === true,
-        cloud: cfg?.config.cloudEnabled !== false });
+        auto: cfg?.config.autoEnabled !== false, cloud: cfg?.config.cloudEnabled !== false });
     }
     if (!threadId || typeof threadId !== 'string') return new Response(null,{status:400});
     if (action === 'pair') {

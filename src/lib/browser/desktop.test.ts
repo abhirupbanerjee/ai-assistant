@@ -18,10 +18,10 @@ function load<T>(name: string, dependencies: Record<string,unknown>): T {
   return result as T;
 }
 
-async function fixture() {
+async function fixture(cloud = false) {
   const kv = new Map<string,string>();
   const events: unknown[][] = [];
-  const controls = { org:3, enabled:true, restricted:false, categoryDisabled:false, images:true };
+  const controls = { autoEnabled:true, version: 1, org:3, enabled:true, restricted:false, categoryDisabled:false, images:true };
   const redis = {
     multi(){return this;},
     async exec(){},
@@ -33,7 +33,14 @@ async function fixture() {
   };
   const db = {
     selectFrom(table:string){
-      return {select(){return this;},where(){return this;},innerJoin(){return this;},
+      return {select(){return this;},where(){return this;},innerJoin(){return this;},orderBy(){return this;},
+        execute(){
+          assert.equal(table,'tool_configs');
+          return ['browser_task_start','browser_task_continue'].map(tool_name => ({
+            id:tool_name,tool_name,version:String(controls.version),is_enabled:Number(controls.enabled),
+            config_json:JSON.stringify({autoEnabled:controls.autoEnabled,desktopEnabled:true,cloudEnabled:cloud,allowlist:'example.test',screenshotEnabled:controls.images}),
+          }));
+        },
         executeTakeFirst(){
           if (table==='threads') return {user_id:1,organization_id:3};
           if (table==='thread_source_policies' && controls.restricted) return {policy:'{"mode":"selected"}'};
@@ -43,19 +50,17 @@ async function fixture() {
   };
   const access = load<typeof import('./policy')>('policy',{
     './routing':routing,
-    '../db/kysely': {getReadyDb:async()=>db,sql:(_parts:unknown,...values:unknown[])=>({execute(){events.push(values);}})},
+    '../db/kysely': {getReadyDb:async()=>db,sql:(_parts:unknown,...values:unknown[])=>({as(){return 'version';},execute(){events.push(values);}})},
     '../org-membership':{resolveActiveOrganizationIdByUserId:()=>controls.org},
-    '../db/compat/tool-config':{getToolConfig:()=>({isEnabled:controls.enabled,
-      config:{desktopEnabled:true,cloudEnabled:false,allowlist:'example.test',screenshotEnabled:controls.images}})},
   });
   const desktop = load<typeof import('./desktop')>('desktop',{
     'node:crypto':await import('node:crypto'),'../redis':{getRedisClient:async()=>redis},
     '../encryption':encryption,'./policy':access,'./routing':routing,
   });
   const providers = load<typeof import('./providers')>('providers',{
-    './client':{isBrowserWorkerConfigured:()=>false},'./routing':routing,'./policy':access,'./desktop':desktop,
+    './client':{isBrowserWorkerConfigured:()=>cloud,getBrowserWorkerClient:()=>({})},'./routing':routing,'./policy':access,'./desktop':desktop,
   });
-  return {desktop,providers,kv,events,controls};
+  return {desktop,providers,kv,events,controls,access};
 }
 
 test('desktop on a cloud-disabled deployment enforces ownership, tenant, policy and a live grant',async t=>{
@@ -82,7 +87,6 @@ test('desktop on a cloud-disabled deployment enforces ownership, tenant, policy 
   controls.org=4; await assert.rejects(read()); controls.org=3;
   controls.categoryDisabled=true; await assert.rejects(read()); controls.categoryDisabled=false;
   controls.restricted=true; await assert.rejects(read()); controls.restricted=false;
-  controls.enabled=false; await assert.rejects(read()); controls.enabled=true;
   controls.images=false; assert.equal((await read()).observation?.screenshotDataUrl,undefined);
   await assert.rejects(desktop.pulse(id,'invalid',true));
   await desktop.pulse(id,secret,false);
@@ -93,4 +97,54 @@ test('desktop on a cloud-disabled deployment enforces ownership, tenant, policy 
   assert.equal(kv.size,0);
   assert.doesNotMatch(JSON.stringify(events),/private page text|base64|test@example.test/);
   assert.ok(events.some(event=>event.includes('denied')));
+});
+
+
+test('a policy update invalidates pending and approved desktop shares, including between heartbeats', async t => {
+  const original = process.env.DATA_SOURCE_ENCRYPTION_KEY;
+  process.env.DATA_SOURCE_ENCRYPTION_KEY = 'ab'.repeat(32);
+  t.after(()=>{ if (original === undefined) delete process.env.DATA_SOURCE_ENCRYPTION_KEY; else process.env.DATA_SOURCE_ENCRYPTION_KEY=original; });
+  const {desktop,controls,kv} = await fixture();
+  const pair = () => desktop.challenge(1,'thread','test@example.test');
+  const share = {origin:'https://example.test',text:'reviewed snapshot'};
+  const pending = await pair();
+  const current = await desktop.approve((await pair()).code,share);
+  const active = await desktop.approve((await pair()).code,share);
+  controls.enabled = false;
+  controls.version++;
+  await assert.rejects(desktop.pulse(current.id,current.secret,false));
+  controls.enabled = true;
+  controls.version++;
+  await assert.rejects(desktop.inspectPair(pending.code,share.origin));
+  await assert.rejects(desktop.approve(pending.code,share));
+  await assert.rejects(desktop.ownedGrant(1,'thread',current.id));
+  await assert.rejects(desktop.ownedGrant(1,'thread',active.id));
+  await assert.rejects(desktop.pulse(active.id,active.secret,false));
+  assert.equal(kv.size,0);
+  const fresh = await desktop.approve((await pair()).code,share);
+  await desktop.pulse(fresh.id,fresh.secret,false);
+});
+
+test('cloud interaction requires explicit readOnly false even for older configurations', async () => {
+  const {providers,access} = await fixture(true);
+  const p = await access.policy(1,'thread','cloud');
+  const session = {sessionId:'sess',provider:'cloud'} as Parameters<typeof providers.adapter>[1];
+  for (const config of [{},{desktopEnabled:false},{readOnly:true},{readOnly:'false'},{readOnly:null}]) {
+    const adapter = providers.adapter({...p,config},session);
+    assert.deepEqual(adapter.capabilities,['observe','navigate']);
+    await assert.rejects(adapter.execute({type:'click',selector:'button'},false),/disabled by policy/);
+  }
+  assert.ok(providers.adapter({...p,config:{readOnly:false}},session).capabilities.includes('click'));
+});
+
+test('disabling Auto leaves explicit providers available and rejects a stale shared selection', async () => {
+  const {access,controls} = await fixture(true);
+  assert.equal((await access.chatBrowser({})).selectedBrowser,'auto');
+  controls.autoEnabled = false;
+  assert.equal((await access.chatBrowser({})).selectedBrowser,'off');
+  assert.equal((await access.chatBrowser({browserMode:'cloud'})).selectedBrowser,'cloud');
+  const blocked = await access.chatBrowser({browserMode:'auto',desktopGrant:'old'});
+  assert.ok(blocked.error);
+  assert.equal(blocked.desktopGrant,undefined);
+  assert.equal((await access.chatBrowser({browserMode:'desktop',desktopGrant:'new'})).desktopGrant,'new');
 });

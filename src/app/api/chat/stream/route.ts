@@ -1,4 +1,5 @@
-import { browserMode, browserInstructions, privateIntent } from '@/lib/browser/routing';
+import { chatBrowser } from '@/lib/browser/policy';
+import { browserInstructions, privateIntent } from '@/lib/browser/routing';
 import { resolveChatComments } from '@/lib/artifact-preview/chat';
 import { strictChatGate } from '@/lib/connectors/strict-chat';
 import { PreviewError, expectedArtifactOrigin } from '@/lib/artifact-preview/policy';
@@ -135,9 +136,13 @@ export async function POST(request: NextRequest) {
         const organizationId = await resolveUserOrganizationId(user);
 
         const body = parsedBody;
-        const selectedBrowser = body.sourcePolicy?.webEnabled === false ? 'off' : browserMode(body.browserMode);
-        const desktopGrant = typeof body.desktopGrant === 'string' && ['desktop','auto'].includes(selectedBrowser)
-          ? body.desktopGrant : undefined;
+        const {requestedBrowser, selectedBrowser, desktopGrant, error: browserError} = await chatBrowser(body);
+        if (browserError) {
+          send({type:'error',code:'FEATURE_DISABLED',message:browserError,recoverable:false});
+          cleanup();
+          safeClose();
+          return;
+        }
         const {
           message,
           threadId,
@@ -1061,7 +1066,7 @@ export async function POST(request: NextRequest) {
             const excludeTools: string[] = [];
             if (selectedBrowser === 'off') excludeTools.push('browser_task_start', 'browser_task_continue');
             effectiveSystemPrompt += '\n' + browserInstructions(selectedBrowser, !!desktopGrant);
-            if (!webSearchEnabled || (selectedBrowser === 'auto' && privateIntent(message))) {
+            if (!webSearchEnabled || (requestedBrowser === 'auto' && privateIntent(message))) {
               excludeTools.push(...TAVILY_TOOL_NAMES);
             }
 

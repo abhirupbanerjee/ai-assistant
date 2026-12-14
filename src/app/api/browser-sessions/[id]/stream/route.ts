@@ -21,10 +21,19 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
   try {
     const session = await requireOwnedSession(id);
-    const access = await policy(await requireDbUserId(),session.threadId,session.provider,false,session);
+    const userId = await requireDbUserId();
+    const authorize = () => policy(userId, session.threadId, session.provider, true, session);
+    const access = await authorize();
     const upstream = await adapter(access, session).stream(request.signal);
     if (!upstream.ok || !upstream.body) return new Response(null, {status:502});
-    return new Response(sessionEventStream(upstream.body, id), { headers: getSSEHeaders() });
+    const stream = sessionEventStream(upstream.body, id, async () => {
+      try {
+        return (await authorize()).revision === access.revision;
+      } catch {
+        return false;
+      }
+    });
+    return new Response(stream, { headers: getSSEHeaders() });
   } catch (err) {
     const { status, body } = toErrorResponse(err);
     return Response.json(body, {status});

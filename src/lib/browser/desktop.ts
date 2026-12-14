@@ -10,15 +10,16 @@ const token = () => randomBytes(24).toString('hex');
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const key = (id: string) => 'browser:desktop:' + id;
 const invalid = () => new BrowserPolicyError('Desktop share unavailable. Pair and review the tab again.');
-interface Grant extends Scope { id: string; expires: number; device: string; tab: string; origin: string; }
+interface PairScope extends Scope { revision: string; }
+interface Grant extends PairScope { id: string; expires: number; device: string; tab: string; origin: string; }
 
 export async function challenge(userId: number, threadId: string, recipient: string) {
-  const {organizationId} = await policy(userId, threadId, 'desktop');
+  const {organizationId,revision} = await policy(userId, threadId, 'desktop', true);
   if (!isEncryptionConfigured()) throw new BrowserPolicyError('Desktop encryption is not configured.');
   const code = token();
   const id = randomUUID();
   const redis = await getRedisClient();
-  await redis.multi().setEx(key(hash(code)), 120, JSON.stringify({ userId, organizationId, threadId, id, recipient }))
+  await redis.multi().setEx(key(hash(code)), 120, JSON.stringify({ userId, organizationId, threadId, id, recipient, revision }))
     .setEx(key(id)+':pending',120,hash(code)).exec();
   await audit({userId, organizationId, threadId}, 'desktop', 'pair', 'requested');
   return { code, id };
@@ -33,9 +34,9 @@ export async function inspectPair(code: string, url: string) {
   const redis = await getRedisClient();
   const value = await redis.get(key(hash(code)));
   if (!value) throw invalid();
-  const pending: Scope & {recipient:string} = JSON.parse(value);
-  const p = await policy(pending.userId,pending.threadId,'desktop');
-  if (pending.organizationId !== p.organizationId) throw invalid();
+  const pending: PairScope & {recipient:string} = JSON.parse(value);
+  const p = await policy(pending.userId,pending.threadId,'desktop',true);
+  if (pending.organizationId !== p.organizationId || pending.revision !== p.revision) throw invalid();
   return {recipient:pending.recipient, origin:p.origin(url), images:p.images};
 }
 
@@ -43,10 +44,10 @@ export async function approve(code: string, data: Record<string, unknown>) {
   const redis = await getRedisClient();
   const raw = await redis.getDel(key(hash(code)));
   if (!raw) throw invalid();
-  const pending: Scope & {id: string} = JSON.parse(raw);
+  const pending: PairScope & {id: string} = JSON.parse(raw);
   if (await redis.getDel(key(pending.id)+':pending') !== hash(code)) throw invalid();
-  const p = await policy(pending.userId, pending.threadId, 'desktop');
-  if (pending.organizationId !== p.organizationId) throw invalid();
+  const p = await policy(pending.userId, pending.threadId, 'desktop',true);
+  if (pending.organizationId !== p.organizationId || pending.revision !== p.revision) throw invalid();
   const origin = p.origin(String(data.origin));
   const screenshot = clean(data.image, 1500001);
   if (screenshot && (!p.images || screenshot.length > 1500000 || !/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/=]+$/.test(screenshot))) throw invalid();
@@ -55,7 +56,7 @@ export async function approve(code: string, data: Record<string, unknown>) {
   if (JSON.stringify(tables).length > 24000) throw invalid();
   const secret = token();
   const grant: Grant = { id:pending.id, userId:pending.userId, threadId:pending.threadId,
-    organizationId:pending.organizationId, origin, device: hash(secret), tab: clean(data.tab,64), expires: Date.now()+lifetime*1000 };
+    organizationId:pending.organizationId, revision:p.revision, origin, device: hash(secret), tab: clean(data.tab,64), expires: Date.now()+lifetime*1000 };
   const observation: BrowserObservation = { url: origin, title: clean(data.title,160), text: clean(data.text,12000),
     observedAt: new Date().toISOString(), revision: grant.id, tables, aria: [], screenshotDataUrl: screenshot || undefined,
     state: 'observing', checkpoint: null, message: 'Read-only snapshot approved by the user. Cite the origin and capture time.' };
@@ -82,10 +83,23 @@ async function remove(grant: Grant) {
   await audit(grant,'desktop','revoke','ended',undefined,grant.origin);
 }
 
+async function validateGrant(grant: Grant) {
+  try {
+    const p = await policy(grant.userId, grant.threadId, 'desktop', true);
+    if (p.revision !== grant.revision || p.organizationId !== grant.organizationId ||
+        p.origin(grant.origin) !== grant.origin) throw invalid();
+  } catch (error) {
+    // Discard the encrypted snapshot as well as the lease on a policy denial.
+    if (error instanceof BrowserPolicyError) await remove(grant);
+    throw error;
+  }
+}
+
 export async function pulse(id: string, secret: string, stop: boolean) {
   const grant = await lookup(id);
   if (grant.device !== hash(secret)) throw invalid();
   if (stop) return remove(grant);
+  await validateGrant(grant);
   const redis = await getRedisClient();
   if (!await redis.set(key(id)+':live',grant.device,{XX:true,EX:20})) throw invalid();
 }
@@ -108,9 +122,8 @@ export async function ownedGrant(userId: number, threadId: string | null, id: st
   const grant = await lookup(id);
   if (grant.userId !== userId || grant.threadId !== threadId) throw invalid();
   if (revoke) { await remove(grant); return grant; }
-  const p = await policy(userId,threadId,'desktop');
-  if (p.organizationId !== grant.organizationId || p.origin(grant.origin) !== grant.origin ||
-      await (await getRedisClient()).get(key(id)+':live') !== grant.device) throw invalid();
+  await validateGrant(grant);
+  if (await (await getRedisClient()).get(key(id)+':live') !== grant.device) throw invalid();
   return grant;
 }
 

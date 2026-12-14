@@ -55,9 +55,9 @@ export function permittedOrigin(value: string, domains: string[], allowInternal 
   return url.origin;
 }
 
-export function browserMode(value: unknown): BrowserMode {
-  if (value === undefined) return 'auto';
-  return value === 'desktop' || value === 'cloud' || value === 'auto' ? value : 'off';
+export function browserMode(value: unknown, autoEnabled = true): BrowserMode {
+  if (value === undefined || value === 'auto') return autoEnabled ? 'auto' : 'off';
+  return value === 'desktop' || value === 'cloud' ? value : 'off';
 }
 
 export function browserInstructions(mode: BrowserMode, shared: boolean) {

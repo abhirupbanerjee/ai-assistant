@@ -177,7 +177,23 @@ export class BrowserSessionManager extends EventEmitter {
   private async buildAria(page: Page, offset: number) {
     return page.evaluate(start => {
       const out: AriaNode[] = [];
-      const nodes = document.querySelectorAll('a, button, input, select, textarea, [role]');
+      const excluded = 'input, select, textarea, [contenteditable], [hidden], [aria-hidden="true" i], iframe, script, style, noscript';
+      const visible = (el: Element) => !el.closest(excluded) && el.checkVisibility({visibilityProperty:true, opacityProperty:true});
+      const read = (el: Element, limit: number) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let result = '';
+        while (result.length < limit && walker.nextNode()) {
+          const parent = walker.currentNode.parentElement;
+          if (parent && visible(parent)) result += ' ' + walker.currentNode.textContent?.trim();
+        }
+        return result.trim().slice(0,limit);
+      };
+
+      // Controls may expose labels, never their text values or hidden descendants.
+      const nodes = Array.from(document.querySelectorAll('a, button, input, select, textarea, [role]'))
+        .filter(el => !el.closest('[hidden], [aria-hidden="true" i], [contenteditable], iframe') &&
+          !el.parentElement?.closest('input, select, textarea') &&
+          el.checkVisibility({visibilityProperty:true, opacityProperty:true}));
 
       const cssEscape = (s: string): string => {
         try {
@@ -201,7 +217,7 @@ export class BrowserSessionManager extends EventEmitter {
           el.getAttribute('aria-label') ||
           el.getAttribute('title') ||
           el.getAttribute('placeholder') ||
-          (el.textContent || '').trim()
+          read(el, 120)
         )
           .trim()
           .slice(0, 120);
@@ -223,17 +239,6 @@ export class BrowserSessionManager extends EventEmitter {
         }
         out.push({ role, name, selector });
       }
-      const excluded = 'input, select, textarea, [contenteditable], [aria-hidden="true"], iframe, script, style, noscript';
-      const visible = (el: Element) => !el.closest(excluded) && el.checkVisibility({visibilityProperty:true, opacityProperty:true});
-      const read = (el: Element, limit: number) => {
-        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        let result = '';
-        while (result.length < limit && walker.nextNode()) {
-          const parent = walker.currentNode.parentElement;
-          if (parent && visible(parent)) result += ' ' + walker.currentNode.textContent?.trim();
-        }
-        return result.trim().slice(0,limit);
-      };
       const text = read(document.body,12000);
       const tables = Array.from(document.querySelectorAll('table')).filter(visible).slice(0,4).map(table =>
         Array.from(table.rows).filter(visible).slice(0,30).map(row =>
@@ -311,7 +316,7 @@ export class BrowserSessionManager extends EventEmitter {
     if (includeScreenshot) {
       const image = await session.page.screenshot({
         type: 'jpeg', quality: 65,
-        mask: [session.page.locator('input, textarea, select, [contenteditable], iframe')],
+        mask: [session.page.locator('input, textarea, select, [contenteditable], [hidden], [aria-hidden="true" i], iframe')],
       });
       screenshotDataUrl = 'data:image/jpeg;base64,' + image.toString('base64');
     }

@@ -18,7 +18,10 @@ test('browser checkpoints, private handback, masked observations and idle expiry
   await manager.createSession('demo', ['example.test']);
   const page = browser.contexts()[0].pages()[0];
   await page.setContent(`
-    <button>Other</button>
+    <button>Other<em hidden>hidden label</em><em aria-hidden="true">decorative</em></button>
+    <button hidden>hidden button</button>
+    <div role="group"><textarea>sample field</textarea><div contenteditable role="textbox">editable draft</div></div>
+    <select><option>selected value</option></select>
     <button onclick="document.title='submitted'"><span>Place order</span></button>
     <input value="sample">
     <p>Price list</p><p hidden>private draft</p>
@@ -26,6 +29,8 @@ test('browser checkpoints, private handback, masked observations and idle expiry
   `);
   const observation = await manager.observe('demo', true);
   assert.notEqual(observation.aria[0].selector, observation.aria[1].selector);
+  assert.equal(observation.aria[0].name, 'Other');
+  assert.doesNotMatch(JSON.stringify(observation.aria), /hidden label|decorative|hidden button|sample field|editable draft|selected value/);
   assert.ok(observation.screenshotDataUrl);
   assert.match(observation.text!, /Price list/);
   assert.doesNotMatch(observation.text!, /sample|private draft/);

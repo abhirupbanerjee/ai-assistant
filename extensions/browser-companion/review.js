@@ -14,21 +14,25 @@ function collect() {
   if (document.querySelector('input[type=password],input[autocomplete=one-time-code],input[autocomplete^="cc-"]')) {
     throw new Error('Private page');
   }
-  const excluded = 'input,textarea,select,[contenteditable],iframe,[aria-hidden=true],script,style,noscript';
+  const excluded = 'input,textarea,select,[contenteditable],iframe,[hidden],[aria-hidden=true i],script,style,noscript';
   const visible = node => !node.closest(excluded) && node.checkVisibility({visibilityProperty:true,opacityProperty:true});
-  function read(node,limit) {
+  function read(node,limit,excludeTables = false) {
     const walker = document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
     let value = '';
     while (walker.nextNode() && value.length < limit) {
       const parent = walker.currentNode.parentElement;
-      if (parent && visible(parent)) value += ' ' + walker.currentNode.textContent.trim();
+      if (parent && visible(parent) && !(excludeTables && parent.closest('table'))) value += ' ' + walker.currentNode.textContent.trim();
     }
     return value.trim().slice(0,limit);
   }
   const tables = [...document.querySelectorAll('table')].filter(visible).slice(0,4).map(table =>
     [...table.rows].filter(visible).slice(0,30).map(row => [...row.cells].slice(0,12).map(cell => read(cell,100))));
-  return { text:read(document.body,12000), tables, width:innerWidth,height:innerHeight,
-    masks:[...document.querySelectorAll(excluded)].flatMap(node => [...node.getClientRects()].map(r => r.toJSON())) };
+  const rects = selector => [...document.querySelectorAll(selector)].flatMap(node =>
+    [...node.getClientRects()].filter(r => r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth)
+      .map(r => r.toJSON()));
+  // Keep every table out of the editable text, including tables beyond the review limits.
+  return { text:read(document.body,12000,true), tables, width:innerWidth,height:innerHeight,
+    masks:rects(excluded), tableMasks:rects('table, table *') };
 }
 
 async function verify(active = false) {
@@ -98,16 +102,26 @@ el('capture').onclick = async () => {
     masked.height = canvas.height = Math.round(img.height*scale);
     const c = masked.getContext('2d');
     c.drawImage(img,0,0,masked.width,masked.height);
-    const {width,height,masks} = before.result;
+    const {width,height,masks,tableMasks} = before.result;
+    const regions = el('includeTables').checked ? masks : masks.concat(tableMasks);
     c.fillStyle='#202d3c';
     const x = masked.width/width, y = masked.height/height;
-    for (const r of masks) c.fillRect(r.left*x-3,r.top*y-3,r.width*x+6,r.height*y+6);
+    for (const r of regions) c.fillRect(r.left*x-3,r.top*y-3,r.width*x+6,r.height*y+6);
     selection = [0,0,masked.width,masked.height];
     ctx.drawImage(masked,0,0);
     el('crop').hidden = false;
   } catch { statusLine('Keep the original tab selected and still before capturing.'); }
 };
-el('discard').onclick = () => { selection = null; el('crop').hidden = true; };
+function discardImage() {
+  selection = start = null;
+  el('crop').hidden = true;
+}
+el('discard').onclick = discardImage;
+el('includeTables').onchange = () => {
+  if (!selection) return;
+  discardImage();
+  statusLine('Table selection changed. Preview the image again to include it.');
+};
 function point(e) {
   const r = canvas.getBoundingClientRect();
   return [Math.round((e.clientX-r.left)*canvas.width/r.width), Math.round((e.clientY-r.top)*canvas.height/r.height)];

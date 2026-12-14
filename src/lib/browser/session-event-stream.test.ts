@@ -24,3 +24,30 @@ test('disconnect while awaiting a frame cancels the upstream source', { timeout:
   assert.equal(await cancelled, 'viewer closed');
   assert.equal((await pending).done, true);
 });
+
+test('revocation drops the next frame and cancels the worker stream', { timeout:2000 }, async () => {
+  let active = true;
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  let stopped!: () => void;
+  const cancelled = new Promise<void>(resolve => { stopped = resolve; });
+  const body = new ReadableStream<Uint8Array>({start(c) {source=c;}, cancel:stopped});
+  const reader = sessionEventStream(body,'demo',async () => active).getReader();
+  const send = (value:string) => source.enqueue(new TextEncoder().encode(value));
+  send('data: {"type":"state"}\n\n');
+  assert.match(new TextDecoder().decode((await reader.read()).value),/state/);
+  send('data: {"type":"frame",');
+  active = false;
+  send('"dataUrl":"private"}\n\n');
+  const terminal = new TextDecoder().decode((await reader.read()).value);
+  assert.match(terminal, /"state":"terminated"/);
+  assert.doesNotMatch(terminal, /private|dataUrl/);
+  assert.equal((await reader.read()).done,true);
+  await cancelled;
+});
+
+test('revoked streams cannot flush a trailing frame', async () => {
+  const body = new Response('data: {"type":"frame"}').body!;
+  const result = await new Response(sessionEventStream(body,'demo',async () => false)).text();
+  assert.match(result, /"state":"terminated"/);
+  assert.doesNotMatch(result, /frame/);
+});
