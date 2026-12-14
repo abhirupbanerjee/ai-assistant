@@ -150,6 +150,8 @@ Use an HTTP localhost-subdomain setup with a matching canonical app URL and site
 
 ### Hosted-site backup and restore (single instance, local disk)
 
+The registry stores a build/cleanup checkpoint independently of its 200-event history. A newer build invalidates earlier cleanup evidence. An interrupted cleanup can be retried: only its exact revision receipt can confirm a removal interrupted before the registry commit. An empty previously built tree without evidence of completed cleanup fails backup. On upgrade, ambiguous legacy history fails closed for empty trees; investigate against a known-good backup rather than marking the project cleaned by hand. Run the application migrations before using the updated backup command, and do not mix old and new writers.
+
 Run [`make backup-sites`](../../Makefile) from a maintenance checkout with compatible Node/native dependencies, `pg_dump` compatible with the registry server, GNU tar, sufficient temporary space and a **protected, explicitly configured** `DATABASE_URL` for that registry. No implicit DB, `.env` loading or best-effort success. The command needs table-lock privileges and read access to all projects. Do not edit storage out of band. The registry lock blocks lifecycle writers during capture — builds, release activation, cleanup and deletion are fenced by the row lock rather than captured half-done — and a busy lock fails after five seconds. Visitor writes may continue: each online SQLite snapshot is consistent, **not** a global point in time across visitor databases. Quiesce all writers for that guarantee.
 
 | Execution context | Data root (script appends `sites`) | Output |

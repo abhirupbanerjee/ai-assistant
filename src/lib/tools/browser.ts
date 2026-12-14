@@ -12,7 +12,8 @@ import { getToolConfig } from '../db/compat/tool-config';
 import { getRequestContext } from '../request-context';
 import {
   createBrowserSession,
-  getBrowserSession,
+  terminateBrowserSession,
+  expireStaleBrowserSessions,
   getBrowserSessionForUser,
   getUserByEmail,
   updateBrowserSession,
@@ -61,23 +62,61 @@ export function coerceAllowlist(value: unknown): string[] {
   return [];
 }
 
-async function getAllowlist(toolName: string): Promise<string[]> {
-  const cfg = await getToolConfig(toolName);
-  return coerceAllowlist((cfg?.config as Record<string, unknown> | undefined)?.allowlist);
+function timeoutMs(minutes: unknown): number {
+  if (minutes === undefined) return DEFAULT_TTL_MS;
+  const ms = typeof minutes === 'number' ? minutes * 60000 : NaN;
+  if (!Number.isSafeInteger(ms) || ms <= 0 || ms > 2147483647) throw new Error('Invalid session timeout');
+  return ms;
+}
+
+export class BrowserPolicyError extends Error {}
+
+export async function startBrowserSession(userId: number, threadId: string | null, task: string | null, startUrl?: string) {
+  const cfg = await getToolConfig('browser_task_start');
+  if (!cfg?.isEnabled) throw new BrowserPolicyError('Browser automation is disabled.');
+  const allowlist = coerceAllowlist(cfg.config.allowlist);
+  if (!allowlist.length) throw new BrowserPolicyError('No allowed browser domains configured.');
+  const ttlMs = timeoutMs(cfg.config.sessionTtlMinutes);
+  const client = getBrowserWorkerClient();
+  await expireStaleBrowserSessions();
+  const { sessionId } = await createBrowserSession({ userId, threadId, task, allowlist, expiresInMs: ttlMs });
+  try {
+    const snap = await client.createSession(sessionId, allowlist, ttlMs);
+    const result = await client.executeAction(sessionId,
+      startUrl ? { type: 'navigate', url: startUrl } : { type: 'observe' },
+      cfg.config.screenshotEnabled !== false);
+    if (!result.success || !result.observation) throw new Error(result.message || 'Browser startup failed');
+    const observation = result.observation;
+    const session = await updateBrowserSession(sessionId, {
+      workerSessionId: snap.workerSessionId,
+      expiresAt: result.expiresAt,
+      state: observation.state,
+      currentUrl: observation.url,
+      pageTitle: observation.title,
+      pendingCheckpoint: observation.checkpoint,
+      lastAriaJson: JSON.stringify(observation.aria),
+    });
+    return { session, observation };
+  } catch (error) {
+    await Promise.allSettled([client.terminate(sessionId), terminateBrowserSession(sessionId, userId)]);
+    throw error;
+  }
 }
 
 function isValidAction(action: unknown): action is BrowserAction {
   if (!action || typeof action !== 'object') return false;
   const a = action as Record<string, unknown>;
+  if (a.type === 'observe') return true;
   if (a.type === 'navigate') return typeof a.url === 'string';
   if (a.type === 'click' || a.type === 'fill' || a.type === 'select') {
-    return typeof a.selector === 'string';
+    return typeof a.selector === 'string' && (a.type === 'click' || typeof a.value === 'string');
   }
   return false;
 }
 
 async function persistCommandResult(sessionId: string, result: BrowserCommandResult): Promise<void> {
   await updateBrowserSession(sessionId, {
+    expiresAt: result.expiresAt,
     state: result.state,
     pendingCheckpoint: result.checkpoint,
     currentUrl: result.observation?.url ?? null,
@@ -136,7 +175,7 @@ export const browserTaskStartTool: ToolDefinition = {
       screenshotEnabled: {
         type: 'boolean',
         title: 'Include screenshots',
-        description: 'Offer a redacted screenshot to the model in observations.',
+        description: 'Include a screenshot with form fields and embedded frames masked. Other visible text may appear.',
       },
       sessionTtlMinutes: {
         type: 'number',
@@ -155,9 +194,8 @@ export const browserTaskStartTool: ToolDefinition = {
     ) {
       errors.push('Allowed domains must be a comma-separated string or an array of strings');
     }
-    if (config.sessionTtlMinutes !== undefined && typeof config.sessionTtlMinutes !== 'number') {
-      errors.push('Session TTL must be a number');
-    }
+    try { timeoutMs(config.sessionTtlMinutes); }
+    catch { errors.push('Session timeout must be positive and at most 35791 minutes'); }
     return { valid: errors.length === 0, errors };
   },
   execute: async (args, options?: ToolExecutionOptions): Promise<string> => {
@@ -168,55 +206,12 @@ export const browserTaskStartTool: ToolDefinition = {
 
       const userId = await resolveDbUserId();
       const threadId = (options?.threadId || getRequestContext().threadId) ?? null;
-      const allowlist = await getAllowlist('browser_task_start');
-      if (allowlist.length === 0) {
-        return fail('DOMAIN_ALLOWLIST_EMPTY', 'Browser automation has no allowed domains configured.');
-      }
-
-      const startUrl =
-        typeof args.startUrl === 'string' && args.startUrl.trim() ? args.startUrl.trim() : undefined;
-
-      const session = await createBrowserSession({
-        userId,
-        threadId,
-        task: typeof args.task === 'string' ? args.task : null,
-        allowlist,
-        expiresInMs: DEFAULT_TTL_MS,
-      });
-
-      const client = getBrowserWorkerClient();
-      const snap = await client.createSession(session.sessionId, allowlist);
-      await updateBrowserSession(session.sessionId, { workerSessionId: snap.workerSessionId });
-
-      if (startUrl) {
-        const nav = await client.executeAction(session.sessionId, { type: 'navigate', url: startUrl });
-        await persistCommandResult(session.sessionId, nav);
-        if (!nav.success) {
-          return JSON.stringify({ success: false, error: nav.message || 'Navigation failed', errorCode: 'BROWSER_NAVIGATION_FAILED' });
-        }
-      }
-
-      const screenshotEnabled = await (async () => {
-        const cfg = await getToolConfig('browser_task_start');
-        return (cfg?.config as Record<string, unknown> | undefined)?.screenshotEnabled !== false;
-      })();
-
-      const observation = await client.observe(session.sessionId, screenshotEnabled);
-      await updateBrowserSession(session.sessionId, {
-        state: observation.state,
-        currentUrl: observation.url,
-        pageTitle: observation.title,
-        pendingCheckpoint: observation.checkpoint,
-        lastAriaJson: JSON.stringify(observation.aria),
-      });
-
-      const info = await getBrowserSession(session.sessionId);
-      return JSON.stringify({
-        success: true,
-        browserSession: info,
-        observation,
-      });
+      const { session, observation } = await startBrowserSession(userId, threadId,
+        typeof args.task === 'string' ? args.task : null,
+        typeof args.startUrl === 'string' ? args.startUrl.trim() : undefined);
+      return JSON.stringify({ success: true, browserSession: session, observation });
     } catch (err) {
+      if (err instanceof BrowserPolicyError) return fail('BROWSER_DISABLED', err.message);
       return fail('BROWSER_EXECUTION_ERROR', err instanceof Error ? err.message : String(err));
     }
   },
@@ -227,14 +222,14 @@ export const browserTaskStartTool: ToolDefinition = {
 export const browserTaskContinueTool: ToolDefinition = {
   name: 'browser_task_continue',
   displayName: 'Continue Browser Task',
-  description: 'Perform an action (navigate, click, fill, select) on a live browser session',
+  description: 'Perform an action (observe, navigate, click, fill, select) on a live browser session',
   category: 'autonomous',
   definition: {
     type: 'function',
     function: {
       name: 'browser_task_continue',
       description:
-        'Perform one action on an existing browser session: navigate to a URL, click an element, fill a ' +
+        'Perform one action on an existing browser session: observe the current page after handback, navigate to a URL, click an element, fill a ' +
         'non-sensitive field, or select an option. Returns the resulting sanitized observation and any ' +
         'checkpoint transition (needs_form_input, takeover, final_confirm). If the action is irreversible ' +
         '(booking/payment/purchase), the session enters final_confirm and requires the user to confirm.',
@@ -246,52 +241,33 @@ export const browserTaskContinueTool: ToolDefinition = {
             type: 'object',
             description: 'The action to perform.',
             properties: {
-              type: { type: 'string', enum: ['navigate', 'click', 'fill', 'select'] },
+              type: { type: 'string', enum: ['observe', 'navigate', 'click', 'fill', 'select'] },
               url: { type: 'string', description: 'For navigate.' },
+              offset: { type: 'integer', minimum: 0, description: 'For observe, pass nextOffset to read more controls.' },
               selector: { type: 'string', description: 'CSS selector for click/fill/select.' },
               value: { type: 'string', description: 'Value for fill/select.' },
             },
             required: ['type'],
-          },
-          confirmToken: {
-            type: 'string',
-            description: 'Required only to confirm an irreversible final action the user explicitly approved.',
           },
         },
         required: ['sessionId', 'action'],
       },
     },
   },
-  defaultConfig: {
-    allowlist: '',
-    screenshotEnabled: true,
-  },
+  defaultConfig: { screenshotEnabled: true },
   configSchema: {
     type: 'object',
     properties: {
-      allowlist: {
-        type: 'string',
-        title: 'Allowed domains',
-        description: 'Comma-separated list of domains. Empty = disabled.',
-        default: '',
-      },
       screenshotEnabled: {
         type: 'boolean',
         title: 'Include screenshots',
+        description: 'Mask form fields and frames. Allowed domains are set when the session starts.',
       },
     },
   },
   validateConfig: (config: Record<string, unknown>): ValidationResult => {
-    const errors: string[] = [];
-    if (
-      config.allowlist !== undefined &&
-      config.allowlist !== null &&
-      typeof config.allowlist !== 'string' &&
-      !Array.isArray(config.allowlist)
-    ) {
-      errors.push('Allowed domains must be a comma-separated string or an array of strings');
-    }
-    return { valid: errors.length === 0, errors };
+    const valid = config.screenshotEnabled === undefined || typeof config.screenshotEnabled === 'boolean';
+    return { valid, errors: valid ? [] : ['Screenshot setting must be a boolean'] };
   },
   execute: async (args): Promise<string> => {
     try {
@@ -302,7 +278,7 @@ export const browserTaskContinueTool: ToolDefinition = {
       const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
       if (!sessionId) return fail('VALIDATION_ERROR', 'sessionId is required');
       if (!isValidAction(args.action)) {
-        return fail('VALIDATION_ERROR', 'A valid action object is required (type: navigate|click|fill|select).');
+        return fail('VALIDATION_ERROR', 'A valid action object is required (type: observe|navigate|click|fill|select).');
       }
 
       const userId = await resolveDbUserId();
@@ -312,8 +288,9 @@ export const browserTaskContinueTool: ToolDefinition = {
       }
 
       const client = getBrowserWorkerClient();
-      const confirmToken = typeof args.confirmToken === 'string' ? args.confirmToken : undefined;
-      const result = await client.executeAction(sessionId, args.action as BrowserAction, confirmToken);
+      const cfg = await getToolConfig('browser_task_continue');
+      if (!cfg?.isEnabled) return fail('BROWSER_DISABLED', 'Browser commands are disabled.');
+      const result = await client.executeAction(sessionId, args.action, cfg.config.screenshotEnabled !== false);
       await persistCommandResult(sessionId, result);
 
       return JSON.stringify({

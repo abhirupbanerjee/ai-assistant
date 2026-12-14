@@ -17,6 +17,7 @@ export type BrowserState =
 export type Checkpoint = 'needs_form_input' | 'takeover' | 'final_confirm';
 
 export type Action =
+  | { type: 'observe'; offset?: number }
   | { type: 'navigate'; url: string }
   | { type: 'click'; selector: string }
   | { type: 'fill'; selector: string; value: string }
@@ -51,6 +52,7 @@ export interface Observation {
   state: BrowserState;
   checkpoint: Checkpoint | null;
   aria: AriaNode[];
+  nextOffset?: number;
   screenshotDataUrl?: string;
   message?: string;
 }
@@ -88,4 +90,4 @@ export interface SessionSnapshot {
 
 export type StreamEvent =
   | { type: 'frame'; dataUrl: string }
-  | { type: 'state'; state: BrowserState; checkpoint: Checkpoint | null; url: string; title: string };
+  | { type: 'state'; takeoverEpoch?: number; state: BrowserState; checkpoint: Checkpoint | null; url: string; title: string };

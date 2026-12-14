@@ -20,6 +20,18 @@ setLogLevel(config.logLevel);
 
 const manager = new BrowserSessionManager(config.sessionTtlMs);
 
+// Serialize commands, observations, handback and input for each page.
+const tails = new Map<string, Promise<void>>();
+async function ordered<T extends object>(id: string, work: () => Promise<T>) {
+  const result = (tails.get(id) ?? Promise.resolve()).then(async () => ({
+    ...await work(), expiresAt: manager.expiresAt(id),
+  }));
+  const tail = result.then(() => {}, () => {});
+  tails.set(id, tail);
+  try { return await result; }
+  finally { if (tails.get(id) === tail) tails.delete(id); }
+}
+
 // ============ Helpers ============
 
 function safeEqual(a: string, b: string): boolean {
@@ -105,18 +117,23 @@ function handleStream(res: http.ServerResponse, sessionId: string): void {
   const sendState = (): void => {
     try {
       const snap = manager.getSnapshot(sessionId);
-      emit({ type: 'state', state: snap.state, checkpoint: snap.checkpoint, url: snap.url, title: snap.title });
+      emit({ type: 'state', takeoverEpoch: snap.takeoverEpoch, state: snap.state, checkpoint: snap.checkpoint, url: snap.url, title: snap.title });
     } catch {
       /* session gone; interval/cleanup handles it */
     }
   };
 
+  let capturing = false;
   const sendFrame = async (): Promise<void> => {
+    if (capturing || res.writableEnded || res.writableNeedDrain) return;
+    capturing = true;
     try {
       const dataUrl = await manager.getFrame(sessionId);
-      emit({ type: 'frame', dataUrl });
+      if (!res.writableEnded) emit({ type: 'frame', dataUrl });
     } catch {
       /* ignore transient screenshot errors */
+    } finally {
+      capturing = false;
     }
   };
 
@@ -124,6 +141,13 @@ function handleStream(res: http.ServerResponse, sessionId: string): void {
     if (sid === sessionId) sendState();
   };
 
+  const onEnd = (sid: string, state: 'expired' | 'terminated') => {
+    if (sid !== sessionId) return;
+    emit({ type: 'state', state, checkpoint: null, url: '', title: '' });
+    res.end();
+  };
+  if (!manager.hasSession(sessionId)) return onEnd(sessionId, 'expired');
+  manager.on('ended', onEnd);
   manager.on('state', onState);
   sendState();
   void sendFrame();
@@ -139,6 +163,7 @@ function handleStream(res: http.ServerResponse, sessionId: string): void {
   res.on('close', () => {
     clearInterval(frameTimer);
     clearInterval(keepAlive);
+    manager.off('ended', onEnd);
     manager.off('state', onState);
   });
 }
@@ -176,7 +201,11 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
       const allowlist = Array.isArray(body.allowlist)
         ? (body.allowlist as unknown[]).map(String)
         : config.defaultAllowlist;
-      const snapshot = await manager.createSession(sessionId, allowlist);
+      const ttlMs = body.ttlMs ?? config.sessionTtlMs;
+      if (typeof ttlMs !== 'number' || !Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > 2147483647) {
+        return sendError(res, 400, 'Invalid session timeout');
+      }
+      const snapshot = await ordered(sessionId, () => manager.createSession(sessionId, allowlist, ttlMs));
       sendJson(res, 201, snapshot);
       return;
     }
@@ -201,7 +230,7 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
 
     if (req.method === 'POST' && op === 'observe') {
       const body = await readJsonBody(req);
-      const observation = await manager.observe(id, Boolean(body.includeScreenshot));
+      const observation = await ordered(id, () => manager.observe(id, Boolean(body.includeScreenshot)));
       sendJson(res, 200, observation);
       return;
     }
@@ -209,12 +238,11 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
     if (req.method === 'POST' && op === 'action') {
       const body = await readJsonBody(req);
       const action = body.action as Action;
-      const confirmToken = typeof body.confirmToken === 'string' ? body.confirmToken : undefined;
       if (!action || typeof action.type !== 'string') {
         sendError(res, 400, 'action is required');
         return;
       }
-      const result = await manager.executeAction(id, action, confirmToken);
+      const result = await ordered(id, () => manager.executeAction(id, action, body.includeScreenshot === true));
       sendJson(res, 200, result);
       return;
     }
@@ -231,13 +259,13 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
         sendError(res, 400, 'Malformed input event');
         return;
       }
-      const result = await manager.applyHumanInput(id, events as InputEvent[], epoch);
+      const result = await ordered(id, () => manager.applyHumanInput(id, events as InputEvent[], epoch));
       sendJson(res, 200, result);
       return;
     }
 
     if (req.method === 'POST' && op === 'takeover') {
-      sendJson(res, 200, await manager.takeover(id));
+      sendJson(res, 200, await ordered(id, () => manager.takeover(id)));
       return;
     }
 
@@ -247,7 +275,7 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
     }
 
     if (req.method === 'POST' && op === 'resume') {
-      sendJson(res, 200, await manager.resume(id));
+      sendJson(res, 200, await ordered(id, () => manager.resume(id)));
       return;
     }
 

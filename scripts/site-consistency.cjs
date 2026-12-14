@@ -65,6 +65,7 @@ if(process.argv[2]){
   await migrations.migrateSiteHosting(db);
   let row=await registry.createSiteProject(1,'fixture','fixture','fixture');
   await migrations.migrateSiteReleaseCoordination(db);
+  await migrations.migrateSiteStorageCheckpoint(db);
   row=await get(row);assert.equal(row.seed_epoch,0);assert.equal(row.deleting,false);
   // An existing pre-epoch site keeps its ordinary public records. Reject quota overflow
   // atomically; do not silently commit the prefix that fits, or duplicate a legacy seed.

@@ -19,6 +19,7 @@ import type {
 
 /** Snapshot of a live worker session (not the persisted DB record). */
 export interface BrowserWorkerSnapshot {
+  expiresAt?: string;
   workerSessionId: string;
   state: BrowserSessionState;
   checkpoint: BrowserCheckpoint | null;
@@ -29,12 +30,12 @@ export interface BrowserWorkerSnapshot {
 }
 
 export interface BrowserWorkerClient {
-  createSession(sessionId: string, allowlist: string[]): Promise<BrowserWorkerSnapshot>;
+  createSession(sessionId: string, allowlist: string[], ttlMs?: number): Promise<BrowserWorkerSnapshot>;
   observe(sessionId: string, includeScreenshot: boolean): Promise<BrowserObservation>;
   executeAction(
     sessionId: string,
     action: BrowserAction,
-    confirmToken?: string
+    includeScreenshot?: boolean
   ): Promise<BrowserCommandResult>;
   takeover(sessionId: string): Promise<BrowserWorkerSnapshot>;
   resume(sessionId: string): Promise<BrowserWorkerSnapshot>;

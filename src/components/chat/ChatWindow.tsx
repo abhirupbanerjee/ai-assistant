@@ -85,6 +85,7 @@ interface ChatWindowProps {
 
 // Ref interface for external control
 export interface ChatWindowRef {
+  resumeBrowser: (ownerThread: string, sessionId: string) => boolean;
   removeUpload: (filename: string) => void;
   removeUrlSource: (filename: string) => void;
 }
@@ -188,18 +189,6 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   const [pendingCategoryId, setPendingCategoryId] = useState<number | null>(null);
   const [pendingModelId, setPendingModelId] = useState<string | null>(null);
   const [lastAutoPick, setLastAutoPick] = useState<string | null>(null);
-
-  // Expose methods to parent via ref
-  useImperativeHandle(ref, () => ({
-    removeUpload: (filename: string) => {
-      setUploads(prev => prev.filter(f => f.filename !== filename));
-      setPendingUploads(prev => prev.filter(f => f !== filename));
-    },
-    removeUrlSource: (filename: string) => {
-      setUrlSources(prev => prev.filter(s => s.filename !== filename));
-      setPendingUrlSources(prev => prev.filter(s => s.filename !== filename));
-    },
-  }), []);
 
   // Compute dynamic header based on subscriptions
   const getHeaderInfo = () => {
@@ -961,6 +950,24 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       resetStreaming();
     }
   };
+
+  // Expose methods to parent via ref
+  useImperativeHandle(ref, () => ({
+    resumeBrowser: (ownerThread, sessionId) => {
+      if (ownerThread !== threadId || isStreamingRef.current || isSendingRef.current || loading ||
+          pendingUploads.length || pendingUrlSources.length || artifactComments?.length || sourceControls.blocked) return false;
+      void sendMessage(`Continue the browser task in session ${sessionId}. Observe the current page first. I returned control, without authorizing any final action.`);
+      return true;
+    },
+    removeUpload: (filename: string) => {
+      setUploads(prev => prev.filter(f => f.filename !== filename));
+      setPendingUploads(prev => prev.filter(f => f !== filename));
+    },
+    removeUrlSource: (filename: string) => {
+      setUrlSources(prev => prev.filter(s => s.filename !== filename));
+      setPendingUrlSources(prev => prev.filter(s => s.filename !== filename));
+    },
+  }), [threadId, loading, pendingUploads, pendingUrlSources, artifactComments, sourceControls.blocked, sendMessage]);
 
   // Combined error from local state or streaming state
   const displayError = error || streamingState.error;

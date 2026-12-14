@@ -53,14 +53,16 @@ const VALID_CHECKPOINTS: readonly BrowserCheckpoint[] = [
 ];
 
 function mapRow(row: BrowserSessionRow): BrowserSessionInfo {
+  const expired = row.expires_at && Date.parse(row.expires_at) <= Date.now() &&
+    ['created', 'observing', 'needs_form_input', 'takeover', 'final_confirm'].includes(row.state);
   return {
     sessionId: row.id,
     threadId: row.thread_id,
     task: row.task,
-    state: row.state as BrowserSessionState,
+    state: expired ? 'expired' : row.state as BrowserSessionState,
     currentUrl: row.current_url,
     pageTitle: row.page_title,
-    pendingCheckpoint: (row.pending_checkpoint as BrowserCheckpoint) || null,
+    pendingCheckpoint: expired ? null : (row.pending_checkpoint as BrowserCheckpoint) || null,
     expiresAt: row.expires_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -182,6 +184,7 @@ export async function listBrowserSessionsForThread(
 // ============ State transitions ============
 
 export interface BrowserSessionPatch {
+  expiresAt?: string;
   state?: BrowserSessionState;
   workerSessionId?: string | null;
   currentUrl?: string | null;
@@ -207,6 +210,7 @@ export async function updateBrowserSession(
     .updateTable('browser_sessions')
     .set({
       state: patch.state,
+      expires_at: patch.expiresAt,
       worker_session_id: patch.workerSessionId,
       current_url: patch.currentUrl,
       page_title: patch.pageTitle,
@@ -288,6 +292,7 @@ export async function expireStaleBrowserSessions(): Promise<number> {
     .updateTable('browser_sessions')
     .set({
       state: 'expired',
+      pending_checkpoint: null,
       updated_at: now,
     })
     .where('expires_at', 'is not', null)

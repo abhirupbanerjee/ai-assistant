@@ -24,6 +24,7 @@ test('mixed healthy and cleaned-up projects back up and restore; incomplete back
     assert.equal((await sql`show data_directory`.execute(db)).rows[0].data_directory, join(root,'cluster'));
     await sql`create table users(id integer primary key); insert into users values(1); create table agent(id text,tool_allowlist jsonb)`.execute(db);
     await migrations.migrateSiteHosting(db); await migrations.migrateSiteReleaseCoordination(db);
+    await migrations.migrateSiteStorageCheckpoint(db);
     return db;
   }
   const source = await registry('backup_fixture'), restored = await registry('restore_fixture');
@@ -53,18 +54,41 @@ test('mixed healthy and cleaned-up projects back up and restore; incomplete back
   t.after(() => dbs.forEach(db => db.close()));
   await sql`insert into site_projects(id,owner_id,subdomain,name,brief,draft_revision,live_revision,seed_epoch,version) values(${id},1,'backup','fixture','test',${b},${a},4,9)`.execute(source);
   let emptied=(await manageSiteProject(1,{action:'create',name:'emptied',brief:'superseded draft',subdomain:'emptied'})).project;
-  for (const [action,content] of [['plan','fixture plan'],['design','fixture design']]) {
-    emptied=(await manageSiteProject(1,{id:emptied.id,version:emptied.version,action,content})).project;
+  async function supersede(project) {
+    for (const [action,content] of [['plan','fixture plan'],['design','fixture design']]) {
+      project=(await manageSiteProject(1,{id:project.id,version:project.version,action,content})).project;
+    }
+    project=(await manageSiteProject(1,{id:project.id,version:project.version,action:'build',
+      build:{files:{'index.html':'<!doctype html><html><body><nav>Menu</nav><main>draft</main></body></html>'}}})).project;
+    const path=join(data,'sites',project.id,'revisions',project.draft_revision);
+    project=(await manageSiteProject(1,{id:project.id,version:project.version,action:'revise',content:'start over'})).project;
+    return [project,path];
   }
-  emptied=(await manageSiteProject(1,{id:emptied.id,version:emptied.version,action:'build',
-    build:{files:{'index.html':'<!doctype html><html><body><nav>Menu</nav><main>draft</main></body></html>'}}})).project;
-  const superseded=emptied.draft_revision;
-  emptied=(await manageSiteProject(1,{id:emptied.id,version:emptied.version,action:'revise',content:'start over'})).project;
+  let original;
+  [emptied,original]=await supersede(emptied);
+  const env = {...process.env,DATABASE_URL:url('backup_fixture'),OUTPUT_DIR:out}; delete env.DATA_DIR;
+  // The active project makes the archive nonempty. Losing B's superseded
+  // revision is still an error, even though B no longer has a draft pointer.
+  const away = join(root,'away');
+  fs.renameSync(original,away);
+  try { run(); assert.deepEqual(fs.readdirSync(out),[]); }
+  finally { fs.renameSync(away,original); }
   const cleaned=await manageSiteProject(1,{id:emptied.id,version:emptied.version,action:'cleanup'},true);
   assert.equal(cleaned.removed,1);
   assert.deepEqual(fs.readdirSync(join(data,'sites',emptied.id,'revisions')),[]);
-  assert.equal((await manageSiteProject(1,{id:emptied.id,version:cleaned.project.version,action:'cleanup'},true)).removed,0);
-  const env = {...process.env,DATABASE_URL:url('backup_fixture'),OUTPUT_DIR:out}; delete env.DATA_DIR;
+  const repeat=await manageSiteProject(1,{id:emptied.id,version:cleaned.project.version,action:'cleanup'},true);
+  assert.equal(repeat.removed,0);
+  [emptied,original]=await supersede(repeat.project);
+  fs.renameSync(original,away);
+  try {
+    // Neither the previous build's cleanup nor a no-op cleanup explains this loss.
+    emptied=(await manageSiteProject(1,{id:emptied.id,version:emptied.version,action:'cleanup'},true)).project;
+    run(); assert.deepEqual(fs.readdirSync(out),[]);
+  } finally { fs.renameSync(away,original); }
+  emptied=(await manageSiteProject(1,{id:emptied.id,version:emptied.version,action:'cleanup'},true)).project;
+  // Evict all storage events as the bounded history eventually does. The
+  // committed checkpoint remains part of the registry dump and restore.
+  await sql`update site_projects set history_json=${JSON.stringify(Array(200).fill({action:'revise',revision:null}))} where id=${emptied.id}`.execute(source);
   function run(extra={},cmd=['make','backup-sites'],ok=false) {
     const result = spawnSync(cmd[0],cmd.slice(1),{env:{...env,...extra},encoding:'utf8'});
     if (ok) assert.equal(result.status,0,result.stderr);

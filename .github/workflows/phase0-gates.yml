@@ -8,6 +8,13 @@ on:
     types: [opened, synchronize, reopened]
 
 jobs:
+  site-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate site release including real Compose render
+        run: REQUIRE_REAL_COMPOSE=1 python3 scripts/test-site-release.py
+
   phase0-parity-tests:
     name: Phase 0 Parity & Gates
     runs-on: ubuntu-latest
@@ -27,6 +34,9 @@ jobs:
       # regenerated, while the image build kept succeeding.
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
+
+      - name: Verify site registry consistency, backup and restore in a disposable cluster
+        run: NODE20="$(command -v node)" PGBIN="$(pg_config --bindir)" bash scripts/test-site-consistency.sh
 
       # Gate 1: Golden-master parity harness (§7.3 item 6)
       - name: Golden-master parity harness

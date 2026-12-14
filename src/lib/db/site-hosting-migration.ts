@@ -25,3 +25,22 @@ export async function migrateSiteReleaseCoordination(db: Kysely<DB>) {
     ADD COLUMN IF NOT EXISTS seed_epoch integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS deleting boolean NOT NULL DEFAULT false`.execute(db);
 }
+
+/** A UUID means a build was committed; an empty tree is not a valid backup
+ * until cleanup commits. Never infer an unbuilt project from truncated history. */
+export async function migrateSiteStorageCheckpoint(db: Kysely<DB>) {
+  await sql`ALTER TABLE site_projects ADD COLUMN IF NOT EXISTS storage_checkpoint text`.execute(db);
+  await sql`WITH inventory AS (
+    SELECT id, history_json::jsonb AS history,
+      (SELECT e FROM jsonb_array_elements(history_json::jsonb) WITH ORDINALITY AS h(e, n)
+       WHERE e->>'action' = 'build' ORDER BY n DESC LIMIT 1) AS build,
+      (SELECT e FROM jsonb_array_elements(history_json::jsonb) WITH ORDINALITY AS h(e, n)
+       WHERE e->>'action' IN ('build','cleanup') ORDER BY n DESC LIMIT 1) AS last_storage
+    FROM site_projects WHERE storage_checkpoint IS NULL
+  ) UPDATE site_projects p SET storage_checkpoint = CASE
+    WHEN history->0->>'action' = 'created' AND build IS NULL THEN 'unbuilt'
+    WHEN history->0->>'action' = 'created' AND build IS NOT NULL
+      AND last_storage->>'action' = 'cleanup' AND last_storage->'revision' = 'null'::jsonb
+      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(history) e WHERE e->>'action' IN ('deployed','rolled_back')) THEN 'cleaned'
+    ELSE build->>'revision' END FROM inventory WHERE inventory.id = p.id`.execute(db);
+}

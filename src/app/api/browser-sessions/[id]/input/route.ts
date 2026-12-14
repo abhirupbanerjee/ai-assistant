@@ -8,6 +8,7 @@
  * never logged or persisted.
  */
 
+import { updateBrowserSession } from '@/lib/db/compat';
 import { NextRequest, NextResponse } from 'next/server';
 import { getBrowserWorkerClient } from '@/lib/browser/client';
 import type { BrowserInputEvent } from '@/types/browser';
@@ -73,6 +74,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     }
 
     const result = await getBrowserWorkerClient().sendInput(id, events as BrowserInputEvent[], epoch);
+    if (result.accepted) await updateBrowserSession(id, { expiresAt: result.expiresAt });
     return NextResponse.json(result);
   } catch (err) {
     const { status, body } = toErrorResponse(err);

@@ -519,6 +519,8 @@ function HomeContent() {
                   />
                 ) : canvasState.mode === 'browser' && canvasState.browserSessionId ? (
                   <BrowserSessionViewer
+                    key={canvasState.browserSessionId}
+                    onResume={(thread, session) => chatWindowRef.current?.resumeBrowser(thread, session) ?? false}
                     sessionId={canvasState.browserSessionId}
                     onClose={canvasState.closeBrowserSession}
                   />
@@ -566,6 +568,8 @@ function HomeContent() {
           {canvasState.mode === 'browser' && canvasState.browserSessionId ? (
             <div className="fixed inset-0 z-50 bg-gray-900">
               <BrowserSessionViewer
+                key={canvasState.browserSessionId}
+                onResume={(thread, session) => chatWindowRef.current?.resumeBrowser(thread, session) ?? false}
                 sessionId={canvasState.browserSessionId}
                 onClose={canvasState.closeBrowserSession}
               />

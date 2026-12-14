@@ -48,6 +48,7 @@ export interface BrowserSessionInfo {
  * allowlist and the irreversible-action denylist.
  */
 export type BrowserAction =
+  | { type: 'observe'; offset?: number }
   | { type: 'navigate'; url: string }
   | { type: 'click'; selector: string }
   | { type: 'fill'; selector: string; value: string }
@@ -68,6 +69,7 @@ export type BrowserInputEvent =
 
 /** Result of a takeover input dispatch (epoch-stamped so stale input is detectable). */
 export interface BrowserInputResult {
+  expiresAt?: string;
   success: boolean;
   accepted: number;
   epoch: number;
@@ -87,17 +89,20 @@ export interface BrowserAriaNode {
 
 /** Observation returned to the model (optionally with a screenshot data URL). */
 export interface BrowserObservation {
+  expiresAt?: string;
   url: string;
   title: string;
   state: BrowserSessionState;
   checkpoint: BrowserCheckpoint | null;
   aria: BrowserAriaNode[];
+  nextOffset?: number;
   screenshotDataUrl?: string;
   message?: string;
 }
 
 /** Result of an agent/user command against the worker. */
 export interface BrowserCommandResult {
+  expiresAt?: string;
   success: boolean;
   state: BrowserSessionState;
   checkpoint: BrowserCheckpoint | null;
@@ -114,6 +119,7 @@ export interface BrowserFrame {
 
 /** SSE event carrying a state/checkpoint transition for the viewer. */
 export interface BrowserStateUpdate {
+  takeoverEpoch?: number;
   type: 'state';
   sessionId: string;
   state: BrowserSessionState;

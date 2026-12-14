@@ -28,18 +28,22 @@ export async function createSiteProject(ownerId: number, name: string, brief: st
     if (Number(count.n) >= LIMITS.sites) throw new SiteError('SITE_QUOTA_EXCEEDED', 409);
     const slug = validateSubdomain(subdomain || `site-${randomBytes(8).toString('hex')}`);
     const row = await trx.insertInto('site_projects').values({ id: randomUUID(), owner_id: ownerId, subdomain: slug, name, brief, stage: 'plan', plan: '', design: '', draft_revision: null, live_revision: null, approved_revision: null,
-      history_json: JSON.stringify([{ at: new Date().toISOString(), action: 'created', revision: null }]),
+      storage_checkpoint: 'unbuilt', history_json: JSON.stringify([{ at: new Date().toISOString(), action: 'created', revision: null }]),
     }).onConflict(oc => oc.column('subdomain').doNothing()).returningAll().executeTakeFirst();
     if (!row) throw new SiteError('SUBDOMAIN_TAKEN', 409);
     return row;
   });
 }
-export type SitePatch = Partial<Pick<SiteProject, 'stage' | 'plan' | 'design' | 'draft_revision' | 'live_revision' | 'approved_revision' | 'paused' | 'seed_epoch' | 'deleting'>>;
+export type SitePatch = Partial<Pick<SiteProject, 'stage' | 'plan' | 'design' | 'draft_revision' | 'live_revision' | 'approved_revision' | 'paused' | 'seed_epoch' | 'deleting' | 'storage_checkpoint'>>;
 /** Compare-and-swap: approval always refers to the exact draft that was previewed. */
 export async function updateSiteProject(project: SiteProject, patch: SitePatch, action: string, note?: string) {
   return updateOn(await getReadyDb(), project, patch, action, note);
 }
 async function updateOn(db: Kysely<DB>, project: SiteProject, patch: SitePatch, action: string, note?: string) {
+  if (action === 'build') {
+    if (!patch.draft_revision) throw new SiteError('BUILD_REQUIRED', 409);
+    patch = { ...patch, storage_checkpoint: patch.draft_revision };
+  }
   const revision = patch.live_revision ?? ('draft_revision' in patch ? patch.draft_revision ?? null : project.draft_revision);
   const history = [...siteHistory(project), { at: new Date().toISOString(), action, revision, ...(note ? { note: note.slice(0, 4000) } : {}) }].slice(-200);
   const row = await db.updateTable('site_projects').set({ ...patch, version: project.version + 1, updated_at: new Date().toISOString(), history_json: JSON.stringify(history) }).where('id', '=', project.id).where('owner_id', '=', project.owner_id).where('version', '=', project.version).where('deleting', '=', false).returningAll().executeTakeFirst();

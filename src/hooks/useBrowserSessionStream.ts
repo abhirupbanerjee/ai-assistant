@@ -10,6 +10,7 @@ export interface BrowserSessionStreamState {
   checkpoint: BrowserCheckpoint | null;
   frameDataUrl: string | null;
   connected: boolean;
+  epoch: number | null;
 }
 
 /**
@@ -23,6 +24,7 @@ export function useBrowserSessionStream(sessionId: string | null): BrowserSessio
   const [title, setTitle] = useState<string | null>(null);
   const [checkpoint, setCheckpoint] = useState<BrowserCheckpoint | null>(null);
   const [frameDataUrl, setFrameDataUrl] = useState<string | null>(null);
+  const [epoch, setEpoch] = useState<number | null>(null);
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
@@ -38,6 +40,12 @@ export function useBrowserSessionStream(sessionId: string | null): BrowserSessio
         if (event.type === 'frame' && typeof event.dataUrl === 'string') {
           setFrameDataUrl(event.dataUrl);
         } else if (event.type === 'state') {
+          setEpoch(typeof event.takeoverEpoch === 'number' ? event.takeoverEpoch : null);
+          if (event.state === 'expired' || event.state === 'terminated') {
+            es.close();
+            setFrameDataUrl(null);
+            setConnected(false);
+          }
           if (typeof event.state === 'string') setState(event.state as BrowserSessionState);
           if (typeof event.url === 'string') setUrl(event.url);
           if (typeof event.title === 'string') setTitle(event.title);
@@ -53,5 +61,5 @@ export function useBrowserSessionStream(sessionId: string | null): BrowserSessio
     };
   }, [sessionId]);
 
-  return { state, url, title, checkpoint, frameDataUrl, connected };
+  return { state, url, title, checkpoint, frameDataUrl, connected, epoch };
 }

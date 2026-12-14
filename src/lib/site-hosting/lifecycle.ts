@@ -1,14 +1,14 @@
 import { getSiteProject, createSiteProject, listSiteProjects, updateSiteProject, finishSiteDeletion, withSiteStorageLock, prepareLiveSeeds, siteHistory, initializeSiteDatabase, provisionSiteUser, readSiteHits } from '../db/compat';
 import { assertStage, hostingConfig, SiteError, siteOrigin } from './policy';
-import { saveSiteBuild, readSiteManifest, removeSiteFiles, removeSiteRevision, siteDiskUsage, listRevisionFiles } from './store';
+import { saveSiteBuild, readSiteManifest, removeSiteFiles, removeSiteRevision, siteDiskUsage, listRevisionFiles, witnessSiteCleanup } from './store';
 import { makePreviewToken } from './tokens';
 import { prepareHostedBuild } from './assemble';
 import { transitionSite } from './lifecycle-policy';
 import { verifyPreview } from './preview-smoke';
 import { packageWebsite } from '../site-gen/packager/zip';
-import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
-import { releaseDir } from './paths';
+import { projectDir, releaseDir } from './paths';
 import { LIMITS } from './policy';
 
 export type ProjectInput = Record<string, unknown>;
@@ -136,8 +136,13 @@ export async function manageSiteProject(ownerId: number, input: ProjectInput, ow
       // blocks on the row lock and then fails its version check, and a crash rolls
       // everything back so a retry just finishes removing what is left.
       let removed = 0;
-      for (const revision of candidates) if (await removeSiteRevision(project.id, revision)) removed++;
-      return { project: await update({}, 'cleanup'), removed };
+      let witnessed = false;
+      for (const revision of candidates) {
+        if (revision === project.storage_checkpoint) witnessed = await witnessSiteCleanup(project.id, revision);
+        if (await removeSiteRevision(project.id, revision)) removed++;
+      }
+      const emptied = witnessed && !(await readdir(join(projectDir(project.id), 'revisions'))).length;
+      return { project: await update(emptied ? { storage_checkpoint: 'cleaned' } : {}, 'cleanup'), removed };
     });
     default: throw new SiteError('UNKNOWN_SITE_ACTION');
   }

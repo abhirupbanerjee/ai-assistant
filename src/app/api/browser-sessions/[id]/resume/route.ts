@@ -14,7 +14,7 @@ interface RouteParams {
 export async function POST(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
-    await requireOwnedSession(id);
+    const session = await requireOwnedSession(id);
 
     if (!isSameOrigin(request)) {
       return NextResponse.json(
@@ -27,13 +27,14 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // takeover stays active and the snapshot reflects that.
     const snap = await getBrowserWorkerClient().resume(id);
     await updateBrowserSession(id, {
+      expiresAt: snap.expiresAt,
       state: snap.state,
       pendingCheckpoint: snap.checkpoint,
       currentUrl: snap.url,
       pageTitle: snap.title,
     });
 
-    return NextResponse.json({ success: true, state: snap.state, checkpoint: snap.checkpoint });
+    return NextResponse.json({ success: true, threadId: session.threadId, state: snap.state, checkpoint: snap.checkpoint });
   } catch (err) {
     const { status, body } = toErrorResponse(err);
     return NextResponse.json(body, { status });

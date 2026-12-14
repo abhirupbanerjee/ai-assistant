@@ -187,7 +187,7 @@ def diagnose(preview, docker, probe=https_probe):
     worker = worker_status(docker, app_env, preview)
     lines.append('worker=' + worker)
     ready = (not missing and route == 'valid' and resolved == 'present' and not tls_error and
-             status not in (None, 404, 502, 503, 504) and worker == 'ready_not_smoke_passed')
+             status in (401, 403) and worker == 'ready_not_smoke_passed')
     lines.append('overall=ready_for_owner_smoke' if ready else 'overall=not_ready')
     lines.append('smoke=not_run_by_this_diagnostic')
     return lines, ready

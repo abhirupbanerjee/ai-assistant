@@ -55,6 +55,23 @@ export async function removeSiteRevision(id: string, revision: string): Promise<
   await rm(dir, { recursive: true, force: true });
   return present;
 }
+
+/** Under the storage lock, record intent only for a revision we actually see.
+ * A retry after unlink but before DB commit can finish using this exact UUID.
+ * This receipt alone never authorizes a backup and is superseded by a new build. */
+export async function witnessSiteCleanup(id: string, revision: string): Promise<boolean> {
+  const receipt = join(projectDir(id), '.cleanup-revision');
+  const present = await stat(releaseDir(id, revision)).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== 'ENOENT') throw e;
+  });
+  if (present?.isDirectory()) {
+    await writeFile(receipt, revision, { mode: 0o600 });
+    return true;
+  }
+  return await readFile(receipt, 'utf8').catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== 'ENOENT') throw e;
+  }) === revision;
+}
 /** Byte count for the whole project directory, for owner disk-usage reporting. Never follows symlinks. */
 export async function siteDiskUsage(id: string): Promise<number> {
   let total = 0;

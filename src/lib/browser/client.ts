@@ -57,10 +57,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 class HttpBrowserWorkerClient implements BrowserWorkerClient {
-  createSession(sessionId: string, allowlist: string[]): Promise<BrowserWorkerSnapshot> {
+  createSession(sessionId: string, allowlist: string[], ttlMs?: number): Promise<BrowserWorkerSnapshot> {
     return request<BrowserWorkerSnapshot>('/sessions', {
       method: 'POST',
-      body: JSON.stringify({ sessionId, allowlist }),
+      body: JSON.stringify({ sessionId, allowlist, ttlMs }),
     });
   }
 
@@ -74,11 +74,11 @@ class HttpBrowserWorkerClient implements BrowserWorkerClient {
   executeAction(
     sessionId: string,
     action: BrowserAction,
-    confirmToken?: string
+    includeScreenshot?: boolean
   ): Promise<BrowserCommandResult> {
     return request<BrowserCommandResult>(`/sessions/${encodeURIComponent(sessionId)}/action`, {
       method: 'POST',
-      body: JSON.stringify({ action, confirmToken }),
+      body: JSON.stringify({ action, includeScreenshot }),
     });
   }
 

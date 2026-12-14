@@ -6,34 +6,15 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth';
-import {
-  createBrowserSession,
-  expireStaleBrowserSessions,
-  getBrowserSession,
-  getUserByEmail,
-  updateBrowserSession,
-} from '@/lib/db/compat';
-import { getToolConfig } from '@/lib/db/compat/tool-config';
-import { getBrowserWorkerClient, isBrowserWorkerConfigured } from '@/lib/browser/client';
-import { coerceAllowlist } from '@/lib/tools/browser';
-import { toErrorResponse } from './_helpers';
-
-const DEFAULT_TTL_MS = 15 * 60 * 1000;
+import { userOwnsThread } from '@/lib/db/compat';
+import { isBrowserWorkerConfigured } from '@/lib/browser/client';
+import { BrowserPolicyError, startBrowserSession } from '@/lib/tools/browser';
+import { isSameOrigin, requireDbUserId, toErrorResponse } from './_helpers';
 
 export async function POST(request: NextRequest) {
   try {
-    // Lazy expiry: opportunistically mark TTL-expired sessions before creating a new one.
-    void expireStaleBrowserSessions().catch(() => undefined);
-
-    const user = await getCurrentUser();
-    if (!user?.email) {
-      return NextResponse.json({ error: 'Unauthorized', code: 'AUTH_REQUIRED' }, { status: 401 });
-    }
-    const dbUser = await getUserByEmail(user.email);
-    if (!dbUser) {
-      return NextResponse.json({ error: 'User not found', code: 'USER_NOT_FOUND' }, { status: 404 });
-    }
+    const userId = await requireDbUserId();
+    if (!isSameOrigin(request)) return NextResponse.json({ error: 'Origin mismatch' }, { status: 403 });
 
     if (!isBrowserWorkerConfigured()) {
       return NextResponse.json(
@@ -46,51 +27,13 @@ export async function POST(request: NextRequest) {
     const threadId = typeof body.threadId === 'string' ? body.threadId : null;
     const startUrl = typeof body.startUrl === 'string' ? body.startUrl : undefined;
 
-    let allowlist = coerceAllowlist(body.allowlist);
-    if (allowlist.length === 0) {
-      const cfg = await getToolConfig('browser_task_start');
-      allowlist = coerceAllowlist((cfg?.config as Record<string, unknown> | undefined)?.allowlist);
+    if (threadId && !(await userOwnsThread(userId, threadId))) {
+      return NextResponse.json({ error: 'Thread not found' }, { status: 404 });
     }
-    if (allowlist.length === 0) {
-      return NextResponse.json(
-        { error: 'No allowed domains configured for browser automation', code: 'DOMAIN_ALLOWLIST_EMPTY' },
-        { status: 400 }
-      );
-    }
-
-    const session = await createBrowserSession({
-      userId: dbUser.id,
-      threadId,
-      allowlist,
-      expiresInMs: DEFAULT_TTL_MS,
-    });
-
-    const client = getBrowserWorkerClient();
-    const snap = await client.createSession(session.sessionId, allowlist);
-    await updateBrowserSession(session.sessionId, { workerSessionId: snap.workerSessionId });
-
-    if (startUrl) {
-      const nav = await client.executeAction(session.sessionId, { type: 'navigate', url: startUrl });
-      await updateBrowserSession(session.sessionId, {
-        state: nav.state,
-        pendingCheckpoint: nav.checkpoint,
-        currentUrl: nav.observation?.url ?? null,
-        pageTitle: nav.observation?.title ?? null,
-      });
-    }
-
-    const observation = await client.observe(session.sessionId, true);
-    await updateBrowserSession(session.sessionId, {
-      state: observation.state,
-      currentUrl: observation.url,
-      pageTitle: observation.title,
-      pendingCheckpoint: observation.checkpoint,
-      lastAriaJson: JSON.stringify(observation.aria),
-    });
-
-    const info = await getBrowserSession(session.sessionId);
-    return NextResponse.json({ session: info, observation }, { status: 201 });
+    const result = await startBrowserSession(userId, threadId, null, startUrl);
+    return NextResponse.json(result, { status: 201 });
   } catch (err) {
+    if (err instanceof BrowserPolicyError) return NextResponse.json({ error: err.message }, { status: 403 });
     const { status, body } = toErrorResponse(err);
     return NextResponse.json(body, { status });
   }

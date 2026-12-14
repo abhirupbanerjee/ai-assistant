@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { saveSiteBuild, readSiteFile, readSiteManifest, siteDiskUsage, listRevisionFiles } from './store';
+import { saveSiteBuild, readSiteFile, readSiteManifest, siteDiskUsage, listRevisionFiles, witnessSiteCleanup, removeSiteRevision } from './store';
 import { makePreviewToken, checkPreviewToken } from './tokens';
 import { assembleHostedPages } from './assemble';
 
@@ -39,6 +39,22 @@ test('immutable multi-page builds serve only allowlisted files; revisions stay s
     assert.match(html['index.html'] as string, /about.html/);
     assert.ok(Object.values(html).every(v => typeof v === 'string'), 'assembler output stays text-only');
   } finally { if (previous === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous; await rm(root, { force: true, recursive: true }); }
+});
+test('cleanup retry evidence identifies the exact previously observed revision', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'site-cleanup-test-'));
+  const previous = process.env.DATA_DIR;
+  process.env.DATA_DIR = root;
+  try {
+    const id = randomUUID();
+    const { revision } = await saveSiteBuild(id, { files: { 'index.html': 'draft' } });
+    assert.equal(await witnessSiteCleanup(id, revision), true);
+    await removeSiteRevision(id, revision); // interrupted before registry commit
+    assert.equal(await witnessSiteCleanup(id, revision), true);
+    assert.equal(await witnessSiteCleanup(id, randomUUID()), false);
+  } finally {
+    if (previous === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous;
+    await rm(root, { force: true, recursive: true });
+  }
 });
 test('preview capabilities are bound to site/revision, expire and reject tampering', () => {
   const original = { ...process.env };

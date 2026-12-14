@@ -198,9 +198,9 @@ def base_invariants(model):
     volumes = model.get('volumes', {})
     require(volumes.get('letsencrypt', {}).get('name') == 'policy-bot-letsencrypt',
             'Existing policy-bot-letsencrypt volume name was not preserved.')
-    require(volumes.get('policybot-pgdata', {}).get('name') == 'policybot-pgdata',
-            'Existing policybot-pgdata volume name was not preserved.')
     if 'postgres' in services:
+        require(volumes.get('policybot-pgdata', {}).get('name') == 'policybot-pgdata',
+                'Existing policybot-pgdata volume name was not preserved.')
         pg_mounts = mounts(services['postgres'], '/var/lib/postgresql/data')
         require(len(pg_mounts) == 1 and pg_mounts[0].get('type') == 'volume' and
                 pg_mounts[0].get('source') == 'policybot-pgdata',
@@ -223,7 +223,14 @@ def validate(model, enabled, managed):
     if not managed:
         return  # An explicit external proxy owns hosted-site routing and TLS.
 
-    app_labels = labels(app)
+    require('postgres' in services, 'Managed hosting requires the PostgreSQL service.')
+    app_labels = dict(labels(app))
+    # Some Compose versions re-escape literal dollars when serializing config.
+    # Adapt only this label, only here; router() also checks live Docker labels.
+    key = 'traefik.http.routers.sites.rule'
+    rule = app_labels.get(key, '')
+    if rule.endswith('$$`)'):
+        app_labels[key] = rule[:-4] + '$`)'
     require(app_labels.get('traefik.http.routers.app.rule') == 'Host(`' + assistant + '`)',
             'DOMAIN and NEXTAUTH_URL disagree.')
     router(app_labels, base, assistant)

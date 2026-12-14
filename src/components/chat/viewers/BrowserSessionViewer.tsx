@@ -8,6 +8,7 @@ import type { BrowserInputEvent, BrowserSessionState } from '@/types/browser';
 interface BrowserSessionViewerProps {
   sessionId: string;
   onClose: () => void;
+  onResume: (threadId: string, sessionId: string) => boolean;
 }
 
 const STATE_STYLES: Record<BrowserSessionState, string> = {
@@ -27,16 +28,15 @@ const INPUT_FLUSH_MS = 120;
 /** Max events per dispatch (matches the route + worker validation). */
 const MAX_EVENTS = 50;
 
-export default function BrowserSessionViewer({ sessionId, onClose }: BrowserSessionViewerProps) {
-  const { state, url, title, checkpoint, frameDataUrl, connected } = useBrowserSessionStream(sessionId);
+export default function BrowserSessionViewer({ sessionId, onClose, onResume }: BrowserSessionViewerProps) {
+  const { state, url, title, checkpoint, frameDataUrl, connected, epoch } = useBrowserSessionStream(sessionId);
   const [busy, setBusy] = useState<'takeover' | 'resume' | null>(null);
   const [task, setTask] = useState<string | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
   const [frameFocused, setFrameFocused] = useState(false);
 
-  // Takeover epoch: tracked from takeover/resume responses; input dispatches
-  // carry it so the worker can reject events from a stale takeover period.
-  const epochRef = useRef<number | null>(null);
+  const inputTail = useRef(Promise.resolve(true));
+  const ended = state === 'expired' || state === 'terminated';
   const queueRef = useRef<BrowserInputEvent[]>([]);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -70,23 +70,23 @@ export default function BrowserSessionViewer({ sessionId, onClose }: BrowserSess
     setBusy(action);
     setInputError(null);
     try {
-      const res = await fetch(`/api/browser-sessions/${encodeURIComponent(sessionId)}${path}`, {
-        method: 'POST',
-      });
-      if (res.ok) {
-        const d = (await res.json()) as { state?: string; checkpoint?: string | null };
-        if (action === 'takeover' && d.state === 'takeover') {
-          // The takeover response does not carry the epoch; fetch the session
-          // snapshot state via the next input dispatch rejection if needed.
-          // Epoch starts unknown; the first dispatch validates it server-side.
-          epochRef.current = null;
-        }
-        if (action === 'resume') {
-          epochRef.current = null;
+      if (action === 'resume' && !(await flush())) {
+        setInputError('Some input was lost. Check the page before returning control.');
+        inputTail.current = Promise.resolve(true);
+        return;
+      }
+      const res = await fetch(`/api/browser-sessions/${encodeURIComponent(sessionId)}${path}`, { method: 'POST' });
+      if (!res.ok) throw new Error();
+      const d = await res.json();
+      if (action === 'resume') {
+        if (d.state === 'takeover') {
+          setInputError('Finish the private step in the browser before returning control.');
+        } else if (d.state === 'observing' && (!d.threadId || !onResume(d.threadId, sessionId))) {
+          setInputError('Control returned. Ask the agent to continue in the original conversation.');
         }
       }
     } catch {
-      /* the SSE stream will reconcile state */
+      setInputError('Could not change browser control. Check your connection and try again.');
     } finally {
       setBusy(null);
     }
@@ -118,57 +118,41 @@ export default function BrowserSessionViewer({ sessionId, onClose }: BrowserSess
     };
   }, []);
 
-  const flush = useCallback(async () => {
+  const flush = useCallback(() => {
+    if (flushTimerRef.current !== null) clearTimeout(flushTimerRef.current);
     flushTimerRef.current = null;
-    const events = queueRef.current.splice(0, MAX_EVENTS);
-    if (events.length === 0 || !isTakeover) return;
-
-    // Discover the epoch lazily: takeover snapshots are fetched via GET.
-    try {
-      let epoch = epochRef.current;
-      if (epoch === null) {
-        const snapRes = await fetch(`/api/browser-sessions/${encodeURIComponent(sessionId)}/snapshot`);
-        if (snapRes.ok) {
-          const snap = (await snapRes.json()) as { takeoverEpoch?: number };
-          if (typeof snap.takeoverEpoch === 'number') epoch = snap.takeoverEpoch;
-        }
-        if (epoch === null) {
-          setInputError('Input is not synced with the session. Toggle Take over again.');
-          return;
-        }
-        epochRef.current = epoch;
+    const events = queueRef.current.splice(0);
+    if (!events.length || !isTakeover || epoch === null) return inputTail.current;
+    // Capture the epoch before waiting so old keystrokes never enter a new takeover.
+    inputTail.current = inputTail.current.then(async (previousOk) => {
+      if (!previousOk) return false;
+      try {
+        const res = await fetch(`/api/browser-sessions/${encodeURIComponent(sessionId)}/input`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ events, epoch }),
+        });
+        if (!res.ok) throw new Error();
+        const d: BrowserInputResponse = await res.json();
+        if (!d.success || d.accepted !== events.length) throw new Error();
+        return true;
+      } catch {
+        setInputError('Input stopped. Check the page and press Return control to reset input.');
+        return false;
       }
-
-      const res = await fetch(`/api/browser-sessions/${encodeURIComponent(sessionId)}/input`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ events, epoch }),
-      });
-      if (res.ok) {
-        const d = (await res.json()) as BrowserInputResponse;
-        epochRef.current = d.epoch;
-        if (!d.success && d.message) setInputError(d.message);
-        else setInputError(null);
-      } else if (res.status === 403 || res.status === 404) {
-        setInputError('Input stopped working. Reopen the panel and take over again.');
-      } else {
-        setInputError('Input could not be delivered. Check your connection.');
-      }
-    } catch {
-      setInputError('Input could not be delivered. Check your connection.');
-    }
-  }, [isTakeover, sessionId]);
+    });
+    return inputTail.current;
+  }, [isTakeover, epoch, sessionId]);
 
   const enqueue = useCallback(
     (event: BrowserInputEvent) => {
-      if (!isTakeover || !frameFocused) return;
-      if (queueRef.current.length >= MAX_EVENTS) return;
+      if (!isTakeover || busy || !connected || epoch === null || (!frameFocused && event.type !== 'click')) return;
+      if (queueRef.current.length >= MAX_EVENTS) void flush();
       queueRef.current.push(event);
       if (flushTimerRef.current === null) {
         flushTimerRef.current = setTimeout(() => void flush(), INPUT_FLUSH_MS);
       }
     },
-    [isTakeover, frameFocused, flush]
+    [isTakeover, frameFocused, flush, busy, connected, epoch]
   );
 
   // Keyboard capture: only when the frame wrapper has focus and takeover is
@@ -197,21 +181,13 @@ export default function BrowserSessionViewer({ sessionId, onClose }: BrowserSess
     if (text) enqueue({ type: 'paste', text });
   };
 
-  // Clear any queued input and the stale epoch when takeover ends, whatever the
-  // cause (button, SSE state change, session expiry) — the next takeover period
-  // is a fresh epoch discovered lazily on the first dispatch.
   useEffect(() => {
-    if (!isTakeover) {
-      queueRef.current = [];
-      epochRef.current = null;
-      if (flushTimerRef.current !== null) {
-        clearTimeout(flushTimerRef.current);
-        flushTimerRef.current = null;
-      }
-      setInputError(null);
-      setFrameFocused(false);
-    }
-  }, [isTakeover]);
+    queueRef.current = [];
+    inputTail.current = Promise.resolve(true);
+    if (flushTimerRef.current !== null) clearTimeout(flushTimerRef.current);
+    flushTimerRef.current = null;
+    if (!isTakeover) setFrameFocused(false);
+  }, [isTakeover, epoch]);
 
   useEffect(
     () => () => {
@@ -231,7 +207,7 @@ export default function BrowserSessionViewer({ sessionId, onClose }: BrowserSess
           </div>
           {task && <div className="truncate text-xs text-gray-300">{task}</div>}
           <div className="truncate text-xs text-gray-500">
-            {hostname ? `Signed in page: ${hostname}` : url || 'connecting…'}
+            {hostname ? `Page: ${hostname}` : url || 'connecting…'}
           </div>
         </div>
         <button
@@ -259,7 +235,7 @@ export default function BrowserSessionViewer({ sessionId, onClose }: BrowserSess
             {frameFocused ? 'input live — click the page, type, paste' : 'click the page to capture input'}
           </span>
         )}
-        {!connected && (
+        {!connected && !ended && (
           <span className="flex items-center gap-1 text-red-400">
             <Loader2 className="h-3 w-3 animate-spin" /> reconnecting…
           </span>
@@ -325,7 +301,7 @@ export default function BrowserSessionViewer({ sessionId, onClose }: BrowserSess
             }}
           />
         ) : (
-          <span className="px-4 text-sm text-gray-500">Waiting for first frame…</span>
+          <span className="px-4 text-sm text-gray-500">{ended ? 'Session ended' : 'Waiting for first frame…'}</span>
         )}
         {isTakeover && !frameFocused && (
           <div className="pointer-events-none absolute inset-x-0 top-2 flex justify-center">
@@ -338,24 +314,25 @@ export default function BrowserSessionViewer({ sessionId, onClose }: BrowserSess
 
       {/* Actions */}
       <div className="flex items-center gap-2 border-t border-gray-700 px-4 py-3">
-        {isFinalConfirm ? (
+        {isFinalConfirm && (
           <div className="flex flex-1 items-center justify-center gap-2 rounded-md bg-orange-600/20 px-3 py-2 text-sm font-medium text-orange-300">
             <ShieldAlert className="h-4 w-4" />
-            Final action requires you — review the summary in chat
+            Take over to review and click the final action yourself.
           </div>
-        ) : isTakeover ? (
+        )}
+        {ended ? null : isTakeover ? (
           <button
             onClick={() => post('/resume', 'resume')}
-            disabled={busy !== null}
+            disabled={busy !== null || !connected}
             className="flex flex-1 items-center justify-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
             <RotateCcw className="h-4 w-4" />
-            {busy === 'resume' ? 'Returning control…' : 'Return control to agent'}
+            {busy === 'resume' ? 'Returning control…' : 'Return control and continue in chat'}
           </button>
         ) : (
           <button
             onClick={() => post('/takeover', 'takeover')}
-            disabled={busy !== null}
+            disabled={busy !== null || !connected}
             className="flex flex-1 items-center justify-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
             <Hand className="h-4 w-4" />

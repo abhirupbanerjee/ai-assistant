@@ -10,7 +10,7 @@
 import { chromium, Browser, BrowserContext, Page } from 'playwright';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
-import { createEgressGuard } from './egress';
+import { createEgressGuard, isAllowed } from './egress';
 import { logger } from './logger';
 import type {
   Action,
@@ -34,7 +34,6 @@ interface Session {
   state: BrowserState;
   checkpoint: Checkpoint | null;
   allowlist: string[];
-  lastFrame?: string;
   lastUrl: string;
   lastTitle: string;
   lastActivity: number;
@@ -44,8 +43,7 @@ interface Session {
    * human input must carry the current epoch or it is rejected as stale.
    */
   takeoverEpoch: number;
-  /** Queued human input for ordered application during the current takeover. */
-  pendingInput: InputEvent[];
+  ttlMs: number;
 }
 
 /** Selectors that the agent is NEVER allowed to fill (credential/payment data). */
@@ -83,7 +81,7 @@ export class BrowserSessionManager extends EventEmitter {
     logger.info('Chromium launched (sandbox enabled)');
   }
 
-  async createSession(sessionId: string, allowlist: string[]): Promise<SessionSnapshot> {
+  async createSession(sessionId: string, allowlist: string[], ttlMs = this.ttlMs): Promise<SessionSnapshot> {
     await this.start();
     if (this.sessions.has(sessionId)) {
       throw new Error(`Session ${sessionId} already exists`);
@@ -93,10 +91,17 @@ export class BrowserSessionManager extends EventEmitter {
     const context = await this.browser.newContext({
       viewport: { width: 1280, height: 800 },
       locale: 'en-US',
+      serviceWorkers: 'block',
       // No storageState / no persistent context → no cookie persistence.
     });
-    const page = await context.newPage();
-    await context.route('**/*', createEgressGuard(allowlist));
+    let page: Page;
+    try {
+      await context.route('**/*', createEgressGuard(allowlist));
+      page = await context.newPage();
+    } catch (error) {
+      await context.close().catch(() => undefined);
+      throw error;
+    }
 
     const workerSessionId = randomUUID();
     const session: Session = {
@@ -110,9 +115,9 @@ export class BrowserSessionManager extends EventEmitter {
       lastUrl: 'about:blank',
       lastTitle: '',
       lastActivity: Date.now(),
-      ttlTimer: this.scheduleTtl(sessionId),
+      ttlMs,
+      ttlTimer: this.scheduleTtl(sessionId, ttlMs),
       takeoverEpoch: 0,
-      pendingInput: [],
     };
     this.sessions.set(sessionId, session);
 
@@ -120,26 +125,33 @@ export class BrowserSessionManager extends EventEmitter {
     return this.getSnapshot(sessionId);
   }
 
-  private scheduleTtl(sessionId: string): NodeJS.Timeout {
+  private scheduleTtl(sessionId: string, delay: number): NodeJS.Timeout {
     return setTimeout(() => {
       const s = this.sessions.get(sessionId);
       if (!s) return;
-      if (Date.now() - s.lastActivity >= this.ttlMs) {
+      if (Date.now() - s.lastActivity >= s.ttlMs) {
         logger.info('Session expired by TTL', { sessionId });
-        this.terminate(sessionId).catch((err) =>
+        this.terminate(sessionId, 'expired').catch((err) =>
           logger.warn('TTL terminate failed', { err: String(err) })
         );
       } else {
-        s.ttlTimer = this.scheduleTtl(sessionId);
+        s.ttlTimer = this.scheduleTtl(sessionId, s.lastActivity + s.ttlMs - Date.now());
       }
-    }, this.ttlMs);
+    }, delay);
   }
 
-  private getSession(sessionId: string): Session {
+  private getSession(sessionId: string, active = false): Session {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error(`Unknown session: ${sessionId}`);
-    session.lastActivity = Date.now();
+    if (active) session.lastActivity = Date.now();
     return session;
+  }
+
+  hasSession(id: string): boolean { return this.sessions.has(id); }
+
+  expiresAt(sessionId: string): string {
+    const session = this.getSession(sessionId);
+    return new Date(session.lastActivity + session.ttlMs).toISOString();
   }
 
   getSnapshot(sessionId: string): SessionSnapshot {
@@ -155,13 +167,10 @@ export class BrowserSessionManager extends EventEmitter {
   }
 
   /** Build a sanitized ARIA-like tree. `value` attributes are never read. */
-  private async buildAria(page: Page): Promise<AriaNode[]> {
-    return page.evaluate((): AriaNode[] => {
+  private async buildAria(page: Page, offset: number) {
+    return page.evaluate(start => {
       const out: AriaNode[] = [];
-      const seen = new Set<Element>();
-      const nodes = Array.from(
-        document.querySelectorAll('a, button, input, select, textarea, [role]')
-      ).slice(0, 200);
+      const nodes = document.querySelectorAll('a, button, input, select, textarea, [role]');
 
       const cssEscape = (s: string): string => {
         try {
@@ -176,9 +185,9 @@ export class BrowserSessionManager extends EventEmitter {
       const attrEscape = (s: string): string =>
         s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
-      for (const el of nodes) {
-        if (seen.has(el)) continue;
-        seen.add(el);
+      const end = Math.min(start + 200, nodes.length);
+      for (let i = start; i < end; i++) {
+        const el = nodes[i];
         const tag = el.tagName.toLowerCase();
         const role = el.getAttribute('role') || tag;
         const name = (
@@ -197,10 +206,18 @@ export class BrowserSessionManager extends EventEmitter {
         else if (el.getAttribute('aria-label')) selector = `[aria-label="${attrEscape(el.getAttribute('aria-label')!)}"]`;
         else selector = tag;
 
+        if (document.querySelectorAll(selector).length !== 1) {
+          const path: string[] = [];
+          for (let node: Element | null = el; node; node = node.parentElement) {
+            const parent: Element | null = node.parentElement;
+            path.unshift(parent ? ':nth-child(' + (Array.from(parent.children).indexOf(node) + 1) + ')' : ':root');
+          }
+          selector = path.join(' > ');
+        }
         out.push({ role, name, selector });
       }
-      return out;
-    });
+      return { aria: out, nextOffset: end < nodes.length ? end : undefined };
+    }, offset);
   }
 
   /** Detect login / MFA / CAPTCHA / payment → require user takeover. */
@@ -217,7 +234,7 @@ export class BrowserSessionManager extends EventEmitter {
       return { state: 'takeover', checkpoint: 'takeover' };
     }
 
-    const passwordCount = await page.locator('input[type="password"]').count().catch(() => 0);
+    const passwordCount = await page.locator('input[type="password"], input[autocomplete="one-time-code"]').count().catch(() => 0);
     if (passwordCount > 0) return { state: 'takeover', checkpoint: 'takeover' };
 
     const cardCount = await page
@@ -238,12 +255,13 @@ export class BrowserSessionManager extends EventEmitter {
     }
   }
 
-  async observe(sessionId: string, includeScreenshot: boolean): Promise<Observation> {
+  async observe(sessionId: string, includeScreenshot: boolean, offset = 0): Promise<Observation> {
     const session = this.getSession(sessionId);
     await this.refreshMeta(session);
 
     const detected = await this.detectSensitiveState(session.page);
     if (detected.state === 'takeover') {
+      if (session.state !== 'takeover') session.takeoverEpoch++;
       session.state = 'takeover';
       session.checkpoint = 'takeover';
     } else if (session.state === 'created' || session.state === 'needs_form_input') {
@@ -251,6 +269,7 @@ export class BrowserSessionManager extends EventEmitter {
       session.checkpoint = null;
     }
 
+    this.emit('state', sessionId);
     // Privacy: during takeover the agent gets checkpoint status only — no page
     // text, no ARIA tree, no screenshots, no full URL/title. Live frames stay
     // available exclusively to the authorized human viewer via the SSE stream.
@@ -265,10 +284,14 @@ export class BrowserSessionManager extends EventEmitter {
       };
     }
 
-    const aria = await this.buildAria(session.page);
+    const { aria, nextOffset } = await this.buildAria(session.page, offset);
     let screenshotDataUrl: string | undefined;
     if (includeScreenshot) {
-      screenshotDataUrl = await this.captureFrame(session);
+      const image = await session.page.screenshot({
+        type: 'jpeg', quality: 65,
+        mask: [session.page.locator('input, textarea, select, [contenteditable], iframe')],
+      });
+      screenshotDataUrl = 'data:image/jpeg;base64,' + image.toString('base64');
     }
 
     return {
@@ -277,6 +300,7 @@ export class BrowserSessionManager extends EventEmitter {
       state: session.state,
       checkpoint: session.checkpoint,
       aria,
+      nextOffset,
       screenshotDataUrl,
     };
   }
@@ -293,7 +317,6 @@ export class BrowserSessionManager extends EventEmitter {
   private async captureFrame(session: Session): Promise<string> {
     const buf = await session.page.screenshot({ type: 'jpeg', quality: 65 });
     const dataUrl = `data:image/jpeg;base64,${buf.toString('base64')}`;
-    session.lastFrame = dataUrl;
     return dataUrl;
   }
 
@@ -305,23 +328,42 @@ export class BrowserSessionManager extends EventEmitter {
   async executeAction(
     sessionId: string,
     action: Action,
-    confirmToken?: string
+    includeScreenshot = false
   ): Promise<CommandResult> {
-    const session = this.getSession(sessionId);
+    const session = this.getSession(sessionId, true);
+    if (session.state === 'takeover' || session.state === 'final_confirm') {
+      return { success: false, state: session.state, checkpoint: session.checkpoint,
+        message: 'Waiting for the user to take control and return the session.' };
+    }
 
-    if (session.state === 'takeover') {
-      return {
-        success: false,
-        state: session.state,
-        checkpoint: session.checkpoint,
-        message: 'Session is in user takeover. Agent observation and control are suspended.',
-      };
+    if (action.type === 'observe') {
+      const offset = action.offset ?? 0;
+      if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid observation offset');
+      return this.afterAction(session, includeScreenshot, offset);
+    }
+    if ((await this.detectSensitiveState(session.page)).state === 'takeover') {
+      await this.takeover(sessionId);
+      return { success: false, state: 'takeover', checkpoint: 'takeover', message: 'Private step requires takeover.' };
+    }
+    if (action.type !== 'navigate') {
+      const locator = session.page.locator(action.selector);
+      if (await locator.count() !== 1) {
+        session.state = 'needs_form_input';
+        session.checkpoint = 'needs_form_input';
+        this.emit('state', sessionId);
+        return { success: false, state: session.state, checkpoint: session.checkpoint,
+          message: 'The selector must match exactly one element. Observe the page again.' };
+      }
     }
 
     switch (action.type) {
       case 'navigate': {
+        const url = new URL(action.url);
+        if (!['http:', 'https:'].includes(url.protocol) || !isAllowed(url, session.allowlist)) {
+          throw new Error('Navigation outside the allowed domains');
+        }
         await session.page.goto(action.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-        return this.afterAction(session);
+        return this.afterAction(session, includeScreenshot);
       }
       case 'fill': {
         if (SENSITIVE_SELECTOR_RE.test(action.selector)) {
@@ -332,19 +374,9 @@ export class BrowserSessionManager extends EventEmitter {
             message: 'Refusing to fill a sensitive field (password/OTP/card). This requires user takeover.',
           };
         }
-        const locator = session.page.locator(action.selector).first();
-        if ((await locator.count()) === 0) {
-          session.state = 'needs_form_input';
-          session.checkpoint = 'needs_form_input';
-          return {
-            success: false,
-            state: session.state,
-            checkpoint: session.checkpoint,
-            message: `Could not find form field matching selector "${action.selector}".`,
-          };
-        }
+        const locator = session.page.locator(action.selector);
         await locator.fill(action.value);
-        return this.afterAction(session);
+        return this.afterAction(session, includeScreenshot);
       }
       case 'select': {
         if (SENSITIVE_SELECTOR_RE.test(action.selector)) {
@@ -355,27 +387,21 @@ export class BrowserSessionManager extends EventEmitter {
             message: 'Refusing to select a sensitive field. This requires user takeover.',
           };
         }
-        const locator = session.page.locator(action.selector).first();
-        if ((await locator.count()) === 0) {
-          session.state = 'needs_form_input';
-          session.checkpoint = 'needs_form_input';
-          return {
-            success: false,
-            state: session.state,
-            checkpoint: session.checkpoint,
-            message: `Could not find select element matching selector "${action.selector}".`,
-          };
-        }
+        const locator = session.page.locator(action.selector);
         await locator.selectOption(action.value);
-        return this.afterAction(session);
+        return this.afterAction(session, includeScreenshot);
       }
       case 'click': {
-        const irreversible = await this.isIrreversibleTarget(session, action.selector);
-        if (irreversible) {
-          if (session.state === 'final_confirm' && confirmToken) {
-            await session.page.locator(action.selector).first().click();
-            return this.afterAction(session);
-          }
+        // Inspect and click the same DOM node. Evaluate the pattern in Node,
+        // since the page cannot access module-level constants.
+        const target = await session.page.locator(action.selector).elementHandle();
+        const label = await target.evaluate(el => {
+          const control = el.closest('button, a, input, [role="button"]') ?? el;
+          return [control.textContent, control.getAttribute('aria-label'), control.getAttribute('title'),
+            control instanceof HTMLInputElement ? control.value : ''].join(' ');
+        });
+        if (IRREVERSIBLE_TEXT_RE.test(label.replace(/\s+/g, ' '))) {
+          await target.dispose();
           session.state = 'final_confirm';
           session.checkpoint = 'final_confirm';
           this.emit('state', sessionId);
@@ -387,96 +413,29 @@ export class BrowserSessionManager extends EventEmitter {
               'This action is irreversible and requires explicit user confirmation. Present a summary and have the user click the final action in the panel.',
           };
         }
-        const locator = session.page.locator(action.selector).first();
-        if ((await locator.count()) === 0) {
-          session.state = 'needs_form_input';
-          session.checkpoint = 'needs_form_input';
-          return {
-            success: false,
-            state: session.state,
-            checkpoint: session.checkpoint,
-            message: `Could not find clickable element matching selector "${action.selector}".`,
-          };
-        }
-        await locator.click();
-        return this.afterAction(session);
+        try { await target.click(); } finally { await target.dispose(); }
+        return this.afterAction(session, includeScreenshot);
       }
       default:
         return { success: false, state: session.state, checkpoint: session.checkpoint, message: 'Unknown action type' };
     }
   }
 
-  private async isIrreversibleTarget(session: Session, selector: string): Promise<boolean> {
-    try {
-      return await session.page.evaluate((sel: string): boolean => {
-        let el: Element | null = null;
-        try {
-          el = document.querySelector(sel);
-        } catch {
-          return false;
-        }
-        if (!el) return false;
-        const text = (el.textContent || '') + ' ' + ((el as HTMLInputElement).value || '');
-        return IRREVERSIBLE_TEXT_RE.test(text);
-      }, selector);
-    } catch {
-      return false;
-    }
-  }
-
-  private async afterAction(session: Session): Promise<CommandResult> {
-    await session.page
-      .waitForLoadState('domcontentloaded', { timeout: 15000 })
-      .catch(() => undefined);
-    await this.refreshMeta(session);
-
-    const detected = await this.detectSensitiveState(session.page);
-    if (detected.state === 'takeover') {
-      session.state = 'takeover';
-      session.checkpoint = 'takeover';
-      session.takeoverEpoch += 1; // entering a new takeover period
-      session.pendingInput = [];
-      this.emit('state', session.appSessionId);
-
-      // Privacy: checkpoint status only — no page text, aria, or screenshots
-      // from the sensitive page reach the agent.
-      return {
-        success: true,
-        state: session.state,
-        checkpoint: session.checkpoint,
-        observation: {
-          url: this.redactUrl(session.lastUrl),
-          title: '',
-          state: session.state,
-          checkpoint: session.checkpoint,
-          aria: [],
-          message: 'Session entered user takeover. Observation content is withheld from the agent.',
-        },
-      };
-    }
-
-    const aria = await this.buildAria(session.page);
-    return {
-      success: true,
-      state: session.state,
-      checkpoint: session.checkpoint,
-      observation: {
-        url: session.lastUrl,
-        title: session.lastTitle,
-        state: session.state,
-        checkpoint: session.checkpoint,
-        aria,
-      },
-    };
+  private async afterAction(session: Session, includeScreenshot: boolean, offset = 0): Promise<CommandResult> {
+    await session.page.waitForLoadState('domcontentloaded', { timeout: 15000 });
+    // Give client-rendered controls a bounded chance to settle.
+    await session.page.waitForLoadState('networkidle', { timeout: 1500 }).catch(() => undefined);
+    session.lastActivity = Date.now();
+    const observation = await this.observe(session.appSessionId, includeScreenshot, offset);
+    return { success: true, state: observation.state, checkpoint: observation.checkpoint, observation };
   }
 
   async takeover(sessionId: string): Promise<SessionSnapshot> {
-    const session = this.getSession(sessionId);
+    const session = this.getSession(sessionId, true);
     session.state = 'takeover';
     session.checkpoint = 'takeover';
     // A new takeover period: stale input from any previous period is invalid.
     session.takeoverEpoch += 1;
-    session.pendingInput = [];
     this.emit('state', sessionId);
     return this.getSnapshot(sessionId);
   }
@@ -488,12 +447,12 @@ export class BrowserSessionManager extends EventEmitter {
    * fresh observation cycle (the next observe() call builds full content).
    */
   async resume(sessionId: string): Promise<SessionSnapshot> {
-    const session = this.getSession(sessionId);
+    const session = this.getSession(sessionId, true);
+    if (session.state !== 'takeover') throw new Error('Take over before returning control');
     // Handback: invalidate any in-flight/late input events immediately.
     session.takeoverEpoch += 1;
-    session.pendingInput = [];
-    session.lastFrame = undefined;
 
+    await this.refreshMeta(session);
     const detected = await this.detectSensitiveState(session.page);
     if (detected.state === 'takeover') {
       // Still a sensitive sign-in screen — keep takeover active.
@@ -541,23 +500,24 @@ export class BrowserSessionManager extends EventEmitter {
 
     let accepted = 0;
     for (const event of events) {
+      if (session.state !== 'takeover' || epoch !== session.takeoverEpoch) break;
       try {
         await this.applyInputEvent(session, event);
         accepted += 1;
-      } catch (err) {
+      } catch {
         // Log the event type and failure only — never the payload.
         logger.warn('Human input event failed', {
           sessionId,
           eventType: event.type,
-          err: err instanceof Error ? err.message : String(err),
         });
+        break;
       }
     }
 
     session.lastActivity = Date.now();
     await this.refreshMeta(session);
     return {
-      success: true,
+      success: accepted === events.length,
       accepted,
       epoch: session.takeoverEpoch,
       state: session.state,
@@ -603,11 +563,12 @@ export class BrowserSessionManager extends EventEmitter {
     }
   }
 
-  async terminate(sessionId: string): Promise<void> {
+  async terminate(sessionId: string, state: 'terminated' | 'expired' = 'terminated'): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session) return;
     clearTimeout(session.ttlTimer);
     this.sessions.delete(sessionId);
+    this.emit('ended', sessionId, state);
     try {
       await session.context.close();
     } catch (err) {

@@ -24,8 +24,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    await getBrowserWorkerClient().takeover(id);
-    await updateBrowserSession(id, { state: 'takeover', pendingCheckpoint: 'takeover' });
+    const snap = await getBrowserWorkerClient().takeover(id);
+    await updateBrowserSession(id, { expiresAt: snap.expiresAt, state: 'takeover', pendingCheckpoint: 'takeover' });
 
     return NextResponse.json({ success: true, state: 'takeover', checkpoint: 'takeover' });
   } catch (err) {

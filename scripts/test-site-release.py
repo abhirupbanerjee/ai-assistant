@@ -270,6 +270,8 @@ class StubReleaseTests(unittest.TestCase):
                 self.assertEqual(files_of(calls[0]), expected_files)
                 self.assertEqual(calls[0][-len(expected_action):], expected_action)
                 self.assertEqual(calls[0].count('-f'), len(expected_files))
+                if target == 'build-app-nocache':
+                    self.assertEqual(calls, [calls[0], calls[0][:-2] + ['up', '-d']])
         self.clear_record()
         _, calls = self.run_target('build-nocache')
         self.assertEqual(len(calls), 2)
@@ -375,6 +377,33 @@ sys.exit(1)
 
 
 class SemanticTests(unittest.TestCase):
+    def test_rendered_anchor_only(self):
+        model = hosting_model()
+        labels = model['services']['app']['labels']
+        key = 'traefik.http.routers.sites.rule'
+        canonical = labels[key]
+        labels[key] = canonical.replace('$`)', '$$`)')
+        release.validate(model, True, True)
+        with self.assertRaises(release.CheckError):
+            release.router(labels, 'sites.example.test')  # live labels remain strict
+        for suffix in ('`)', '$$$`)', '$`) || Host(`other.test`)'):
+            labels[key] = canonical.replace('$`)', suffix)
+            with self.assertRaises(release.CheckError):
+                release.validate(model, True, True)
+
+    def test_postgres_profile(self):
+        model = base_model()
+        release.validate(model, False, False)
+        model['volumes']['policybot-pgdata']['name'] = 'other'
+        with self.assertRaises(release.CheckError):
+            release.validate(model, False, False)
+        del model['services']['postgres'], model['volumes']['policybot-pgdata']
+        release.validate(model, False, False)
+        model = hosting_model()
+        del model['services']['postgres']
+        with self.assertRaises(release.CheckError):
+            release.validate(model, True, True)
+
     def test_alternate_domain_and_hosts(self):
         model = hosting_model()
         env = model['services']['app']['environment']
@@ -435,6 +464,10 @@ class DiagnosticTests(unittest.TestCase):
             self.assertNotIn(sentinel, text)
         return lines, ready
 
+    def test_unsigned_preview_statuses(self):
+        for status in (200, 302, 401, 403, 429, 500, 501, 503):
+            self.assertEqual(self.check(status)[1], status in (401, 403), status)
+
     def test_ready_403_is_not_smoke_pass(self):
         lines, ready = self.check()
         self.assertTrue(ready)
@@ -487,19 +520,23 @@ class RealRenderTests(unittest.TestCase):
     def test_real_render(self):
         docker = os.environ.get('REAL_DOCKER') or shutil.which('docker')
         if not docker:
+            if os.environ.get('REQUIRE_REAL_COMPOSE') == '1':
+                self.fail('Release gate requires Docker Compose v2.')
             self.skipTest('Docker Compose is not installed; stub regressions cover selection and semantics.')
+        docker = str(Path(shutil.which(docker) or docker).absolute())
         version = subprocess.run([docker, 'compose', 'version'], capture_output=True)
         if version.returncode:
+            if os.environ.get('REQUIRE_REAL_COMPOSE') == '1':
+                self.fail('Release gate requires a working Docker Compose v2.')
             self.skipTest('Docker Compose v2 is unavailable; no real render performed.')
         with tempfile.TemporaryDirectory(prefix='site-release-render-') as tmp:
             root = Path(tmp)
             fixture_files(root)
-            model = hosting_model()
             # Real Compose validates the repository production files plus a synthetic
             # connector build context and env_file. No real project dotenv is read.
             shutil.copy(ROOT / BASE, root / BASE)
             shutil.copy(ROOT / SITES, root / SITES)
-            (root / 'services/drive-connector').mkdir(parents=True)
+            shutil.copy(ROOT / CONNECTOR, root / CONNECTOR)
             (root / 'services/drive-connector/Dockerfile').write_text('FROM scratch\n')
             (root / '.env').write_text(
                 'SITE_HOSTING_ENABLED=true\nSITE_HOSTING_PROXY=traefik\n'
@@ -510,16 +547,23 @@ class RealRenderTests(unittest.TestCase):
                 'ACME_EMAIL=owner@example.test\nPOSTGRES_PASSWORD=synthetic-postgres\n'
                 'BROWSER_WORKER_SHARED_SECRET=' + APP_SECRET + '\nCOMPOSE_PROFILES=postgres\n'
             )
-            env = {'PATH': '/usr/bin:/bin', 'HOME': str(root), 'RELEASE_MODEL': model_path(root, model)}
+            env = {'PATH': '/usr/bin:/bin', 'HOME': str(root)}
             script = ('import sys;sys.path.insert(0,' + repr(str(SCRIPTS)) + ');'
                       'import importlib.util;s=importlib.util.spec_from_file_location("r",sys.argv[1]);'
                       'r=importlib.util.module_from_spec(s);s.loader.exec_module(r);'
-                      'p,e,m=r.select("build",r.settings());model=r.render(p,"render failed");r.validate(model,e,m)')
-            result = subprocess.run([sys.executable, '-c', script, str(SCRIPTS / 'release-compose.py')],
-                                    cwd=root, env=env, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, 'Private real render failed (details intentionally suppressed).')
-            for sentinel in ALL_SENTINELS:
-                self.assertNotIn(sentinel, result.stdout + result.stderr)
+                      'r.CLI[0]=sys.argv[2];p,e,m=r.select("build",r.settings());'
+                      'assert p[3::2]==sys.argv[3:];model=r.render(p,"render failed");r.validate(model,e,m)')
+            for enabled, profiles in [('true', 'postgres'), ('false', 'postgres'), ('false', '')]:
+                overrides = {'SITE_HOSTING_ENABLED': enabled, 'COMPOSE_PROFILES': profiles}
+                if enabled == 'false':
+                    overrides['CF_DNS_API_TOKEN'] = ''
+                files = [BASE, CONNECTOR] + ([SITES] if enabled == 'true' else [])
+                with self.subTest(enabled=enabled, profiles=profiles):
+                    result = subprocess.run([sys.executable, '-c', script, str(SCRIPTS / 'release-compose.py'), docker, *files],
+                                            cwd=root, env={**env, **overrides}, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, 'Private real render failed (details intentionally suppressed).')
+                    for sentinel in ALL_SENTINELS:
+                        self.assertNotIn(sentinel, result.stdout + result.stderr)
 
 
 if __name__ == '__main__':
