@@ -23,11 +23,32 @@ function usingDb<T>(id: string, previewRevision: string | undefined, fn: (db: Da
 }
 function digest(value: string) { return createHash('sha256').update(value).digest('hex'); }
 
-export function initializeSiteDatabase(id: string, manifest: SiteManifest, previewRevision?: string) {
-  mkdirSync(previewRevision ? releaseDir(id, previewRevision) : projectDir(id), { recursive: true, mode: 0o700 });
-  usingDb(id, previewRevision, db => {
-    db.pragma('journal_mode = WAL');
-    db.exec(`
+/** No password or owner account: a short-lived session for a non-loginable,
+ * read-only browser probe. The reserved username cannot be provisioned. */
+export function openPreviewSmokeSession(id: string, revision: string) {
+  if (!revision) throw new SiteError('BUILD_REQUIRED'); // never fall back to live
+  const token = randomBytes(32).toString('hex');
+  usingDb(id, revision, db => db.transaction(() => {
+    if (!db.prepare("SELECT 1 FROM users WHERE id='!smoke'").get() &&
+        (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n >= 1000) throw new SiteError('SITE_USER_QUOTA_EXCEEDED', 409);
+    db.prepare("INSERT OR IGNORE INTO users VALUES ('!smoke','!smoke','!')").run();
+    db.prepare("DELETE FROM sessions WHERE user_id='!smoke' AND expires<=?").run(Date.now());
+    if ((db.prepare('SELECT COUNT(*) AS n FROM sessions').get() as { n: number }).n >= 5000) throw new SiteError('SITE_SESSION_QUOTA_EXCEEDED', 429);
+    db.prepare("INSERT INTO sessions VALUES (?, '!smoke', ?)").run(digest(token), Date.now() + 60_000);
+  })());
+  return token;
+}
+
+export function closePreviewSmokeSession(id: string, revision: string, token: string) {
+  if (!revision) throw new SiteError('BUILD_REQUIRED');
+  usingDb(id, revision, db => db.transaction(() => {
+    db.prepare("DELETE FROM sessions WHERE user_id='!smoke' AND (token_hash=? OR expires<=?)").run(digest(token), Date.now());
+    db.prepare("DELETE FROM users WHERE id='!smoke' AND NOT EXISTS (SELECT 1 FROM sessions WHERE user_id='!smoke')").run();
+  })());
+}
+
+function ensureSchema(db: Database.Database) {
+  db.exec(`
       CREATE TABLE IF NOT EXISTS records (id TEXT NOT NULL, collection TEXT NOT NULL, user_id TEXT NOT NULL DEFAULT '', value TEXT NOT NULL, PRIMARY KEY(collection, id));
       CREATE INDEX IF NOT EXISTS records_owner ON records(collection,user_id);
       CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL);
@@ -35,6 +56,13 @@ export function initializeSiteDatabase(id: string, manifest: SiteManifest, previ
       CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL);
       ${HITS_DDL};
     `);
+}
+
+export function initializeSiteDatabase(id: string, manifest: SiteManifest, previewRevision?: string) {
+  mkdirSync(previewRevision ? releaseDir(id, previewRevision) : projectDir(id), { recursive: true, mode: 0o700 });
+  usingDb(id, previewRevision, db => {
+    db.pragma('journal_mode = WAL');
+    ensureSchema(db);
     db.transaction(() => {
       const insert = db.prepare('INSERT OR IGNORE INTO records(id,collection,user_id,value) VALUES (?,?,?,?)');
       const count = db.prepare('SELECT COUNT(*) AS n FROM records WHERE collection=?');
@@ -49,27 +77,69 @@ export function initializeSiteDatabase(id: string, manifest: SiteManifest, previ
     })();
   }, true);
 }
-export function readSiteRecords(id: string, collection: string, userId: string, previewRevision?: string) {
+/** The registry publishes `next` only after this FULL-synchronous transaction returns.
+ * No directory creation here: an existing immutable draft is required for first deploy.
+ * Live account/record/session/hit tables are never replaced or copied. */
+export function prepareLiveSeeds(id: string, manifest: SiteManifest, accepted: number, next: number, firstRelease: boolean) {
+  if (!Number.isSafeInteger(accepted) || !Number.isSafeInteger(next) || accepted < 0 || next <= accepted) throw new SiteError('INVALID_SEED_EPOCH');
+  usingDb(id, undefined, db => {
+    db.pragma('journal_mode = WAL');
+    db.pragma('synchronous = FULL');
+    db.transaction(() => {
+      ensureSchema(db);
+      db.exec(`CREATE TABLE IF NOT EXISTS live_seeds (collection TEXT NOT NULL, id TEXT NOT NULL, epoch INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY(collection,id));
+        CREATE TABLE IF NOT EXISTS seed_fence (singleton INTEGER PRIMARY KEY CHECK(singleton=1), prepared INTEGER NOT NULL)`);
+      const fence = db.prepare('SELECT prepared FROM seed_fence WHERE singleton=1').get() as {prepared: number} | undefined;
+      if ((fence?.prepared ?? 0) < accepted) throw new SiteError('LIVE_SEED_STATE_MISSING', 503);
+      if (fence && fence.prepared > next) throw new SiteError('SITE_CHANGED_RELOAD', 409);
+      // Same version implies the same immutable approved draft. Never rewrite a
+      // batch that another process may already have published after lock loss.
+      if (fence?.prepared === next) return;
+      db.prepare('DELETE FROM live_seeds WHERE epoch > ?').run(accepted);
+      const count = db.prepare('SELECT (SELECT count(*) FROM records WHERE collection=?) + (SELECT count(*) FROM live_seeds WHERE collection=?) AS n');
+      const exists = db.prepare('SELECT 1 FROM live_seeds WHERE collection=? AND id=? UNION ALL SELECT 1 FROM records WHERE collection=? AND id=?');
+      const insert = db.prepare('INSERT INTO live_seeds(collection,id,epoch,value) VALUES (?,?,?,?)');
+      for (const c of manifest.collections) {
+        if (c.access !== 'public-read') continue;
+        let { n } = count.get(c.name, c.name) as {n: number};
+        for (const seed of c.seed) {
+          const value = JSON.stringify(seed), key = `seed-${digest(value).slice(0, 32)}`;
+          if (exists.get(c.name, key, c.name, key)) continue;
+          if (++n > LIMITS.records) throw new SiteError('RECORD_QUOTA_EXCEEDED', 409);
+          insert.run(c.name, key, next, value);
+        }
+      }
+      db.prepare('INSERT OR REPLACE INTO seed_fence VALUES (1,?)').run(next);
+    }).immediate();
+  }, firstRelease);
+}
+export function readSiteRecords(id: string, collection: string, userId: string, previewRevision?: string, seedEpoch = 0) {
   return usingDb(id, previewRevision, db => {
-    const rows = db.prepare('SELECT id,value FROM records WHERE collection=? AND user_id=? ORDER BY rowid LIMIT 1000').all(collection, userId) as Array<{ id: string; value: string }>;
+    const rows = (!userId && !previewRevision && seedEpoch > 0
+      ? db.prepare(`SELECT id,value FROM (SELECT id,value,0 AS epoch,rowid AS seq FROM records WHERE collection=? AND user_id=''
+          UNION ALL SELECT id,value,epoch,rowid AS seq FROM live_seeds WHERE collection=? AND epoch<=?) ORDER BY epoch,seq LIMIT 1000`).all(collection, collection, seedEpoch)
+      : db.prepare('SELECT id,value FROM records WHERE collection=? AND user_id=? ORDER BY rowid LIMIT 1000').all(collection, userId)) as Array<{ id: string; value: string }>;
     return rows.map(row => ({ id: row.id, data: JSON.parse(row.value) }));
   });
 }
-export function writeSiteRecord(id: string, collection: string, userId: string, value: unknown, recordId?: string, previewRevision?: string) {
+export function writeSiteRecord(id: string, collection: string, userId: string, value: unknown, recordId?: string, previewRevision?: string, seedEpoch = 0) {
   validateRecord(value);
   if (!userId) throw new SiteError('SITE_LOGIN_REQUIRED', 401);
-  if (recordId && !/^[a-zA-Z0-9-]{1,80}$/.test(recordId)) throw new SiteError('INVALID_RECORD_ID');
+  if (recordId !== undefined && !RECORD_ID_PATTERN.test(recordId)) throw new SiteError('INVALID_RECORD_ID');
   return usingDb(id, previewRevision, db => db.transaction(() => {
+    let row: unknown;
     if (recordId) {
-      const result = db.prepare('UPDATE records SET value=? WHERE id=? AND collection=? AND user_id=?').run(JSON.stringify(value), recordId, collection, userId);
-      if (!result.changes) throw new SiteError('RECORD_NOT_FOUND', 404);
-      return recordId;
+      row = db.prepare('UPDATE records SET value=? WHERE id=? AND collection=? AND user_id=? RETURNING id,value').get(JSON.stringify(value), recordId, collection, userId);
+      if (!row) throw new SiteError('RECORD_NOT_FOUND', 404);
+    } else {
+      const count = (!previewRevision && seedEpoch > 0
+        ? db.prepare('SELECT (SELECT count(*) FROM records WHERE collection=?) + (SELECT count(*) FROM live_seeds WHERE collection=? AND epoch<=?) AS n').get(collection, collection, seedEpoch)
+        : db.prepare('SELECT count(*) AS n FROM records WHERE collection=?').get(collection)) as { n: number };
+      if (count.n >= LIMITS.records) throw new SiteError('RECORD_QUOTA_EXCEEDED', 409);
+      row = db.prepare('INSERT INTO records(id,collection,user_id,value) VALUES (?,?,?,?) RETURNING id,value').get(randomUUID(), collection, userId, JSON.stringify(value));
     }
-    const count = db.prepare('SELECT COUNT(*) AS n FROM records WHERE collection=?').get(collection) as { n: number };
-    if (count.n >= LIMITS.records) throw new SiteError('RECORD_QUOTA_EXCEEDED', 409);
-    const key = randomUUID();
-    db.prepare('INSERT INTO records(id,collection,user_id,value) VALUES (?,?,?,?)').run(key, collection, userId, JSON.stringify(value));
-    return key;
+    const saved = row as { id: string; value: string };
+    return { id: saved.id, data: JSON.parse(saved.value) };
   })());
 }
 /** Visitor-scoped delete. Seed rows (owner 'seed-…' ids, user_id='') are never visitor-owned, so they are safe. */

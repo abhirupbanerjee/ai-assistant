@@ -12,6 +12,7 @@ import { loadConfig, WorkerConfig } from './config';
 import { logger, setLogLevel } from './logger';
 import { isValidInputEvent } from './input';
 import { BrowserSessionManager } from './playwright';
+import { siteSmoke } from './site-smoke';
 import type { Action, InputEvent, StreamEvent } from './types';
 
 const config: WorkerConfig = loadConfig();
@@ -158,6 +159,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   }
 
   try {
+    if (req.method === 'POST' && url.pathname === '/site-smoke') {
+      // This endpoint must not pass browser/body diagnostics to the shared logger.
+      try { sendJson(res, 200, await siteSmoke(await readJsonBody(req, 16_384), config.defaultAllowlist)); }
+      catch { sendError(res, 400, 'Invalid smoke request'); }
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/sessions') {
       const body = await readJsonBody(req);
       const sessionId = String(body.sessionId || '');

@@ -1,4 +1,4 @@
-import { mkdir, writeFile, readFile, rename, rm, readdir, stat } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, rename, rm, readdir, stat, open } from 'node:fs/promises';
 import { join, dirname, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { projectDir, releaseDir } from './paths';
@@ -37,7 +37,16 @@ export async function readSiteFile(id: string, revision: string, requestedPath: 
   const content = await readFile(join(releaseDir(id, revision), 'files', path));
   return { path, content, contentType: `${CONTENT_TYPES[path.slice(path.lastIndexOf('.'))] ?? 'application/octet-stream'}${path.endsWith('.html') || path.endsWith('.css') || path.endsWith('.js') || path.endsWith('.json') || path.endsWith('.txt') ? '; charset=utf-8' : ''}` };
 }
-export async function removeSiteFiles(id: string) { await rm(projectDir(id), { recursive: true, force: true }); }
+export async function removeSiteFiles(id: string) {
+  const dir = projectDir(id);
+  await rm(dir, { recursive: true, force: true });
+  // Persist removal of the directory entry before giving up the reservation.
+  // A project deleted before its first build may never have had a sites root.
+  const parent = await open(dirname(dir), 'r').catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== 'ENOENT') throw e;
+  });
+  if (parent) try { await parent.sync(); } finally { await parent.close(); }
+}
 export async function removeSiteRevision(id: string, revision: string) { await rm(releaseDir(id, revision), { recursive: true, force: true }); }
 /** Byte count for the whole project directory, for owner disk-usage reporting. Never follows symlinks. */
 export async function siteDiskUsage(id: string): Promise<number> {

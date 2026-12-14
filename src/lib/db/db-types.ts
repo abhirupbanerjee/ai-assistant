@@ -1459,6 +1459,8 @@ export interface ArtifactPreviewCommentsTable {
   page_number: number | null; client_token: string; created_at: Generated<string>;
 }
 export interface SiteProjectsTable {
+  seed_epoch: Generated<number>;
+  deleting: Generated<boolean>;
   id: string;
   owner_id: number;
   subdomain: string;

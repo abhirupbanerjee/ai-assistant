@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { SiteProject, SiteEvent } from '@/lib/db/compat/site-projects';
+import { smokeStatus } from '@/lib/site-hosting/lifecycle-policy';
 import { SITE_STAGES } from '@/lib/site-hosting/policy';
 
 type Project = SiteProject & { liveUrl: string | null };
@@ -21,8 +22,7 @@ export default function WebsitesPage() {
   const [loading, setLoading] = useState(true);
   const [content, setContent] = useState('');
   const [build, setBuild] = useState(EXAMPLE_BUILD);
-  const [preview, setPreview] = useState('');
-  const [openedRevision, setOpenedRevision] = useState('');
+  const [preview, setPreview] = useState<{ id: string; revision: string; url: string } | null>(null);
   const [stats, setStats] = useState<SiteStats | null>(null);
   const project = projects.find(p => p.id === selected);
 
@@ -38,12 +38,12 @@ export default function WebsitesPage() {
     try {
       const response = await fetch('/api/user/sites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: project?.id, version: project?.version, action, ...extra }) });
       const data = await response.json();
-      if (!response.ok) { if (response.status === 409) await load(); throw new Error(data.error || 'Action failed'); }
+      if (!response.ok) { if (response.status === 409 || action === 'delete') await load(); throw new Error(data.error || 'Action failed'); }
       if (data.project) setSelected(data.project.id);
-      if (data.previewUrl) { setPreview(data.previewUrl); setNotice('Preview link expires in 30 minutes. Treat it as a private bearer link.'); }
+      if (data.previewUrl && project?.draft_revision) { setPreview({ id: project.id, revision: project.draft_revision, url: data.previewUrl }); setNotice('Preview link expires in 30 minutes. Treat it as a private bearer link.'); }
       else setNotice(action === 'account' ? 'Visitor account saved. Existing sessions for this account were revoked.' : `${action} completed.`);
-      if (action === 'delete') { setSelected(''); setPreview(''); setStats(null); }
-      if (['build', 'revise'].includes(action)) { setPreview(''); setOpenedRevision(''); }
+      if (action === 'delete') { setSelected(''); setPreview(null); setStats(null); }
+      if (['build', 'revise'].includes(action)) { setPreview(null); }
       await load();
     } catch (e) { setError(e instanceof Error ? e.message : 'Action failed'); }
     finally { setBusy(false); }
@@ -62,7 +62,7 @@ export default function WebsitesPage() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Export failed'); }
     finally { setBusy(false); }
   }
-  function choose(p: Project) { setSelected(p.id); setContent(''); setPreview(''); setOpenedRevision(''); setNotice(''); setStats(null); }
+  function choose(p: Project) { setSelected(p.id); setContent(''); setPreview(null); setNotice(''); setStats(null); }
   async function loadStats() {
     if (!project) return;
     try {
@@ -78,6 +78,7 @@ export default function WebsitesPage() {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
   }
   const history: SiteEvent[] = project ? JSON.parse(project.history_json) : [];
+  const smoke = project ? smokeStatus(project) : 'not_run';
   const releases = [...new Set(history.filter(e => e.action === 'deployed' || e.action === 'rolled_back').map(e => e.revision).filter(Boolean))] as string[];
 
   return <main className="min-h-screen bg-gray-50 p-4 text-gray-900 sm:p-8">
@@ -95,9 +96,11 @@ export default function WebsitesPage() {
             <label className="block">Brief<textarea className={field} name="brief" required rows={3} maxLength={20000} /></label>
             <button className={button} disabled={busy}>Start planning</button>
           </form>
-          <nav aria-label="Your websites" className="space-y-2">{projects.map(p => <button key={p.id} className={`w-full rounded border p-3 text-left ${selected === p.id ? 'border-blue-700 bg-blue-50' : 'bg-white'}`} onClick={() => choose(p)}><strong>{p.name}</strong><span className="block text-sm">{p.subdomain} · {p.stage}{p.paused ? ' · paused' : ''}</span></button>)}</nav>
+          <nav aria-label="Your websites" className="space-y-2">{projects.map(p => <button key={p.id} className={`w-full rounded border p-3 text-left ${selected === p.id ? 'border-blue-700 bg-blue-50' : 'bg-white'}`} onClick={() => choose(p)}><strong>{p.name}</strong><span className="block text-sm">{p.subdomain} · {p.deleting ? 'deletion pending' : p.stage}{p.paused ? ' · paused' : ''}</span></button>)}</nav>
         </aside>
-        {project ? <section className="space-y-5 rounded border bg-white p-5" aria-label="Website project">
+        {project?.deleting ? <section className="space-y-2 rounded border bg-white p-5"><h2>{project.name}: deletion pending</h2>
+          <p>This website is offline. Retry to finish removing its files and release its subdomain.</p>
+          <button className={button} disabled={busy} onClick={() => void act('delete')}>Retry deletion</button></section> : project ? <section className="space-y-5 rounded border bg-white p-5" aria-label="Website project">
           <div><h2 className="text-2xl font-semibold">{project.name}</h2><p className="break-all text-sm text-gray-600">Project ID: {project.id}</p><p className="mt-2 whitespace-pre-wrap">{project.brief}</p></div>
           <ol className="flex flex-wrap gap-2" aria-label="Project lifecycle">{SITE_STAGES.map(stage => <li key={stage} aria-current={project.stage === stage ? 'step' : undefined} className={`rounded px-3 py-1 capitalize ${project.stage === stage ? 'bg-blue-700 text-white' : 'bg-gray-100'}`}>{stage}</li>)}</ol>
           {project.liveUrl && <p>Live release: <a className="text-blue-700 underline" href={project.liveUrl} target="_blank" rel="noopener noreferrer">{project.liveUrl}</a>{project.paused && ' (paused)'}</p>}
@@ -107,10 +110,12 @@ export default function WebsitesPage() {
             <label className="block font-semibold">{project.stage === 'plan' ? 'Plan: requirements, pages, data, acceptance criteria' : 'Design: visual style, navigation, data access, login decision'}<textarea className={`${field} mt-2 font-normal`} value={content} onChange={e => setContent(e.target.value)} required rows={7} maxLength={20000} /></label><button disabled={busy} className={button}>Save {project.stage} and continue</button>
           </form>}
           {['build', 'preview'].includes(project.stage) && <details open={project.stage === 'build'}><summary className="cursor-pointer font-semibold">Build source (advanced)</summary><p className="my-2 text-sm">Normally the assistant authors this. The starter example uses the existing blog theme, two pages, and a SQLite quotes collection. Replace it to match your saved plan/design.</p><form className="space-y-2" onSubmit={e => { e.preventDefault(); try { void act('build', { build: JSON.parse(build) }); } catch { setError('Build source must be valid JSON.'); } }}><textarea aria-label="Build source JSON" className={`${field} font-mono text-xs`} rows={14} value={build} onChange={e => setBuild(e.target.value)} /><button className={button} disabled={busy}>Build isolated preview</button></form></details>}
-          {project.draft_revision && <div className="space-y-3 rounded bg-gray-50 p-3"><p className="font-semibold">Preview revision: <span className="break-all text-sm font-normal">{project.draft_revision}</span></p><button className={button} disabled={busy} onClick={() => void act('preview')}>Create private preview link</button>{preview && <p><a href={preview} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline" onClick={() => setOpenedRevision(project.draft_revision!)}>Open isolated preview</a></p>}<p className="text-sm">Preview uses a separate SQLite DB. Login-enabled sites behave exactly like live: sign in to test the real flow (create a preview test account below); login-disabled previews simulate a signed-in visitor. Check every page, responsive layout, content and forms before approving.</p>
+          {project.draft_revision && <div className="space-y-3 rounded bg-gray-50 p-3"><p className="font-semibold">Preview revision: <span className="break-all text-sm font-normal">{project.draft_revision}</span></p><button className={button} disabled={busy} onClick={() => void act('preview')}>Create private preview link</button>{preview?.id === project.id && preview.revision === project.draft_revision && <p><a href={preview.url} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">Open isolated preview</a></p>}<p className="text-sm">Preview uses a separate SQLite DB. Login-enabled sites behave exactly like live: sign in to test the real flow (create a preview test account below); login-disabled previews simulate a signed-in visitor. Check every page, responsive layout, content and forms before approving.</p>
             <form className="space-y-2" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); void act('account', { username: f.get('username'), password: f.get('password'), preview: true }); e.currentTarget.reset(); }}><label className="text-sm font-semibold">Preview test account (only affects the preview database)<input className={field} name="username" autoComplete="off" minLength={3} required placeholder="Username" /></label><input className={field} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={72} required placeholder="Password (12–72 bytes)" /><button className="rounded border px-3 py-2 text-sm" disabled={busy}>Create preview test account</button></form>
-            {project.stage === 'preview' && <button className={button} disabled={busy || openedRevision !== project.draft_revision} onClick={() => void act('approve', { revision: project.draft_revision })}>I reviewed this revision — approve for deployment</button>}
-            {project.stage === 'deploy' && <button className={button} disabled={busy} onClick={() => { if (window.confirm('Publish this approved revision at its public URL?')) void act('deploy'); }}>Deploy approved revision</button>}
+            <p role="status">Server browser check: <strong>{smoke.replace('_', ' ')}</strong>{smoke === 'not_run' && ' — no completed check. A sandboxed worker with permitted HTTPS preview access is required.'}</p>
+            {['preview', 'deploy'].includes(project.stage) && <button className={button} disabled={busy} onClick={() => void act('verify', { revision: project.draft_revision })}>Run preview check (clears any approval)</button>}
+            {project.stage === 'preview' && <button className={button} disabled={busy || smoke !== 'passed'} onClick={() => void act('approve', { revision: project.draft_revision })}>I reviewed this revision — approve for deployment</button>}
+            {project.stage === 'deploy' && <button className={button} disabled={busy || smoke !== 'passed' || project.approved_revision !== project.draft_revision} onClick={() => { if (window.confirm('Publish this approved revision at its public URL?')) void act('deploy'); }}>Deploy approved revision</button>}
           </div>}
           {project.stage === 'preview' && <form className="space-y-2" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); void act('feedback', { content: f.get('feedback') }); }}><label>Preview feedback<textarea name="feedback" className={field} required maxLength={4000} /></label><button className={button} disabled={busy}>Record feedback for the assistant</button></form>}
           <details><summary className="cursor-pointer font-semibold">Maintain / request changes</summary><form className="mt-2 space-y-2" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); void act('revise', { content: f.get('request') }); }}><label>Change request<textarea name="request" className={field} required maxLength={4000} /></label><button disabled={busy} className={button}>Start next Plan → Design → Build cycle</button></form><p className="mt-2 text-sm">The current live release stays online while the next revision is prepared.</p></details>

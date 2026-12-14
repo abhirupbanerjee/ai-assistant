@@ -77,4 +77,4 @@ backfill-tenancy: ## Run idempotent PostgreSQL and Qdrant organization-tenancy b
 	bash scripts/run-tenancy-backfills.sh
 
 backup-sites: ## Coherent backup of hosted website data (SQLite online-backup API + registry dump)
-	DATA_DIR=data sh scripts/backup-sites.sh
+	sh scripts/backup-sites.sh

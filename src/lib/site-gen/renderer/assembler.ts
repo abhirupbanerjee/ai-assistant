@@ -87,6 +87,7 @@ export interface AssemblyInput {
   themeName: string;
   siteName: string;
   pages: PageInfo[];
+  localFontsOnly?: boolean;
 }
 
 /**
@@ -127,15 +128,15 @@ export function wrapPage(
 ): string {
   const themeCss = loadThemeCss(assembly.themeId);
   const fonts = extractFontsFromCss(themeCss);
-  const fontLinks = generateFontLinks(fonts);
+  const fontLinks = assembly.localFontsOnly ? '' : generateFontLinks(fonts);
 
   const pagesWithActive = assembly.pages.map((p, i) => ({
     ...p,
-    is_active: i === isActiveIndex,
+    isActive: i === isActiveIndex,
   }));
 
   const navHtml = renderNav(pagesWithActive)
-    .replace('{{site_name}}', assembly.siteName);
+    .replace('{{site_name}}', () => assembly.siteName);
   const footerHtml = renderFooter(assembly.siteName, assembly.themeName);
 
   return `<!DOCTYPE html>
@@ -150,6 +151,7 @@ ${themeCss}
   </style>
   <style>
     /* Base reset */
+    [hidden] { display: none !important; }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: var(--font-body, system-ui, sans-serif);

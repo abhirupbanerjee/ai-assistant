@@ -24,7 +24,15 @@ Chat cannot approve its own preview or deploy a site. Only the owner-session man
 3. Continue with the project ID across conversations. Ask for changes or more pages; the project remembers its brief, plan, design and feedback.
 4. Open **Websites** at the assistant's `/sites` path. Create a preview link and open it in a new tab. Preview hosts use a distinct `preview--` prefix, such as https://preview--inspire.ai.abhirup.app.
 5. Review the pages and forms. Preview uses an independent SQLite database, never production data. For sites with login enabled, preview mirrors the live experience exactly: anonymous visitors get the login page, and a preview test account (created in Websites or via the owner `account` action with `preview: true`) exercises the real sign-in flow against the preview database. Login-disabled previews keep a synthetic signed-in visitor so owners can review private pages without an account.
-6. Approve the exact preview revision, then choose **Deploy approved revision**. Publication does not provision DNS or a TLS certificate; operators must prepare hosting first.
+6. Choose **Run preview check**. Only after a server check passes may the owner approve the exact revision and, separately, choose **Deploy approved revision**. Opening a preview link is not evidence. Publication does not provision DNS or a TLS certificate; operators must prepare hosting first.
+
+### What the preview check proves
+
+The owner-only `verify` action takes the current project ID, version and draft revision. It clears approval and records **not run** before contacting the authenticated internal browser worker. A late result cannot overwrite a rebuild, another check or a registry change. A crash leaves the gate closed. Legacy approvals with no check, pruned evidence, and feedback after a pass require a fresh check. Evidence is a fixed status event and project/revision identity in the existing bounded registry history; no schema migration or change to an active release is needed.
+
+The worker uses a fresh explicitly sandboxed Chromium, a host-only HTTP-only preview cookie (no token in the request URL), and for protected sites a short-lived synthetic visitor session in **that revision's preview database only**. No owner password is used. The probe checks a 200 HTML response with the exact project's, revision's and file's ETag and a visible nonempty main landmark. For a multi-page build it clicks one visible internal link and checks the destination the same way. It then visits the session endpoint and each declared collection, checking real response status, type and JSON shape. This is a read-only smoke test, not an exhaustive page crawl or a test of login forms, writes or visual quality. Continue manual review. There is no screenshot, trace, interactive worker session, response body or raw error in the registry report.
+
+**Prerequisites:** app and worker must both include the smoke protocol; their private authenticated channel, sandbox-capable Chromium and existing worker egress policy must permit the exact configured HTTPS preview origin. No redirects, external dependencies, WebSockets or writes are needed. One browser job per worker, 160 requests, 8 seconds for launch and 30 seconds after launch. **Not run** means there is no qualifying execution (for example no eligible worker, empty/denying allowlist, or no browser sandbox); **failed** means verification did not complete successfully. Both block approval and deployment. Do not open network policy, disable certificate validation or turn off the sandbox to obtain a pass. Local section-4 verification lacks a usable Chrome sandbox: scripted worker/registry tests are not evidence that any real preview passed.
 7. If login is enabled in the build, create visitor accounts in Websites. Resetting a password revokes that visitor's existing sessions. There is no public signup or password-recovery flow in this version.
 8. Use Maintain/request changes to start another Plan → Design → Build → Preview → Deploy cycle. The previous release stays live throughout draft editing. Pause/resume and front-end rollback are explicit owner actions.
 
@@ -54,7 +62,22 @@ All paths below are relative to the individual website's origin, not the assista
 | GET / POST | `/__site/login` | Built-in login form / JSON credentials |
 | POST | `/__site/logout` | Revokes the current session |
 
-Writes require JSON and an exact matching Origin. Public collection writes and cross-user updates are rejected. Optional site login gates pages and data. Preview uses a synthetic visitor and its own records; preview changes never reach the live database. Rollback restores files and collection access policy, not data or passwords. When changing an access policy from private to public, previous user-scoped records are not exposed as public data.
+**Private notes example** (JSON on the site origin):
+
+| Operation | Request body | Success response |
+| --- | --- | --- |
+| GET `/__site/data/notes` | none | `{"records":[{"id":"n1","data":{"title":"First"}}]}` |
+| POST `/__site/data/notes` | `{"data":{"title":"First"}}` | `{"id":"n1","record":{"id":"n1","data":{"title":"First"}}}` |
+| POST `/__site/data/notes` | `{"id":"n1","data":{"title":"Edited"}}` | `{"id":"n1","record":{"id":"n1","data":{"title":"Edited"}}}` |
+| DELETE `/__site/data/notes/n1` | none | `{"success":true}` |
+
+IDs above are illustrative. Update replaces the data object. Lock the editor until the write finishes. For legacy `{id}`, reconstruct from the submitted data or refresh the list; **never replay the write** because a response is incomplete.
+
+**Build modes:** Supply either themed `pages` with body fragments (no document, nav or main; the shell supplies these and uses system/local fonts) or raw `files` with complete HTML documents (one navigation and one main per page) and local assets. Inline scripts and styles are supported. Link local WOFF2 fonts with `@font-face`. For banners use `[hidden]{display:none!important}`, show on genuine failure and clear on successful retry.
+
+**Pocket Notes:** After the platform fix, open the existing project in Websites. From Build or Preview paste the entire [advanced build object](../examples/pocket-notes.build.json) into **Build source (advanced)** and choose **Build isolated preview**. If in Maintain, revise and complete Plan/Design first. Provision new preview test accounts, check both pages and the write flows, then decide separately whether to approve and deploy. This creates a new revision; runtime updates alone do not change stored HTML or migrate preview data.
+
+Writes require JSON and an exact matching Origin. Public collection writes and cross-user updates are rejected. Optional site login gates pages and data. Login-enabled previews use revision-specific accounts and records; preview changes never reach the live database. Rollback restores files and collection access policy, not data or passwords. When changing an access policy from private to public, previous user-scoped records are not exposed as public data.
 
 ### Owner management API
 
@@ -76,6 +99,20 @@ Hosting is disabled by default. The control-plane project registry uses PostgreS
 
 A separate registrable domain for untrusted user websites is recommended. Hosting under the assistant's own parent domain relies on strict-origin mutation checks, host-prefix cookies and route isolation; subdomains alone are not a complete isolation boundary. In production, website and preview cookies are host-prefix cookies too. Forwarded tenant headers are never trusted.
 
+For a hosting-enabled installation, keep the same Compose project, volume and file list in the service/rebuild configuration (for example `COMPOSE_FILE=docker-compose.yml:deploy/site-hosting.compose.yml` on Linux). Restarting existing containers retains their configuration; recreating them with just the base file does **not** retain the override. Hosting-disabled installations should continue using the base file alone.
+
+For example, persist the following **file list** in the hosting unit's environment (not just an interactive shell) and use the same checkout working directory, project name, profiles and mounts in the rebuild job:
+
+```sh
+COMPOSE_FILE=docker-compose.yml:deploy/site-hosting.compose.yml
+export COMPOSE_FILE
+docker compose config --quiet       # validate without printing interpolated credentials
+# Owner only, during the approved release window:
+docker compose up -d --build
+```
+
+Retain any other already-enabled overlays such as the connector file in that list. Explicit `-f` flags take precedence over `COMPOSE_FILE`: the default Make build/up recipes pass their own list. Use the configured service command instead, or persist the **entire** list of flags in the service/rebuild wrapper. Do not add the DNS-01 overlay or its token to the base configuration for hosting-disabled deployments.
+
 ### Local development
 
 Use an HTTP localhost-subdomain setup with a matching canonical app URL and site base URL, including the same port. A hosts-file/DNS resolver may be required for wildcard localhost names. Production forbids HTTP hosting. Preview links and auth use non-secure host-only cookies in development, so development mode is not a production security model.
@@ -84,14 +121,71 @@ Use an HTTP localhost-subdomain setup with a matching canonical app URL and site
 
 - Defaults: 10 projects per owner, 20 stored revisions per project, 20 HTML pages/80 source files per revision, 5 MiB combined source/seed content, 20 collections, 1,000 records per collection, 16 KiB per record, approximately 64 MiB SQLite database size, 1,000 visitor accounts and 5,000 live sessions. These are server-enforced limits, not model instructions.
 - **Clean up superseded previews** removes unneeded draft revisions. Published releases are retained for rollback. If the release ceiling is reached entirely with deployed revisions, the operator must archive the project or explicitly manage retention; automatic destructive release pruning is not performed.
-- Project files are removed before the registry row on delete, so a mid-cleanup failure leaves only retryable orphaned files, never a row that looks live while serving nothing. Reconcile the data volume against the registry during maintenance. Do not automatically delete directories with an in-flight build.
+- A pending deletion is offline but still reserves its subdomain and owner quota. Do not manually release the name or remove the registry row; use **Retry deletion** (below).
 - SQLite handles are closed after each operation. Expired login throttle/session rows are purged during login. Password resets revoke sessions. Rate limiting is per username plus a bounded site-wide failure window; choose a trusted-edge rate limit for public traffic as well.
 - Keep edge request limits and monitoring in place. Route failures are logged under SiteHosting; do not log credentials, cookies or preview tokens. Per-path page-view counts for live sites are available to owners in Websites (stats action) and via the hit table in the site database.
-- Back up the registry **and** the site data volume together. [`scripts/backup-sites.sh`](../../scripts/backup-sites.sh) (also `make backup-sites`) snapshots the registry with `pg_dump` when configured and each site database with SQLite's online-backup API, then archives revision files — safe while the app is running. Restore notes are in the script header. Do not copy only the main database file while writers are active. Existing assistant backup/export routines do not automatically provide a coherent site backup.
+- Back up and restore the registry **and** site volume together; see the runbook below. Ordinary assistant exports are not a site backup.
 - Rollback is front-end-only and preserves live data/accounts. Deploy seeds additively; they are not a reversible data migration. Expired preview links can be regenerated by the owner.
 - Horizontal replication, shared/network-filesystem SQLite, arbitrary migrations and zero-downtime multi-instance coordination are out of scope. Take a backup before upgrades and test restore procedures before accepting important site data.
 
+### Hosted-site backup and restore (single instance, local disk)
+
+Run [`make backup-sites`](../../Makefile) from a maintenance checkout with compatible Node/native dependencies, `pg_dump` compatible with the registry server, GNU tar, sufficient temporary space and a **protected, explicitly configured** `DATABASE_URL` for that registry. No implicit DB, `.env` loading or best-effort success. The command needs table-lock privileges and read access to all projects. Drain in-flight maintenance/cleanup before starting; do not edit storage out of band. The registry lock blocks lifecycle writers during capture; a busy lock fails after five seconds. Visitor writes may continue: each online SQLite snapshot is consistent, **not** a global point in time across visitor databases. Quiesce all writers for that guarantee.
+
+| Execution context | Data root (script appends `sites`) | Output |
+|---|---|---|
+| Compose host | `data/app` by default (bind source) | `backups/sites` by default |
+| Maintenance container with checkout, database client and mounts | Set `DATA_DIR=/app/data` (bind destination) | Set `OUTPUT_DIR` to a **separate persistent** backup mount |
+| Custom installation | Explicit `DATA_DIR` wins, including with Make | Positional output directory overrides `OUTPUT_DIR`; relative paths resolve from checkout root, absolute paths remain absolute |
+
+Use real paths, not symlinked site trees. Use a private destination outside the source tree; encrypt and restrict the archive like the original visitor databases. The standalone web image is not a maintenance checkout. Registry-only plans can accompany built projects. No built revisions, missing required files/databases, orphan projects, pending deletion, dump or archive errors are **not** complete backups. On error, investigate the reported step; do not substitute an empty database. Only a successful run publishes a new uniquely named archive. After a hard kill, hidden `.site-backup.*` staging directories may require private cleanup; they are not completed bundles.
+
+**Restore rehearsal (owner, offline, trusted archive only):** use the same schema version and pre-existing matching assistant owner IDs; the registry dump is data-only and does not back up assistant users. Prepare an explicitly named isolated registry with an empty `site_projects` table and a separate empty data root. Keep the app stopped. In a shell with `ARCHIVE` set to the absolute bundle path, `RESTORE_DATA` to an **existing empty directory**, and libpq service `site_restore` configured for the intended isolated target:
+
+```sh
+set -eu
+umask 077
+work=$(mktemp -d)
+test -d "$RESTORE_DATA" && test -z "$(ls -A -- "$RESTORE_DATA")" || exit 1
+test "$(psql -XAtw -d service=site_restore -c 'select count(*) from public.site_projects')" = 0
+tar -xzf "$ARCHIVE" -C "$work"
+tar -xzf "$work/immutable.tar.gz" -C "$RESTORE_DATA"
+cp -R "$work/databases/sites/." "$RESTORE_DATA/sites/"
+psql -Xw -v ON_ERROR_STOP=1 --single-transaction -d service=site_restore -f "$work/site_projects.sql" >/dev/null
+```
+
+The immutable archive contains revision manifests and their listed files only. Online snapshots already have their final relative filenames: `sites/<project>/site.sqlite` and `sites/<project>/revisions/<revision>/preview.sqlite`. Do not overlay raw databases or WAL/SHM files. Before starting the app, verify owner and draft/live pointers, manifest contents, SQLite integrity and distinct expected data for each revision and live site; set service ownership/private permissions and securely dispose of temporary copies. If a step fails, discard the isolated partial restore and start again; never merge it into live storage. The private-cluster test below performs this drill with two previews and one live database including committed WAL content.
+
+Hosted JS/CSS URLs follow the active revision, so even a same-name asset is private and must revalidate. An unchanged revision returns 304; a stale ETag gets the current bytes on rebuild, deployment or front-end rollback. Previously cached responses may retain their old five-minute lifetime until first expiry.
+
+
+### Release activation and interrupted deletion
+
+The release decision is one PostgreSQL commit: it publishes the immutable revision, its public-seed visibility limit (`seed_epoch`), version and history together. The exact approved, smoke-tested draft is checked under a versioned project row lock. A live request takes its revision **and** visibility limit from the same lookup. A request already in progress may finish on the old release; it cannot read a later or abandoned seed batch. Preview reads still use only their own revision database.
+
+Before publication, one FULL-synchronous SQLite write transaction prepares the entire additive batch inside the existing live database. Legacy public rows remain visible at epoch zero. New seeds are deduplicated against old and accepted content; exceeding the collection limit rejects the release rather than publishing a prefix. No visitor rows, sessions, passwords or counters are copied back from a staging database. Ordinary SQLite lock contention can fail a request; an acknowledged visitor write is not discarded by activation. Front-end rollback intentionally retains the last accepted seed epoch.
+
+| Interruption | What the owner should do |
+|---|---|
+| Before SQLite commit, or between seed preparation and registry commit | Reload Websites. The old release remains authoritative (or the site remains unpublished). An unchanged approved draft can be deployed again: its prepared batch is reused. A later approved version discards unaccepted rows and prepares its own batch. There is no background worker, forced publish or manual SQLite edit. |
+| Reply lost around registry commit | Inspect the **live revision, version and history**. If already deployed, do not repeat. If the draft changed or its approval was revoked, verify and approve the intended draft again. |
+| Stale delete or another owner operation won the reservation | Reload; a version conflict performs no file removal. Do not retry against the new version unless deletion is still intended. |
+| Delete reserved, cleanup partially completed, or reply lost | Reservation is irreversible: new live **and preview** lookups fail, but the owner can list the project. Refresh Websites; use **Retry deletion** on the pending row. The API equivalent is owner `delete` with that ID and its **current** version. Concurrent cleaners serialize; already-absent files are harmless. An absent row after refresh means cleanup finished. On repeated I/O errors correct the volume/permissions before retrying. Never build into the pending directory. |
+
+Assumptions: one durable local site volume, PostgreSQL with normal commit durability, and storage that honors SQLite sync and directory sync. Upgrade the application as a unit; do not serve old writers or downgrade to a runtime unaware of the epoch or deletion flag. A missing live database is not rebuilt on redeploy. Mismatched registry/data volumes, media loss and repair of previously leaked legacy seeds are not automatic recovery cases. Requests admitted before a confirmed delete can finish or fail during removal; deletion is not a grace period for in-flight writes.
+
 ## Validation
+
+Run the following **sequentially** from the checkout (each makes its own disposable copy). The offline harness expects Node 20.20.2, the matching SQLite binding and installed dependencies; `NODE20` can select the executable without changing NVM.
+
+```bash
+PGBIN=/path/to/postgresql/bin bash scripts/test-site-consistency.sh # new private Unix-socket cluster, no TCP or default DB
+bash scripts/test-site-routing.sh --full   # hosting + owner tests, type-check, full production build
+bash scripts/test-site-routing.sh          # built Next middleware/route, HTTP assertions, hosting on and off
+CHROME_BIN=/usr/bin/chromium bash scripts/test-site-routing.sh --browser
+```
+
+For the last command select an installed **sandbox-capable** Chromium executable. It uses a temporary profile, a loopback-only development origin, a test registry and real revision-specific SQLite. It exercises the corrected build at 1280 × 900 and 390 × 844; the ID-only response and one failed list request are deliberate simulations. The separate production HTTP harness checks the secure production cookie flags. If the browser cannot start normally or loopback is restricted, record the browser check as **not run**, not passed; do not bypass certificate, sandbox or network policy.
 
 Co-located tests under [`src/lib/site-hosting/`](../../src/lib/site-hosting/) cover host/policy rejection, per-project phase progression, explicit owner approval, preserved live releases during edits, expiring signed previews, traversal rejection, immutable builds, binary asset signature validation, bounded request parsing, site/preview/visitor SQLite isolation, session revocation, login throttling with reset-on-success, visitor-scoped record deletes, ETag/304 revalidation, hit analytics, preview login fidelity, disk usage and revision file listing. An owner-route test in [`src/app/api/user/sites/route.test.ts`](../../src/app/api/user/sites/route.test.ts) verifies bot/workspace header rejection and the CSRF origin guard. The native dependency must match the Node ABI; the production container uses Node 20.
 

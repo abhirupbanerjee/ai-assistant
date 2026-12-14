@@ -35,7 +35,7 @@ function loginPage(preview: boolean) {
     error.textContent='The sign-in service did not respond as expected. Please try again.';
   };</script></html>`;
 }
-type RuntimeProject = Pick<NonNullable<Awaited<ReturnType<typeof getSiteBySubdomain>>>, 'id' | 'subdomain' | 'paused' | 'draft_revision' | 'live_revision'>;
+type RuntimeProject = Pick<NonNullable<Awaited<ReturnType<typeof getSiteBySubdomain>>>, 'id' | 'subdomain' | 'paused' | 'draft_revision' | 'live_revision'> & { seed_epoch?: number };
 type SiteLookup = (subdomain: string) => Promise<RuntimeProject | undefined>;
 export async function serveSite(request: NextRequest, subdomain: string, lookupSite: SiteLookup = getSiteBySubdomain) {
   let response: Response;
@@ -97,6 +97,7 @@ export async function serveSite(request: NextRequest, subdomain: string, lookupS
     } else if (manifest.login && !userId) {
       response = path.startsWith('/__site/') ? Response.json({ error: 'Site login required', code: 'SITE_LOGIN_REQUIRED' }, { status: 401 }) : new Response(loginPage(host.preview), { status: 401, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
     } else if (path.startsWith('/__site/data/')) {
+      if (userId === '!smoke' && request.method !== 'GET') throw new SiteError('SMOKE_READ_ONLY', 403);
       const rest = path.slice('/__site/data/'.length);
       const slash = rest.indexOf('/');
       const [name, recordId] = slash === -1 ? [rest, undefined] : [rest.slice(0, slash), rest.slice(slash + 1)];
@@ -104,7 +105,7 @@ export async function serveSite(request: NextRequest, subdomain: string, lookupS
       if (!collection || recordId === '') throw new SiteError('COLLECTION_NOT_FOUND', 404);
       if (collection.access === 'private' && !userId) throw new SiteError('SITE_LOGIN_REQUIRED', 401);
       const recordOwner = collection.access === 'private' ? userId! : '';
-      if (request.method === 'GET') response = Response.json({ records: readSiteRecords(project.id, name, recordOwner, dbRevision) });
+      if (request.method === 'GET') response = Response.json({ records: readSiteRecords(project.id, name, recordOwner, dbRevision, project.seed_epoch) });
       else {
         // Public collections are strictly read-only: neither writes nor deletes.
         if (collection.access === 'public-read') throw new SiteError('COLLECTION_READ_ONLY', 403);
@@ -113,9 +114,11 @@ export async function serveSite(request: NextRequest, subdomain: string, lookupS
           deleteSiteRecord(project.id, name, recordOwner, recordId, dbRevision);
           response = Response.json({ success: true });
         } else {
+          if (request.method !== 'POST' || recordId !== undefined) throw new SiteError('METHOD_NOT_ALLOWED', 405);
           const body = await readBoundedJson(request, 20000);
-          const id = writeSiteRecord(project.id, name, recordOwner, body.data, typeof body.id === 'string' ? body.id : undefined, dbRevision);
-          response = Response.json({ id });
+          if (body.id !== undefined && typeof body.id !== 'string') throw new SiteError('INVALID_RECORD_ID');
+          const record = writeSiteRecord(project.id, name, recordOwner, body.data, body.id, dbRevision, project.seed_epoch);
+          response = Response.json({ id: record.id, record });
         }
       }
     } else {
@@ -125,9 +128,9 @@ export async function serveSite(request: NextRequest, subdomain: string, lookupS
       if (!host.preview && file.path.endsWith('.html') && !path.startsWith('/__site/')) {
         try { recordSiteHit(project.id, file.path); } catch { /* analytics must never break serving */ }
       }
-      // Revisions are immutable, so the revision alone identifies content for caching.
+      // Files are immutable but these URLs follow mutable preview/live pointers.
       const etag = `"${project.id}:${revision}:${file.path}"`;
-      const cacheControl = file.path.endsWith('.html') ? 'private, no-cache' : 'private, max-age=300';
+      const cacheControl = 'private, no-cache';
       if (request.headers.get('if-none-match') === etag) response = new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': cacheControl } });
       else response = new Response(new Uint8Array(file.content), { headers: { 'Content-Type': file.contentType, ETag: etag, 'Cache-Control': cacheControl } });
     }

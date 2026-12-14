@@ -50,7 +50,7 @@ test('binary assets must be well-formed base64 objects with a matching file sign
   assert.throws(() => validateBuild({ files: { 'index.html': 'ok', 'assets/logo.png': { base64: '' } } }), /ASSET_SIGNATURE_MISMATCH/);
 });
 test('every project follows plan/design/build/preview/deploy/maintain; live release survives edits', () => {
-  let state: LifecycleState = { stage: 'plan', draft_revision: null, live_revision: null, approved_revision: null };
+  let state: LifecycleState = { id: 'project1', history_json: '[]', stage: 'plan', draft_revision: null, live_revision: null, approved_revision: null };
   assert.throws(() => transitionSite(state, 'build', 'r1'), /INVALID_LIFECYCLE/);
   state = { ...state, ...transitionSite(state, 'plan') };
   assert.equal(state.stage, 'design');
@@ -60,6 +60,8 @@ test('every project follows plan/design/build/preview/deploy/maintain; live rele
   assert.throws(() => transitionSite(state, 'deploy', undefined, true), /INVALID_LIFECYCLE/);
   assert.throws(() => transitionSite(state, 'approve', 'r1'), /EXPLICIT_OWNER_ACTION/);
   assert.throws(() => transitionSite(state, 'approve', 'stale', true), /REVISION_MISMATCH/);
+  assert.throws(() => transitionSite(state, 'approve', 'r1', true), /PREVIEW_SMOKE_REQUIRED/);
+  state.history_json = JSON.stringify([{ action: 'smoke_passed', revision: 'r1', note: state.id }]);
   state = { ...state, ...transitionSite(state, 'approve', 'r1', true) };
   assert.throws(() => transitionSite(state, 'deploy'), /EXPLICIT_OWNER_ACTION/);
   assert.throws(() => transitionSite({ ...state, approved_revision: 'stale' }, 'deploy', undefined, true), /PREVIEW_APPROVAL/);

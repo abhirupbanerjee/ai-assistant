@@ -1,9 +1,10 @@
-import { getSiteProject, createSiteProject, listSiteProjects, updateSiteProject, removeSiteProject, siteHistory, initializeSiteDatabase, provisionSiteUser, readSiteHits } from '../db/compat';
+import { getSiteProject, createSiteProject, listSiteProjects, updateSiteProject, finishSiteDeletion, withSiteStorageLock, prepareLiveSeeds, siteHistory, initializeSiteDatabase, provisionSiteUser, readSiteHits } from '../db/compat';
 import { assertStage, hostingConfig, SiteError, siteOrigin } from './policy';
 import { saveSiteBuild, readSiteManifest, removeSiteFiles, removeSiteRevision, siteDiskUsage, listRevisionFiles } from './store';
 import { makePreviewToken } from './tokens';
-import { assembleHostedPages } from './assemble';
+import { prepareHostedBuild } from './assemble';
 import { transitionSite } from './lifecycle-policy';
+import { verifyPreview } from './preview-smoke';
 import { packageWebsite } from '../site-gen/packager/zip';
 import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
@@ -21,26 +22,23 @@ export async function manageSiteProject(ownerId: number, input: ProjectInput, ow
   if (action === 'list') return { projects: await listSiteProjects(ownerId) };
   if (action === 'create') return { project: await createSiteProject(ownerId, text(input.name, 100), text(input.brief), input.subdomain === undefined ? undefined : text(input.subdomain, 40)) };
   const project = await getSiteProject(text(input.id, 40), ownerId);
-  if (action === 'inspect') return { project, liveUrl: project.live_revision ? siteOrigin(project.subdomain) : null };
+  if (action === 'inspect') return { project, liveUrl: !project.deleting && project.live_revision ? siteOrigin(project.subdomain) : null };
   if (!Number.isInteger(input.version) || input.version !== project.version) throw new SiteError('SITE_CHANGED_RELOAD', 409);
+  if (project.deleting && action !== 'delete') throw new SiteError('SITE_DELETION_PENDING', 409);
   switch (action) {
     case 'plan':
       return { project: await updateSiteProject(project, { ...transitionSite(project, 'plan'), plan: text(input.content) }, 'plan') };
     case 'design':
       return { project: await updateSiteProject(project, { ...transitionSite(project, 'design'), design: text(input.content) }, 'design') };
-    case 'build': {
+    case 'build': return withSiteStorageLock(project, async update => {
       assertStage(project.stage, ['build', 'preview']);
-      let source = input.build;
-      if (source && typeof source === 'object' && 'pages' in source) {
-        const themed = source as Record<string, unknown>;
-        source = { ...themed, files: assembleHostedPages(project.name, String(themed.theme || 'company'), themed.pages) };
-      }
+      const source = prepareHostedBuild(project.name, input.build);
       const build = await saveSiteBuild(project.id, source);
       try {
         initializeSiteDatabase(project.id, build.manifest, build.revision);
-        return { project: await updateSiteProject(project, transitionSite(project, 'build', build.revision), 'build'), next: 'Open Websites to preview and approve this revision. It is NOT live.' };
+        return { project: await update(transitionSite(project, 'build', build.revision), 'build'), next: 'Open Websites to preview and approve this revision. It is NOT live.' };
       } catch (e) { await removeSiteRevision(project.id, build.revision); throw e; }
-    }
+    });
     case 'feedback':
       return { project: await updateSiteProject(project, transitionSite(project, 'feedback'), 'feedback', text(input.content, 4000)) };
     case 'revise':
@@ -54,21 +52,31 @@ export async function manageSiteProject(ownerId: number, input: ProjectInput, ow
       const token = makePreviewToken(project.id, project.draft_revision);
       return { previewUrl: `${siteOrigin(project.subdomain, true)}/?__preview=${encodeURIComponent(token)}` };
     }
+    case 'verify': {
+      assertStage(project.stage, ['preview', 'deploy']);
+      const revision = project.draft_revision;
+      if (!revision || revision !== input.revision) throw new SiteError('REVISION_MISMATCH', 409);
+      // Reserve before I/O. A recheck (including a crashed one) revokes approval.
+      const checking = await updateSiteProject(project, { stage: 'preview', approved_revision: null }, 'smoke_not_run', project.id);
+      const status = await verifyPreview(project.id, revision, project.subdomain).catch(() => 'failed' as const);
+      return { project: await updateSiteProject(checking, {}, `smoke_${status}`, project.id) };
+    }
     case 'approve':
       return { project: await updateSiteProject(project, transitionSite(project, 'approve', input.revision, ownerAction), 'approved') };
-    case 'deploy': {
+    case 'deploy': return withSiteStorageLock(project, async update => {
       if (!project.draft_revision) throw new SiteError('BUILD_REQUIRED', 409);
       const patch = transitionSite(project, 'deploy', undefined, ownerAction);
       const manifest = await readSiteManifest(project.id, project.draft_revision);
-      initializeSiteDatabase(project.id, manifest);
-      return { project: await updateSiteProject(project, { ...patch, paused: false }, 'deployed'), liveUrl: siteOrigin(project.subdomain) };
-    }
+      const seed_epoch = project.version + 1;
+      prepareLiveSeeds(project.id, manifest, project.seed_epoch, seed_epoch, !project.live_revision);
+      return { project: await update({ ...patch, seed_epoch, paused: false }, 'deployed'), liveUrl: siteOrigin(project.subdomain) };
+    });
     case 'stats': {
       // Hit analytics and disk usage are maintenance signals, not visitor data.
       const hits = project.live_revision ? readSiteHits(project.id) : [];
       return { hits, diskBytes: await siteDiskUsage(project.id), limits: { revisions: LIMITS.revisions, bytes: LIMITS.bytes } };
     }
-    case 'export': {
+    case 'export': return withSiteStorageLock(project, async () => {
       const revision = (typeof input.revision === 'string' ? text(input.revision, 40) : undefined) || project.live_revision || project.draft_revision;
       if (!revision) throw new SiteError('BUILD_REQUIRED', 409);
       const manifest = await readSiteManifest(project.id, revision);
@@ -85,7 +93,7 @@ export async function manageSiteProject(ownerId: number, input: ProjectInput, ow
         await writeFile(join(staging, 'site-manifest.json'), JSON.stringify({ name: project.name, subdomain: project.subdomain, revision, login: manifest.login, collections: manifest.collections }, null, 2));
         return { zipBase64: (await packageWebsite(staging, project.subdomain)).toString('base64'), filename: `${project.subdomain}-${revision.slice(0, 8)}.zip` };
       } finally { await rm(staging, { recursive: true, force: true }); }
-    }
+    });
     case 'rollback': {
       const revision = text(input.revision, 40);
       if (!siteHistory(project).some(event => (event.action === 'deployed' || event.action === 'rolled_back') && event.revision === revision)) throw new SiteError('DEPLOYED_REVISION_REQUIRED', 409);
@@ -110,12 +118,11 @@ export async function manageSiteProject(ownerId: number, input: ProjectInput, ow
       await provisionSiteUser(project.id, text(input.username, 100), text(input.password, 100));
       return { success: true };
     }
-    case 'delete':
-      // Files first, registry row last: a crash leaves an unreachable orphan
-      // (reconcilable) instead of a live-looking project with missing data.
-      await removeSiteFiles(project.id);
-      await removeSiteProject(project);
+    case 'delete': {
+      const reserved = project.deleting ? project : await updateSiteProject(project, { deleting: true }, 'delete_reserved');
+      await finishSiteDeletion(reserved, () => removeSiteFiles(reserved.id));
       return { success: true };
+    }
     case 'cleanup': {
       // Only remove revisions previously referenced by this owner's history;
       // never touch a concurrent, not-yet-registered build or any deployed release.

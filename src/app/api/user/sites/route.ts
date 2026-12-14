@@ -19,7 +19,7 @@ async function actor(request: Request) {
 export async function GET(request: Request) {
   try {
     const projects = await listSiteProjects(await actor(request));
-    return Response.json({ projects: projects.map(project => ({ ...project, liveUrl: project.live_revision ? siteOrigin(project.subdomain) : null })) }, { headers: { 'Cache-Control': 'no-store' } });
+    return Response.json({ projects: projects.map(project => ({ ...project, liveUrl: !project.deleting && project.live_revision ? siteOrigin(project.subdomain) : null })) }, { headers: { 'Cache-Control': 'no-store' } });
   }
   catch (e) { return siteErrorResponse(e); }
 }

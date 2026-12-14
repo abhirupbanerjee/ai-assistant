@@ -1,7 +1,7 @@
 import { randomUUID, randomBytes } from 'node:crypto';
 import { getReadyDb, sql } from '../kysely';
-import type { Selectable } from 'kysely';
-import type { SiteProjectsTable } from '../db-types';
+import type { Selectable, Kysely } from 'kysely';
+import type { DB, SiteProjectsTable } from '../db-types';
 import { LIMITS, SiteError, validateSubdomain } from '../../site-hosting/policy';
 
 export type SiteProject = Selectable<SiteProjectsTable>;
@@ -17,7 +17,7 @@ export async function getSiteProject(id: string, ownerId: number) {
 }
 export async function getSiteBySubdomain(subdomain: string) {
   validateSubdomain(subdomain);
-  return (await getReadyDb()).selectFrom('site_projects').selectAll().where('subdomain', '=', subdomain).executeTakeFirst();
+  return (await getReadyDb()).selectFrom('site_projects').selectAll().where('subdomain', '=', subdomain).where('deleting', '=', false).executeTakeFirst();
 }
 export async function createSiteProject(ownerId: number, name: string, brief: string, subdomain?: string) {
   const db = await getReadyDb();
@@ -34,16 +34,38 @@ export async function createSiteProject(ownerId: number, name: string, brief: st
     return row;
   });
 }
-export type SitePatch = Partial<Pick<SiteProject, 'stage' | 'plan' | 'design' | 'draft_revision' | 'live_revision' | 'approved_revision' | 'paused'>>;
+export type SitePatch = Partial<Pick<SiteProject, 'stage' | 'plan' | 'design' | 'draft_revision' | 'live_revision' | 'approved_revision' | 'paused' | 'seed_epoch' | 'deleting'>>;
 /** Compare-and-swap: approval always refers to the exact draft that was previewed. */
 export async function updateSiteProject(project: SiteProject, patch: SitePatch, action: string, note?: string) {
+  return updateOn(await getReadyDb(), project, patch, action, note);
+}
+async function updateOn(db: Kysely<DB>, project: SiteProject, patch: SitePatch, action: string, note?: string) {
   const revision = patch.live_revision ?? ('draft_revision' in patch ? patch.draft_revision ?? null : project.draft_revision);
   const history = [...siteHistory(project), { at: new Date().toISOString(), action, revision, ...(note ? { note: note.slice(0, 4000) } : {}) }].slice(-200);
-  const row = await (await getReadyDb()).updateTable('site_projects').set({ ...patch, version: project.version + 1, updated_at: new Date().toISOString(), history_json: JSON.stringify(history) }).where('id', '=', project.id).where('owner_id', '=', project.owner_id).where('version', '=', project.version).returningAll().executeTakeFirst();
+  const row = await db.updateTable('site_projects').set({ ...patch, version: project.version + 1, updated_at: new Date().toISOString(), history_json: JSON.stringify(history) }).where('id', '=', project.id).where('owner_id', '=', project.owner_id).where('version', '=', project.version).where('deleting', '=', false).returningAll().executeTakeFirst();
   if (!row) throw new SiteError('SITE_CHANGED_RELOAD', 409);
   return row;
 }
-export async function removeSiteProject(project: SiteProject) {
-  const result = await (await getReadyDb()).deleteFrom('site_projects').where('id', '=', project.id).where('owner_id', '=', project.owner_id).where('version', '=', project.version).executeTakeFirst();
-  if (!result.numDeletedRows) throw new SiteError('SITE_CHANGED_RELOAD', 409);
+/** Fence file creators against delete, and serialize seed preparation against other deploys.
+ * Do not hold this lock over browser verification: its completion must still CAS its reservation. */
+export async function withSiteStorageLock<T>(project: SiteProject, work: (update: (patch: SitePatch, action: string) => Promise<SiteProject>) => Promise<T>) {
+  return (await getReadyDb()).transaction().execute(async trx => {
+    const locked = await trx.selectFrom('site_projects').select('id').where('id', '=', project.id)
+      .where('owner_id', '=', project.owner_id).where('version', '=', project.version)
+      .where('deleting', '=', false).forUpdate().executeTakeFirst();
+    if (!locked) throw new SiteError('SITE_CHANGED_RELOAD', 409);
+    return work((patch, action) => updateOn(trx, project, patch, action));
+  });
+}
+
+/** Reservation must already be committed. DELETE is invisible until cleanup succeeds;
+ * rollback/process exit leaves the tombstone. Concurrent retries wait and recheck. */
+export async function finishSiteDeletion(project: SiteProject, cleanup: () => Promise<void>) {
+  return (await getReadyDb()).transaction().execute(async trx => {
+    const removed = await trx.deleteFrom('site_projects').where('id', '=', project.id)
+      .where('owner_id', '=', project.owner_id).where('version', '=', project.version)
+      .where('deleting', '=', true).returning('id').executeTakeFirst();
+    if (!removed) throw new SiteError('SITE_CHANGED_RELOAD', 409);
+    await cleanup();
+  });
 }

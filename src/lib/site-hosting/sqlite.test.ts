@@ -20,7 +20,7 @@ test('SQLite isolates sites, previews, private users, sessions and additive seed
     initializeSiteDatabase(id, build.manifest); // idempotent seeds
     assert.equal(readSiteRecords(id, 'quotes', '').length, 1);
     assert.equal(readSiteRecords(other, 'quotes', '').length, 0);
-    const record = writeSiteRecord(id, 'notes', 'user-one', { note: 'private' });
+    const { id: record } = writeSiteRecord(id, 'notes', 'user-one', { note: 'private' });
     assert.equal(readSiteRecords(id, 'notes', 'user-one').length, 1);
     assert.equal(readSiteRecords(id, 'notes', 'user-two').length, 0);
     assert.throws(() => writeSiteRecord(id, 'notes', 'user-two', { note: 'stolen' }, record), /RECORD_NOT_FOUND/);

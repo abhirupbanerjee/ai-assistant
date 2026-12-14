@@ -1,0 +1,100 @@
+import { chromium, type Browser, type Page, type Response } from 'playwright';
+import { isAllowed } from './egress';
+
+type Job = { id: string; revision: string; run: string; origin: string; pages: string[];
+  collections: string[]; preview: string; session?: string; prefix: '' | '__Host-' };
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+function requireCheck(ok: unknown): asserts ok { if (!ok) throw new Error('Smoke check failed'); }
+
+function validate(input: Record<string, unknown>): Job {
+  const job = input as Job;
+  const url = new URL(job.origin);
+  requireCheck([job.id, job.revision, job.run].every(s => typeof s === 'string' && uuid.test(s)) &&
+    url.origin === job.origin && url.protocol === 'https:' && /^preview--[a-z0-9-]+\./.test(url.hostname) && isAllowed(url, [url.hostname]) &&
+    (job.prefix === '' || job.prefix === '__Host-') && typeof job.preview === 'string' && /^[\w.-]{1,1024}$/.test(job.preview) &&
+    (job.session === undefined || /^[a-f0-9]{64}$/.test(job.session)) &&
+    Array.isArray(job.pages) && job.pages.length <= 20 && job.pages.includes('index.html') && job.pages.every(s => /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.html$/.test(s)) &&
+    Array.isArray(job.collections) && job.collections.length <= 20 && job.collections.every(s => /^[a-z][a-z0-9_]{0,39}$/.test(s)));
+  return job;
+}
+
+function fileAt(path: string) {
+  if (path.endsWith('/')) return path.slice(1) + 'index.html';
+  return path.slice(1) + (path.includes('.') ? '' : '.html');
+}
+async function rendered(page: Page, response: Response | null, job: Job, file: string) {
+  await page.waitForLoadState('networkidle', { timeout: 4000 });
+  requireCheck(response && response.status() === 200 && response.headers()['content-type']?.startsWith('text/html') &&
+    response.headers().etag === `"${job.id}:${job.revision}:${file}"` && response.url() === page.url() &&
+    new URL(page.url()).origin === job.origin && fileAt(new URL(page.url()).pathname) === file);
+  const main = page.locator('main, [role="main"]');
+  requireCheck(await main.count() === 1 && await main.isVisible() && (await main.innerText()).trim());
+}
+
+/** Fixed read-only script, never exposed through the interactive sessions API. */
+export async function checkPages(page: Page, job: Job) {
+  await rendered(page, await page.goto(job.origin + '/'), job, 'index.html');
+  if (job.pages.length > 1) {
+    const links = page.locator('a[href]');
+    let navigated = false;
+    for (let i = 0, n = Math.min(80, await links.count()); i < n; i++) {
+      const link = links.nth(i);
+      const dest = new URL(await link.getAttribute('href') || '/', page.url());
+      const file = fileAt(dest.pathname);
+      if (dest.origin !== job.origin || dest.search || file === 'index.html' || !job.pages.includes(file) || !await link.isVisible()) continue;
+      const [response] = await Promise.all([page.waitForNavigation(), link.click()]);
+      await rendered(page, response, job, file);
+      navigated = true;
+      break;
+    }
+    requireCheck(navigated);
+  }
+  // Browser navigation (not page-provided fetch/evaluate), with real cookies,
+  // egress checks and response bodies from the network, not generated scripts.
+  for (const name of [null, ...job.collections]) {
+    const url = job.origin + (name === null ? '/__site/me' : '/__site/data/' + name);
+    const response = await page.goto(url);
+    requireCheck(response && response.url() === url && response.status() === 200 && response.headers()['content-type']?.startsWith('application/json'));
+    const json = await response.json();
+    requireCheck(name === null ? json.authenticated === true && json.preview === true : Array.isArray(json.records) && json.records.every((r: {id?: unknown; data?: unknown}) => typeof r?.id === 'string' && r.data && typeof r.data === 'object' && !Array.isArray(r.data)));
+  }
+}
+
+let active = false;
+export async function siteSmoke(input: Record<string, unknown>, allowlist: string[]) {
+  const job = validate(input);
+  const result = { id: job.id, revision: job.revision, run: job.run, status: 'not_run' };
+  // Protocol/debug tracing could log cookies; don't run in diagnostic mode.
+  if (active || !isAllowed(new URL(job.origin), allowlist) || process.env.DEBUG || process.env.PWDEBUG) return result;
+  active = true;
+  let browser: Browser | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    browser = await chromium.launch({ chromiumSandbox: true, headless: true, timeout: 8_000, env: { HOME: '/tmp' } });
+    result.status = 'failed';
+    timer = setTimeout(() => { void browser?.close().catch(() => {}); }, 30_000);
+    const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+    context.setDefaultTimeout(4000);
+    let requests = 0, broken = false;
+    const host = new URL(job.origin).hostname;
+    await context.routeWebSocket('**/*', socket => { broken = true; socket.close(); });
+    await context.route('**/*', async route => {
+      const request = route.request(), url = new URL(request.url());
+      if (++requests > 160 || url.origin !== job.origin || !isAllowed(url, [host]) || request.method() !== 'GET' || url.searchParams.has('__preview')) {
+        broken = true; await route.abort();
+      } else await route.continue();
+    });
+    const cookie = { url: job.origin + '/', httpOnly: true, secure: true, sameSite: 'Strict' as const };
+    await context.addCookies([{ ...cookie, name: job.prefix + 'site-preview', value: job.preview },
+      ...(job.session ? [{ ...cookie, name: job.prefix + 'site-session', value: job.session }] : [])]);
+    const page = await context.newPage();
+    context.on('page', () => { broken = true; });
+    page.on('pageerror', () => { broken = true; });
+    page.on('response', r => { if (r.status() >= 300) broken = true; });
+    page.on('requestfailed', () => { broken = true; });
+    await checkPages(page, job);
+    if (!broken) result.status = 'passed';
+  } catch { /* no URL, exception, page text or browser diagnostics in reports */ }
+  finally { clearTimeout(timer); try { await browser?.close(); } finally { active = false; } }
+  return result;
+}

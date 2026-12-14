@@ -19,3 +19,9 @@ export async function migrateSiteHosting(db: Kysely<DB>) {
   await sql`UPDATE agent SET tool_allowlist = tool_allowlist || '["site_project"]'::jsonb
     WHERE id = 'tpl-site-executor' AND NOT tool_allowlist @> '["site_project"]'::jsonb`.execute(db);
 }
+
+export async function migrateSiteReleaseCoordination(db: Kysely<DB>) {
+  await sql`ALTER TABLE site_projects
+    ADD COLUMN IF NOT EXISTS seed_epoch integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS deleting boolean NOT NULL DEFAULT false`.execute(db);
+}

@@ -17,7 +17,7 @@ import type { DB } from './db-types';
 import { assertFeatureFlagCombinations, readFeatureFlagCombinations } from '../feature-flag-combinations';
 import { correctPersistedModelMetadata } from './compat/model-metadata-migration';
 import { migrateArtifactPreviews } from './artifact-preview-migration';
-import { migrateSiteHosting } from './site-hosting-migration';
+import { migrateSiteHosting, migrateSiteReleaseCoordination } from './site-hosting-migration';
 import { migrateHostedConnectors } from './hosted-connectors-migration';
 import { migrateKnowledgeReads } from './knowledge-read-migration';
 import { migrateStrictSourceReads } from './strict-source-reads-migration';
@@ -2638,6 +2638,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await migrateNotionAuthoring(database);
   await migrateStrictSourceRetry(database);
   await runMigration(database, '2026-12-11-site-hosting-v1', migrateSiteHosting);
+  await runMigration(database, '2026-12-14-site-release-coordination', migrateSiteReleaseCoordination);
 
   // ── Phase B: durable extracted-source storage for chat uploads ──────
   // Originals live on disk (thread_uploads.filepath); these tables persist

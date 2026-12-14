@@ -1,0 +1,33 @@
+import { randomUUID } from 'node:crypto';
+import { openPreviewSmokeSession, closePreviewSmokeSession } from '../db/compat';
+import { makePreviewToken } from './tokens';
+import { siteOrigin } from './policy';
+import { readSiteManifest } from './store';
+import type { SmokeStatus } from './lifecycle-policy';
+
+// The owner supplies no URL, browser steps, credentials or result. Never surface
+// transport errors: Playwright and fetch diagnostics may contain request data.
+export async function verifyPreview(id: string, revision: string, subdomain: string): Promise<SmokeStatus> {
+  const worker = process.env.BROWSER_WORKER_URL;
+  const key = process.env.BROWSER_WORKER_SHARED_SECRET;
+  const origin = siteOrigin(subdomain, true);
+  if (!worker || !key || !origin.startsWith('https://')) return 'not_run';
+  const run = randomUUID();
+  const manifest = await readSiteManifest(id, revision);
+  const session = manifest.login ? openPreviewSmokeSession(id, revision) : undefined;
+  try {
+    const response = await fetch(new URL('/site-smoke', worker), {
+      method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(45_000),
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ id, revision, run, origin, preview: makePreviewToken(id, revision), session,
+        pages: manifest.files.filter(f => f.endsWith('.html')), collections: manifest.collections.map(c => c.name),
+        prefix: process.env.NODE_ENV === 'production' ? '__Host-' : '' }),
+    });
+    if (!response.ok) return 'not_run';
+    const result = await response.json();
+    if (result.id !== id || result.revision !== revision || result.run !== run) return 'failed';
+    return result.status === 'passed' || result.status === 'not_run' ? result.status : 'failed';
+  } finally {
+    if (session) closePreviewSmokeSession(id, revision, session);
+  }
+}

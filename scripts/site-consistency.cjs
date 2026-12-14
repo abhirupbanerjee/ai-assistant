@@ -1,0 +1,150 @@
+// Only the connection factory is substituted: migrations, registry SQL, CAS, locks,
+// lifecycle, files and SQLite are real. Hooks live here, never in the deployed app.
+const assert = require('node:assert/strict');
+const {existsSync, realpathSync} = require('node:fs');
+const {rm} = require('node:fs/promises');
+const {spawnSync} = require('node:child_process');
+const root = process.env.SITE_TEST_ROOT;
+assert.match(root || '', /^\/tmp\/site-consistency-test\.[A-Za-z0-9]{8}$/);
+assert.equal(realpathSync(root+'/app'),process.cwd());
+assert.equal(process.env.DATA_DIR,root+'/data');
+assert.ok(existsSync(root+'/cluster/postmaster.pid'));
+assert.ok(!process.env.DATABASE_URL);
+const {Pool} = require('pg');
+const {Kysely,PostgresDialect,sql} = require('kysely');
+const db = new Kysely({dialect:new PostgresDialect({pool:new Pool({host:root+'/socket', port:55439, database:'consistency_fixture',user:'site_fixture'})})});
+function substitute(path,exports) { const id=require.resolve(path); require.cache[id]={id,filename:id,loaded:true,exports}; }
+substitute('../src/lib/db/kysely',{getReadyDb:async()=>db,sql});
+const registry=require('../src/lib/db/compat/site-projects');
+const sqlite=require('../src/lib/db/compat/site-runtime');
+const store=require('../src/lib/site-hosting/store');
+const {projectDir,releaseDir}=require('../src/lib/site-hosting/paths');
+const compat={...registry,...sqlite};
+substitute('../src/lib/db/compat',compat);
+const {manageSiteProject}=require('../src/lib/site-hosting/lifecycle');
+Object.assign(process.env,{SITE_HOSTING_ENABLED:'true',SITE_BASE_URL:'https://sites.example.test',NEXTAUTH_URL:'https://app.example.test',SITE_SIGNING_SECRET:'x'.repeat(40)});
+const act=(row,action,extra={})=>manageSiteProject(1,{id:row.id,version:row.version,action,...extra},true);
+const input=(...items)=>({files:{'index.html':'<main>fixture</main>', 'app.js':`// ${items.length}`, 'style.css':`/* ${items.length} */`},collections:[{name:'items',access:'public-read',seed:items.map(t=>({t}))}]});
+const visible=row=>sqlite.readSiteRecords(row.id,'items','',undefined,row.seed_epoch).map(r=>r.data.t);
+const get=row=>registry.getSiteProject(row.id,1);
+function gate(){
+  let release;
+  const promise=new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(Error('fixture barrier timed out')),10000);
+    timeout.unref();release=()=>{clearTimeout(timeout);resolve();};
+  });
+  return {promise,release};
+}
+async function draft(row,...items){
+  const {revision}=await store.saveSiteBuild(row.id,input(...items));
+  row=await registry.updateSiteProject(row,{stage:'preview',draft_revision:revision},'build');
+  row=await registry.updateSiteProject(row,{},'smoke_passed',row.id);
+  return (await act(row,'approve',{revision})).project;
+}
+function crash(row,action){
+  const child=spawnSync(process.execPath,['-r','./register.cjs',__filename,action,row.id],{encoding:'utf8',timeout:20000});
+  assert.equal(child.status,77,child.stderr);
+}
+if(process.argv[2]){
+  // Immediate process exit: no JS finally, no PG commit, no compensation.
+  compat.prepareLiveSeeds=(...args)=>{sqlite.prepareLiveSeeds(...args);process.exit(77);};
+  const remove=store.removeSiteFiles;
+  store.removeSiteFiles=async id=>{await remove(id);process.exit(77);};
+  get({id:process.argv[3]}).then(row=>act(row,process.argv[2])).catch(e=>{console.error(e);process.exit(1);});
+} else require('node:test')('release visibility, concurrent writes and deletion recovery on independent PG connections',async t=>{
+  t.after(()=>db.destroy());
+  const info=(await sql`select current_setting('data_directory') as dir, version() as version`.execute(db)).rows[0];
+  assert.equal(info.dir,root+'/cluster');console.log(info.version.split(' on ')[0]);
+  await sql`create table users(id integer primary key); insert into users values(1); create table agent(id text,tool_allowlist jsonb)`.execute(db);
+  const migrations=require('../src/lib/db/site-hosting-migration');
+  await migrations.migrateSiteHosting(db);
+  let row=await registry.createSiteProject(1,'fixture','fixture','fixture');
+  await migrations.migrateSiteReleaseCoordination(db);
+  row=await get(row);assert.equal(row.seed_epoch,0);assert.equal(row.deleting,false);
+  // An existing pre-epoch site keeps its ordinary public records. Reject quota overflow
+  // atomically; do not silently commit the prefix that fits, or duplicate a legacy seed.
+  let legacy=await registry.createSiteProject(1,'legacy','legacy','legacy');
+  const old=await store.saveSiteBuild(legacy.id,input('old'));
+  sqlite.initializeSiteDatabase(legacy.id,old.manifest);
+  legacy=await registry.updateSiteProject(legacy,{live_revision:old.revision},'deployed');
+  legacy=await draft(legacy,...Array.from({length:1000},(_,i)=>`new-${i}`));
+  await assert.rejects(act(legacy,'deploy'),/RECORD_QUOTA_EXCEEDED/);
+  assert.deepEqual(visible(await get(legacy)),['old']);
+  legacy=await draft(legacy,'old','new');legacy=(await act(legacy,'deploy')).project;
+  assert.deepEqual(visible(legacy),['old','new']);
+  row=await draft(row,'first');
+  crash(row,'deploy');assert.equal((await get(row)).live_revision,null);assert.deepEqual(visible(row),[]);
+  row=(await act(row,'deploy')).project;assert.deepEqual(visible(row),['first']);
+  const first=row;
+  await sqlite.provisionSiteUser(row.id,'visitor','synthetic-password');
+  const token=await sqlite.loginSiteUser(row.id,'visitor','synthetic-password');
+  const visitor=sqlite.siteSession(row.id,token);
+  row=await draft(row,'abandoned');crash(row,'deploy');
+  assert.deepEqual(await get(row),row);assert.deepEqual(visible(row),['first']);
+  row=await draft(row,'first','second','third');
+  // Real SQLite abort after one insert. The whole candidate, not just that insert, rolls back.
+  const file=projectDir(row.id)+'/site.sqlite';const Database=require('better-sqlite3');
+  const inject=new Database(file,{fileMustExist:true});
+  inject.exec(`CREATE TRIGGER reject_seed BEFORE INSERT ON live_seeds WHEN NEW.value LIKE '%third%' BEGIN SELECT RAISE(ABORT,'fixture-seed-failure'); END`);
+  await assert.rejects(act(row,'deploy'),/fixture-seed-failure/);
+  assert.equal(inject.prepare('select count(*) as n from live_seeds where epoch=?').get(row.version+1).n,0);
+  inject.exec('DROP TRIGGER reject_seed');inject.close();assert.deepEqual(await get(row),row);
+  // Reject at PostgreSQL COMMIT, after both the SQLite COMMIT and row UPDATE.
+  await sql`create function reject_commit() returns trigger language plpgsql as $$begin raise exception 'fixture-commit-failure'; end;$$;
+    create constraint trigger reject_commit after update on site_projects deferrable initially deferred for each row execute function reject_commit()`.execute(db);
+  await assert.rejects(act(row,'deploy'),/fixture-commit-failure/);
+  assert.deepEqual(await get(row),row);assert.deepEqual(visible(row),['first']);
+  await sql`drop trigger reject_commit on site_projects`.execute(db);
+  // Hold an uncommitted activation. Other connections see old pointer + old seeds;
+  // both a competing owner deploy and a stale delete must lose the CAS after commit.
+  const entered=gate(),finish=gate();
+  compat.withSiteStorageLock=(p,fn)=>registry.withSiteStorageLock(p,async update=>{const result=await fn(update);entered.release();await finish.promise;return result;});
+  const activation=act(row,'deploy');await entered.promise;
+  const race=Promise.allSettled([act(row,'deploy'),act(row,'delete')]);
+  const prior=await registry.getSiteBySubdomain('fixture');assert.deepEqual(visible(prior),['first']);
+  const {NextRequest}=require('next/server');
+  const {serveSite}=require('../src/lib/site-hosting/runtime');
+  async function publicData(){
+    const host='fixture.sites.example.test', path='/__site/data/items';
+    return serveSite(new NextRequest(`https://${host}${path}`,{headers:{host,'x-hosted-site-path':path}}),'fixture');
+  }
+  async function servedSeeds(){const res=await publicData();assert.equal(res.status,200);return (await res.json()).records.map(r=>r.data.t);}
+  assert.deepEqual(await servedSeeds(),['first']);
+  async function checkAssets(n, revision, previous) {
+    const tags = {};
+    for (const [path,body] of [['/app.js',`// ${n}`],['/style.css',`/* ${n} */`]]) {
+      const host='fixture.sites.example.test';
+      const res=await serveSite(new NextRequest(`https://${host}${path}`, {headers:{host,'x-hosted-site-path':path,...(previous && {'if-none-match':previous[path]})}}),'fixture');
+      assert.equal(res.status,200);assert.equal(await res.text(),body);
+      assert.equal(res.headers.get('cache-control'),'private, no-cache');
+      tags[path]=res.headers.get('etag');assert.ok(tags[path].includes(revision));
+    }
+    return tags;
+  }
+  const firstTags=await checkAssets(1,first.live_revision);
+  const saved=sqlite.writeSiteRecord(row.id,'notes',visitor,{text:'during activation'});
+  sqlite.recordSiteHit(row.id,'/');finish.release();row=(await activation).project;
+  for(const result of await race){assert.equal(result.status,'rejected');assert.match(result.reason.message,/SITE_CHANGED_RELOAD/);}
+  compat.withSiteStorageLock=registry.withSiteStorageLock;
+  assert.deepEqual(visible(prior),['first']);assert.deepEqual(visible(row),['first','second','third']);
+  assert.deepEqual(await servedSeeds(),['first','second','third']);
+  const secondTags=await checkAssets(3,row.live_revision,firstTags);
+  row=(await act(row,'rollback',{revision:first.live_revision})).project;
+  assert.deepEqual(await checkAssets(1,row.live_revision,secondTags),firstTags);
+  assert.deepEqual(visible(row),['first','second','third']);assert.equal(sqlite.siteSession(row.id,token),visitor);
+  assert.deepEqual(sqlite.readSiteRecords(row.id,'notes',visitor),[saved]);assert.equal(sqlite.readSiteHits(row.id)[0].count,1);
+  assert.ok(existsSync(releaseDir(row.id,first.live_revision)+'/manifest.json'));
+  // Partially removed tree. Registry must still reserve the slug and reject non-delete operations.
+  const remove=store.removeSiteFiles;store.removeSiteFiles=async id=>{await rm(releaseDir(id,row.draft_revision),{recursive:true});throw Error('fixture-cleanup-error');};
+  await assert.rejects(act(row,'delete'),/fixture-cleanup-error/);store.removeSiteFiles=remove;
+  const pending=await get(row);assert.ok(pending.deleting);assert.equal(await registry.getSiteBySubdomain('fixture'),undefined);
+  assert.equal((await publicData()).status,404);
+  await assert.rejects(registry.createSiteProject(1,'other','other','fixture'),/SUBDOMAIN_TAKEN/);
+  await assert.rejects(act(row,'delete'),/SITE_CHANGED_RELOAD/);await assert.rejects(act(pending,'build'),/SITE_DELETION_PENDING/);
+  await assert.rejects(manageSiteProject(1,{action:'delete',id:row.id,version:pending.version}),/EXPLICIT_OWNER_ACTION_REQUIRED/);
+  crash(pending,'delete');assert.deepEqual(await get(row),pending);assert.ok(!existsSync(projectDir(row.id)));
+  let cleans=0;store.removeSiteFiles=async id=>{cleans++;await remove(id);};
+  const retries=await Promise.allSettled([act(pending,'delete'),act(pending,'delete')]);
+  assert.equal(retries.filter(r=>r.status==='fulfilled').length,1);assert.equal(cleans,1);
+  await assert.rejects(get(row),/SITE_NOT_FOUND/);assert.notEqual((await registry.createSiteProject(1,'replacement','fixture','fixture')).id,row.id);
+});
