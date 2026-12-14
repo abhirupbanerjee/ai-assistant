@@ -12,6 +12,19 @@ import type { SlashCommandConfig, SlashCommandUpdate } from '@/types/slash-comma
 
 const DEFAULT_COMMANDS: Omit<SlashCommandConfig, 'id' | 'createdAt' | 'updatedAt' | 'updatedBy'>[] = [
   // Type/format-specific variants only — generic commands are auto-derived from ToolDefinition.slashCommand.
+  // Website workflow variant: starts from an existing URL, observes and confirms scope, then builds a hosted draft.
+  {
+    commandKey: 'rebuild-site',
+    toolName: 'site_project',
+    label: 'Rebuild from a website',
+    description: 'Rebuild a website from a URL as a hosted draft with SQLite persistence',
+    aliases: ['rebuild-site', 'clone-site', 'mirror-site'],
+    hint: "The user wants to rebuild an existing website from a URL. First confirm the source URL and the key behavior to reproduce (e.g., 'catalog + save favorites'). Use the browser_task_start/browser_task_continue tools to observe one bounded same-origin flow read-only. Present observed, requested/inferred and unsupported behavior and wait for the owner's scope confirmation. Then use site_project create/plan/design/build to produce a hosted draft under ai.abhirup.app, preferring the tenant-sample-name subdomain when explicitly requested. Direct the owner to /sites to open the preview, approve and deploy. Never approve or deploy from chat.",
+    icon: 'Globe',
+    formatHint: null,
+    enabled: false,
+    sortOrder: 15,
+  },
   // Document format-specific commands
   {
     commandKey: 'pdf',

@@ -20,9 +20,8 @@ test('runtime serves isolated sites/preview, optional login and user-scoped SQLi
   const lookup = async () => project;
   function request(host: string, path: string, options: { method?: string; cookie?: string; body?: unknown; origin?: string; token?: string } = {}) {
     const url = new URL(`https://${host}/api/site-runtime/inspire`);
-    url.searchParams.set('__site_path', path);
     if (options.token) url.searchParams.set('__preview', options.token);
-    return new NextRequest(url, { method: options.method || 'GET', headers: { host, ...(options.cookie ? { cookie: options.cookie } : {}), ...(options.origin ? { origin: options.origin } : {}), 'Content-Type': 'application/json' }, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
+    return new NextRequest(url, { method: options.method || 'GET', headers: { host, 'x-hosted-site-path': path, ...(options.cookie ? { cookie: options.cookie } : {}), ...(options.origin ? { origin: options.origin } : {}), 'Content-Type': 'application/json' }, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
   }
   const liveHost = 'inspire.ai.example.test', previewHost = 'preview--inspire.ai.example.test';
   const call = (path: string, options: Parameters<typeof request>[2] = {}) => serveSite(request(liveHost, path, options), 'inspire', lookup);
@@ -31,6 +30,13 @@ test('runtime serves isolated sites/preview, optional login and user-scoped SQLi
     initializeSiteDatabase(id, first.manifest);
     project.live_revision = first.revision;
     assert.equal((await serveSite(request('ai.example.test', '/'), 'inspire', lookup)).status, 404);
+    const missingPath = new NextRequest('https://inspire.ai.example.test/api/site-runtime/inspire?__site_path=/', { headers: { host: liveHost } });
+    assert.equal((await serveSite(missingPath, 'inspire', lookup)).status, 404);
+    for (const path of ['about', '//other.example.test/page', '/a//b', '/a/../b', '/a/./b', '/%2f', '/a\\b', '/a?b', '/a#b', '/one, /two']) {
+      const rejected = await call(path);
+      assert.equal(rejected.status, 404, path);
+      assert.equal((await rejected.json()).code, 'SITE_NOT_FOUND');
+    }
     const home = await call('/');
     assert.equal(home.status, 200); assert.match(await home.text(), /Live Home/);
     assert.match(home.headers.get('content-security-policy')!, /worker-src 'none'/);
@@ -44,7 +50,7 @@ test('runtime serves isolated sites/preview, optional login and user-scoped SQLi
     assert.ok(home.headers.get('etag')!.includes(first.revision), 'immutable ETag');
     // Revalidation: same ETag returns 304 without a body.
     const etag = home.headers.get('etag')!;
-    const revalidated = await serveSite(new NextRequest(new URL('https://inspire.ai.example.test/api/site-runtime/inspire?__site_path=/'), { headers: { host: liveHost, 'if-none-match': etag } }), 'inspire', lookup);
+    const revalidated = await serveSite(new NextRequest(new URL('https://inspire.ai.example.test/api/site-runtime/inspire'), { headers: { host: liveHost, 'x-hosted-site-path': '/', 'if-none-match': etag } }), 'inspire', lookup);
     assert.equal(revalidated.status, 304);
     assert.equal((await call('/about')).status, 200);
     // Hit analytics: live HTML views counted, non-HTML paths and the API never are.

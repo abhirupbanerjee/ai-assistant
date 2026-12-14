@@ -23,7 +23,17 @@ function loginPage(preview: boolean) {
   <style>body{font:18px system-ui;max-width:26rem;margin:10vh auto;padding:1rem}input,button{display:block;padding:.8rem;margin:.6rem 0;width:100%;box-sizing:border-box}#error{color:#b00}#hint{font-size:14px;color:#555}</style>
   <h1>Sign in to this website</h1><p>Use the account provided by the website owner.</p>${preview ? '<p id="hint">Preview mode: sign-in is tested against this revision’s separate preview database.</p>' : ''}
   <form id="login"><label>Username<input name="username" autocomplete="username" required maxlength="100"></label><label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="72"></label><button>Sign in</button><p id="error" role="alert"></p></form>
-  <script>document.getElementById('login').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{const r=await fetch('/__site/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(f))});if(r.ok)location.href='/';else document.getElementById('error').textContent=(await r.json()).error}catch{document.getElementById('error').textContent='Sign in failed. Please try again.'}};</script></html>`;
+  <script>document.getElementById('login').onsubmit = async e => {
+    e.preventDefault();
+    const error = document.getElementById('error');
+    try {
+      const r = await fetch('/__site/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});
+      const json = r.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json' ? await r.json() : null;
+      if (r.ok && json?.success === true) { location.href='/'; return; }
+      if (r.status === 401 && json?.code === 'INVALID_SITE_CREDENTIALS') { error.textContent='Invalid username or password.'; return; }
+    } catch { /* Network errors and malformed JSON are not credential failures. */ }
+    error.textContent='The sign-in service did not respond as expected. Please try again.';
+  };</script></html>`;
 }
 type RuntimeProject = Pick<NonNullable<Awaited<ReturnType<typeof getSiteBySubdomain>>>, 'id' | 'subdomain' | 'paused' | 'draft_revision' | 'live_revision'>;
 type SiteLookup = (subdomain: string) => Promise<RuntimeProject | undefined>;
@@ -33,6 +43,12 @@ export async function serveSite(request: NextRequest, subdomain: string, lookupS
     const { base } = hostingConfig();
     const host = resolveSiteHost(request.headers.get('host') || '', base);
     if (!host || host.subdomain !== subdomain) throw new SiteError('SITE_NOT_FOUND', 404);
+    // Only a pathname in the hosted file/API alphabet, never a URL, query or
+    // encoded alternate spelling. Keep directory index paths (e.g. /docs/).
+    const path = request.headers.get('x-hosted-site-path');
+    if (!path || !/^\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*\/?)?$/.test(path)) {
+      throw new SiteError('SITE_NOT_FOUND', 404);
+    }
     const project = await lookupSite(subdomain);
     if (!project || (!host.preview && project.paused)) throw new SiteError('SITE_NOT_FOUND', 404);
     const revision = host.preview ? project.draft_revision : project.live_revision;
@@ -52,7 +68,6 @@ export async function serveSite(request: NextRequest, subdomain: string, lookupS
       if (!checkPreviewToken(request.cookies.get(previewCookie)?.value || '', project.id, revision)) throw new SiteError('PREVIEW_LINK_REQUIRED', 403);
     }
     const manifest = await readSiteManifest(project.id, revision);
-    const path = request.nextUrl.searchParams.get('__site_path') || '/';
     const dbRevision = host.preview ? revision : undefined;
     const sessionToken = request.cookies.get(sessionCookie)?.value;
     // Preview mirrors live auth exactly for login-enabled sites (anonymous → login

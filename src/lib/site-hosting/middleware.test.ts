@@ -7,14 +7,15 @@ test('middleware isolates every site path before app public-route exemptions and
   const original = { ...process.env };
   Object.assign(process.env, { SITE_HOSTING_ENABLED: 'true', SITE_BASE_URL: 'https://ai.example.test', NEXTAUTH_URL: 'https://ai.example.test', SITE_SIGNING_SECRET: 'x'.repeat(64) });
   function request(host: string, path: string, method = 'GET', origin?: string) {
-    return new NextRequest(`https://${host}${path}`, { method, headers: { host, ...(origin ? { origin } : {}), 'x-site-subdomain': 'attacker' } });
+    return new NextRequest(`https://${host}${path}`, { method, headers: { host, ...(origin ? { origin } : {}), 'x-site-subdomain': 'attacker', 'x-hosted-site-path': '/incorrect' } });
   }
   try {
     for (const path of ['/', '/about.html', '/api/auth/session', '/api/user/sites', '/_next/static/x.js', '/sw.js', '/__site/data/quotes']) {
       const response = await middleware(request('inspire.ai.example.test', path));
       const rewritten = new URL(response.headers.get('x-middleware-rewrite')!);
       assert.equal(rewritten.pathname, '/api/site-runtime/inspire');
-      assert.equal(rewritten.searchParams.get('__site_path'), path);
+      assert.equal(response.headers.get('x-middleware-request-x-hosted-site-path'), path);
+      assert.ok(response.headers.get('x-middleware-override-headers')?.split(',').map(h => h.trim()).includes('x-hosted-site-path'));
     }
     assert.equal((await middleware(request('ai.example.test', '/api/site-runtime/inspire'))).status, 404);
     assert.equal((await middleware(request('bad.deep.ai.example.test', '/api/auth/session'))).status, 404);
@@ -26,6 +27,7 @@ test('middleware isolates every site path before app public-route exemptions and
     assert.equal((await middleware(request('ai.example.test', '/api/auth/session'))).headers.get('x-middleware-next'), '1');
     const preview = await middleware(request('preview--inspire.ai.example.test', '/?__preview=capability'));
     assert.equal(new URL(preview.headers.get('x-middleware-rewrite')!).pathname, '/api/site-runtime/inspire');
+    assert.equal(new URL(preview.headers.get('x-middleware-rewrite')!).searchParams.get('__preview'), 'capability');
     delete process.env.SITE_SIGNING_SECRET;
     assert.equal((await middleware(request('inspire.ai.example.test', '/'))).status, 503);
     process.env.SITE_HOSTING_ENABLED = 'false';

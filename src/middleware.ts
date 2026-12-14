@@ -13,8 +13,11 @@ export default async function middleware(req: NextRequest) {
       if (site && host !== app.host) {
         const destination = req.nextUrl.clone();
         destination.pathname = `/api/site-runtime/${site.subdomain}`;
-        destination.searchParams.set('__site_path', path);
-        return NextResponse.rewrite(destination);
+        // The route can see the original URL without query parameters added by a rewrite.
+        // Always overwrite any incoming path header with the actual request pathname.
+        const headers = new Headers(req.headers);
+        headers.set('x-hosted-site-path', path);
+        return NextResponse.rewrite(destination, { request: { headers } });
       }
       if (host !== app.host) return new NextResponse('Unknown host', { status: 404 });
       // Sibling subdomains are same-site, NOT same-origin. Block their mutations
