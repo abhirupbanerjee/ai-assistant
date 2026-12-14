@@ -40,6 +40,7 @@ export function useBrowserSessionStream(sessionId: string | null): BrowserSessio
         if (event.type === 'frame' && typeof event.dataUrl === 'string') {
           setFrameDataUrl(event.dataUrl);
         } else if (event.type === 'state') {
+          if (event.provider === 'desktop') es.close();
           setEpoch(typeof event.takeoverEpoch === 'number' ? event.takeoverEpoch : null);
           if (event.state === 'expired' || event.state === 'terminated') {
             es.close();

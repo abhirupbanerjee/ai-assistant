@@ -164,6 +164,11 @@ export const TOOL_DEFAULTS: Record<string, { enabled: boolean; config: Record<st
   browser_task_start: {
     enabled: false,
     config: {
+      desktopEnabled: false,
+      desktopOrganizations: '',
+      desktopInternal: false,
+      cloudEnabled: true,
+      readOnly: true,
       allowlist: '',
       screenshotEnabled: true,
       sessionTtlMinutes: 15,

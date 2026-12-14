@@ -6,7 +6,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getBrowserSessionForUser, terminateBrowserSession } from '@/lib/db/compat';
 import { getBrowserWorkerClient } from '@/lib/browser/client';
-import { requireDbUserId, toErrorResponse } from '../_helpers';
+import { ownedGrant } from '@/lib/browser/desktop';
+import { command } from '@/lib/browser/providers';
+import { audit } from '@/lib/browser/policy';
+import { resolveActiveOrganizationIdByUserId } from '@/lib/org-membership';
+import { isSameOrigin, requireOwnedSession, requireDbUserId, toErrorResponse } from '../_helpers';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -16,14 +20,10 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
     const userId = await requireDbUserId();
-    const session = await getBrowserSessionForUser(id, userId);
-    if (!session) {
-      return NextResponse.json({ error: 'Not found', code: 'NOT_FOUND' }, { status: 404 });
-    }
-
+    const session = await requireOwnedSession(id);
     const url = new URL(request.url);
     if (url.searchParams.get('screenshot') === '1') {
-      const observation = await getBrowserWorkerClient().observe(id, true);
+      const { observation } = await command(userId,session,{type:'observe'},true);
       return NextResponse.json({ session, observation });
     }
 
@@ -43,7 +43,12 @@ export async function DELETE(_request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: 'Not found', code: 'NOT_FOUND' }, { status: 404 });
     }
 
-    await getBrowserWorkerClient().terminate(id);
+    if (!isSameOrigin(_request) || session.organizationId !== await resolveActiveOrganizationIdByUserId(userId)) {
+      return NextResponse.json({error:'Access denied'}, {status:403});
+    }
+    if (session.provider === 'cloud') await getBrowserWorkerClient().terminate(id);
+    else if (session.grantId) await ownedGrant(userId, session.threadId, session.grantId, true);
+    await audit({userId,threadId:session.threadId,organizationId:session.organizationId},session.provider,'terminate','ended',id);
     await terminateBrowserSession(id, userId);
     return NextResponse.json({ success: true });
   } catch (err) {

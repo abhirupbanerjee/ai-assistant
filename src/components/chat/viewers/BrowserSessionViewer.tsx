@@ -31,6 +31,8 @@ const MAX_EVENTS = 50;
 export default function BrowserSessionViewer({ sessionId, onClose, onResume }: BrowserSessionViewerProps) {
   const { state, url, title, checkpoint, frameDataUrl, connected, epoch } = useBrowserSessionStream(sessionId);
   const [busy, setBusy] = useState<'takeover' | 'resume' | null>(null);
+  const [desktop, setDesktop] = useState(false);
+  const [reason, setReason] = useState('');
   const [task, setTask] = useState<string | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
   const [frameFocused, setFrameFocused] = useState(false);
@@ -59,6 +61,8 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
     fetch(`/api/browser-sessions/${encodeURIComponent(sessionId)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
+        setDesktop(d?.session?.provider === 'desktop');
+        setReason(d?.session?.routeReason ?? '');
         if (d?.session?.task && typeof d.session.task === 'string') setTask(d.session.task);
       })
       .catch(() => {
@@ -196,6 +200,23 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
     []
   );
 
+  if (desktop) return (
+    <section className="h-full bg-slate-950 p-5 text-slate-100">
+      <button type="button" className="float-right" onClick={onClose} aria-label="Hide panel"><X size={18} /></button>
+      <p className="text-xs uppercase tracking-wider text-emerald-300">Desktop · read only</p>
+      <h2 className="my-3 break-all text-lg font-semibold">{hostname || 'Shared tab'}</h2>
+      <p className="text-sm text-slate-300">The assistant received the snapshot you reviewed. To update it, disconnect and share a new snapshot from your browser.</p>
+      <button type="button" className="mt-5 rounded bg-slate-700 px-3 py-2" onClick={async () => {
+        try {
+          const response = await fetch('/api/browser-sessions/'+encodeURIComponent(sessionId), {method:'DELETE'});
+          if (!response.ok) throw Error();
+          onClose();
+        } catch { setInputError('Check the companion to confirm sharing stopped.'); }
+      }}>End sharing</button>
+      {inputError && <p role="alert">{inputError}</p>}
+    </section>
+  );
+
   return (
     <div className="flex h-full flex-col bg-gray-900 text-gray-100">
       {/* Header */}
@@ -207,7 +228,7 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
           </div>
           {task && <div className="truncate text-xs text-gray-300">{task}</div>}
           <div className="truncate text-xs text-gray-500">
-            {hostname ? `Page: ${hostname}` : url || 'connecting…'}
+            {reason && 'Cloud · ' + reason + ' · '}{hostname || url || 'connecting…'}
           </div>
         </div>
         <button

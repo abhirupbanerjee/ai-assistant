@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import ExcelJS from 'exceljs';
+import { generateXlsx } from '../xlsxgen/xlsx-builder';
+import { evidenceSheets, recordEvidence, type BrowserEvidence } from './evidence';
+import { preferredBrowserTool, browserMode, routeBrowser, permittedOrigin, coerceAllowlist } from './routing';
+
+test('routing respects explicit choices, private intent and no silent fallback', () => {
+  assert.equal(browserMode(undefined),'auto');
+  assert.equal(browserMode('unrecognized'),'off');
+  assert.equal(routeBrowser('auto',false,'Compare public prices'),'cloud');
+  assert.equal(routeBrowser('auto',true,'Read this tab'),'desktop');
+  assert.equal(routeBrowser('cloud',false,'Visit the catalogue'),'cloud');
+  assert.throws(()=>routeBrowser('auto',false,'Read this tab'));
+  assert.throws(()=>routeBrowser('desktop',false,'Compare prices'));
+  assert.throws(()=>routeBrowser('off',true,'Inspect'));
+  assert.throws(()=>routeBrowser('cloud',false,'Inspect','http://localhost:3000'));
+});
+
+test('origin policy requires an explicit allowlist and a second opt-in for private sites', () => {
+  const domains = coerceAllowlist('*.example.test, localhost');
+  assert.equal(permittedOrigin('https://a.example.test/list?name=red',domains),'https://a.example.test');
+  assert.equal(permittedOrigin('http://localhost:3000',domains,true),'http://localhost:3000');
+  for (const url of ['http://localhost','https://other.test','file:///tmp/file','https://me@example.test']) {
+    assert.throws(()=>permittedOrigin(url,domains));
+  }
+  assert.throws(()=>permittedOrigin('https://example.test',[]));
+});
+
+test('model evidence strips image bytes, preserves sources and produces a readable literal workbook', async () => {
+  const store = new Map<string,BrowserEvidence>();
+  const obs = {state:'observing' as const,checkpoint:null,aria:[],title:'Offers',url:'https://example.test',
+    screenshotDataUrl:'data:image/jpeg;base64,/9j/TEST',revision:'r1',observedAt:'2026-12-14T12:00:00Z',
+    tables:[[['Supplier','USD'],['Acme','42'],['=UNTRUSTED()','']]]};
+  assert.doesNotMatch(JSON.stringify(recordEvidence(store,obs)),/base64/);
+  assert.ok(store.get('r1')?.image);
+  assert.throws(()=>evidenceSheets(['r1'],new Map()));
+  const result = await generateXlsx({ filename:'offers.xlsx',sheets:evidenceSheets(['r1'],store) });
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(result.buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+  assert.equal(workbook.worksheets[0].getCell('B3').value,'42');
+  assert.equal(workbook.worksheets[0].getCell('A4').value,"'=UNTRUSTED()");
+  assert.equal(workbook.worksheets[1].getCell('B2').value,obs.url);
+  assert.equal(workbook.worksheets[1].getCell('C2').value,obs.observedAt);
+});
+
+test('Auto prefers approved search and extraction tools and excludes private destinations', () => {
+  const tools = ['web_search','web_extract','browser_task_start'];
+  assert.equal(preferredBrowserTool('Search the web for prices','auto',false,tools),'web_search');
+  assert.equal(preferredBrowserTool('Read https://example.test','auto',false,tools),'web_extract');
+  assert.equal(preferredBrowserTool('Read http://localhost','auto',false,tools),undefined);
+  assert.equal(preferredBrowserTool('Search the web','auto',false,[]),undefined);
+  assert.equal(preferredBrowserTool('Read this tab','auto',true,tools),'browser_task_start');
+});
+
+test('a private checkpoint never stores model evidence', () => {
+  const store = new Map<string,BrowserEvidence>();
+  const value = recordEvidence(store,{state:'takeover',checkpoint:'takeover',text:'private',url:'private',aria:[],
+    title:'private',revision:'id',screenshotDataUrl:'data:image/jpeg;base64,private'});
+  assert.equal(store.size,0);
+  assert.doesNotMatch(JSON.stringify(value),/private/);
+});

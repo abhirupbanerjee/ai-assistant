@@ -47,7 +47,7 @@ function isValidInputEvent(e: unknown): e is BrowserInputEvent {
 export async function POST(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
-    await requireOwnedSession(id);
+    await requireOwnedSession(id, 'input');
 
     if (!isSameOrigin(request)) {
       return NextResponse.json(

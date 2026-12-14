@@ -29,7 +29,14 @@ export type BrowserSessionState =
 export type BrowserCheckpoint = 'needs_form_input' | 'takeover' | 'final_confirm';
 
 /** Safe, DTO-only view of a browser session (never contains secrets). */
+export type BrowserProvider = 'cloud' | 'desktop';
+export type BrowserMode = BrowserProvider | 'auto' | 'off';
+
 export interface BrowserSessionInfo {
+  provider: BrowserProvider;
+  organizationId: number | null;
+  grantId: string | null;
+  routeReason: string | null;
   sessionId: string;
   threadId: string | null;
   task: string | null;
@@ -95,6 +102,10 @@ export interface BrowserObservation {
   state: BrowserSessionState;
   checkpoint: BrowserCheckpoint | null;
   aria: BrowserAriaNode[];
+  observedAt?: string;
+  revision?: string;
+  text?: string;
+  tables?: string[][][];
   nextOffset?: number;
   screenshotDataUrl?: string;
   message?: string;

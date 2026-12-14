@@ -30,6 +30,7 @@ export interface BrowserWorkerSnapshot {
 }
 
 export interface BrowserWorkerClient {
+  stream(sessionId: string, signal: AbortSignal): Promise<Response>;
   createSession(sessionId: string, allowlist: string[], ttlMs?: number): Promise<BrowserWorkerSnapshot>;
   observe(sessionId: string, includeScreenshot: boolean): Promise<BrowserObservation>;
   executeAction(
@@ -48,4 +49,13 @@ export interface BrowserWorkerClient {
    */
   sendInput(sessionId: string, events: BrowserInputEvent[], epoch: number): Promise<BrowserInputResult>;
   terminate(sessionId: string): Promise<void>;
+}
+
+/** A session-bound adapter. Desktop grants expose immutable observations only. */
+export interface BrowserAdapter {
+  capabilities: BrowserAction['type'][];
+  initialize(ttlMs: number): Promise<string | null>;
+  execute(action: BrowserAction, images: boolean): Promise<BrowserCommandResult>;
+  terminate(): Promise<void>;
+  stream(signal: AbortSignal): Promise<Response>;
 }

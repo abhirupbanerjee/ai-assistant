@@ -1119,6 +1119,8 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
           activeCategoryId: preferences?.activeCategoryId,
           mode,
           // Include chat preferences if provided
+          browserMode: preferences?.browserMode,
+          desktopGrant: preferences?.desktopGrant,
           webSearchEnabled: preferences?.webSearchEnabled,
           // Defaults are intentionally omitted so server-side Personal Memory
           // can resolve them. Non-default UI choices are explicit overrides.

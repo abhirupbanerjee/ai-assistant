@@ -1717,6 +1717,18 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await sql`CREATE INDEX IF NOT EXISTS browser_sessions_expires_at_idx ON browser_sessions (expires_at)`.execute(database);
   // Backfill for databases where the table pre-existed before the `task` column.
   await sql`ALTER TABLE browser_sessions ADD COLUMN IF NOT EXISTS task TEXT`.execute(database);
+  await sql`ALTER TABLE browser_sessions
+    ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'cloud',
+    ADD COLUMN IF NOT EXISTS organization_id INTEGER,
+    ADD COLUMN IF NOT EXISTS grant_id TEXT,
+    ADD COLUMN IF NOT EXISTS route_reason TEXT`.execute(database);
+  await sql`CREATE TABLE IF NOT EXISTS browser_audit (
+    id BIGSERIAL PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    user_id INTEGER NOT NULL, organization_id INTEGER, provider TEXT NOT NULL,
+    session_id TEXT, action TEXT NOT NULL, outcome TEXT NOT NULL, origin TEXT,
+    elapsed_ms INTEGER NOT NULL DEFAULT 0
+  )`.execute(database);
+  await sql`CREATE INDEX IF NOT EXISTS browser_audit_time ON browser_audit(created_at)`.execute(database);
   console.log('[Kysely] Ensured browser_sessions table + indexes exist');
 
   // ===================================================================

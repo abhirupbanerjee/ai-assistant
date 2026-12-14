@@ -7,6 +7,7 @@
 // ============ Tool Arguments ============
 
 export interface XlsxGenToolArgs {
+  browserEvidenceIds?: string[];
   /** Output filename (without .xlsx extension) */
   filename: string;
   /** Array of sheet definitions */

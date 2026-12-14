@@ -282,6 +282,8 @@ export interface ChunkMetadata {
 // ============ API Request Types ============
 
 export interface ChatRequest {
+  browserMode?: import('./browser').BrowserMode;
+  desktopGrant?: string;
   sourcePolicy?: import('./hosted-connectors').SourcePolicy;
   sourcePolicyRevision?: number;
   submissionId?: string;

@@ -5,6 +5,9 @@ import { sessionTokenCookieName } from './lib/auth-cookie';
 
 export default async function middleware(req: NextRequest) {
   const path = req.nextUrl.pathname;
+  // Exact extension endpoint uses one-use pairing / grant credentials, never a session cookie.
+  const companion = path === '/api/browser-sessions/companion' && req.method === 'POST'
+    && /^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.get('origin') ?? '');
   if (process.env.SITE_HOSTING_ENABLED === 'true') {
     try {
       const { base, app } = hostingConfig();
@@ -27,12 +30,13 @@ export default async function middleware(req: NextRequest) {
         // These intentionally cross-origin surfaces validate workspace scope,
         // bearer tokens, report bodies or OAuth state in their own handlers.
         const publicMutation = /^\/api\/(?:w\/|agent-bots(?:\/|$)|csp-report(?:\/|$)|auth\/callback\/)/.test(path);
-        if (origin && origin !== app.origin && !publicMutation) return new NextResponse('Origin denied', { status: 403 });
+        if (origin && origin !== app.origin && !publicMutation && !companion) return new NextResponse('Origin denied', { status: 403 });
       }
     } catch { return new NextResponse('Site hosting configuration unavailable', { status: 503 }); }
   }
   // Runtime routes cannot be called on the main assistant host, even while disabled.
   if (path.startsWith('/api/site-runtime/')) return new NextResponse('Not found', { status: 404 });
+  if (companion) return NextResponse.next();
   // Preserve the original public-route exclusions, but only AFTER host isolation.
   if (/^\/(?:api\/(?:auth|w\/|agent-bots|branding|settings\/(?:autonomous|display)|share-target|connectors|csp-report)|auth\/(?:signin|error)|privacy-policy|service-terms|_next\/|favicon\.ico|manifest\.webmanifest|sw\.js|icons)/.test(path)) return NextResponse.next();
   // Embed routes: skip auth (these are public embeddable chat widgets)

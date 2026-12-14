@@ -14,7 +14,7 @@ interface RouteParams {
 export async function POST(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
-    const session = await requireOwnedSession(id);
+    const session = await requireOwnedSession(id, 'resume');
 
     if (!isSameOrigin(request)) {
       return NextResponse.json(

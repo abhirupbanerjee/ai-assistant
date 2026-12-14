@@ -7,6 +7,7 @@
  * emits sensitive `value` attributes in ARIA snapshots.
  */
 
+import { acceptCommand } from './command';
 import { chromium, Browser, BrowserContext, Page } from 'playwright';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
@@ -44,6 +45,8 @@ interface Session {
    */
   takeoverEpoch: number;
   ttlMs: number;
+  processed: Map<string, number>;
+  revision?: string;
 }
 
 /** Selectors that the agent is NEVER allowed to fill (credential/payment data). */
@@ -116,9 +119,13 @@ export class BrowserSessionManager extends EventEmitter {
       lastTitle: '',
       lastActivity: Date.now(),
       ttlMs,
+      processed: new Map(),
       ttlTimer: this.scheduleTtl(sessionId, ttlMs),
       takeoverEpoch: 0,
     };
+    page.on('framenavigated', frame => {
+      if (frame === page.mainFrame()) session.revision = undefined;
+    });
     this.sessions.set(sessionId, session);
 
     logger.info('Session created', { sessionId, workerSessionId, allowlist });
@@ -216,7 +223,22 @@ export class BrowserSessionManager extends EventEmitter {
         }
         out.push({ role, name, selector });
       }
-      return { aria: out, nextOffset: end < nodes.length ? end : undefined };
+      const excluded = 'input, select, textarea, [contenteditable], [aria-hidden="true"], iframe, script, style, noscript';
+      const visible = (el: Element) => !el.closest(excluded) && el.checkVisibility({visibilityProperty:true, opacityProperty:true});
+      const read = (el: Element, limit: number) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let result = '';
+        while (result.length < limit && walker.nextNode()) {
+          const parent = walker.currentNode.parentElement;
+          if (parent && visible(parent)) result += ' ' + walker.currentNode.textContent?.trim();
+        }
+        return result.trim().slice(0,limit);
+      };
+      const text = read(document.body,12000);
+      const tables = Array.from(document.querySelectorAll('table')).filter(visible).slice(0,4).map(table =>
+        Array.from(table.rows).filter(visible).slice(0,30).map(row =>
+          Array.from(row.cells).slice(0,12).map(cell => read(cell,100))));
+      return { text, tables, aria: out, nextOffset: end < nodes.length ? end : undefined };
     }, offset);
   }
 
@@ -284,7 +306,7 @@ export class BrowserSessionManager extends EventEmitter {
       };
     }
 
-    const { aria, nextOffset } = await this.buildAria(session.page, offset);
+    const { aria, nextOffset, text, tables } = await this.buildAria(session.page, offset);
     let screenshotDataUrl: string | undefined;
     if (includeScreenshot) {
       const image = await session.page.screenshot({
@@ -294,11 +316,15 @@ export class BrowserSessionManager extends EventEmitter {
       screenshotDataUrl = 'data:image/jpeg;base64,' + image.toString('base64');
     }
 
+    session.revision = randomUUID();
     return {
-      url: session.lastUrl,
+      url: session.lastUrl.split(/[?#]/)[0],
       title: session.lastTitle,
       state: session.state,
       checkpoint: session.checkpoint,
+      observedAt: new Date().toISOString(),
+      revision: session.revision,
+      text, tables,
       aria,
       nextOffset,
       screenshotDataUrl,
@@ -323,6 +349,15 @@ export class BrowserSessionManager extends EventEmitter {
   async getFrame(sessionId: string): Promise<string> {
     const session = this.getSession(sessionId);
     return this.captureFrame(session);
+  }
+
+  async deliver(id: string, action: Action, includeScreenshot: boolean, delivery: unknown): Promise<CommandResult> {
+    const session = this.getSession(id);
+    if (!acceptCommand(delivery,id,session.revision,session.processed)) {
+      return {success:false,state:session.state,checkpoint:session.checkpoint,message:'Stale or duplicate command. Observe the page again.'};
+    }
+    if (action.type !== 'observe') session.revision = undefined;
+    return this.executeAction(id,action,includeScreenshot);
   }
 
   async executeAction(
@@ -433,6 +468,7 @@ export class BrowserSessionManager extends EventEmitter {
   async takeover(sessionId: string): Promise<SessionSnapshot> {
     const session = this.getSession(sessionId, true);
     session.state = 'takeover';
+    session.revision = undefined;
     session.checkpoint = 'takeover';
     // A new takeover period: stale input from any previous period is invalid.
     session.takeoverEpoch += 1;

@@ -4,12 +4,11 @@
  * Body: { action: { type: 'observe'|'navigate'|'click'|'fill'|'select', ... } }
  */
 
-import { isToolEnabled } from '@/lib/db/compat/tool-config';
+import { command } from '@/lib/browser/providers';
 import { NextRequest, NextResponse } from 'next/server';
 import { updateBrowserSession } from '@/lib/db/compat';
-import { getBrowserWorkerClient } from '@/lib/browser/client';
 import type { BrowserAction } from '@/types/browser';
-import { isSameOrigin, requireOwnedSession, toErrorResponse } from '../../_helpers';
+import { isSameOrigin, requireDbUserId, requireOwnedSession, toErrorResponse } from '../../_helpers';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -18,7 +17,7 @@ interface RouteParams {
 export async function POST(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
-    await requireOwnedSession(id);
+    const session = await requireOwnedSession(id);
 
     if (!isSameOrigin(request)) {
       return NextResponse.json(
@@ -36,18 +35,14 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    if (!(await isToolEnabled('browser_task_continue'))) {
-      return NextResponse.json({ error: 'Browser commands disabled' }, { status: 403 });
-    }
-    const result = await getBrowserWorkerClient().executeAction(id, action);
-
+    const result = await command(await requireDbUserId(),session,action);
     await updateBrowserSession(id, {
       expiresAt: result.expiresAt,
       state: result.state,
       pendingCheckpoint: result.checkpoint,
       currentUrl: result.observation?.url ?? null,
       pageTitle: result.observation?.title ?? null,
-      lastAriaJson: result.observation ? JSON.stringify(result.observation.aria) : undefined,
+      lastAriaJson: null,
     });
 
     return NextResponse.json(result);

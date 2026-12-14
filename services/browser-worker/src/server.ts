@@ -242,7 +242,7 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
         sendError(res, 400, 'action is required');
         return;
       }
-      const result = await ordered(id, () => manager.executeAction(id, action, body.includeScreenshot === true));
+      const result = await ordered(id, () => manager.deliver(id, action, body.includeScreenshot === true, body.delivery));
       sendJson(res, 200, result);
       return;
     }

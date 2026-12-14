@@ -1,3 +1,4 @@
+import { browserMode, browserInstructions, privateIntent } from '@/lib/browser/routing';
 import { resolveChatComments } from '@/lib/artifact-preview/chat';
 import { strictChatGate } from '@/lib/connectors/strict-chat';
 import { PreviewError, expectedArtifactOrigin } from '@/lib/artifact-preview/policy';
@@ -134,6 +135,9 @@ export async function POST(request: NextRequest) {
         const organizationId = await resolveUserOrganizationId(user);
 
         const body = parsedBody;
+        const selectedBrowser = body.sourcePolicy?.webEnabled === false ? 'off' : browserMode(body.browserMode);
+        const desktopGrant = typeof body.desktopGrant === 'string' && ['desktop','auto'].includes(selectedBrowser)
+          ? body.desktopGrant : undefined;
         const {
           message,
           threadId,
@@ -811,6 +815,9 @@ export async function POST(request: NextRequest) {
           {
             threadId,
             messageId: assistantMessageId,
+            browserMode: selectedBrowser,
+            desktopGrant,
+            browserEvidence: new Map(),
             categoryIds: categoryIds,
             userId: user.id,
             userMessage: message,
@@ -1052,7 +1059,9 @@ export async function POST(request: NextRequest) {
             // Tavily-backed tool (web_search, web_extract, web_crawl, web_map),
             // not just the single web_search function.
             const excludeTools: string[] = [];
-            if (!webSearchEnabled) {
+            if (selectedBrowser === 'off') excludeTools.push('browser_task_start', 'browser_task_continue');
+            effectiveSystemPrompt += '\n' + browserInstructions(selectedBrowser, !!desktopGrant);
+            if (!webSearchEnabled || (selectedBrowser === 'auto' && privateIntent(message))) {
               excludeTools.push(...TAVILY_TOOL_NAMES);
             }
 
@@ -1313,6 +1322,15 @@ export async function POST(request: NextRequest) {
                 const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
                 const parsed = JSON.parse(content);
 
+                if ((toolName === 'browser_task_start' || toolName === 'browser_task_continue') &&
+                    parsed.success && parsed.observation?.state === 'observing' && parsed.observation?.observedAt &&
+                    /^https?:\/\//i.test(parsed.observation.url)) {
+                  const {url, observedAt} = parsed.observation;
+                  if (!webSources.some(source => source.url === url)) webSources.push({
+                    documentName: '[WEB] ' + new URL(url).hostname, pageNumber: 0, url,
+                    chunkText: 'Browser observation · ' + observedAt, score: 1,
+                  });
+                }
                 if ((toolName === 'web_search' || toolName === 'web_extract') && parsed.results && Array.isArray(parsed.results)) {
                   for (const result of parsed.results) {
                     const docName = `[WEB] ${result.title || result.url}`;

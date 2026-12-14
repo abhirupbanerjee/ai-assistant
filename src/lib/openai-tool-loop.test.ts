@@ -3,6 +3,8 @@
  * from openai.ts into an injected scope, avoiding its DB/native import graph.
  * The function bodies are not reimplemented; only external services are mocked.
  */
+import { desktopTools, preferredBrowserTool } from './browser/routing';
+import { visionParts } from './browser/evidence';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -101,6 +103,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     estimateToolSchemaTokens,
     RequestBudgetExceeded,
     resolveOllamaRuntimeContextTokens,
+    getRequestContext: () => ({}), visionParts, preferredBrowserTool, desktopTools, isModelVisionCapable: async () => true,
     isToolCapableModelFromDb: async () => true,
     isModelThinkingCapable: async () => false,
     isModelForcedToolCapable: async () => true,
@@ -408,4 +411,26 @@ test('main Responses history rebuild drops persisted tool exchanges before start
   assert.ok(!JSON.stringify(mock.requests[0].input).includes('old tool'));
   assert.ok(!JSON.stringify(mock.requests[0].input).includes('old result'));
   assert.ok(JSON.stringify(mock.requests[0].input).includes('old question'));
+});
+
+test('browser tool loop sends actual image parts after tool outputs to Responses and Claude', async () => {
+  for (const claude of [false,true]) {
+    const mock = responsesMock();
+    mock.outputs[0][2].name = 'browser_task_start';
+    const first = claudeMessage(1);
+    for (const block of first.content) if (block.type === 'tool_use') block.name = 'browser_task_start';
+    const anthropic = claudeMock([first,claudeMessage(2,'end_turn')]);
+    const browserEvidence = new Map([['sample',{image:'data:image/jpeg;base64,/9j/TEST'}]]);
+    const api = harness({
+      getRequestContext: () => ({browserEvidence}),
+      getAnthropicClient: async () => anthropic.client, streamOpenAICompletion: mock.stream,
+      executeTool: async () => JSON.stringify({success:true, observation:{evidenceId:'sample'}}),
+    });
+    await api.generateResponseWithTools('system', [], '', 'Read this chart', true, [], undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, claude ? 'claude-fable-5-1' : 'gpt-6-astra');
+    const input = claude ? anthropic.requests[1].messages : mock.requests[1].input;
+    assert.match(JSON.stringify(input),claude ? /"type":"image","source":\{"type":"base64"/ : /"type":"input_image"/);
+    assert.equal(JSON.stringify(input).split('/9j/TEST').length,2);
+    assert.equal(browserEvidence.get('sample')?.image,undefined);
+  }
 });

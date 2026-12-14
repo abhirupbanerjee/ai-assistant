@@ -152,6 +152,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
         const parsed = JSON.parse(saved);
         // Validate and merge with defaults
         return {
+          browserMode: ['desktop','cloud','off'].includes(parsed.browserMode) ? parsed.browserMode : 'auto',
           webSearchEnabled: typeof parsed.webSearchEnabled === 'boolean' ? parsed.webSearchEnabled : DEFAULT_CHAT_PREFERENCES.webSearchEnabled,
           targetLanguage: typeof parsed.targetLanguage === 'string' ? parsed.targetLanguage : DEFAULT_CHAT_PREFERENCES.targetLanguage,
           responseTone: typeof parsed.responseTone === 'string' ? parsed.responseTone : DEFAULT_CHAT_PREFERENCES.responseTone,
@@ -177,7 +178,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       const { sourcePolicy: transientSourcePolicy, sourcePolicyRevision: _revision, ...cleanPrefs } = rawPrefs;
       const newPrefs = { ...cleanPrefs, webSearchEnabled: transientSourcePolicy?.mode === 'selected' ? prev.webSearchEnabled : cleanPrefs.webSearchEnabled };
       try {
-        localStorage.setItem('policybot:pref:chatSettings', JSON.stringify(newPrefs));
+        localStorage.setItem('policybot:pref:chatSettings', JSON.stringify({...newPrefs,desktopGrant:undefined}));
       } catch {
         // localStorage may be unavailable or full
       }
@@ -246,6 +247,10 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   const [modelReady, setModelReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
+  useEffect(() => {
+    setChatPreferencesState(prev => prev.desktopGrant ? {...prev, desktopGrant: undefined, browserMode:'off'} : prev);
+  }, [threadId]);
+
   const [isScrolledUp, setIsScrolledUp] = useState(false);
   // Height of the bottom spacer that keeps the new user message pinned to the
   // top of the viewport during streaming. Collapses automatically once the

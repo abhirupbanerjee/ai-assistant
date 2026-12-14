@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo, memo } from 'react';
 
 import { ArrowUp, Loader2, Square, Bot, Globe, Paperclip, Brain, BookOpen, MessageSquareQuote } from 'lucide-react';
+import BrowserControls from './BrowserControls';
 import VoiceInput from './VoiceInput';
 import PlusMenu from './PlusMenu';
 import SlashCommandMenu from './SlashCommandMenu';
@@ -546,6 +547,8 @@ const MessageInput = memo(function MessageInput({
   // Unified layout for both mobile and desktop
   return (
     <div ref={composerRef} className="bg-white p-2 md:p-4 safe-area-bottom transition-all duration-300" data-state={inputState}>
+      <BrowserControls key={threadId ?? 'new'} threadId={threadId} disabled={!!disabled}
+        preferences={preferences} change={onPreferencesChange} />
       {/* Screen reader state announcements */}
       <span role="status" aria-live="polite" className="sr-only">
         {stateAnnouncement}

@@ -15,7 +15,7 @@ interface RouteParams {
 export async function GET(_request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
-    await requireOwnedSession(id);
+    await requireOwnedSession(id, 'snapshot');
 
     const snap = await getBrowserWorkerClient().getSnapshot(id);
     return NextResponse.json(snap);

@@ -1,5 +1,9 @@
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
+import { getRequestContext } from './request-context';
+import { desktopTools, preferredBrowserTool } from './browser/routing';
+import { visionParts } from './browser/evidence';
+import { isModelVisionCapable } from './db/compat/enabled-models';
 import { getModelCompatibility } from './model-compatibility';
 import {
   applyAnthropicRequestPolicy, anthropicCompletionFromFinalMessage,
@@ -1891,6 +1895,13 @@ export async function generateResponseWithTools(
   // category filter that shapes the tools actually sent to the provider.
   let tools = effectiveEnableTools ? await getToolDefinitions(categoryIds) : undefined;
 
+  const browserContext = getRequestContext();
+  const privateVisuals = new Set<OpenAI.Chat.ChatCompletionMessageParam>();
+  const desktopOnly = !!browserContext.desktopGrant || browserContext.browserMode === 'desktop';
+  if (desktopOnly && tools) {
+    const allowed = desktopTools;
+    excludeTools = [...(excludeTools ?? []), ...tools.map(t => t.function.name).filter(n => !allowed.has(n))];
+  }
   // Filter out excluded tools if specified
   if (tools && excludeTools && excludeTools.length > 0) {
     tools = tools.filter(tool => {
@@ -2112,6 +2123,14 @@ export async function generateResponseWithTools(
   // Ollama small models can't reliably handle most tools and the tool definitions
   // consume thousands of tokens. Keep only local-generation tools that don't need external APIs.
   const isOllama = isOllamaModel(effectiveModel);
+  if (browserContext.browserMode && tools && (!toolChoiceAppliedByRouting || desktopOnly)) {
+    const preferred = preferredBrowserTool(userMessage,browserContext.browserMode,!!browserContext.desktopGrant,
+      tools.map(tool => tool.function.name));
+    if (preferred) {
+      toolChoice = { type:'function', function:{name:preferred} };
+      toolChoiceAppliedByRouting = true;
+    }
+  }
   let effectiveToolChoice = toolChoice;
   if (isOllama) {
     if (tools?.length) {
@@ -2398,6 +2417,7 @@ export async function generateResponseWithTools(
 
     // Collect tool results for Anthropic (batched into a single 'user' message after all executions)
     const anthropicToolResults: Anthropic.ToolResultBlockParam[] = [];
+    const visuals: ReturnType<typeof visionParts>[] = [];
 
     // ── Helper: process a single tool call result (error detection, artifacts, terminal tools, compliance) ──
     const processToolResult = async (
@@ -2412,6 +2432,20 @@ export async function generateResponseWithTools(
       try {
         const parsed = JSON.parse(result);
 
+        if (toolName === 'browser_task_start' || toolName === 'browser_task_continue') {
+          const id = parsed.observation?.evidenceId;
+          const entry = browserContext.browserEvidence?.get(id);
+          if (entry?.image) {
+            if (await isModelVisionCapable(effectiveModel).catch(() => false)) {
+              visuals.push(visionParts(id,entry.image));
+            } else {
+              parsed.observation.imageAvailable = false;
+              parsed.observation.message = 'Image input unavailable for this model. Use text and tables only.';
+              result = JSON.stringify(parsed);
+            }
+            delete entry.image;
+          }
+        }
         const hasError = parsed.error || parsed.errorCode || parsed.success === false;
         const errorValue = parsed.error;
 
@@ -2834,7 +2868,12 @@ export async function generateResponseWithTools(
 
     // Push all tool results as a single Anthropic 'user' message
     if (useAnthropicDirect && anthropicToolResults.length > 0) {
-      anthropicMessages.push({ role: 'user', content: anthropicToolResults });
+      anthropicMessages.push({ role: 'user', content: [...anthropicToolResults, ...visuals.flatMap(v => v.anthropic)] });
+    } else if (visuals.length) {
+      // Complete every tool response before the multimodal follow-up.
+      const visualTurn: OpenAI.Chat.ChatCompletionMessageParam = { role:'user', content:visuals.flatMap(v => v.chat) };
+      privateVisuals.add(visualTurn);
+      messages.push(visualTurn);
     }
 
     // Phase 6 (Fix 2): Inject prior agent context before the next LLM call.
@@ -3161,9 +3200,9 @@ export async function generateResponseWithTools(
   return {
     content: responseMessage.content || '',
     toolCalls: responseMessage.tool_calls as ToolCall[] | undefined,
-    fullHistory: messages,
+    fullHistory: messages.filter(message => !privateVisuals.has(message)),
     cacheKey: ctx.cache.key,
-    cacheable: ctx.cache.isCacheable,
+    cacheable: ctx.cache.isCacheable && !desktopOnly && !browserContext.browserEvidence?.size,
     toolExecutionResults,
     totalTokens: accumulatedTokens,
   };

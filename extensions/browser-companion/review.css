@@ -1,0 +1,13 @@
+body {font:14px/1.5 system-ui;color:#1c293b;margin:24px;background:#f7f9fc}
+header {font-size:11px;letter-spacing:.14em;color:#16685e;font-weight:700}
+h1 {font-size:24px;margin:10px 0}
+p,summary {color:#435368}
+strong,pre,p {overflow-wrap:anywhere}
+pre {white-space:pre-wrap;max-height:180px;overflow:auto}
+label {display:block;font-weight:550;margin:12px 0}
+input[type=password],textarea,button {display:block;box-sizing:border-box;width:100%;font:inherit;border:1px solid #c7d2df;border-radius:9px;padding:10px;background:white;margin:6px 0;color:inherit}
+button {cursor:pointer;font-weight:600}
+button:disabled {opacity:.5;cursor:default}
+#share,#stop {background:#16685e;color:white}
+canvas {width:100%;cursor:crosshair;touch-action:none}
+#status {color:#175b50;font-weight:600}

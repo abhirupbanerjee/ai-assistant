@@ -57,6 +57,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 class HttpBrowserWorkerClient implements BrowserWorkerClient {
+  stream(sessionId: string, signal: AbortSignal) {
+    return fetch(`${WORKER_URL}/sessions/${encodeURIComponent(sessionId)}/stream`, {
+      headers: authHeaders(), cache: 'no-store', signal,
+    });
+  }
+
   createSession(sessionId: string, allowlist: string[], ttlMs?: number): Promise<BrowserWorkerSnapshot> {
     return request<BrowserWorkerSnapshot>('/sessions', {
       method: 'POST',
@@ -78,7 +84,10 @@ class HttpBrowserWorkerClient implements BrowserWorkerClient {
   ): Promise<BrowserCommandResult> {
     return request<BrowserCommandResult>(`/sessions/${encodeURIComponent(sessionId)}/action`, {
       method: 'POST',
-      body: JSON.stringify({ action, includeScreenshot }),
+      body: JSON.stringify({ action, includeScreenshot, delivery: {
+        version: 1, id: crypto.randomUUID(), sessionId, expires: Date.now()+60000,
+        expectedRevision: 'expectedRevision' in action ? action.expectedRevision : undefined,
+      }}),
     });
   }
 

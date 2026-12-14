@@ -8,7 +8,9 @@
 import { NextRequest } from 'next/server';
 import { getSSEHeaders } from '@/lib/streaming';
 import { sessionEventStream } from '@/lib/browser/session-event-stream';
-import { requireOwnedSession, toErrorResponse } from '../../_helpers';
+import { adapter } from '@/lib/browser/providers';
+import { policy } from '@/lib/browser/policy';
+import { requireDbUserId, requireOwnedSession, toErrorResponse } from '../../_helpers';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -18,36 +20,13 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
   const { id } = await params;
 
   try {
-    await requireOwnedSession(id);
+    const session = await requireOwnedSession(id);
+    const access = await policy(await requireDbUserId(),session.threadId,session.provider,false,session);
+    const upstream = await adapter(access, session).stream(request.signal);
+    if (!upstream.ok || !upstream.body) return new Response(null, {status:502});
+    return new Response(sessionEventStream(upstream.body, id), { headers: getSSEHeaders() });
   } catch (err) {
     const { status, body } = toErrorResponse(err);
-    return new Response(JSON.stringify(body), {
-      status,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return Response.json(body, {status});
   }
-
-  const workerUrl = (process.env.BROWSER_WORKER_URL || '').replace(/\/+$/, '');
-  const secret = process.env.BROWSER_WORKER_SHARED_SECRET || '';
-
-  if (!workerUrl || !secret) {
-    return new Response(
-      JSON.stringify({ error: 'Browser worker is not configured', code: 'BROWSER_NOT_CONFIGURED' }),
-      { status: 503, headers: { 'Content-Type': 'application/json' } }
-    );
-  }
-
-  const upstream = await fetch(
-    `${workerUrl}/sessions/${encodeURIComponent(id)}/stream`,
-    { headers: { Authorization: `Bearer ${secret}` }, cache: 'no-store' }
-  );
-
-  if (!upstream.ok || !upstream.body) {
-    return new Response(
-      JSON.stringify({ error: 'Worker stream unavailable', code: 'SERVICE_ERROR' }),
-      { status: 502, headers: { 'Content-Type': 'application/json' } }
-    );
-  }
-
-  return new Response(sessionEventStream(upstream.body, id), { headers: getSSEHeaders() });
 }

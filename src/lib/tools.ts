@@ -1,6 +1,8 @@
 import type { OpenAI } from 'openai';
 import { repairTruncatedJson } from './json-repair';
 import { tavilyWebSearch, tavilyWebExtract, tavilyWebCrawl, tavilyWebMap } from './tools/tavily';
+import { desktopTools, privateIntent } from './browser/routing';
+import { getRequestContext } from './request-context';
 import { documentGenerationTool } from './tools/docgen';
 import { dataSourceTool } from './tools/data-source';
 import { aggregateDataTool } from './tools/aggregate-data';
@@ -626,6 +628,15 @@ export async function executeTool(
 ): Promise<string> {
   await initializeTools();
 
+  const browser = getRequestContext();
+  if ((browser.desktopGrant || browser.browserMode === 'desktop') &&
+      !desktopTools.has(name)) {
+    return JSON.stringify({ success:false, error:'External tools unavailable while reading a desktop snapshot.' });
+  }
+  if (browser.browserMode === 'auto' && privateIntent(browser.userMessage ?? '') &&
+      TAVILY_TOOL_NAMES.includes(name)) {
+    return JSON.stringify({ success:false, error:'Private browsing requests require a shared tab.' });
+  }
   // Agent-as-tool dispatch (Phase 2.1): names prefixed with `agent__` route
   // to the registry agent invoker, not the static tool registry. This must
   // run before the AVAILABLE_TOOLS lookup so agent tool calls never fall

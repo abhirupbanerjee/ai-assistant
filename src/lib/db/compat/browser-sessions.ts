@@ -17,6 +17,10 @@ import type {
 // ============ Helpers ============
 
 interface BrowserSessionRow {
+  provider: 'cloud' | 'desktop';
+  organization_id: number | null;
+  grant_id: string | null;
+  route_reason: string | null;
   id: string;
   user_id: number;
   thread_id: string | null;
@@ -56,6 +60,10 @@ function mapRow(row: BrowserSessionRow): BrowserSessionInfo {
   const expired = row.expires_at && Date.parse(row.expires_at) <= Date.now() &&
     ['created', 'observing', 'needs_form_input', 'takeover', 'final_confirm'].includes(row.state);
   return {
+    provider: row.provider,
+    organizationId: row.organization_id,
+    grantId: row.grant_id,
+    routeReason: row.route_reason,
     sessionId: row.id,
     threadId: row.thread_id,
     task: row.task,
@@ -78,6 +86,10 @@ function assertValidState(state: string): asserts state is BrowserSessionState {
 // ============ CRUD ============
 
 export interface CreateBrowserSessionInput {
+  provider?: 'cloud' | 'desktop';
+  organizationId?: number | null;
+  grantId?: string | null;
+  routeReason?: string;
   userId: number;
   threadId?: string | null;
   /** Natural-language goal shown in the panel and persisted for resumability. */
@@ -101,6 +113,10 @@ export async function createBrowserSession(
     .insertInto('browser_sessions')
     .values({
       id,
+      provider: input.provider ?? 'cloud',
+      organization_id: input.organizationId ?? null,
+      grant_id: input.grantId ?? null,
+      route_reason: input.routeReason ?? null,
       user_id: input.userId,
       thread_id: input.threadId ?? null,
       task: input.task ?? null,

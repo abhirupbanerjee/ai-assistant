@@ -21,10 +21,16 @@ test('browser checkpoints, private handback, masked observations and idle expiry
     <button>Other</button>
     <button onclick="document.title='submitted'"><span>Place order</span></button>
     <input value="sample">
+    <p>Price list</p><p hidden>private draft</p>
+    <table><tr><th>Supplier</th><th>USD</th></tr><tr><td>Acme</td><td>42</td></tr></table>
   `);
   const observation = await manager.observe('demo', true);
   assert.notEqual(observation.aria[0].selector, observation.aria[1].selector);
   assert.ok(observation.screenshotDataUrl);
+  assert.match(observation.text!, /Price list/);
+  assert.doesNotMatch(observation.text!, /sample|private draft/);
+  assert.deepEqual(observation.tables, [[['Supplier','USD'],['Acme','42']]]);
+  assert.ok(observation.observedAt && observation.revision);
   assert.notEqual(observation.screenshotDataUrl, await manager.getFrame('demo'));
   assert.equal((await manager.executeAction('demo', { type: 'click', selector: 'button' })).state, 'needs_form_input');
   assert.equal((await manager.executeAction('demo', { type: 'observe' })).checkpoint, null);

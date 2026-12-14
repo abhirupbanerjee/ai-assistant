@@ -5,6 +5,8 @@
  * When categories are specified, queries all relevant category collections plus global.
  */
 
+import { getRequestContext } from './request-context';
+import { browserInstructions } from './browser/routing';
 import { createEmbeddings, generateResponseWithTools } from './openai';
 import { createInternalCompletion } from './llm-client';
 import type { OpenAI } from 'openai';
@@ -1061,7 +1063,9 @@ export async function ragQuery(
     : userMessage;
 
   // Check cache (only for queries without user documents and if caching is enabled)
-  if (cacheEnabled && userDocPaths.length === 0) {
+  const browser = getRequestContext();
+  if (cacheEnabled && userDocPaths.length === 0 && !browser.desktopGrant &&
+      (!browser.browserMode || browser.browserMode === 'auto')) {
     const queryHash = hashQuery(cacheKeyBase);
     const cached = await getCachedQuery(queryHash);
     if (cached) {
@@ -1321,7 +1325,7 @@ export async function ragQuery(
   // Generate response with tools (web search, function APIs)
   // Includes conversation context management for follow-up detection and smart caching
   const { content: answer, fullHistory, cacheKey, cacheable } = await generateResponseWithTools(
-    systemPrompt,
+    browser.browserMode ? systemPrompt + '\n' + browserInstructions(browser.browserMode, !!browser.desktopGrant) : systemPrompt,
     conversationHistory,
     context,
     userMessage,
@@ -1332,7 +1336,7 @@ export async function ragQuery(
     summaryContext, // Summary context for dynamic positioning
     memoryContext, // Memory context for cache key
     categorySlugs, // Category slugs for cache key
-    undefined, // excludeTools
+    browser.browserMode === 'off' ? ['browser_task_start','browser_task_continue'] : undefined, // excludeTools
     undefined, // imageCapabilities
     modelOverride // Optional model override for fallback
   );
@@ -1353,6 +1357,12 @@ export async function ragQuery(
     score: chunk.score,
   }));
   sources.push(...webSources);
+  for (const {source, captured} of browser.browserEvidence?.values() ?? []) {
+    if (/^https?:\/\//.test(source) && !sources.some(item => item.url === source)) sources.push({
+      documentName: '[WEB] ' + new URL(source).hostname, pageNumber: 0, url:source,
+      chunkText: 'Browser observation · ' + captured, score:1,
+    });
+  }
 
   // Extract generated documents from tool call results
   const generatedDocuments = extractGeneratedDocumentsFromHistory(fullHistory);

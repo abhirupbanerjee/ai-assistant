@@ -10,6 +10,7 @@ import * as path from 'path';
 import type { ToolDefinition, ValidationResult } from '../tools';
 import { numInRange } from '../tools';
 import type { XlsxGenToolArgs, XlsxGenConfig, XlsxGenResponse } from '@/types/xlsx-gen';
+import { evidenceSheets } from '../browser/evidence';
 import { getRequestContext } from '../request-context';
 import { getToolConfig } from '../db/compat/tool-config';
 import { generateXlsx } from '../xlsxgen/xlsx-builder';
@@ -158,6 +159,10 @@ The generated file will be available for download.`,
             type: 'string',
             description: 'Output filename (without .xlsx extension)',
           },
+          browserEvidenceIds: {
+            type: 'array', items: { type: 'string' },
+            description: 'For browser-based workbooks include evidenceId values from this turn to append exact captured tables and a source sheet. Use sheets: [] for a direct export.',
+          },
           sheets: {
             type: 'array',
             description: 'Array of sheet definitions',
@@ -232,6 +237,11 @@ The generated file will be available for download.`,
           error: 'Spreadsheet generation requires an active chat thread',
           errorCode: 'NO_CONTEXT',
         } as XlsxGenResponse);
+      }
+
+      if (args.browserEvidenceIds) {
+        const captured = evidenceSheets(args.browserEvidenceIds, context.browserEvidence);
+        args = { ...args, sheets: [...(args.sheets ?? []), ...captured] };
       }
 
       // Step 0: Payload size check (first!)

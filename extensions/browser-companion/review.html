@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Share a tab · AI Assistant</title>
+<link rel="stylesheet" href="review.css"></head>
+<body>
+<header>AI ASSISTANT &nbsp; / &nbsp; DESKTOP</header>
+<h1>Review your snapshot</h1>
+<p id="status" role="status">Reading visible content…</p>
+<main hidden>
+<strong id="site"></strong>
+<p>Only the preview below goes to your assistant server and its AI model. Answers and generated documents may retain details. Remove private information before sharing.</p>
+<label>Page text<textarea id="text" rows="7"></textarea></label>
+<details><summary id="summary"></summary><pre id="tables"></pre></details>
+<label><input type="checkbox" id="includeTables" checked> Include these tables</label>
+<button id="capture">Preview an image</button>
+<div id="crop" hidden>
+<p>Drag across the preview to choose a region. Form fields and frames are masked. Check for other personal details.</p>
+<canvas id="preview"></canvas>
+<button id="discard">Remove image</button>
+</div>
+<label>Pairing link from this conversation<input type="password" autocomplete="off" id="code" placeholder="Paste the link from Browser → Share tab"></label>
+<p id="destination"></p>
+<button id="share" disabled>Share for five minutes</button>
+</main>
+<aside hidden>
+<p>Keep this window open. Changing pages ends sharing. Updates require a new snapshot.</p>
+<button id="pause">Pause and revoke access</button>
+<button id="stop">Disconnect and close</button>
+</aside>
+<script src="review.js"></script>
+</body></html>

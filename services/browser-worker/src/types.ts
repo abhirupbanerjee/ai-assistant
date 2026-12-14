@@ -52,6 +52,10 @@ export interface Observation {
   state: BrowserState;
   checkpoint: Checkpoint | null;
   aria: AriaNode[];
+  observedAt?: string;
+  revision?: string;
+  text?: string;
+  tables?: string[][][];
   nextOffset?: number;
   screenshotDataUrl?: string;
   message?: string;

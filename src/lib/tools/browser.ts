@@ -1,14 +1,17 @@
 /**
  * Browser Automation Tools — browser_task_start / browser_task_continue.
  *
- * These tools drive the isolated browser-worker sidecar through the narrow
+ * These tools read approved desktop snapshots or drive the cloud worker through the
  * transport interface in `src/lib/browser/`. They are admin/category-gated via
  * tool_configs and disabled by default. Sensitive data (passwords, OTPs,
  * CAPTCHAs, payment details) never passes through these tools — the worker
  * refuses those fields and the checkpoint machine hands control to the user.
  */
 
-import { getToolConfig } from '../db/compat/tool-config';
+import { recordEvidence } from '../browser/evidence';
+import { adapter, command, validAction } from '../browser/providers';
+import { audit, policy } from '../browser/policy';
+import { BrowserPolicyError, routeBrowser } from '../browser/routing';
 import { getRequestContext } from '../request-context';
 import {
   createBrowserSession,
@@ -18,9 +21,8 @@ import {
   getUserByEmail,
   updateBrowserSession,
 } from '../db/compat';
-import { getBrowserWorkerClient, isBrowserWorkerConfigured } from '../browser/client';
 import type { ToolDefinition, ValidationResult, ToolExecutionOptions } from '../tools';
-import type { BrowserAction, BrowserCommandResult } from '@/types/browser';
+import type { BrowserMode, BrowserCommandResult } from '@/types/browser';
 
 const DEFAULT_TTL_MS = 15 * 60 * 1000;
 
@@ -36,31 +38,7 @@ async function resolveDbUserId(): Promise<number> {
   return dbUser.id;
 }
 
-/**
- * Coerce an allowlist config value into a clean string array. The admin Tools
- * UI stores generic fields as raw strings, so this tolerates a comma-separated
- * string, a pasted JSON array string, or an actual array.
- */
-export function coerceAllowlist(value: unknown): string[] {
-  if (value === null || value === undefined) return [];
-  if (Array.isArray(value)) {
-    return value.map(String).map((s) => s.trim()).filter(Boolean);
-  }
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (!trimmed) return [];
-    if (trimmed.startsWith('[')) {
-      try {
-        const parsed = JSON.parse(trimmed) as unknown;
-        if (Array.isArray(parsed)) return coerceAllowlist(parsed);
-      } catch {
-        /* fall through to comma split */
-      }
-    }
-    return trimmed.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
-  }
-  return [];
-}
+export { coerceAllowlist, BrowserPolicyError } from '../browser/routing';
 
 function timeoutMs(minutes: unknown): number {
   if (minutes === undefined) return DEFAULT_TTL_MS;
@@ -69,49 +47,40 @@ function timeoutMs(minutes: unknown): number {
   return ms;
 }
 
-export class BrowserPolicyError extends Error {}
-
-export async function startBrowserSession(userId: number, threadId: string | null, task: string | null, startUrl?: string) {
-  const cfg = await getToolConfig('browser_task_start');
-  if (!cfg?.isEnabled) throw new BrowserPolicyError('Browser automation is disabled.');
-  const allowlist = coerceAllowlist(cfg.config.allowlist);
-  if (!allowlist.length) throw new BrowserPolicyError('No allowed browser domains configured.');
-  const ttlMs = timeoutMs(cfg.config.sessionTtlMinutes);
-  const client = getBrowserWorkerClient();
+export async function startBrowserSession(userId: number, threadId: string | null, task: string | null, startUrl?: string,
+  mode: BrowserMode = 'auto', grantId?: string, message = '') {
+  const started = Date.now();
+  const provider = routeBrowser(mode, Boolean(grantId), message, startUrl);
+  const p = await policy(userId,threadId,provider);
+  const ttlMs = timeoutMs(p.config.sessionTtlMinutes);
+  const desktop = provider === 'desktop';
+  if (desktop && startUrl) throw new BrowserPolicyError('Desktop reads the shared snapshot only. Omit startUrl.');
+  if (startUrl && !desktop) p.origin(startUrl);
   await expireStaleBrowserSessions();
-  const { sessionId } = await createBrowserSession({ userId, threadId, task, allowlist, expiresInMs: ttlMs });
+  const record = await createBrowserSession({
+    userId, threadId, task: desktop ? null : task, allowlist: p.domains, expiresInMs: ttlMs,
+    organizationId: p.organizationId, provider, grantId: desktop ? grantId : null,
+    routeReason: desktop ? 'User-shared tab' : mode === 'cloud' ? 'Cloud selected' : 'Independent website task',
+  });
+  const { sessionId } = record;
+  let client: ReturnType<typeof adapter> | undefined;
   try {
-    const snap = await client.createSession(sessionId, allowlist, ttlMs);
-    const result = await client.executeAction(sessionId,
-      startUrl ? { type: 'navigate', url: startUrl } : { type: 'observe' },
-      cfg.config.screenshotEnabled !== false);
-    if (!result.success || !result.observation) throw new Error(result.message || 'Browser startup failed');
+    client = adapter(p, record);
+    const workerSessionId = await client.initialize(ttlMs);
+    const result = await client.execute(startUrl && !desktop ? {type:'navigate',url:startUrl} : {type:'observe'}, true);
+    if (!result.success || !result.observation) throw new BrowserPolicyError('Browser startup failed.');
     const observation = result.observation;
     const session = await updateBrowserSession(sessionId, {
-      workerSessionId: snap.workerSessionId,
-      expiresAt: result.expiresAt,
-      state: observation.state,
-      currentUrl: observation.url,
-      pageTitle: observation.title,
-      pendingCheckpoint: observation.checkpoint,
-      lastAriaJson: JSON.stringify(observation.aria),
+      workerSessionId, expiresAt: result.expiresAt, state: observation.state, currentUrl: observation.url,
+      pageTitle: desktop ? null : observation.title, pendingCheckpoint: observation.checkpoint,
     });
+    await audit(p,provider,'start','ok',sessionId,observation.url,started);
     return { session, observation };
   } catch (error) {
-    await Promise.allSettled([client.terminate(sessionId), terminateBrowserSession(sessionId, userId)]);
+    await Promise.allSettled([desktop ? undefined : client?.terminate(), terminateBrowserSession(sessionId,userId),
+      audit(p,provider,'start','failed',sessionId,undefined,started)]);
     throw error;
   }
-}
-
-function isValidAction(action: unknown): action is BrowserAction {
-  if (!action || typeof action !== 'object') return false;
-  const a = action as Record<string, unknown>;
-  if (a.type === 'observe') return true;
-  if (a.type === 'navigate') return typeof a.url === 'string';
-  if (a.type === 'click' || a.type === 'fill' || a.type === 'select') {
-    return typeof a.selector === 'string' && (a.type === 'click' || typeof a.value === 'string');
-  }
-  return false;
 }
 
 async function persistCommandResult(sessionId: string, result: BrowserCommandResult): Promise<void> {
@@ -121,7 +90,7 @@ async function persistCommandResult(sessionId: string, result: BrowserCommandRes
     pendingCheckpoint: result.checkpoint,
     currentUrl: result.observation?.url ?? null,
     pageTitle: result.observation?.title ?? null,
-    lastAriaJson: result.observation ? JSON.stringify(result.observation.aria) : undefined,
+    lastAriaJson: null,
   });
 }
 
@@ -137,7 +106,7 @@ export const browserTaskStartTool: ToolDefinition = {
     function: {
       name: 'browser_task_start',
       description:
-        'Start an interactive browser session for a task that requires live, stateful web interaction ' +
+        'For an explicitly shared Desktop tab omit startUrl and read the approved snapshot. For Cloud start an interactive browser session for a task that requires live, stateful web interaction ' +
         '(JS-rendered search results, form filling, multi-step flows, checkout). Returns a sanitized page ' +
         'observation: URL, title, accessibility tree, and optionally a screenshot. Only call this when ' +
         'stateless search/extract tools cannot complete the task. Never enter passwords, OTPs, CAPTCHAs, or ' +
@@ -161,11 +130,17 @@ export const browserTaskStartTool: ToolDefinition = {
   defaultConfig: {
     allowlist: '',
     screenshotEnabled: true,
+    desktopEnabled: false, cloudEnabled: true, desktopInternal: false, readOnly: true,
     sessionTtlMinutes: 15,
   },
   configSchema: {
     type: 'object',
     properties: {
+      desktopEnabled: { type: 'boolean', title: 'Enable desktop snapshots', default: false },
+      desktopOrganizations: { type: 'string', title: 'Desktop organization IDs (comma separated, empty for all)' },
+      desktopInternal: { type: 'boolean', title: 'Allow explicitly listed private desktop hosts', default: false },
+      cloudEnabled: { type: 'boolean', title: 'Enable cloud worker', default: true },
+      readOnly: { type: 'boolean', title: 'Limit cloud agent to observation and navigation', default: true },
       allowlist: {
         type: 'string',
         title: 'Allowed domains',
@@ -194,25 +169,26 @@ export const browserTaskStartTool: ToolDefinition = {
     ) {
       errors.push('Allowed domains must be a comma-separated string or an array of strings');
     }
+    for (const key of ['cloudEnabled','desktopEnabled','desktopInternal','screenshotEnabled','readOnly']) {
+      if (config[key] !== undefined && typeof config[key] !== 'boolean') errors.push(key + ' must be a boolean');
+    }
     try { timeoutMs(config.sessionTtlMinutes); }
     catch { errors.push('Session timeout must be positive and at most 35791 minutes'); }
     return { valid: errors.length === 0, errors };
   },
   execute: async (args, options?: ToolExecutionOptions): Promise<string> => {
     try {
-      if (!isBrowserWorkerConfigured()) {
-        return fail('BROWSER_NOT_CONFIGURED', 'Browser worker is not configured. Ask an administrator to enable browser automation.');
-      }
-
       const userId = await resolveDbUserId();
       const threadId = (options?.threadId || getRequestContext().threadId) ?? null;
       const { session, observation } = await startBrowserSession(userId, threadId,
         typeof args.task === 'string' ? args.task : null,
-        typeof args.startUrl === 'string' ? args.startUrl.trim() : undefined);
-      return JSON.stringify({ success: true, browserSession: session, observation });
+        typeof args.startUrl === 'string' ? args.startUrl.trim() : undefined,
+        getRequestContext().browserMode, getRequestContext().desktopGrant, getRequestContext().userMessage);
+      return JSON.stringify({ success: true, browserSession: { ...session, grantId: undefined },
+        observation: recordEvidence(getRequestContext().browserEvidence, observation) });
     } catch (err) {
       if (err instanceof BrowserPolicyError) return fail('BROWSER_DISABLED', err.message);
-      return fail('BROWSER_EXECUTION_ERROR', err instanceof Error ? err.message : String(err));
+      return fail('BROWSER_EXECUTION_ERROR', err instanceof BrowserPolicyError ? err.message : 'Browser request failed. Check the session and try again.');
     }
   },
 };
@@ -244,6 +220,7 @@ export const browserTaskContinueTool: ToolDefinition = {
               type: { type: 'string', enum: ['observe', 'navigate', 'click', 'fill', 'select'] },
               url: { type: 'string', description: 'For navigate.' },
               offset: { type: 'integer', minimum: 0, description: 'For observe, pass nextOffset to read more controls.' },
+              expectedRevision: { type: 'string', description: 'Use the latest observation revision for an action targeting a page element.' },
               selector: { type: 'string', description: 'CSS selector for click/fill/select.' },
               value: { type: 'string', description: 'Value for fill/select.' },
             },
@@ -271,13 +248,9 @@ export const browserTaskContinueTool: ToolDefinition = {
   },
   execute: async (args): Promise<string> => {
     try {
-      if (!isBrowserWorkerConfigured()) {
-        return fail('BROWSER_NOT_CONFIGURED', 'Browser worker is not configured.');
-      }
-
       const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
       if (!sessionId) return fail('VALIDATION_ERROR', 'sessionId is required');
-      if (!isValidAction(args.action)) {
+      if (!validAction(args.action)) {
         return fail('VALIDATION_ERROR', 'A valid action object is required (type: observe|navigate|click|fill|select).');
       }
 
@@ -287,10 +260,14 @@ export const browserTaskContinueTool: ToolDefinition = {
         return fail('NOT_FOUND', 'Browser session not found or not owned by the current user.');
       }
 
-      const client = getBrowserWorkerClient();
-      const cfg = await getToolConfig('browser_task_continue');
-      if (!cfg?.isEnabled) return fail('BROWSER_DISABLED', 'Browser commands are disabled.');
-      const result = await client.executeAction(sessionId, args.action, cfg.config.screenshotEnabled !== false);
+      const ctx = getRequestContext();
+      if (session.threadId !== (ctx.threadId ?? null) || ctx.browserMode === 'off' ||
+          (ctx.browserMode === 'cloud' && session.provider !== 'cloud') ||
+          ((ctx.browserMode === 'desktop' || ctx.desktopGrant) && session.provider !== 'desktop') ||
+          (session.provider === 'desktop' && session.grantId !== ctx.desktopGrant)) {
+        return fail('BROWSER_DISABLED', 'The selected browser does not match this session.');
+      }
+      const result = await command(userId,session,args.action,true);
       await persistCommandResult(sessionId, result);
 
       return JSON.stringify({
@@ -298,11 +275,11 @@ export const browserTaskContinueTool: ToolDefinition = {
         state: result.state,
         checkpoint: result.checkpoint,
         message: result.message,
-        observation: result.observation,
+        observation: recordEvidence(ctx.browserEvidence, result.observation),
         sessionId,
       });
     } catch (err) {
-      return fail('BROWSER_EXECUTION_ERROR', err instanceof Error ? err.message : String(err));
+      return fail('BROWSER_EXECUTION_ERROR', err instanceof BrowserPolicyError ? err.message : 'Browser request failed. Check the session and try again.');
     }
   },
 };

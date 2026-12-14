@@ -420,6 +420,8 @@ export type PipelineMode = 'auto' | 'strict';
 export interface ChatPreferences {
   sourcePolicy?: import('./hosted-connectors').SourcePolicy;
   sourcePolicyRevision?: number;
+  browserMode?: import('./browser').BrowserMode;
+  desktopGrant?: string;
   webSearchEnabled: boolean;
   targetLanguage: string;
   responseTone: string;
@@ -480,6 +482,8 @@ export interface StreamChatRequest {
   mode?: 'normal' | 'autonomous'; // Optional mode selection (defaults to 'normal')
   modelConfigPreset?: string; // For autonomous mode: 'default', 'quality', 'economy', 'compliance'
   // Chat preferences
+  browserMode?: import('./browser').BrowserMode;
+  desktopGrant?: string;
   webSearchEnabled?: boolean; // default: true (follows admin setting)
   targetLanguage?: string; // e.g., 'es', 'fr', defaults to 'en'
   responseTone?: string; // canonical persona tone or a legacy selector value, defaults to 'default'

@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "AI Assistant · Share a tab",
+  "version": "0.1.0",
+  "description": "Review and share a temporary, read-only tab snapshot with your AI Assistant conversation.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "action": { "default_title": "Review this tab in AI Assistant" },
+  "background": { "service_worker": "background.js" }
+}

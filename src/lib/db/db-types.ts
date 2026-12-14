@@ -1621,6 +1621,10 @@ export interface DB {
 // ============ Browser Sessions ============
 
 export interface BrowserSessionsTable {
+  provider: Generated<string>;
+  organization_id: number | null;
+  grant_id: string | null;
+  route_reason: string | null;
   id: string;
   user_id: number;
   thread_id: string | null;
