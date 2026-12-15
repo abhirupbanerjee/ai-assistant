@@ -1,7 +1,7 @@
 import { chromium, type Browser, type Page, type Response } from 'playwright';
 import { isAllowed } from './egress';
 
-type Job = { id: string; revision: string; run: string; origin: string; pages: string[];
+type Job = { reviewPage?: string; id: string; revision: string; run: string; origin: string; pages: string[];
   collections: string[]; preview: string; session?: string; prefix: '' | '__Host-' };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 function requireCheck(ok: unknown): asserts ok { if (!ok) throw new Error('Smoke check failed'); }
@@ -15,6 +15,7 @@ function validate(input: Record<string, unknown>): Job {
     (job.session === undefined || /^[a-f0-9]{64}$/.test(job.session)) &&
     Array.isArray(job.pages) && job.pages.length <= 20 && job.pages.includes('index.html') && job.pages.every(s => /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.html$/.test(s)) &&
     Array.isArray(job.collections) && job.collections.length <= 20 && job.collections.every(s => /^[a-z][a-z0-9_]{0,39}$/.test(s)));
+  if (job.reviewPage !== undefined) requireCheck(job.pages.includes(job.reviewPage));
   return job;
 }
 
@@ -60,6 +61,33 @@ export async function checkPages(page: Page, job: Job) {
   }
 }
 
+// Advisory only. Never interpret a screenshot or page-provided measurement
+// as release evidence. Keep paths, DOM content and link targets out of reports.
+export async function reviewViewports(page: Page, job: Job, file: string) {
+  const views = [];
+  for (const [width, height] of [[390, 844], [768, 1024], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    const target = job.origin + '/' + file;
+    await rendered(page, await page.goto(target), job, file);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    const links = page.locator('a[href]');
+    const count = await links.count();
+    let brokenLinks = 0;
+    for (let i = 0; i < Math.min(count, 100); i++) {
+      try {
+        const url = new URL(await links.nth(i).getAttribute('href') || '', target);
+        if (url.origin === job.origin && !job.pages.includes(fileAt(url.pathname)) &&
+            (url.pathname.endsWith('.html') || !/\.[a-z0-9]+$/i.test(url.pathname))) brokenLinks++;
+      } catch { brokenLinks++; }
+    }
+    const image = await page.screenshot({ type: 'jpeg', quality: 70, animations: 'disabled',
+      mask: [page.locator('input, textarea, select, iframe, [contenteditable]')] });
+    requireCheck(image.length <= 750000 && page.url() === target);
+    views.push({ width, height, overflow: overflow === true, brokenLinks, truncated: count > 100, jpeg: image.toString('base64') });
+  }
+  return views;
+}
+
 let active = false;
 export async function siteSmoke(input: Record<string, unknown>, allowlist: string[]) {
   const job = validate(input);
@@ -92,6 +120,11 @@ export async function siteSmoke(input: Record<string, unknown>, allowlist: strin
     page.on('pageerror', () => { broken = true; });
     page.on('response', r => { if (r.status() >= 300) broken = true; });
     page.on('requestfailed', () => { broken = true; });
+    if (job.reviewPage) {
+      const views = await reviewViewports(page, job, job.reviewPage);
+      // Network errors are useful diagnostics even when the document rendered.
+      return { ...result, status: 'reviewed', views, resourceErrors: broken };
+    }
     await checkPages(page, job);
     if (!broken) result.status = 'passed';
   } catch { /* no URL, exception, page text or browser diagnostics in reports */ }

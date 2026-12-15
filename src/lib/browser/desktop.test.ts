@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import * as accessChecks from './access';
 import * as routing from './routing';
 import * as encryption from '../encryption';
 
@@ -29,7 +30,14 @@ async function fixture(cloud = false) {
     get:(k:string)=>kv.get(k),
     getDel(k:string){const value = kv.get(k);kv.delete(k);return value;},
     del(keys:string[]){for (const k of keys) kv.delete(k);},
-    set(k:string,v:string){if (!kv.has(k)) return null;kv.set(k,v);return 'OK';},
+    set(k:string,v:string,opts:{NX?:boolean}){
+      if (opts.NX ? kv.has(k) : !kv.has(k)) return null;
+      kv.set(k,v);return 'OK';
+    },
+    eval(_script:string,options:{keys:string[];arguments:string[]}) {
+      const key = options.keys[0];
+      return kv.get(key) === options.arguments[0] && kv.delete(key);
+    },
   };
   const db = {
     selectFrom(table:string){
@@ -42,6 +50,7 @@ async function fixture(cloud = false) {
           }));
         },
         executeTakeFirst(){
+          if (table==='browser_sessions') return {state:'observing'};
           if (table==='threads') return {user_id:1,organization_id:3};
           if (table==='thread_source_policies' && controls.restricted) return {policy:'{"mode":"selected"}'};
           if (table.startsWith('thread_categories') && controls.categoryDisabled) return {tool_name:'browser_task_start'};
@@ -49,7 +58,8 @@ async function fixture(cloud = false) {
     },
   };
   const access = load<typeof import('./policy')>('policy',{
-    './routing':routing,
+    './routing':routing,'./access':accessChecks,
+    './profiles':{liveProfile:()=>assert.fail('Desktop must never access Cloud sign-ins')},
     '../db/kysely': {getReadyDb:async()=>db,sql:(_parts:unknown,...values:unknown[])=>({as(){return 'version';},execute(){events.push(values);}})},
     '../org-membership':{resolveActiveOrganizationIdByUserId:()=>controls.org},
   });
@@ -89,6 +99,19 @@ test('desktop on a cloud-disabled deployment enforces ownership, tenant, policy 
   controls.restricted=true; await assert.rejects(read()); controls.restricted=false;
   controls.images=false; assert.equal((await read()).observation?.screenshotDataUrl,undefined);
   await assert.rejects(desktop.pulse(id,'invalid',true));
+  const scope = {userId:1,threadId:'thread',organizationId:3};
+  await assert.rejects(desktop.requestDesktopStep({...scope,userId:2},id,0));
+  await assert.rejects(desktop.requestDesktopStep(scope,id,1601));
+  await desktop.requestDesktopStep(scope,id,0);
+  const focus = await desktop.pulse(id,secret,false);
+  assert.equal(focus?.deltaY,0);
+  await assert.rejects(desktop.requestDesktopStep(scope,id,300));
+  assert.equal(await desktop.pulse(id,secret,false,{token:focus!.token,allow:false}),undefined);
+  await desktop.requestDesktopStep(scope,id,-300);
+  const step = await desktop.pulse(id,secret,false);
+  const decision = {token:step!.token,allow:true};
+  assert.equal((await desktop.pulse(id,secret,false,decision))?.deltaY,-300);
+  await assert.rejects(desktop.pulse(id,secret,false,decision));
   await desktop.pulse(id,secret,false);
   kv.delete('browser:desktop:'+id+':live');
   await assert.rejects(read());
@@ -147,4 +170,16 @@ test('disabling Auto leaves explicit providers available and rejects a stale sha
   assert.ok(blocked.error);
   assert.equal(blocked.desktopGrant,undefined);
   assert.equal((await access.chatBrowser({browserMode:'desktop',desktopGrant:'new'})).desktopGrant,'new');
+});
+
+test('agent cannot use owner controls, raw keys or unversioned actions',async()=>{
+  const {providers:{validAction}} = await fixture(true);
+  const expectedRevision='revision';
+  assert.ok(validAction({type:'scroll',deltaY:300,expectedRevision}));
+  assert.ok(validAction({type:'key',key:'Tab',expectedRevision}));
+  for (const action of [{type:'scroll',deltaY:1601},{type:'key',key:'Enter'},{type:'approve'},
+      {type:'upload'},{type:'download'},{type:'newTab'},{type:'pause'},{type:'wait'}]) {
+    assert.equal(validAction({...action,expectedRevision}),false);
+  }
+  assert.equal(validAction({type:'click',selector:'button'}),false);
 });

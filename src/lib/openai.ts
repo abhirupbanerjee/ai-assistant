@@ -1896,6 +1896,7 @@ export async function generateResponseWithTools(
   let tools = effectiveEnableTools ? await getToolDefinitions(categoryIds) : undefined;
 
   const browserContext = getRequestContext();
+  browserContext.browserModel = effectiveModel;
   const privateVisuals = new Set<OpenAI.Chat.ChatCompletionMessageParam>();
   const desktopOnly = !!browserContext.desktopGrant || browserContext.browserMode === 'desktop';
   if (desktopOnly && tools) {

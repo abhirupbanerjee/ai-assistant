@@ -10,6 +10,8 @@
 
 import * as http from 'http';
 import * as crypto from 'crypto';
+import { changeRequest } from './changes';
+import { reviewRequest, ReviewError } from './review';
 import { loadConfig, AppConfig } from './config';
 import { logger, setLogLevel } from './logger';
 import { TOOLS, TOOL_MAP, toOpenAISchema } from './tools';
@@ -22,7 +24,6 @@ interface InvokeBody {
 }
 
 const DEFAULT_BODY_LIMIT = 1_000_000;
-const UPLOAD_BODY_LIMIT = 50_000_000;
 
 function readJsonBody(req: http.IncomingMessage, maxBytes = DEFAULT_BODY_LIMIT): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -188,7 +189,7 @@ async function handleRequest(
   }
 
   // Authenticated endpoints
-  if (method === 'POST' && (path === '/invoke' || TOOL_MAP[path.slice(1)])) {
+  if (method === 'POST' && (path === '/dev-changes' || path === '/dev-review' || path === '/invoke' || TOOL_MAP[path.slice(1)])) {
     if (!authenticate(req, cfg)) {
       sendJson(req, res, cfg, 401, { ok: false, error: 'Unauthorized: invalid or missing bearer token' });
       return;
@@ -212,6 +213,23 @@ async function handleRequest(
       return;
     }
 
+    // Private Dev endpoints. Never register these as model tools.
+    if (path === '/dev-review' || path === '/dev-changes') {
+      res.setHeader('Cache-Control','no-store');
+      if (!identity.verified || !identity.userId) {
+        sendJson(req,res,cfg,403,{error:'Signed identity required.'});
+        return;
+      }
+      try {
+        sendJson(req,res,cfg,200,path==='/dev-changes'
+          ? await changeRequest(cfg,identity.userId,body,req.headers['x-dev-signature'])
+          : await reviewRequest(cfg,identity.userId,body));
+      } catch (error) {
+        sendJson(req,res,cfg,error instanceof ReviewError ? error.status : 502,{error:'Review unavailable.'});
+      }
+      return;
+    }
+
     let op: string;
     let args: Record<string, unknown>;
     let bodyUserId: string | undefined;
@@ -232,8 +250,8 @@ async function handleRequest(
     if (identity.verified && identity.userId) {
       userId = identity.userId;
       if ('userId' in args) {
-        const { userId: _stripped, ...rest } = args;
-        args = rest;
+        args = { ...args };
+        delete args.userId;
       }
     } else if (!cfg.hmacSecret) {
       userId = bodyUserId;

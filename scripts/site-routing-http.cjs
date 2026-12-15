@@ -107,6 +107,10 @@ async function main() {
     assert.equal(content(await signed('/'), 200, 'text/html'), 'Draft home');
     assert.equal(content(await signed('/assets/style.css'), 200, 'text/css'), 'body{color:navy}');
     assert.equal(content(await signed('/about'), 200, 'text/html'), 'Draft about');
+    const editor = content(await signed('/about?__edit=1'), 200, 'text/html');
+    assert.ok(editor.includes('Edit in chat') && editor.includes('page=about.html') && editor.includes(draft.revision));
+    assert.ok(!editor.includes('__preview') && !editor.includes(capability));
+    assert.equal((await request(preview, '/about?__edit=1')).status, 403);
     const conflict = { 'x-hosted-site-path': '/', 'x-site-subdomain': 'second' };
     assert.equal(content(await signed('/about?__site_path=/', { headers: conflict }), 200, 'text/html'), 'Draft about');
     assert.equal(json(await signed('/api/site-runtime/second?__site_path=/', { headers: conflict }), 404).code, 'PAGE_NOT_FOUND');

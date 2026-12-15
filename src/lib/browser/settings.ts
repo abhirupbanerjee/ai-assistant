@@ -1,0 +1,78 @@
+import { coerceAllowlist } from './routing';
+
+export const switches = {
+  autoEnabled: 'Auto routing', cloudEnabled: 'Cloud sessions', desktopEnabled: 'Desktop sharing',
+  readOnly: 'Read-only cloud sessions', screenshotEnabled: 'Screenshots', desktopInternal: 'Allow listed internal desktop sites',
+  desktopScroll: 'Supervised desktop scrolling', fileTransfers: 'Reviewed cloud file transfers',
+  profilesEnabled: 'Remember cloud sign-in with owner consent',
+  backgroundEnabled: 'Read-only cloud comparisons in the background',
+  comparisonsEnabled: 'Allow public page comparisons',
+  schedulesEnabled: 'Allow scheduled comparisons',
+  handoffsEnabled: 'Owner-reviewed Champ to Dev website handoffs',
+  champEnabled: 'Champ responsibilities and private reports',
+  devEnabled: 'Dev read-only project reviews',
+  devChangesEnabled: 'Dev file changes and isolated Python builds and tests',
+  devAuditsEnabled: 'Dev project audits and authorized performance comparisons',
+  devWebsitesEnabled: 'Dev website creation and private revisions',
+  devGitEnabled: 'Dev approved GitHub actions on configured repositories',
+  devDesktopEnabled: 'Dev supervised desktop syntax checks',
+  devSandboxEnabled: 'Dev isolated cloud syntax checks',
+  responsiveReview: 'Cloud layout reviews for website owners',
+};
+export const fields = {
+  allowlist: 'Allowed hosts (example.org, *.example.org)', desktopOrganizations: 'Desktop organization IDs (empty allows all)',
+  profileHosts: 'Remembered sign-in hosts (exact names only)',
+  browserModels: 'Allowed chat model IDs (empty allows all)',
+};
+export const bounds = {
+  profileHours: ['Maximum remembered sign-in lifetime in hours', 1, 168, 24],
+  sessionTtlMinutes: ['Idle timeout in minutes', 1, 35791, 15],
+  concurrentSessions: ['Concurrent sessions per organization', 1, 10000, 20],
+  dailyStarts: ['Daily starts per organization, including layout reviews', 1, 1000000, 500],
+  cloudStartCents: ['Estimated cost per cloud start in cents', 0, 1000000, 0],
+  dailyBudgetCents: ['Daily cloud budget per organization in cents (0 disables)', 0, 100000000, 0],
+  backgroundConcurrency: ['Concurrent background runs per organization', 1, 50, 2],
+  backgroundUserStarts: ['Daily background page attempts per user', 1, 10000, 50],
+  backgroundUserCents: ['Daily background budget per user in cents (0 disables)', 0, 10000000, 0],
+  retentionDays: ['Audit and closed session retention in days', 1, 365, 30],
+} as const;
+
+export type Settings = Record<keyof typeof switches, boolean> & Record<keyof typeof fields, string> &
+  Record<keyof typeof bounds, number> & { blockedCategories: number[] };
+
+export function settings(config: Record<string, unknown>, strict = false): Settings {
+  const output = {} as Settings;
+  const invalid = (key: string): never => { throw new Error('Invalid browser setting — ' + key); };
+  for (const key of Object.keys(switches) as (keyof typeof switches)[]) {
+    const value = config[key];
+    if (strict && typeof value !== 'boolean') invalid(key);
+    output[key] = ['autoEnabled','cloudEnabled','readOnly','screenshotEnabled','comparisonsEnabled'].includes(key) ? value !== false : value === true;
+  }
+  for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
+    const value = config[key];
+    if (strict && (typeof value !== 'string' || value.length > 8192)) invalid(key);
+    const list = coerceAllowlist(value);
+    if (strict && list.some(item => !({
+      allowlist: /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i,
+      profileHosts: /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i,
+      desktopOrganizations: /^[1-9]\d*$/, browserModels: /^[\w.:/@+-]+$/,
+    }[key]).test(item))) invalid(key);
+    output[key] = list.join(', ');
+  }
+  for (const key of Object.keys(bounds) as (keyof typeof bounds)[]) {
+    const [,min,max,fallback] = bounds[key];
+    const value = config[key] === undefined && !strict ? fallback : config[key];
+    // Older tool configs allowed sub-minute idle timeouts.
+    if (!strict && key === 'sessionTtlMinutes' && typeof value === 'number' && value > 0 && value <= 35791) {
+      output[key] = value;
+      continue;
+    }
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) return invalid(key);
+    output[key] = value;
+  }
+  if ((output.dailyBudgetCents || output.backgroundUserCents) && !output.cloudStartCents) invalid('set an estimated cost per cloud start');
+  const ids = config.blockedCategories ?? [];
+  if (!Array.isArray(ids) || ids.some(id => !Number.isSafeInteger(id) || id < 1)) return invalid('blockedCategories');
+  output.blockedCategories = [...new Set<number>(ids)];
+  return output;
+}

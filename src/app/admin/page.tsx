@@ -8,6 +8,7 @@ import Modal from '@/components/ui/Modal';
 import Spinner from '@/components/ui/Spinner';
 import BackupTab from '@/components/admin/BackupTab';
 import SkillsTab from '@/components/admin/SkillsTab';
+import BrowserDashboard from '@/components/admin/BrowserDashboard';
 import ToolsTab from '@/components/admin/ToolsTab';
 import AdminSidebarMenu, { type SettingsSection as SidebarSettingsSection } from '@/components/admin/AdminSidebarMenu';
 import McpServersTab from '@/components/admin/McpServersTab';
@@ -119,7 +120,7 @@ interface AvailableModel {
 }
 
 // New menu structure types - matching AdminSidebarMenu
-type TabType = 'organizations' | 'dashboard' | 'categories' | 'documents' | 'users' | 'prompts' | 'tools' | 'mcp' | 'skills' | 'workspaces' | 'agents' | 'settings';
+type TabType = 'organizations' | 'dashboard' | 'categories' | 'documents' | 'users' | 'prompts' | 'tools' | 'browser' | 'mcp' | 'skills' | 'workspaces' | 'agents' | 'settings';
 type DocumentsSection = 'documents' | 'acronyms';
 type UsersSection = 'management' | 'superuser' | 'credentials-auth';
 type PromptsSection = 'system-prompt' | 'category-prompts';
@@ -259,7 +260,7 @@ interface SystemStats {
 }
 
 const VALID_SETTINGS_SECTIONS: SettingsSection[] = ['autonomous-mode', 'agent-registry', 'branding', 'tokens', 'usage', 'audit-logs', 'ai-setup', 'api-keys', 'routes', 'llm', 'slash-commands', 'rag', 'reranker', 'uploads', 'ocr', 'speech', 'cache', 'backup', 'display'];
-const VALID_TABS: TabType[] = ['organizations', 'dashboard', 'categories', 'documents', 'users', 'prompts', 'tools', 'mcp', 'skills', 'workspaces', 'agents', 'settings'];
+const VALID_TABS: TabType[] = ['organizations', 'dashboard', 'categories', 'documents', 'users', 'prompts', 'tools', 'browser', 'mcp', 'skills', 'workspaces', 'agents', 'settings'];
 
 function AdminPageContent() {
   const router = useRouter();
@@ -1335,6 +1336,7 @@ function AdminPageContent() {
         )}
 
         {/* Tools Tab (flat L1 — renders tool management directly) */}
+        {activeTab === 'browser' && (userRole === 'admin' || userRole === 'super_admin') && <BrowserDashboard />}
         {activeTab === 'tools' && (
           <ToolsTab activeSubTab="management" />
         )}

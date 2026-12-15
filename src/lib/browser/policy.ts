@@ -1,3 +1,6 @@
+import { liveProfile } from './profiles';
+import { browserSettings, threadRestriction } from './access';
+export { browserSettings } from './access';
 import { getReadyDb, sql } from '../db/kysely';
 import { resolveActiveOrganizationIdByUserId } from '../org-membership';
 import type { BrowserProvider, BrowserSessionInfo } from '../../types/browser';
@@ -18,21 +21,6 @@ export async function audit(scope: Scope, provider: BrowserProvider, action: str
       ${origin}, ${Date.now() - started})`.execute(db);
 }
 
-// Read both switches and their PostgreSQL row versions in the same snapshot.
-// A disable/enable cycle must invalidate existing grants even between heartbeats.
-async function browserSettings(db: Awaited<ReturnType<typeof getReadyDb>>) {
-  const rows = await db.selectFrom('tool_configs')
-    .select(['id', 'tool_name', 'is_enabled', 'config_json', sql<string>`xmin::text`.as('version')])
-    .where('tool_name', 'in', ['browser_task_start', 'browser_task_continue'])
-    .orderBy('tool_name').execute();
-  const revision = JSON.stringify(rows.map(row => [row.id, row.version]));
-  const tool = (name: string) => {
-    const row = rows.find(r => r.tool_name === name);
-    return row && { isEnabled: row.is_enabled === 1, config: JSON.parse(row.config_json) as Record<string,unknown> };
-  };
-  return { start: tool('browser_task_start'), next: tool('browser_task_continue'), revision };
-}
-
 // Both chat transports must handle a stale Auto selection without silently
 // routing a previously shared tab to public tools.
 export async function chatBrowser(body: {browserMode?: unknown; desktopGrant?: unknown; sourcePolicy?: {webEnabled?: boolean}}) {
@@ -48,7 +36,7 @@ export async function chatBrowser(body: {browserMode?: unknown; desktopGrant?: u
 }
 
 export async function policy(userId: number, threadId: string | null, provider: BrowserProvider,
-  continuation = false, session?: BrowserSessionInfo) {
+  continuation = false, session?: BrowserSessionInfo, model?: string) {
   const db = await getReadyDb();
   const organizationId = await resolveActiveOrganizationIdByUserId(userId, db);
   const scope = { userId, threadId, organizationId };
@@ -62,6 +50,8 @@ export async function policy(userId: number, threadId: string | null, provider: 
   const next = continuation ? continueTool : start;
   if (!start?.isEnabled || !next?.isEnabled) return deny('Browser tools disabled.');
   const config = start.config;
+  const models = coerceAllowlist(config.browserModels);
+  if (model !== undefined && models.length && !models.includes(model)) return deny('Choose an approved browser model.');
   const desktop = provider === 'desktop';
   const domains = coerceAllowlist(config.allowlist);
   const orgs = coerceAllowlist(config.desktopOrganizations);
@@ -70,25 +60,25 @@ export async function policy(userId: number, threadId: string | null, provider: 
     return deny('Browser provider unavailable under administrator policy.');
   }
   if (threadId) {
-    const thread = await db.selectFrom('threads').select(['user_id','organization_id']).where('id','=',threadId).executeTakeFirst();
-    if (!thread || thread.user_id !== userId || (thread.organization_id != null && thread.organization_id !== organizationId)) {
-      return deny('Conversation unavailable.');
-    }
-    const selection = await db.selectFrom('thread_source_policies').select('policy').where('thread_id','=',threadId).executeTakeFirst();
-    if (selection) {
-      const source = JSON.parse(selection.policy);
-      if (source.mode !== 'auto' || source.webEnabled === false) return deny('Conversation source policy restricts browsing.');
-    }
-    const blocked = await db.selectFrom('thread_categories as tc')
-      .innerJoin('category_tool_configs as c','c.category_id','tc.category_id')
-      .where('tc.thread_id','=',threadId).where('c.is_enabled','=',0)
-      .where('c.tool_name','in', continuation ? ['browser_task_start','browser_task_continue'] : ['browser_task_start'])
-      .select('c.tool_name').executeTakeFirst();
-    if (blocked) return deny('Category policy restricts browsing.');
+    const reason = await threadRestriction(db,userId,organizationId,threadId,continuation,config);
+    if (reason) return deny(reason);
   }
-  if (session && provider === 'cloud') {
-    const row = await db.selectFrom('browser_sessions').select('allowlist_json').where('id','=',session.sessionId).executeTakeFirst();
-    if (!row || coerceAllowlist(row.allowlist_json).some(domain => !domains.includes(domain))) return deny('Domain policy changed. Start a new session.');
+  if (session) {
+    const row = await db.selectFrom('browser_sessions').select(['state','expires_at','allowlist_json','profile_id']).where('id','=',session.sessionId).executeTakeFirst();
+    if (!row || ['terminated','expired','error','completed'].includes(row.state) ||
+        (row.expires_at && Date.parse(row.expires_at) <= Date.now())) return deny('Session unavailable.');
+    if (row.profile_id) {
+      if (provider!=='cloud') return deny('Invalid profile.');
+      const profile=await liveProfile(db,userId,organizationId,session.sessionId);
+      if (threadId!==profile.thread_id) return deny('Conversation unavailable.');
+      return { ...scope, domains:[new URL(profile.origin).hostname], config, revision,
+        images: config.screenshotEnabled!==false && next.config.screenshotEnabled!==false,
+        origin: (url:string)=>{
+          if (permittedOrigin(url,domains)!==profile.origin) throw new BrowserPolicyError('Stay on the approved profile site.');
+          return profile.origin;
+        } };
+    }
+    if (provider === 'cloud' && coerceAllowlist(row.allowlist_json).some(domain => !domains.includes(domain))) return deny('Domain policy changed. Start a new session.');
   }
   return { ...scope, domains, config, revision, images: config.screenshotEnabled !== false && next.config.screenshotEnabled !== false,
     origin: (url: string) => permittedOrigin(url, domains, desktop && config.desktopInternal === true) };

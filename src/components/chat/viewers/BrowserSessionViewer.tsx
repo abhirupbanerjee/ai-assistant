@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { X, Globe, Hand, RotateCcw, ShieldAlert, Loader2, Keyboard, AlertCircle } from 'lucide-react';
 import { useBrowserSessionStream } from '@/hooks/useBrowserSessionStream';
-import type { BrowserInputEvent, BrowserSessionState } from '@/types/browser';
+import { profileRequest } from '../CloudSignIns';
+import BrowserToolbar from './BrowserToolbar';
+import type { ViewerControl, BrowserInputEvent, BrowserSessionState } from '@/types/browser';
 
 interface BrowserSessionViewerProps {
   sessionId: string;
@@ -29,9 +31,19 @@ const INPUT_FLUSH_MS = 120;
 const MAX_EVENTS = 50;
 
 export default function BrowserSessionViewer({ sessionId, onClose, onResume }: BrowserSessionViewerProps) {
-  const { state, url, title, checkpoint, frameDataUrl, connected, epoch } = useBrowserSessionStream(sessionId);
-  const [busy, setBusy] = useState<'takeover' | 'resume' | null>(null);
-  const [desktop, setDesktop] = useState(false);
+  const { state, url, title, checkpoint, frameDataUrl, connected, epoch, viewer } = useBrowserSessionStream(sessionId);
+  const [busy, setBusy] = useState<'takeover' | 'resume' | 'control' | null>(null);
+  const [zoom,setZoom] = useState(1);
+  const [expanded,setExpanded] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    const changed = () => setExpanded(document.fullscreenElement === panel.current);
+    document.addEventListener('fullscreenchange',changed);
+    return ()=>document.removeEventListener('fullscreenchange',changed);
+  },[]);
+  const [profile,setProfile]=useState<{origin:string;saved:boolean;until:number}>();
+  const [desktop, setDesktop] = useState<{threadId:string;id:string}>();
+  const [shareEnded,setShareEnded] = useState(false);
   const [reason, setReason] = useState('');
   const [task, setTask] = useState<string | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
@@ -58,17 +70,51 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
 
   useEffect(() => {
     if (!sessionId) return;
+    let active=true;
+    setProfile(undefined);
     fetch(`/api/browser-sessions/${encodeURIComponent(sessionId)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        setDesktop(d?.session?.provider === 'desktop');
+        if (!active) return;
+        setProfile(d?.profile);
+        if (d?.session?.provider === 'desktop') {
+          setDesktop({threadId:d.session.threadId,id:d.session.grantId});
+        }
         setReason(d?.session?.routeReason ?? '');
         if (d?.session?.task && typeof d.session.task === 'string') setTask(d.session.task);
       })
       .catch(() => {
         /* task is optional display */
       });
+    return ()=>{active=false;};
   }, [sessionId]);
+
+  useEffect(()=>{
+    if (!desktop) return;
+    const timer = setInterval(async()=>{
+      try {
+        const res = await fetch('/api/browser-sessions/desktop',{method:'POST',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({...desktop,action:'status'})});
+        if (!res.ok) { setShareEnded(true); clearInterval(timer); }
+      } catch { setInputError('Could not verify the shared tab.'); }
+    },6000);
+    return ()=>clearInterval(timer);
+  },[desktop]);
+
+  async function saveProfile() {
+    if (!profile || !isTakeover || profile.saved || busy || !window.confirm(
+      'Remember eligible sign-in cookies for '+profile.origin+' until '+new Date(profile.until).toLocaleString()+
+      '? They will be encrypted for this account and organization. Clear them under Cloud sign-ins.')) return;
+    setBusy('control');
+    setInputError(null);
+    try {
+      if (!await flush()) throw Error('Check the page before saving your sign-in.');
+      await profileRequest({action:'remember',sessionId,epoch,consent:true,origin:profile.origin,until:profile.until});
+      setProfile(current=>current && {...current,saved:true});
+      window.dispatchEvent(new Event('cloud-sign-ins'));
+    } catch (error) { setInputError(error instanceof Error?error.message:'Could not remember sign-in.'); }
+    finally { setBusy(null); }
+  }
 
   const post = async (path: string, action: 'takeover' | 'resume') => {
     setBusy(action);
@@ -200,25 +246,69 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
     []
   );
 
+  async function endSession() {
+    setBusy('control');
+    try {
+      const response = await fetch('/api/browser-sessions/'+encodeURIComponent(sessionId),{method:'DELETE'});
+      if (!response.ok) throw Error();
+      onClose();
+    } catch { setInputError('Could not confirm the session ended.'); }
+    finally { setBusy(null); }
+  }
+
+  async function run(control:ViewerControl) {
+    const dialog = control.type === 'acceptDialog' || control.type === 'dismissDialog';
+    if (busy && !dialog) return;
+    setBusy('control');
+    setInputError(null);
+    try {
+      if (!dialog && isTakeover && !await flush()) throw Error();
+      const response = await fetch('/api/browser-sessions/'+encodeURIComponent(sessionId)+'/control',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(control),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setInputError(data.error || 'Control unavailable. Check your permissions.');
+        return;
+      }
+      if (control.type === 'download' && typeof data.file === 'string') {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([data.file],{type:'text/plain'}));
+        a.download = 'reviewed-download.txt';
+        a.click();
+        setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      }
+      if (control.type === 'approve' && data.state === 'observing' && data.threadId &&
+          !onResume(data.threadId,sessionId)) setInputError('Step completed. Ask the assistant to observe again.');
+    } catch { setInputError('Check the current page before retrying.'); }
+    finally { setBusy(null); }
+  }
+
   if (desktop) return (
     <section className="h-full bg-slate-950 p-5 text-slate-100">
       <button type="button" className="float-right" onClick={onClose} aria-label="Hide panel"><X size={18} /></button>
       <p className="text-xs uppercase tracking-wider text-emerald-300">Desktop · read only</p>
       <h2 className="my-3 break-all text-lg font-semibold">{hostname || 'Shared tab'}</h2>
-      <p className="text-sm text-slate-300">The assistant received the snapshot you reviewed. To update it, disconnect and share a new snapshot from your browser.</p>
-      <button type="button" className="mt-5 rounded bg-slate-700 px-3 py-2" onClick={async () => {
-        try {
-          const response = await fetch('/api/browser-sessions/'+encodeURIComponent(sessionId), {method:'DELETE'});
-          if (!response.ok) throw Error();
-          onClose();
-        } catch { setInputError('Check the companion to confirm sharing stopped.'); }
-      }}>End sharing</button>
+      {shareEnded || ended ? <p>Sharing ended. Pair again to share a new snapshot.</p> : <>
+        <p className="text-sm text-slate-300">Only the reviewed snapshot is shared. Approve requests in the companion. Share a new snapshot to show changes.</p>
+        <div className="mt-5 flex gap-2 text-sm">
+          <button type="button" className="rounded bg-blue-700 px-3 py-2" onClick={async()=>{
+            try {
+              const response = await fetch('/api/browser-sessions/desktop',{method:'POST',
+                headers:{'Content-Type':'application/json'},body:JSON.stringify({...desktop,action:'focus'})});
+              if (!response.ok) throw Error();
+              setInputError('Confirm the focus request in the companion.');
+            } catch { setInputError('Check your companion for a pending request.'); }
+          }}>Focus shared tab</button>
+          <button type="button" className="rounded bg-slate-700 px-3 py-2" onClick={endSession}>End sharing</button>
+        </div>
+      </>}
       {inputError && <p role="alert">{inputError}</p>}
     </section>
   );
 
   return (
-    <div className="flex h-full flex-col bg-gray-900 text-gray-100">
+    <div ref={panel} className="flex h-full w-full flex-col overflow-y-auto bg-gray-900 text-gray-100">
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-gray-700 px-4 py-2">
         <div className="min-w-0">
@@ -234,7 +324,7 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
         <button
           onClick={onClose}
           className="rounded p-1 text-gray-400 hover:bg-gray-700 hover:text-white"
-          aria-label="Close browser panel"
+          aria-label="Hide browser panel" title="Hide panel and keep session open"
         >
           <X className="h-4 w-4" />
         </button>
@@ -263,6 +353,13 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
         )}
       </div>
 
+      {!ended && viewer && <BrowserToolbar viewer={viewer} url={url} disabled={!connected || !!busy}
+        run={run} suspended={isTakeover || isFinalConfirm} zoom={zoom} setZoom={setZoom} expanded={expanded}
+        fullscreen={()=>{
+          const promise = expanded ? document.exitFullscreen?.() : panel.current?.requestFullscreen?.();
+          if (promise) void promise.catch(()=>setInputError('Full screen is unavailable.'));
+          else setInputError('Full screen is unavailable.');
+        }}/>}
       {/* Passkey notice: the worker is headless and cannot use local authenticators */}
       {isTakeover && url && /passkey|webauthn|security key/i.test(title || '') && (
         <div className="border-b border-amber-700/50 bg-amber-900/30 px-4 py-2 text-xs text-amber-300">
@@ -285,7 +382,7 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
         tabIndex={0}
         role={isTakeover ? 'application' : undefined}
         aria-label={isTakeover ? 'Remote browser view — input captured' : 'Remote browser view'}
-        className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black outline-none ${
+        className={`relative min-h-40 flex-1 overflow-auto bg-black outline-none ${
           isTakeover ? 'cursor-text ring-inset' : ''
         } ${isTakeover && frameFocused ? 'ring-2 ring-blue-500' : ''}`}
         onKeyDown={onKeyDown}
@@ -298,7 +395,8 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
             ref={imgRef}
             src={frameDataUrl}
             alt="Live browser view"
-            className="max-h-full max-w-full object-contain select-none"
+            className="mx-auto block max-w-none object-contain select-none"
+            style={{width:zoom*100+'%',height:zoom===1?'100%':'auto'}}
             draggable={false}
             onClick={(e) => {
               if (!isTakeover) return;
@@ -333,6 +431,15 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
         )}
       </div>
 
+      {!ended && <div className="flex justify-between border-t border-gray-700 px-4 pt-2 text-xs">
+        <button type="button" onClick={onClose}>Hide panel</button>
+        <button type="button" className="text-red-300" disabled={!!busy} onClick={endSession}>End session</button>
+      </div>}
+      {!ended && profile && <div className="flex flex-wrap items-center gap-2 px-4 pt-2 text-xs text-blue-100">
+        <span className="break-all">{profile.origin} · {profile.saved?'Saved until '+new Date(profile.until).toLocaleString():'Private site session · Sign-in not saved'}</span>
+        {isTakeover && !profile.saved && <button type="button" className="rounded border px-2 py-1"
+          disabled={!connected || !!busy || !!viewer?.review} onClick={saveProfile}>Remember sign-in</button>}
+      </div>}
       {/* Actions */}
       <div className="flex items-center gap-2 border-t border-gray-700 px-4 py-3">
         {isFinalConfirm && (
@@ -344,7 +451,7 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
         {ended ? null : isTakeover ? (
           <button
             onClick={() => post('/resume', 'resume')}
-            disabled={busy !== null || !connected}
+            disabled={busy !== null || !connected || !!viewer?.review && isTakeover}
             className="flex flex-1 items-center justify-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
             <RotateCcw className="h-4 w-4" />
@@ -353,7 +460,7 @@ export default function BrowserSessionViewer({ sessionId, onClose, onResume }: B
         ) : (
           <button
             onClick={() => post('/takeover', 'takeover')}
-            disabled={busy !== null || !connected}
+            disabled={busy !== null || !connected || !!viewer?.review && isTakeover}
             className="flex flex-1 items-center justify-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
             <Hand className="h-4 w-4" />

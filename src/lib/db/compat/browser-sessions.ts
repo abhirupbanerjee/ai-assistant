@@ -6,6 +6,8 @@
  * the durable record used for ownership checks, resumability, and expiry.
  */
 
+import { reserveStart } from '../../browser/limits';
+import { BrowserPolicyError } from '../../browser/routing';
 import { getDb } from '../kysely';
 import { v4 as uuidv4 } from 'uuid';
 import type {
@@ -19,6 +21,7 @@ import type {
 interface BrowserSessionRow {
   provider: 'cloud' | 'desktop';
   organization_id: number | null;
+  profile_id: string | null;
   grant_id: string | null;
   route_reason: string | null;
   id: string;
@@ -63,6 +66,7 @@ function mapRow(row: BrowserSessionRow): BrowserSessionInfo {
     provider: row.provider,
     organizationId: row.organization_id,
     grantId: row.grant_id,
+    ...(row.profile_id ? {profileBound:true} : {}),
     routeReason: row.route_reason,
     sessionId: row.id,
     threadId: row.thread_id,
@@ -86,6 +90,7 @@ function assertValidState(state: string): asserts state is BrowserSessionState {
 // ============ CRUD ============
 
 export interface CreateBrowserSessionInput {
+  policyRevision: string;
   provider?: 'cloud' | 'desktop';
   organizationId?: number | null;
   grantId?: string | null;
@@ -109,32 +114,28 @@ export async function createBrowserSession(
     : null;
 
   const db = await getDb();
-  await db
-    .insertInto('browser_sessions')
-    .values({
-      id,
-      provider: input.provider ?? 'cloud',
-      organization_id: input.organizationId ?? null,
-      grant_id: input.grantId ?? null,
-      route_reason: input.routeReason ?? null,
-      user_id: input.userId,
-      thread_id: input.threadId ?? null,
-      task: input.task ?? null,
-      state: 'created',
-      allowlist_json: input.allowlist?.length
-        ? JSON.stringify(input.allowlist)
-        : null,
-      expires_at: expiresAt,
-    })
-    .execute();
-
-  const row = await db
-    .selectFrom('browser_sessions')
-    .selectAll()
-    .where('id', '=', id)
-    .executeTakeFirstOrThrow();
-
-  return mapRow(row as unknown as BrowserSessionRow);
+  return db.transaction().execute(async tx => {
+    await reserveStart(tx, input.userId, input.organizationId ?? null, input.provider ?? 'cloud', input.policyRevision);
+    const row = await tx
+      .insertInto('browser_sessions')
+      .values({
+        id,
+        provider: input.provider ?? 'cloud',
+        organization_id: input.organizationId ?? null,
+        grant_id: input.grantId ?? null,
+        route_reason: input.routeReason ?? null,
+        user_id: input.userId,
+        thread_id: input.threadId ?? null,
+        task: input.task ?? null,
+        state: 'created',
+        allowlist_json: input.allowlist?.length
+          ? JSON.stringify(input.allowlist)
+          : null,
+        expires_at: expiresAt,
+      })
+      .returningAll().executeTakeFirstOrThrow();
+    return mapRow(row as unknown as BrowserSessionRow);
+  });
 }
 
 export async function getBrowserSession(
@@ -222,7 +223,7 @@ export async function updateBrowserSession(
     }
   }
 
-  await db
+  const row = await db
     .updateTable('browser_sessions')
     .set({
       state: patch.state,
@@ -235,14 +236,10 @@ export async function updateBrowserSession(
       updated_at: new Date().toISOString(),
     })
     .where('id', '=', sessionId)
-    .execute();
-
-  const row = await db
-    .selectFrom('browser_sessions')
-    .selectAll()
-    .where('id', '=', sessionId)
-    .executeTakeFirstOrThrow();
-
+    .where('state', 'not in', ['terminated','expired','completed','error'])
+    .where(eb => eb.or([eb('expires_at','is',null), eb('expires_at','>',new Date().toISOString())]))
+    .returningAll().executeTakeFirst();
+  if (!row) throw new BrowserPolicyError('Session unavailable.');
   return mapRow(row as unknown as BrowserSessionRow);
 }
 
@@ -286,7 +283,8 @@ export async function terminateBrowserSession(
   let query = db
     .updateTable('browser_sessions')
     .set({
-      state: 'terminated',
+      state: 'terminated', pending_checkpoint: null, current_url: null, task: null,
+      page_title: null, last_aria_json: null, grant_id: null,
       terminated_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })

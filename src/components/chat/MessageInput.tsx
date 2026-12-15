@@ -36,6 +36,7 @@ interface UrlSourceInfo {
 }
 
 interface MessageInputProps {
+  onOpenBrowser?: (sessionId:string) => void;
   onSend: (message: string, mode?: ChatMode, preferences?: ChatPreferences, options?: { artifactComments?: ArtifactComment[] }) => void;
   disabled?: boolean;
   threadId: string | null;
@@ -93,6 +94,7 @@ function replaceTriggerToken(
 }
 
 const MessageInput = memo(function MessageInput({
+  onOpenBrowser,
   onSend,
   disabled,
   threadId,
@@ -547,7 +549,7 @@ const MessageInput = memo(function MessageInput({
   // Unified layout for both mobile and desktop
   return (
     <div ref={composerRef} className="bg-white p-2 md:p-4 safe-area-bottom transition-all duration-300" data-state={inputState}>
-      <BrowserControls key={threadId ?? 'new'} threadId={threadId} disabled={!!disabled}
+      <BrowserControls onOpen={onOpenBrowser} key={threadId ?? 'new'} threadId={threadId} disabled={!!disabled}
         preferences={preferences} change={onPreferencesChange} />
       {/* Screen reader state announcements */}
       <span role="status" aria-live="polite" className="sr-only">

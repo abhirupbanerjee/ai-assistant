@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, Suspense } from 'rea
 import { useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { Panel, PanelGroup, PanelResizeHandle, type ImperativePanelHandle, type ImperativePanelGroupHandle } from 'react-resizable-panels';
+import TaskCenter from '@/components/chat/TaskCenter';
 import ChatWindow, { type ChatWindowRef } from '@/components/chat/ChatWindow';
 import ThreadSidebar, { type ThreadSidebarRef } from '@/components/layout/ThreadSidebar';
 
@@ -45,6 +46,19 @@ function HomeContent() {
   // (redirected here by /api/share-target). Memoize so the value is stable
   // across re-renders; the MessageInput only consumes it once.
   const searchParams = useSearchParams();
+  // The reviewed prompt stays in this tab. Only a disposable lookup key
+  // travels in the URL. The composer still requires the user to send it.
+  const [siteDraft, setSiteDraft] = useState<string>();
+  useEffect(() => {
+    const key = searchParams.get('siteEdit');
+    if (!key || !/^[a-f0-9-]{36}$/.test(key)) return;
+    const draft = sessionStorage.getItem('site-edit:' + key);
+    if (draft) {
+      sessionStorage.removeItem('site-edit:' + key);
+      setSiteDraft(draft);
+      window.history.replaceState(window.history.state, '', '/chat');
+    }
+  }, [searchParams]);
   const shareDraft = useMemo(
     () => {
       const raw = searchParams.get('share');
@@ -465,6 +479,7 @@ function HomeContent() {
             minSize={25}
           >
             <main className="flex flex-col min-h-0 h-full overflow-hidden bg-white">
+              {session?.user && <TaskCenter key={session.user.email} threadId={activeThread?.id} />}
               <ErrorBoundary moduleName="ChatWindow">
                 <ChatWindow
                   ref={chatWindowRef}
@@ -478,7 +493,7 @@ function HomeContent() {
                   onArtifactsChange={handleArtifactsChange}
                   onInputFocus={handleInputFocus}
                   onInputBlur={handleInputBlur}
-                  initialDraft={shareDraft}
+                  initialDraft={siteDraft ?? shareDraft}
                   onOpenCanvas={handleOpenCanvas}
                   artifactComments={pendingArtifactComments}
                   onRemoveArtifactComment={handleRemoveArtifactComment}

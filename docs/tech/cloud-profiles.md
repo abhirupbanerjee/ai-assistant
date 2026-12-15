@@ -1,0 +1,35 @@
+# Remembered cloud sign-in · Phase 6
+
+**Local implementation, disabled by default.** An owner can explicitly save a supported sign-in and reopen it in a new private Cloud browser in another eligible chat within the same organization. Ordinary browser starts still open a fresh context. Desktop shares, model-driven starts, public background comparisons, schedules, website preview checks and development sandboxes have no profile selection or import path.
+
+## Owner workflow
+
+1. In an existing chat, enable web access, disconnect any Desktop share and select **Auto** or **Cloud**. Open **Cloud sign-ins** and choose **Sign in privately** for the exact site. Review the confirmation. The browser opens at the HTTPS site root in private takeover. Only one sign-in per user, organization and site can be pending or saved.
+2. Sign in directly in the viewer. Finish any private steps. Choose **Remember sign-in** only if you want to save this site's eligible cookies. Check the origin and absolute expiry in the confirmation. Closing the panel without saving leaves no reusable browser state.
+3. Stay in takeover to work privately. Choose **Return control and continue in chat** only when you want the assistant to see the current page. The worker rechecks for a sensitive page before handback. **Hide panel** keeps a live session available under **Sessions** until it ends or times out.
+4. **End session** closes that context. To use the saved sign-in later, choose **Cloud sign-ins → Open privately** in an eligible chat. This opens a fresh context in takeover. The application never selects a remembered account automatically.
+5. **Clear site** removes the stored sign-in and ends linked sessions. To replace a sign-in, clear it and start again. If the site has invalidated the cookies, sign in again. Site logout and removal of this app's saved copy are separate actions. Clearing a profile does not revoke sessions issued by the website on other devices.
+
+## Configure a test installation
+
+- Deploy matching app and browser-worker builds with PostgreSQL. The app initializes the [profile table and session binding](../../src/lib/db/browser-migration.ts). No persistent Chromium directory or new external port is needed.
+- Use three independent random values. Keep the existing `BROWSER_WORKER_SHARED_SECRET`. Provide `BROWSER_PROFILE_SECRET` (at least 32 characters) to the app and browser worker. Provide `BROWSER_PROFILE_KEY` (32 random bytes encoded as 64 hexadecimal characters) only to the browser worker. The Compose file explicitly blanks the latter in the app and passes neither new value to the task worker. Use a protected secret source and keep rendered configuration private. Do not enable Playwright debugging.
+- In **Admin → Browser**, check **Cloud sign-in service**. Readiness verifies the additional service credential and worker configuration. Validate Chromium sandbox startup separately on the target host. Limit worker connectivity to the internal service network and enforce the deployment's outbound network restrictions.
+- Enable both browser tools, Cloud and **Remember cloud sign-in with owner consent**. Put the exact hostname in **Remembered sign-in hosts**, allow it in **Allowed hosts** and include it in the worker's `BROWSER_ALLOWLIST`. Use hostnames without paths or ports. A wildcard alone cannot grant profile access. Reload chat after saving.
+- The lifetime defaults to 24 hours and accepts 1–168 hours. The clock starts when the private session opens. Saving, reopening and activity never extend it. An individual cookie can expire earlier. The usual interactive idle timeout, browser admission limits and launch estimates apply to each new context.
+
+## Data and revocation
+
+The [worker](../../services/browser-worker/src/profile.ts) accepts only persistent, unexpired, host-only cookies marked Secure and HttpOnly. It excludes parent-domain, partitioned and session-only cookies. It saves no browser directory, passwords from form fields, page bodies, local storage or desktop cookies. The profile browser permits the single approved HTTPS origin on the default port, blocks WebSockets, service workers and transfers, and checks HTTP redirect targets. Sites requiring third-party resources, federated login, subdomains or other storage can fail or require a fresh sign-in. The app cannot prove a particular site still recognizes a stored session.
+
+The worker encrypts the snapshot with AES-256-GCM and authenticates its profile ID, owner, organization, exact origin and absolute expiry. The [app](../../src/lib/browser/profiles.ts) stores ciphertext in PostgreSQL and exposes only metadata through owner and administrative controls. A pending consent row has no ciphertext. A new save requires a live takeover epoch and fresh consent. A failed, late or duplicate save cannot recreate a deleted row. The database stores one immutable snapshot. Site-side cookie rotation can require clearing it and signing in again.
+
+The owner can clear a site. Administrators can clear sign-ins in their active organization. Super administrators have platform-wide access to the clearing controls. Removing a profile invalidates associated sessions in the same database transaction. The app then requests worker shutdown. If shutdown is unconfirmed, access is already blocked and the operator should verify worker cleanup. An already-issued site request may finish. The worker enforces the absolute cutoff in addition to idle expiry. Cleanup removes expired records and abandoned pending entries. Browser audit records follow their separate retention period.
+
+Disabling profiles, Cloud or either browser tool clears affected saved and pending records. Removing an allowed site or shortening the maximum lifetime removes profiles that no longer qualify. For key rotation, disable profiles first, confirm worker cleanup, rotate the key and provision matching services before re-enabling. Existing encrypted data cannot be restored with a different key.
+
+## Verification before release
+
+- Use `src/lib/browser/profiles.test.ts` with the [disposable PostgreSQL fixture](background-tasks.md#verification-and-release-gates). Cover ownership, cross-organization denial, expiry, stale saves, policy changes and attempted use in a public schedule.
+- Run `src/lib/browser/profile-route.test.ts` and the worker tests including `profile.test.ts` and `server.test.ts`. Chromium tests use synthetic site state. Run both [React interaction checks](browser-operations.md#local-validation), including `scripts/test-browser-viewer.cjs`.
+- On the target stack, use a disposable account on an approved HTTPS site. Check the private sign-in, explicit save, browser-worker restart, new context, handback, site logout, expired cookies and clearing from a second session. Verify that an ordinary session, another user, another organization and a scheduled comparison receive no saved state. Test worker failure during revocation and verify that profiles remain inaccessible. Keep the feature disabled until these checks pass.

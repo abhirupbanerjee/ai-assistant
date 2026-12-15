@@ -1,14 +1,18 @@
 import { getSiteProject, createSiteProject, listSiteProjects, updateSiteProject, finishSiteDeletion, withSiteStorageLock, prepareLiveSeeds, siteHistory, initializeSiteDatabase, provisionSiteUser, readSiteHits } from '../db/compat';
 import { assertStage, hostingConfig, SiteError, siteOrigin } from './policy';
-import { saveSiteBuild, readSiteManifest, removeSiteFiles, removeSiteRevision, siteDiskUsage, listRevisionFiles, witnessSiteCleanup } from './store';
+import { saveSiteBuild, readSiteManifest, removeSiteFiles, removeSiteRevision, siteDiskUsage, listRevisionFiles, witnessSiteCleanupBatch } from './store';
+import { applyFileEdit, layoutSnapshot, sourceExcerpt } from './layout-review';
 import { makePreviewToken } from './tokens';
 import { prepareHostedBuild } from './assemble';
 import { transitionSite } from './lifecycle-policy';
-import { verifyPreview } from './preview-smoke';
+import { forkSource, regionNote } from './review';
+import { reserveReview } from '../browser/limits';
+import { audit } from '../browser/policy';
+import { reviewPreview, verifyPreview } from './preview-smoke';
 import { packageWebsite } from '../site-gen/packager/zip';
-import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
-import { projectDir, releaseDir } from './paths';
+import { releaseDir } from './paths';
 import { LIMITS } from './policy';
 
 export type ProjectInput = Record<string, unknown>;
@@ -26,17 +30,51 @@ export async function manageSiteProject(ownerId: number, input: ProjectInput, ow
   if (!Number.isInteger(input.version) || input.version !== project.version) throw new SiteError('SITE_CHANGED_RELOAD', 409);
   if (project.deleting && action !== 'delete') throw new SiteError('SITE_DELETION_PENDING', 409);
   switch (action) {
+    case 'source':
+      return sourceExcerpt(project, text(input.revision, 40), text(input.path, 180), input.offset ?? 0);
     case 'plan':
       return { project: await updateSiteProject(project, { ...transitionSite(project, 'plan'), plan: text(input.content) }, 'plan') };
     case 'design':
       return { project: await updateSiteProject(project, { ...transitionSite(project, 'design'), design: text(input.content) }, 'design') };
+    case 'reviewPages':
+    case 'responsive': {
+      const revision = project.draft_revision;
+      if (!revision || revision !== input.revision) throw new SiteError('REVISION_MISMATCH', 409);
+      const pages = (await readSiteManifest(project.id, revision)).files.filter(file => file.endsWith('.html'));
+      if (action === 'reviewPages') return { pages };
+      const page = text(input.page, 180);
+      if (!pages.includes(page)) throw new SiteError('PAGE_NOT_FOUND', 404);
+      if (!ownerAction) throw new SiteError('EXPLICIT_OWNER_ACTION_REQUIRED', 403);
+      const scope = await reserveReview(ownerId);
+      const started = Date.now();
+      try {
+        const report = await reviewPreview(project.id, revision, project.subdomain, page);
+        const current = await getSiteProject(project.id, ownerId);
+        if (current.version !== project.version || current.draft_revision !== revision) throw new SiteError('SITE_CHANGED_RELOAD', 409);
+        await scope.recheck();
+        await audit(scope, 'cloud', 'responsive', 'ok', undefined, siteOrigin(project.subdomain, true), started);
+        return { report };
+      } catch (error) {
+        await audit(scope, 'cloud', 'responsive', 'failed', undefined, undefined, started);
+        throw error;
+      }
+    }
+    case 'annotate':
     case 'build': return withSiteStorageLock(project, async update => {
-      assertStage(project.stage, ['build', 'preview']);
-      const source = prepareHostedBuild(project.name, input.build);
+      const annotation = action === 'annotate';
+      if (annotation && !ownerAction) throw new SiteError('EXPLICIT_OWNER_ACTION_REQUIRED', 403);
+      assertStage(project.stage, annotation ? ['preview', 'deploy', 'maintain'] : ['build', 'preview']);
+      const revision = project.draft_revision;
+      if (annotation && (!revision || revision !== input.revision)) throw new SiteError('REVISION_MISMATCH', 409);
+      const note = annotation ? regionNote(revision!, input) : undefined;
+      const inputBuild = annotation
+        ? await forkSource(project.id, revision!, input.page)
+        : input.baseRevision === undefined ? input.build : await applyFileEdit(project, text(input.baseRevision, 40), input.build);
+      const source = prepareHostedBuild(project.name, inputBuild);
       const build = await saveSiteBuild(project.id, source);
       try {
         initializeSiteDatabase(project.id, build.manifest, build.revision);
-        return { project: await update(transitionSite(project, 'build', build.revision), 'build'), next: 'Open Websites to preview and approve this revision. It is NOT live.' };
+        return { project: await update(transitionSite(project, annotation ? 'annotate' : 'build', build.revision, ownerAction), 'build', note), next: 'Open Websites to preview and approve this revision. It is NOT live.' };
       } catch (e) { await removeSiteRevision(project.id, build.revision); throw e; }
     });
     case 'feedback':
@@ -47,6 +85,8 @@ export async function manageSiteProject(ownerId: number, input: ProjectInput, ow
   // Never grant deployment or approval authority to LLM tool arguments.
   if (!ownerAction) throw new SiteError('EXPLICIT_OWNER_ACTION_REQUIRED', 403);
   switch (action) {
+    case 'layout':
+      return layoutSnapshot(project, text(input.revision, 40), text(input.path, 180));
     case 'preview': {
       if (!project.draft_revision) throw new SiteError('BUILD_REQUIRED', 409);
       const token = makePreviewToken(project.id, project.draft_revision);
@@ -124,25 +164,20 @@ export async function manageSiteProject(ownerId: number, input: ProjectInput, ow
       return { success: true };
     }
     case 'cleanup': return withSiteStorageLock(project, async update => {
-      // Only remove revisions previously referenced by this owner's history;
-      // never touch a concurrent, not-yet-registered build or any deployed release.
-      const history = siteHistory(project);
-      const keep = new Set(history.filter(e => e.action === 'deployed' || e.action === 'rolled_back').map(e => e.revision));
-      keep.add(project.draft_revision); keep.add(project.live_revision); keep.add(project.approved_revision);
-      const candidates = [...new Set(history.filter(e => e.action === 'build').map(e => e.revision))].filter((r): r is string => !!r && !keep.has(r));
-      // The row lock is held across removal and the version update commits in the
-      // same transaction: a backup (EXCLUSIVE registry lock) fences file removal
-      // instead of capturing a half-removed tree, a concurrent stale owner action
-      // blocks on the row lock and then fails its version check, and a crash rolls
-      // everything back so a retry just finishes removing what is left.
+      const inventory: Record<string, boolean> = JSON.parse(project.revision_inventory);
+      const keep = new Set([project.draft_revision, project.live_revision, project.approved_revision]);
+      const candidates = Object.keys(inventory).filter(id => inventory[id] === false && !keep.has(id));
+      const witnessed = await witnessSiteCleanupBatch(project.id, candidates);
       let removed = 0;
-      let witnessed = false;
-      for (const revision of candidates) {
-        if (revision === project.storage_checkpoint) witnessed = await witnessSiteCleanup(project.id, revision);
+      for (const revision of witnessed) {
         if (await removeSiteRevision(project.id, revision)) removed++;
+        delete inventory[revision];
       }
-      const emptied = witnessed && !(await readdir(join(projectDir(project.id), 'revisions'))).length;
-      return { project: await update(emptied ? { storage_checkpoint: 'cleaned' } : {}, 'cleanup'), removed };
+      const remaining = Object.keys(inventory);
+      return { project: await update(witnessed.length ? {
+        revision_inventory: JSON.stringify(inventory),
+        storage_checkpoint: remaining.at(-1) ?? 'cleaned',
+      } : {}, 'cleanup'), removed };
     });
     default: throw new SiteError('UNKNOWN_SITE_ACTION');
   }

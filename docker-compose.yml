@@ -13,6 +13,9 @@
 #   Database:
 #     --profile postgres    → PostgreSQL
 #
+#   Optional task worker:
+#     --profile background  → Read-only comparisons with PostgreSQL and browser-worker
+#
 #   Local LLM:
 #     --profile ollama      → Ollama (set OLLAMA_API_BASE=http://ollama:11434)
 #
@@ -78,6 +81,8 @@ services:
       # Browser worker sidecar (remote browser sessions)
       - BROWSER_WORKER_URL=http://browser-worker:8780
       - BROWSER_WORKER_SHARED_SECRET=${BROWSER_WORKER_SHARED_SECRET}
+      - BROWSER_PROFILE_SECRET=${BROWSER_PROFILE_SECRET:-}
+      - BROWSER_PROFILE_KEY=
       # Fix transformers cache permission (reranker model caching)
       - TRANSFORMERS_CACHE=/tmp/transformers_cache
       - XDG_CACHE_HOME=/tmp/cache
@@ -186,6 +191,27 @@ services:
       - policy-bot-network
     restart: unless-stopped
 
+  # Opt-in read-only comparisons. The app initializes PostgreSQL tables.
+  task-worker:
+    profiles: [background]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: task-worker
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-policybot}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-policybot}
+      - BROWSER_WORKER_URL=http://browser-worker:8780
+      - BROWSER_WORKER_SHARED_SECRET=${BROWSER_WORKER_SHARED_SECRET}
+    depends_on:
+      - app
+      - browser-worker
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - policy-bot-network
+    restart: unless-stopped
+
   # Browser Worker — isolated Playwright Chromium sidecar for remote browser
   # sessions. Runs non-root (in-image user), read-only root FS, no app/secret
   # mounts, and is only reachable from the app over the internal network.
@@ -201,6 +227,8 @@ services:
       - NODE_ENV=production
       - PORT=8780
       - BROWSER_WORKER_SHARED_SECRET=${BROWSER_WORKER_SHARED_SECRET}
+      - BROWSER_PROFILE_SECRET=${BROWSER_PROFILE_SECRET:-}
+      - BROWSER_PROFILE_KEY=${BROWSER_PROFILE_KEY:-}
       - BROWSER_ALLOWLIST=${BROWSER_ALLOWLIST}
       - BROWSER_SESSION_TTL_MS=${BROWSER_SESSION_TTL_MS:-900000}
       - BROWSER_SCREENSHOT_INTERVAL_MS=${BROWSER_SCREENSHOT_INTERVAL_MS:-1000}
@@ -301,6 +329,8 @@ services:
     environment:
       - PORT=8091
       - CONNECTOR_BEARER_TOKEN=${GITHUB_CONNECTOR_BEARER_TOKEN}
+      - DEV_GITHUB_SECRET=${DEV_GITHUB_SECRET:-}
+      - DEV_GITHUB_REPOSITORIES=${DEV_GITHUB_REPOSITORIES:-}
       - CONNECTOR_HMAC_SECRET=${CONNECTOR_HMAC_SECRET}
       - APP_BASE_URL=${NEXTAUTH_URL}
       - GITHUB_TIMEOUT_MS=30000

@@ -29,6 +29,8 @@ export default function LoadTestConfig({
   disabled,
   hideSensitive,
 }: LoadTestConfigProps) {
+  const [review,setReview]=useState<{approvalId:string;plan:{url:string;users:number;duration:number;
+    limits:{p95:number;failureRate:number;delay:number}}}>();
   const [testUrl, setTestUrl] = useState('');
   const [testUsers, setTestUsers] = useState((config.maxConcurrentUsers as number) || 50);
   const [testDuration, setTestDuration] = useState((config.defaultDuration as number) || 300);
@@ -46,14 +48,16 @@ export default function LoadTestConfig({
   const runTest = async () => {
     if (!testUrl) return;
 
-    setTestStatus({ state: 'running', message: 'Starting load test...' });
+    setTestStatus({ state: 'running', message: review?'Starting load test...':'Checking saved policy...' });
 
     try {
-      // POST starts the test async and returns a testId immediately
+      setReview(undefined);
       const response = await fetch('/api/admin/tools/loadtest/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          action: review?'run':'review',
+          ...(review?{approvalId:review.approvalId,approved:true}:{}),
           url: testUrl,
           users: testUsers,
           duration: testDuration,
@@ -67,6 +71,12 @@ export default function LoadTestConfig({
           state: 'error',
           message: data.error || 'Failed to start test',
         });
+        return;
+      }
+
+      if (!review) {
+        setReview(data);
+        setTestStatus({state:'idle'});
         return;
       }
 
@@ -176,21 +186,21 @@ export default function LoadTestConfig({
           </div>
         )}
 
-        {/* Allowed Domains */}
+        {/* Approved test targets */}
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
-            Allowed Domains
+            Approved test targets
           </label>
           <input
             type="text"
             value={allowedDomains.join(', ')}
             onChange={(e) => handleArrayChange('allowedDomains', e.target.value)}
             className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            placeholder="example.com, ministry.gd"
+            placeholder="staging.example.com, https://qa.example.com/demo"
             disabled={disabled}
           />
           <p className="text-xs text-gray-500 mt-1">
-            Comma-separated list of domains that can be tested. Only these domains will be allowed.
+            Save only authorized test targets, separated by commas. A bare hostname allows its HTTPS root only. Subdomains, redirects and query strings are excluded.
           </p>
         </div>
 
@@ -277,8 +287,8 @@ export default function LoadTestConfig({
         </div>
       </div>
 
-      {/* Section B: Run Test */}
-      <div className="border-t pt-6 space-y-4">
+      {/* Only administrators have the global run controls. */}
+      {!hideSensitive && <div className="border-t pt-6 space-y-4">
         <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wider">Run Load Test</h4>
 
         <div>
@@ -290,12 +300,12 @@ export default function LoadTestConfig({
             value={testUrl}
             onChange={(e) => setTestUrl(e.target.value)}
             className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            placeholder="https://example.com"
-            disabled={testStatus.state === 'running'}
+            placeholder="https://staging.example.com"
+            disabled={!!review || testStatus.state === 'running'}
           />
           {allowedDomains.length > 0 && (
             <p className="text-xs text-gray-500 mt-1">
-              Allowed domains: {allowedDomains.join(', ')}
+              Configured targets · {allowedDomains.join(', ')}
             </p>
           )}
         </div>
@@ -310,9 +320,9 @@ export default function LoadTestConfig({
               min={10}
               max={(config.maxConcurrentUsers as number) || 100}
               value={testUsers}
-              onChange={(e) => setTestUsers(parseInt(e.target.value) || 50)}
+              onChange={(e) => setTestUsers(Number(e.target.value))}
               className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-              disabled={testStatus.state === 'running'}
+              disabled={!!review || testStatus.state === 'running'}
             />
           </div>
           <div>
@@ -324,19 +334,29 @@ export default function LoadTestConfig({
               min={90}
               max={(config.maxDuration as number) || 600}
               value={testDuration}
-              onChange={(e) => setTestDuration(parseInt(e.target.value) || 300)}
+              onChange={(e) => setTestDuration(Number(e.target.value))}
               className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-              disabled={testStatus.state === 'running'}
+              disabled={!!review || testStatus.state === 'running'}
             />
           </div>
         </div>
 
+        {review && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-2 text-sm text-amber-950">
+          <h5 className="font-semibold">Confirm an authorized k6 Cloud test</h5>
+          <p className="break-all">{review.plan.url}</p>
+          <p>Up to {review.plan.users} virtual users · {review.plan.duration} seconds · GET only · no redirects</p>
+          <p>Request an early stop after {review.plan.limits.delay}s if p95 reaches {review.plan.limits.p95} ms or
+            failures reach {review.plan.limits.failureRate*100}%. Cloud evaluation may take another 60 seconds.</p>
+          <p>Approval expires after three minutes. Confirm only if you have permission to load test this exact target.</p>
+          <button type="button" className="underline" onClick={()=>setReview(undefined)}>Cancel review</button>
+        </div>}
         <button
+          type="button"
           onClick={runTest}
-          disabled={!testUrl || testStatus.state === 'running'}
+          disabled={disabled || !testUrl || testStatus.state === 'running'}
           className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {testStatus.state === 'running' ? 'Running...' : 'Run Load Test'}
+          {testStatus.state === 'running' ? 'Working...' : review?'Authorize and run':'Review load test'}
         </button>
 
         {/* Status Display */}
@@ -363,7 +383,7 @@ export default function LoadTestConfig({
               const duration = metrics?.http_req_duration;
               return duration ? (
                 <div className="text-sm text-green-700 space-y-1">
-                  <p>p50: {duration.p50?.toFixed(0)}ms | p95: {duration.p95?.toFixed(0)}ms | p99: {duration.p99?.toFixed(0)}ms</p>
+                  <p>{['p50','p95','p99'].map(k=>k+' '+(duration[k]>0?duration[k].toFixed(0)+' ms':'unavailable')).join(' · ')}</p>
                   {typeof r.outputUrl === 'string' && r.outputUrl && (
                     <p>
                       <a
@@ -381,7 +401,7 @@ export default function LoadTestConfig({
             })()}
           </div>
         )}
-      </div>
+      </div>}
 
       {/* Info box */}
       <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">

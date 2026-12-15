@@ -63,10 +63,78 @@ if(process.argv[2]){
   await sql`create table users(id integer primary key); insert into users values(1); create table agent(id text,tool_allowlist jsonb)`.execute(db);
   const migrations=require('../src/lib/db/site-hosting-migration');
   await migrations.migrateSiteHosting(db);
-  let row=await registry.createSiteProject(1,'fixture','fixture','fixture');
+  // Exercise the original schema before any newer columns exist.
+  let row=await db.insertInto('site_projects').values({id:require('node:crypto').randomUUID(),owner_id:1,
+    name:'fixture',brief:'fixture',subdomain:'fixture',history_json:JSON.stringify([{action:'created',revision:null}])})
+    .returningAll().executeTakeFirstOrThrow();
+  const uuid=require('node:crypto').randomUUID;
+  const [past,abandonedDraft,retained,upgrade]=[uuid(),uuid(),uuid(),uuid()];
+  await db.insertInto('site_projects').values({id:upgrade,owner_id:1,name:'old',brief:'old',subdomain:'old',
+    live_revision:past,history_json:JSON.stringify([{action:'created',revision:null},{action:'build',revision:past},
+      {action:'deployed',revision:past},{action:'build',revision:abandonedDraft},{action:'cleanup',revision:null},
+      {action:'build',revision:retained},{action:'revise',revision:null}])}).execute();
   await migrations.migrateSiteReleaseCoordination(db);
   await migrations.migrateSiteStorageCheckpoint(db);
+  await migrations.migrateSiteRevisionInventory(db);
+  row=await get(row);assert.equal(row.storage_checkpoint,'unbuilt');assert.equal(row.revision_inventory,'{}');
   row=await get(row);assert.equal(row.seed_epoch,0);assert.equal(row.deleting,false);
+  await migrations.migrateSiteRevisionInventory(db);
+  const migrated=await registry.getSiteProject(upgrade,1);
+  assert.deepEqual(JSON.parse(migrated.revision_inventory),{[past]:true,[retained]:false});
+  await act(migrated,'delete');
+  await t.test('Dev saves private website revisions with fresh gates and retained files and data policy',async()=>{
+    const {createWebsite,reviseWebsite}=require('../src/lib/dev/website-storage');
+    const {generatePage,initialDesign}=require('../src/lib/dev/website-design');
+    const page=generatePage({name:'Studio',brief:'Information',sections:'Events | Fridays',design:initialDesign});
+    await assert.rejects(createWebsite(1,'Studio','Information','<main>Missing nav</main>','workshop'));
+    const created=await createWebsite(1,'Studio','Information',page,'workshop');
+    const project=await registry.getSiteProject(created.site,1);
+    assert.equal(project.live_revision,null);
+    assert.equal(project.stage,'preview');
+    assert.equal(project.draft_revision,created.revision);
+    assert.equal((await store.readSiteFile(project.id,created.revision,'/')).content.toString(),page);
+    await assert.rejects(act(project,'approve',{revision:created.revision}),/PREVIEW_SMOKE_REQUIRED/);
+    await assert.rejects(reviseWebsite(2,project.id,project.version,created.revision,'index.html',page),/SITE_NOT_FOUND/);
+    const build={login:true,collections:[{name:'things',access:'private',seed:[]}],
+      files:{'index.html':page,'notes.txt':'unchanged','styles.css':'main{color:blue}'}};
+    const built=(await act(project,'build',{build})).project;
+    const tested=await registry.updateSiteProject(built,{},'smoke_passed',built.id);
+    const approved=(await act(tested,'approve',{revision:built.draft_revision})).project;
+    const edit=()=>reviseWebsite(1,approved.id,approved.version,approved.draft_revision,'styles.css','main{color:red}');
+    const results=await Promise.allSettled([edit(),edit()]);
+    assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+    const revised=await get(approved);
+    assert.equal(revised.approved_revision,null);
+    assert.notEqual(revised.draft_revision,approved.draft_revision);
+    const manifest=await store.readSiteManifest(revised.id,revised.draft_revision);
+    assert.equal(manifest.login,true);
+    assert.deepEqual(manifest.collections,build.collections);
+    for (const path of ['index.html','notes.txt','styles.css']) {
+      const bytes=await store.readSiteFile(revised.id,revised.draft_revision,path);
+      assert.equal(bytes.content.toString(),path==='styles.css'?'main{color:red}':build.files[path]);
+    }
+    await assert.rejects(act(revised,'approve',{revision:revised.draft_revision}),/PREVIEW_SMOKE_REQUIRED/);
+    await assert.rejects(act(revised,'deploy'),/INVALID_LIFECYCLE_TRANSITION/);
+    // After rollback the most recently deployed draft may differ from the
+    // visible site. Never revive its files or data policy during maintenance.
+    const release=async p=>{
+      const checked=await registry.updateSiteProject(p,{},'smoke_passed',p.id);
+      const accepted=(await act(checked,'approve',{revision:p.draft_revision})).project;
+      return (await act(accepted,'deploy')).project;
+    };
+    const first=await release(revised);
+    const later=await reviseWebsite(1,first.id,first.version,first.live_revision,'notes.txt','later');
+    const second=await release(await get(first));
+    const restored=(await act(second,'rollback',{revision:first.live_revision})).project;
+    assert.equal(restored.draft_revision,later.revision);
+    await assert.rejects(reviseWebsite(1,restored.id,restored.version,later.revision,'styles.css','body{}'),/website changed/);
+    const result=await reviseWebsite(1,restored.id,restored.version,first.live_revision,'styles.css','body{}');
+    assert.equal((await store.readSiteFile(first.id,result.revision,'notes.txt')).content.toString(),'unchanged');
+    const final=await get(restored);
+    assert.equal(final.live_revision,first.live_revision);
+    assert.equal(final.approved_revision,null);
+    await act(final,'delete');
+  });
   // An existing pre-epoch site keeps its ordinary public records. Reject quota overflow
   // atomically; do not silently commit the prefix that fits, or duplicate a legacy seed.
   let legacy=await registry.createSiteProject(1,'legacy','legacy','legacy');
@@ -140,6 +208,45 @@ if(process.argv[2]){
   assert.deepEqual(visible(row),['first','second','third']);assert.equal(sqlite.siteSession(row.id,token),visitor);
   assert.deepEqual(sqlite.readSiteRecords(row.id,'notes',visitor),[saved]);assert.equal(sqlite.readSiteHits(row.id)[0].count,1);
   assert.ok(existsSync(releaseDir(row.id,first.live_revision)+'/manifest.json'));
+  // A targeted edit keeps other files, data policies and the public release.
+  let editor=await registry.createSiteProject(1,'editor','editor','editor');
+  for (const action of ['plan','design']) editor=(await act(editor,action,{content:'fixture'})).project;
+  const original={login:true,collections:[{name:'entries',access:'private',seed:[]}],files:{
+    'index.html':'<html><body><nav>Home</nav><main>Home</main></body></html>',
+    'about.html':'<html><body><nav>Home</nav><main>About</main></body></html>',
+    'style.css':'main { color: blue }','app.js':'// private fixture script',
+    'icon.png':{base64:'iVBORw0KGgo='}}};
+  editor=(await act(editor,'build',{build:original})).project;
+  const baseRevision=editor.draft_revision;
+  const opts={revision:baseRevision,path:'about.html'};
+  await assert.rejects(manageSiteProject(2,{...opts,id:editor.id,version:editor.version,action:'source'}),/SITE_NOT_FOUND/);
+  await assert.rejects(act(editor,'layout',{...opts,revision:uuid()}),/REVISION_MISMATCH/);
+  await assert.rejects(act(editor,'source',{...opts,path:'../about.html'}),/PAGE_NOT_FOUND/);
+  const layout=await act(editor,'layout',opts);
+  assert.deepEqual(layout.pages,['index.html','about.html']);
+  assert.ok(layout.assets['icon.png'].startsWith('data:image/png;base64,'));
+  assert.ok(!JSON.stringify(layout).includes('private fixture'));
+  assert.equal((await act(editor,'source',opts)).source,original.files['about.html']);
+  editor=await registry.updateSiteProject(editor,{},'smoke_passed',editor.id);
+  editor=(await act(editor,'approve',{revision:baseRevision})).project;
+  const approved=editor;
+  editor=(await act(editor,'feedback',{content:'about.html title on mobile'})).project;
+  assert.equal(editor.stage,'preview');assert.equal(editor.approved_revision,null);
+  await assert.rejects(act(approved,'source',opts),/SITE_CHANGED_RELOAD/);
+  const change={files:{'style.css':'main { color: red }'}};
+  await assert.rejects(act(editor,'build',{baseRevision:uuid(),build:change}),/REVISION_MISMATCH/);
+  await assert.rejects(act(editor,'build',{baseRevision,build:{...change,login:false}}),/FILE_CHANGES_REQUIRED/);
+  editor=(await act(editor,'build',{baseRevision,build:change})).project;
+  assert.notEqual(editor.draft_revision,baseRevision);
+  assert.equal(editor.live_revision,null);
+  const changed=await act(editor,'layout',{...opts,revision:editor.draft_revision});
+  assert.equal(changed.styles['style.css'],change.files['style.css']);
+  assert.deepEqual(changed.assets,layout.assets);assert.equal(changed.html,layout.html);
+  assert.deepEqual(await act(editor,'layout',opts),layout);
+  const manifest=await store.readSiteManifest(editor.id,editor.draft_revision);
+  assert.equal(manifest.login,true);assert.deepEqual(manifest.collections,original.collections);
+  await assert.rejects(act(editor,'approve',{revision:editor.draft_revision}),/PREVIEW_SMOKE_REQUIRED/);
+  await act(editor,'delete');
   // Revision cleanup: fenced against a concurrent backup capture, counts only
   // real removals, and an interrupted run rolls back to a retryable state.
   const latest=row.draft_revision;

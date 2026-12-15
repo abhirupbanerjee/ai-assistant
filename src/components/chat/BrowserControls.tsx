@@ -1,12 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import CloudSignIns from './CloudSignIns';
+import BackgroundComparison from './BackgroundComparison';
 import { Globe } from 'lucide-react';
 import { browserMode } from '@/lib/browser/routing';
 import type { BrowserMode } from '@/types/browser';
 import type { ChatPreferences } from '@/types/stream';
 
-type Settings = {enabled: boolean; auto: boolean; desktop: boolean; cloud: boolean};
+type Settings = {profiles?:boolean; history?:boolean; background?:boolean; enabled: boolean; auto: boolean; desktop: boolean; cloud: boolean};
 type Pair = {id: string; code: string; until: number};
 
 async function desktop<T>(action: string, threadId?: string | null, id?: string): Promise<T> {
@@ -18,17 +20,19 @@ async function desktop<T>(action: string, threadId?: string | null, id?: string)
   return result;
 }
 
-export default function BrowserControls({threadId, preferences, change, disabled}: {
+export default function BrowserControls({threadId, preferences, change, disabled, onOpen}: {
+  onOpen?: (sessionId:string) => void;
   threadId: string | null; preferences: ChatPreferences; change: (value: ChatPreferences) => void; disabled: boolean;
 }) {
   const [settings,setSettings] = useState<Settings>();
+  const [sessions,setSessions] = useState<{id:string;provider:string;origin:string;createdAt:string;expired:boolean}[]>();
   const [pair,setPair] = useState<Pair>();
   const [origin,setOrigin] = useState('');
   const [notice,setNotice] = useState('');
   const [copy,setCopy] = useState(false);
   const mode = browserMode(preferences.browserMode, settings?.auto);
   const grant = preferences.desktopGrant;
-  useEffect(() => { desktop<Settings>('settings').then(setSettings).catch(()=>{}); }, []);
+  useEffect(() => { desktop<Settings>('settings',threadId).then(setSettings).catch(()=>{}); }, [threadId]);
   useEffect(() => {
     if (!threadId || !grant || !settings?.enabled) return;
     let cancelled = false;
@@ -55,7 +59,17 @@ export default function BrowserControls({threadId, preferences, change, disabled
     return () => { cancelled = true; clearTimeout(timer); };
   }, [pair, grant, threadId, settings?.enabled]);
 
-  if (!settings?.enabled || preferences.sourcePolicy?.mode === 'selected') return null;
+  if (!settings) return null;
+  const browsing = settings.enabled && preferences.sourcePolicy?.mode !== 'selected';
+  const allowStart = browsing && preferences.sourcePolicy?.webEnabled !== false && !!settings.background &&
+    settings.cloud && !grant && (mode==='cloud' || mode==='auto');
+  const background = threadId && (settings.history || allowStart) &&
+    <BackgroundComparison key={threadId} threadId={threadId} allowStart={allowStart}
+      onStarted={()=>setSettings(previous=>previous && {...previous,history:true})} />;
+  const signIns=threadId && settings.profiles && onOpen && <CloudSignIns key={threadId} threadId={threadId}
+    onOpen={onOpen} canOpen={browsing && preferences.sourcePolicy?.webEnabled!==false && !grant &&
+      settings.cloud && (mode==='auto' || mode==='cloud') && !disabled}/>;
+  if (!browsing) return <>{background}{signIns}</>;
   async function begin() {
     try {
       const data = await desktop<{id:string;code:string}>('pair',threadId);
@@ -90,7 +104,31 @@ export default function BrowserControls({threadId, preferences, change, disabled
     {settings.desktop && (mode==='auto' || mode==='desktop') && !grant &&
       (threadId ? <button type="button" disabled={disabled} className="font-medium text-blue-700" onClick={begin}>Share tab</button>
         : <span>Start a chat to share a tab.</span>)}
+    {threadId && onOpen && <button type="button" className="underline" onClick={async () => {
+      if (sessions) return setSessions(undefined);
+      try {
+        const response = await fetch('/api/browser-sessions?threadId='+encodeURIComponent(threadId));
+        if (!response.ok) throw Error();
+        setSessions((await response.json()).sessions);
+      } catch { setNotice('Could not load browser sessions.'); }
+    }}>Sessions</button>}
+    {background}
+    {signIns}
+    {sessions && <div className="w-full rounded border bg-white p-2">
+      {!sessions.length && 'No active sessions in this conversation.'}
+      {sessions.map(s=><button type="button" key={s.id} disabled={s.expired}
+        onClick={()=>{onOpen?.(s.id);setSessions(undefined);}}
+        className="block w-full rounded p-1 text-left text-blue-700 hover:bg-slate-100 disabled:text-slate-400">
+        {s.expired ? 'Expired' : 'Reopen'} · {s.provider} · {s.origin || 'Browser'} · {new Date(s.createdAt).toLocaleTimeString()}
+      </button>)}
+    </div>}
     {origin && <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-800">Desktop · {origin} · read only</span>}
+    {origin && grant && <button type="button" className="underline" onClick={async ()=>{
+      try {
+        await desktop('focus',threadId,grant);
+        setNotice('Approve the focus request in your browser companion.');
+      } catch { setNotice('Check your companion for a pending request.'); }
+    }}>Focus tab</button>}
     {grant && <button type="button" className="underline" onClick={disconnect}>Disconnect</button>}
     {pair && <div className="w-full rounded-lg border bg-white p-3">
       Copy this link into the companion on the tab you want to share. It expires in two minutes. Keep the link private.

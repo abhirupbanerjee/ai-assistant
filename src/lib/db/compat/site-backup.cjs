@@ -49,7 +49,7 @@ async function backup() {
     // EXCLUSIVE still permits reads/pg_dump, but fences row-locking builds,
     // deletion and release activation. The exported snapshot binds the dump to this inventory.
     await client.query("BEGIN; SET LOCAL lock_timeout='5s'; LOCK TABLE public.site_projects IN EXCLUSIVE MODE");
-    const {rows} = await client.query('SELECT id,draft_revision,approved_revision,live_revision,history_json,deleting,storage_checkpoint FROM public.site_projects');
+    const {rows} = await client.query('SELECT id,draft_revision,approved_revision,live_revision,history_json,deleting,storage_checkpoint,revision_inventory FROM public.site_projects');
     need(rows.length > 0);
     const snap = (await client.query('SELECT pg_export_snapshot() AS id')).rows[0].id;
     step = 'dumping registry (pg_dump required)';
@@ -79,7 +79,9 @@ async function backup() {
       need(uuid.test(id) && !row.deleting);
       const history = JSON.parse(row.history_json);
       const releases = history.filter(e => ['deployed','rolled_back'].includes(e.action));
-      const required = [row.live_revision,row.draft_revision,row.approved_revision,...releases.map(e => e.revision)].filter(Boolean);
+      const retained = JSON.parse(row.revision_inventory);
+      need(retained && typeof retained === 'object' && !Array.isArray(retained) && Object.values(retained).every(v => typeof v === 'boolean'));
+      const required = [...Object.keys(retained),row.live_revision,row.draft_revision,row.approved_revision,...releases.map(e => e.revision)].filter(Boolean);
       if (!dirs.includes(id)) { need(!required.length && row.storage_checkpoint === 'unbuilt'); continue; } // registry-only plan
       step = `checking revisions of ${id}`;
       const revs = fs.readdirSync(path.join(root,id,'revisions'));

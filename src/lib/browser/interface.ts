@@ -1,3 +1,4 @@
+import type { ViewerControl } from '@/types/browser';
 /**
  * Narrow transport interface for the browser worker.
  *
@@ -31,13 +32,15 @@ export interface BrowserWorkerSnapshot {
 
 export interface BrowserWorkerClient {
   stream(sessionId: string, signal: AbortSignal): Promise<Response>;
-  createSession(sessionId: string, allowlist: string[], ttlMs?: number): Promise<BrowserWorkerSnapshot>;
+  createSession(sessionId: string, allowlist: string[], ttlMs?: number, transfers?: boolean): Promise<BrowserWorkerSnapshot>;
   observe(sessionId: string, includeScreenshot: boolean): Promise<BrowserObservation>;
   executeAction(
     sessionId: string,
     action: BrowserAction,
-    includeScreenshot?: boolean
+    includeScreenshot?: boolean,
+    policyRevision?: string
   ): Promise<BrowserCommandResult>;
+  control(sessionId: string, control: ViewerControl, policyRevision: string): Promise<BrowserWorkerSnapshot & {file?: string}>;
   takeover(sessionId: string): Promise<BrowserWorkerSnapshot>;
   resume(sessionId: string): Promise<BrowserWorkerSnapshot>;
   /** Read-only live snapshot (no state change) — used for takeover epoch sync. */

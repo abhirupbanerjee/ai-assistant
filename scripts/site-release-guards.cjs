@@ -28,7 +28,7 @@ test('owner-only versioned smoke reservation, authenticated runtime, redaction a
   const {serveSite} = require('../src/lib/site-hosting/runtime');
   const {NextRequest} = require('next/server');
   const act = (action, extra = {}) => manageSiteProject(1,{id,version:row.version,revision,action,...extra},true);
-  for (const action of ['verify','approve','deploy','preview']) {
+  for (const action of ['verify','approve','deploy','preview','layout']) {
     const chat = await siteProjectTool.execute({id,version:row.version,revision,action,ownerAction:true});
     assert.equal(JSON.parse(chat).code,'EXPLICIT_OWNER_ACTION_REQUIRED');
   }

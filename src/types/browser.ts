@@ -36,6 +36,7 @@ export interface BrowserSessionInfo {
   provider: BrowserProvider;
   organizationId: number | null;
   grantId: string | null;
+  profileBound?: boolean;
   routeReason: string | null;
   sessionId: string;
   threadId: string | null;
@@ -54,12 +55,35 @@ export interface BrowserSessionInfo {
  * Playwright selector. The worker validates every action against the domain
  * allowlist and the irreversible-action denylist.
  */
-export type BrowserAction =
+export type BrowserAction = { expectedRevision?: string } & (
   | { type: 'observe'; offset?: number }
   | { type: 'navigate'; url: string }
   | { type: 'click'; selector: string }
   | { type: 'fill'; selector: string; value: string }
-  | { type: 'select'; selector: string; value: string };
+  | { type: 'select'; selector: string; value: string }
+  | { type: 'scroll'; deltaY: number }
+  | { type: 'wait'; text?: string; selector?: string }
+  | { type: 'hover'; selector: string }
+  | { type: 'key'; key: 'Tab' | 'Shift+Tab' }
+  | { type: 'back' | 'forward' | 'reload' }
+  | { type: 'switchTab'; tabId: string }
+);
+
+/** Only authenticated viewer operations can enter this channel. */
+export type ViewerControl =
+  | { type: 'pause' | 'unpause' | 'back' | 'forward' | 'reload' }
+  | { type: 'navigate' | 'newTab'; url: string }
+  | { type: 'switchTab' | 'closeTab'; tabId: string }
+  | { type: 'approve' | 'reject' | 'download' | 'acceptDialog' | 'dismissDialog'; id: string }
+  | { type: 'upload'; id: string; name: string; text: string };
+
+export interface ViewerDetails {
+  paused: boolean;
+  activeTab: string;
+  tabs: { id: string; origin: string }[];
+  notice?: string;
+  review?: { id: string; type: 'step' | 'upload' | 'download' | 'dialog'; label: string; origin: string; expires: number };
+}
 
 /**
  * A single human input event captured in the viewer during takeover.
@@ -104,6 +128,8 @@ export interface BrowserObservation {
   aria: BrowserAriaNode[];
   observedAt?: string;
   revision?: string;
+  tabId?: string;
+  otherTabIds?: string[];
   text?: string;
   tables?: string[][][];
   nextOffset?: number;

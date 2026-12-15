@@ -56,21 +56,27 @@ export async function removeSiteRevision(id: string, revision: string): Promise<
   return present;
 }
 
-/** Under the storage lock, record intent only for a revision we actually see.
- * A retry after unlink but before DB commit can finish using this exact UUID.
- * This receipt alone never authorizes a backup and is superseded by a new build. */
-export async function witnessSiteCleanup(id: string, revision: string): Promise<boolean> {
+// Atomically witness the entire batch before the first unlink. A retry can
+// finish an interrupted cleanup without excusing unrelated missing builds.
+export async function witnessSiteCleanupBatch(id: string, revisions: string[]) {
   const receipt = join(projectDir(id), '.cleanup-revision');
-  const present = await stat(releaseDir(id, revision)).catch((e: NodeJS.ErrnoException) => {
+  const previous = await readFile(receipt, 'utf8').catch((e: NodeJS.ErrnoException) => {
     if (e.code !== 'ENOENT') throw e;
+    return '';
   });
-  if (present?.isDirectory()) {
-    await writeFile(receipt, revision, { mode: 0o600 });
-    return true;
+  const seen = new Set(previous.split('\n'));
+  const witnessed: string[] = [];
+  for (const revision of revisions) {
+    const present = await stat(releaseDir(id, revision)).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== 'ENOENT') throw e;
+    });
+    if (present?.isDirectory() || seen.has(revision)) witnessed.push(revision);
   }
-  return await readFile(receipt, 'utf8').catch((e: NodeJS.ErrnoException) => {
-    if (e.code !== 'ENOENT') throw e;
-  }) === revision;
+  if (witnessed.length) {
+    await writeFile(receipt + '.tmp', witnessed.join('\n'), { mode: 0o600 });
+    await rename(receipt + '.tmp', receipt);
+  }
+  return witnessed;
 }
 /** Byte count for the whole project directory, for owner disk-usage reporting. Never follows symlinks. */
 export async function siteDiskUsage(id: string): Promise<number> {

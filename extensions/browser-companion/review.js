@@ -77,6 +77,48 @@ async function stop() {
   if (grant) await send({...grant,action:'stop'}).catch(()=>{});
   if (tab) await chrome.action.setBadgeText({tabId:tab.id,text:''}).catch(()=>{});
 }
+let proposed;
+function activity(message) {
+  const line = document.createElement('div');
+  line.textContent = new Date().toLocaleTimeString()+' · '+message;
+  el('activity').prepend(line);
+  while (el('activity').childElementCount > 6) el('activity').lastChild.remove();
+}
+function showStep(step) {
+  proposed = step;
+  el('step').hidden = !step;
+  if (step) el('proposal').textContent = step.deltaY
+    ? 'Scroll '+(step.deltaY>0?'down ':'up ')+Math.abs(step.deltaY)+' pixels on '+new URL(tab.url).origin+'?'
+    : 'Bring the shared tab to the foreground?';
+}
+
+async function focusSharedTab() {
+  await verify();
+  await chrome.tabs.update(tab.id,{active:true});
+  await chrome.windows.update(tab.windowId,{focused:true});
+  await verify(true);
+}
+el('focus').onclick = () => focusSharedTab().catch(stop);
+
+async function decide(allow) {
+  const step = proposed;
+  if (!step) return;
+  showStep();
+  try {
+    await verify();
+    const result = await send({...grant,action:'decide',token:step.token,allow});
+    if (!allow) { activity('Request declined.'); return; }
+    if (stopped || result.step?.token !== step.token || step.expires <= Date.now()) throw Error();
+    await focusSharedTab();
+    if (step.deltaY && Number.isSafeInteger(step.deltaY) && Math.abs(step.deltaY)<=1600) {
+      await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[doc]},
+        func:y=>window.scrollBy({top:y,behavior:'instant'}),args:[step.deltaY]});
+    }
+    activity('Request completed. Shared snapshot unchanged.');
+  } catch { await stop(); }
+}
+el('allow').onclick = () => decide(true);
+el('decline').onclick = () => decide(false);
 el('pause').onclick = stop;
 el('stop').onclick = async () => { await stop(); window.close(); };
 window.addEventListener('pagehide',()=>{ void stop(); });
@@ -173,7 +215,7 @@ el('share').onclick = async () => {
     await chrome.action.setBadgeText({tabId:tab.id,text:'ON'});
     statusLine('Read-only snapshot shared with '+destination);
     timer = setInterval(async () => {
-      try { await verify(); await send({...grant,action:'pulse'}); } catch { await stop(); }
+      try { await verify(); showStep((await send({...grant,action:'pulse'})).step); } catch { await stop(); }
     },6000);
   } catch {
     statusLine('Sharing failed. Check the website policy and pairing link. Try without an image if disabled.');

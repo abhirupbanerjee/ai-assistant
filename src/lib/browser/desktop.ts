@@ -79,8 +79,43 @@ async function lookup(id: string): Promise<Grant> {
 
 async function remove(grant: Grant) {
   const id = key(grant.id);
-  await (await getRedisClient()).del([id,id+':live',id+':data']);
+  await (await getRedisClient()).del([id,id+':live',id+':data',id+':step']);
   await audit(grant,'desktop','revoke','ended',undefined,grant.origin);
+}
+
+// Admin handles are one-way references, never usable as chat grants.
+// Read only the short-lived metadata keys, never snapshot payloads or secrets.
+async function* desktopShares() {
+  const redis = await getRedisClient();
+  const seen = new Set<string>();
+  for await (const name of redis.scanIterator({ MATCH: key('?'.repeat(36)), COUNT: 200 })) {
+    const id = name.slice(key('').length);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const grant = await lookup(id).catch(error => {
+      if (!(error instanceof BrowserPolicyError)) throw error;
+    });
+    if (grant) yield grant;
+  }
+}
+
+export async function listShares() {
+  const shares = [];
+  for await (const grant of desktopShares()) {
+    shares.push({ handle: hash(grant.id), user: grant.userId, org: grant.organizationId,
+      origin: grant.origin, expires: grant.expires });
+  }
+  return shares;
+}
+
+export async function revokeShare(handle: string) {
+  for await (const grant of desktopShares()) {
+    if (hash(grant.id) === handle) {
+      await remove(grant);
+      return { id: grant.id, organizationId: grant.organizationId };
+    }
+  }
+  throw invalid();
 }
 
 async function validateGrant(grant: Grant) {
@@ -95,13 +130,35 @@ async function validateGrant(grant: Grant) {
   }
 }
 
-export async function pulse(id: string, secret: string, stop: boolean) {
+interface DesktopStep { token:string; deltaY:number; expires:number }
+
+export async function requestDesktopStep(scope:Scope, id:string, deltaY:number) {
+  const grant = await ownedGrant(scope.userId,scope.threadId,id);
+  if (grant.organizationId !== scope.organizationId || !Number.isSafeInteger(deltaY) || Math.abs(deltaY)>1600) throw invalid();
+  const redis = await getRedisClient();
+  const step:DesktopStep = {token:randomUUID(),deltaY,expires:Date.now()+30000};
+  if (!await redis.set(key(id)+':step',JSON.stringify(step),{NX:true,EX:30})) {
+    throw new BrowserPolicyError('A request is already waiting in the companion.');
+  }
+  await audit(grant,'desktop',deltaY ? 'scroll' : 'focus','requested',undefined,grant.origin);
+}
+
+export async function pulse(id: string, secret: string, stop: boolean, decision?:{token:string;allow:boolean}) {
   const grant = await lookup(id);
   if (grant.device !== hash(secret)) throw invalid();
   if (stop) return remove(grant);
   await validateGrant(grant);
   const redis = await getRedisClient();
   if (!await redis.set(key(id)+':live',grant.device,{XX:true,EX:20})) throw invalid();
+  const stepKey = key(id)+':step';
+  const raw = await redis.get(stepKey);
+  const step:DesktopStep | undefined = raw ? JSON.parse(raw) : undefined;
+  if (!decision) return step;
+  if (!step || decision.token !== step.token || step.expires <= Date.now() ||
+      !await redis.eval("if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end",
+        {keys:[stepKey],arguments:[raw!]})) throw invalid();
+  await audit(grant,'desktop',step.deltaY ? 'scroll' : 'focus',decision.allow?'approved':'declined',undefined,grant.origin);
+  return decision.allow ? step : undefined;
 }
 
 export async function disconnect(userId: number, threadId: string, id: string) {

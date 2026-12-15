@@ -2,6 +2,8 @@
 
 The application supports an isolated Playwright worker and a Chrome or Edge companion that shares one reviewed snapshot with one existing conversation. Desktop sharing is opt-in and read-only. It does not control the desktop browser or send cookies to the server.
 
+See [Phase 3 supervised interactions](browser-supervision.md) for optional controls and file review.
+
 ## Enable a test installation
 
 1. Start the application against a development PostgreSQL instance. Its startup migration adds provider, organization, grant and routing fields to browser sessions plus a browser audit table. Existing session rows default to Cloud. The migration fills missing Auto and read-only settings with true and preserves explicit choices. Cloud clicks, fills and selection require an explicit read-only setting of false. Start fresh sessions after upgrading the app and worker together. Old sessions without an organization binding may be unavailable after organization changes.
@@ -50,6 +52,6 @@ Disable desktop snapshots to stop new shares. Saving either browser tool changes
 
 ## Local extension regression
 
-Run `TEST_CHROME_PATH=/path/to/chrome node scripts/test-browser-companion.cjs` from the repository root using Chrome for Testing. The fixture grants a temporary extension copy access to loopback and supplies a synthetic page screenshot. It checks the preview mask, text, submitted tables and revocation. Verify native toolbar activation and capture separately in Chrome and Edge.
+Run `TEST_CHROME_PATH=/path/to/chrome node scripts/test-browser-companion.cjs` from the repository root using Chrome for Testing. The fixture grants a temporary extension copy access to loopback and supplies a synthetic page screenshot. It checks the preview mask, text, submitted tables, approved and declined scroll requests and revocation. Verify native toolbar activation and capture separately in Chrome and Edge.
 
 The site builder's independent server verification and release process is unchanged. Desktop control, remembered cloud profiles, scheduled work and unattended recovery remain outside this release.

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { Page } from 'playwright';
-import { checkPages, siteSmoke } from './site-smoke';
+import { existsSync } from 'node:fs';
+import { chromium } from 'playwright';
+import { checkPages, reviewViewports, siteSmoke } from './site-smoke';
 
 const job = { id: randomUUID(), revision: randomUUID(), run: randomUUID(), origin: 'https://preview--notes.example.test', prefix: '' as const,
   preview: 'synthetic-preview', session: 'a'.repeat(64), pages: ['index.html', 'about.html'], collections: ['notes'] };
@@ -28,4 +30,24 @@ test('document identity, rendered main, clicked navigation and authenticated run
     if (fault) await assert.rejects(run, /Smoke check failed/, fault);
     else { await run; assert.equal(clicks, 1); assert.deepEqual(visited, ['/', '/__site/me', '/__site/data/notes']); }
   }
+});
+
+const executablePath = process.env.TEST_CHROMIUM_PATH || chromium.executablePath();
+test('layout review measures all viewports and reports missing page links without exporting their URLs',
+  {skip: !existsSync(executablePath)}, async t => {
+    const browser = await chromium.launch({executablePath, headless:true});
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.route('**/*', route => route.fulfill({contentType:'text/html',
+      headers:{etag:'"' + job.id + ':' + job.revision + ':index.html"'},
+      body:'<main style="width:600px">Preview <a href="/about">About</a><a href="/gone.html?private=1">Missing</a></main>'}));
+    const views = await reviewViewports(page, job, 'index.html');
+    assert.deepEqual(views.map(v => [v.width, v.overflow, v.brokenLinks]), [[390,true,1],[768,false,1],[1440,false,1]]);
+    assert.ok(views.every(v => v.jpeg.startsWith('/9j/')));
+    assert.doesNotMatch(JSON.stringify(views), /gone.html|private=1/);
+  });
+
+test('rejects attempts to supply a URL or unlisted file for review',async () => {
+  for (const reviewPage of ['https://outside.test', 'unknown.html', '../index.html'])
+    await assert.rejects(siteSmoke({...job,reviewPage},[]));
 });

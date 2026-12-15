@@ -12,8 +12,10 @@ import { loadConfig, WorkerConfig } from './config';
 import { logger, setLogLevel } from './logger';
 import { isValidInputEvent } from './input';
 import { BrowserSessionManager } from './playwright';
+import { profilesReady } from './profile';
+import { publicRead } from './public-read';
 import { siteSmoke } from './site-smoke';
-import type { Action, InputEvent, StreamEvent } from './types';
+import type { Action, InputEvent, StreamEvent, ViewerControl } from './types';
 
 const config: WorkerConfig = loadConfig();
 setLogLevel(config.logLevel);
@@ -81,6 +83,7 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
     'Content-Length': Buffer.byteLength(payload),
   });
   res.end(payload);
@@ -117,7 +120,7 @@ function handleStream(res: http.ServerResponse, sessionId: string): void {
   const sendState = (): void => {
     try {
       const snap = manager.getSnapshot(sessionId);
-      emit({ type: 'state', takeoverEpoch: snap.takeoverEpoch, state: snap.state, checkpoint: snap.checkpoint, url: snap.url, title: snap.title });
+      emit({ type: 'state', viewer:snap.viewer, takeoverEpoch: snap.takeoverEpoch, state: snap.state, checkpoint: snap.checkpoint, url: snap.url, title: snap.title });
     } catch {
       /* session gone; interval/cleanup handles it */
     }
@@ -128,8 +131,9 @@ function handleStream(res: http.ServerResponse, sessionId: string): void {
     if (capturing || res.writableEnded || res.writableNeedDrain) return;
     capturing = true;
     try {
+      const epoch = manager.getSnapshot(sessionId).takeoverEpoch;
       const dataUrl = await manager.getFrame(sessionId);
-      if (!res.writableEnded) emit({ type: 'frame', dataUrl });
+      if (manager.getSnapshot(sessionId).takeoverEpoch === epoch && !res.writableEnded) emit({ type: 'frame', dataUrl });
     } catch {
       /* ignore transient screenshot errors */
     } finally {
@@ -175,7 +179,7 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
 
   if (req.method === 'GET' && url.pathname === '/health') {
     // Capability only: never disclose allowlists, secrets, sessions or browsers.
-    sendJson(res, 200, { ok: true, capabilities: { siteSmoke: true } });
+    sendJson(res, 200, { ok: true, capabilities: { siteSmoke: true, responsiveReview: true } });
     return;
   }
 
@@ -185,6 +189,34 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
   }
 
   try {
+    const profileAccess=profilesReady() && safeEqual(String(req.headers['x-profile-access'] || ''),process.env.BROWSER_PROFILE_SECRET!);
+    if (req.method==='GET' && url.pathname==='/profile-sessions') {
+      if (!profileAccess) return sendError(res,403,'Profiles unavailable');
+      return sendJson(res,200,{ready:true});
+    }
+    if (req.method==='POST' && url.pathname==='/profile-sessions') {
+      if (!profileAccess) return sendError(res,403,'Profiles unavailable');
+      const body=await readJsonBody(req,190000);
+      const {sessionId:id,ttlMs}=body;
+      if (typeof id!=='string' || !/^[a-f0-9-]{36}$/.test(id)) return sendError(res,400,'Invalid profile');
+      if (body.action==='open') {
+        if (typeof ttlMs!=='number' || !Number.isSafeInteger(ttlMs) || ttlMs<=0 || ttlMs>2147483647)
+          return sendError(res,400,'Invalid timeout');
+        const result=await ordered(id,()=>manager.openProfile(id,config.defaultAllowlist,body.binding,body.encrypted,ttlMs));
+        return sendJson(res,201,result);
+      }
+      if (body.action==='remember') return sendJson(res,200,await ordered(id,()=>manager.remember(id,body.epoch)));
+      return sendError(res,400,'Invalid profile action');
+    }
+    if (req.method === 'POST' && url.pathname === '/public-read') {
+      const disconnected = new AbortController();
+      res.once('close', () => disconnected.abort());
+      try {
+        const result = await publicRead(await readJsonBody(req, 8192), config.defaultAllowlist, disconnected.signal);
+        if (!res.destroyed) sendJson(res, 200, result);
+      } catch { if (!res.destroyed) sendError(res, 400, 'Invalid read request'); }
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/site-smoke') {
       // This endpoint must not pass browser/body diagnostics to the shared logger.
       try { sendJson(res, 200, await siteSmoke(await readJsonBody(req, 16_384), config.defaultAllowlist)); }
@@ -205,7 +237,7 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
       if (typeof ttlMs !== 'number' || !Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > 2147483647) {
         return sendError(res, 400, 'Invalid session timeout');
       }
-      const snapshot = await ordered(sessionId, () => manager.createSession(sessionId, allowlist, ttlMs));
+      const snapshot = await ordered(sessionId, () => manager.createSession(sessionId, allowlist, ttlMs, body.transfers === true));
       sendJson(res, 201, snapshot);
       return;
     }
@@ -216,6 +248,7 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
       return;
     }
     const { id, op } = parsed;
+    if (manager.isProfile(id) && !profileAccess) return sendError(res,403,'Profiles unavailable');
 
     if (req.method === 'DELETE' && op === null) {
       await manager.terminate(id);
@@ -242,8 +275,20 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
         sendError(res, 400, 'action is required');
         return;
       }
-      const result = await ordered(id, () => manager.deliver(id, action, body.includeScreenshot === true, body.delivery));
+      const result = await ordered(id, () => manager.deliver(id, action, body.includeScreenshot === true, body.delivery, String(body.policyRevision ?? '')));
       sendJson(res, 200, result);
+      return;
+    }
+
+    if (req.method === 'POST' && op === 'control') {
+      const body = await readJsonBody(req);
+      if (!body.control || typeof body.policyRevision !== 'string') return sendError(res,400,'Invalid control');
+      const control = body.control as ViewerControl;
+      const revision = body.policyRevision;
+      const result = control.type === 'acceptDialog' || control.type === 'dismissDialog'
+        ? await manager.answerDialog(id,control,revision)
+        : await ordered(id,() => manager.control(id,control,revision));
+      sendJson(res,200,result);
       return;
     }
 
@@ -283,8 +328,8 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const status = message.startsWith('Unknown session') ? 404 : 500;
-    logger.warn('Request failed', { method: req.method, path: url.pathname, err: message });
-    sendError(res, status, message);
+    logger.warn('Request failed', { method: req.method, status });
+    sendError(res, status, status === 404 ? 'Unknown session' : 'Browser operation failed');
   }
 }
 

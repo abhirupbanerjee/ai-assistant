@@ -1,5 +1,5 @@
 import { getBrowserWorkerClient, isBrowserWorkerConfigured } from './client';
-import { ownedGrant, readDesktop } from './desktop';
+import { ownedGrant, readDesktop, requestDesktopStep } from './desktop';
 import { BrowserPolicyError } from './routing';
 import { audit, policy } from './policy';
 import type { BrowserMode, BrowserAction, BrowserCommandResult, BrowserSessionInfo } from '../../types/browser';
@@ -13,9 +13,14 @@ export function adapter(p: Access, session: BrowserSessionInfo): BrowserAdapter 
     const grant = session.grantId;
     if (!grant) throw new BrowserPolicyError('Missing shared tab.');
     return {
-      capabilities: ['observe'],
+      capabilities: p.config.desktopScroll === true ? ['observe','scroll'] : ['observe'],
       async initialize() { return null; },
       async execute(action, images) {
+        if (action.type === 'scroll' && p.config.desktopScroll === true && action.expectedRevision === grant) {
+          await requestDesktopStep(p,grant,action.deltaY);
+          return {success:false,state:'needs_form_input',checkpoint:'needs_form_input',
+            message:'Review the scroll request in the companion. Share a fresh snapshot to show any changes.'};
+        }
         if (action.type !== 'observe') throw new BrowserPolicyError('Desktop only supports approved snapshots.');
         return { success: true, state: 'observing', checkpoint: null, ...await readDesktop(p, grant, images && p.images) };
       },
@@ -33,12 +38,15 @@ export function adapter(p: Access, session: BrowserSessionInfo): BrowserAdapter 
   // Only an explicit administrator opt-in enables cloud interaction on legacy installations.
   const readOnly = p.config.readOnly !== false;
   return {
-    capabilities: ['observe', 'navigate', ...(readOnly ? [] : ['click','fill','select'] as const)],
-    async initialize(ttl) { return (await worker.createSession(id,p.domains,ttl)).workerSessionId; },
+    capabilities: ['observe', 'navigate', ...(readOnly ? [] : ['click','fill','select','scroll','hover','wait','key','back','forward','reload','switchTab'] as const)],
+    async initialize(ttl) { return (await worker.createSession(id,p.domains,ttl,p.config.fileTransfers === true)).workerSessionId; },
     async execute(action, images) {
-      if (action.type === 'navigate') p.origin(action.url);
       if (!this.capabilities.includes(action.type)) throw new BrowserPolicyError('Action disabled by policy.');
-      const result = await worker.executeAction(id,action,images && p.images);
+      if (action.type === 'navigate') p.origin(action.url);
+      if (!['navigate','observe','scroll','wait','switchTab'].includes(action.type) && !session.task?.trim()) {
+        throw new BrowserPolicyError('A supervised task is required.');
+      }
+      const result = await worker.executeAction(id,action,images && p.images,p.revision);
       if (result.observation?.url && result.observation.state !== 'takeover' && result.observation.url !== 'about:blank') {
         p.origin(result.observation.url);
       }
@@ -53,19 +61,27 @@ export function validAction(action: unknown): action is BrowserAction {
   if (!action || typeof action !== 'object') return false;
   const a = action as Record<string, unknown>;
   if (a.expectedRevision !== undefined && typeof a.expectedRevision !== 'string') return false;
+  const short = (v: unknown, limit = 512) => typeof v === 'string' && !!v.trim() && v.length <= limit;
+  if (a.type !== 'observe' && a.type !== 'navigate' && !short(a.expectedRevision,64)) return false;
   switch (a.type) {
     case 'observe': return a.offset === undefined || (Number.isSafeInteger(a.offset) && Number(a.offset) >= 0);
-    case 'navigate': return typeof a.url === 'string';
-    case 'click': return typeof a.selector === 'string';
-    case 'fill': case 'select': return typeof a.selector === 'string' && typeof a.value === 'string';
+    case 'navigate': return short(a.url,2048);
+    case 'back': case 'forward': case 'reload': return true;
+    case 'switchTab': return short(a.tabId,64);
+    case 'scroll': return Number.isSafeInteger(a.deltaY) && !!a.deltaY && Math.abs(Number(a.deltaY)) <= 1600;
+    case 'key': return a.key === 'Tab' || a.key === 'Shift+Tab';
+    case 'wait': return a.text === undefined ? short(a.selector) : a.selector === undefined && short(a.text,200);
+    case 'hover':
+    case 'click': return short(a.selector);
+    case 'fill': case 'select': return short(a.selector) && typeof a.value === 'string' && a.value.length <= 1000;
     default: return false;
   }
 }
 
-export async function command(userId: number, session: BrowserSessionInfo, action: unknown, images = false, mode?: BrowserMode): Promise<BrowserCommandResult> {
+export async function command(userId: number, session: BrowserSessionInfo, action: unknown, images = false, mode?: BrowserMode, model?: string): Promise<BrowserCommandResult> {
   if (!validAction(action)) throw new BrowserPolicyError('Invalid browser action.');
   const start = Date.now();
-  const p = await policy(userId,session.threadId,session.provider,true,session);
+  const p = await policy(userId,session.threadId,session.provider,true,session,model);
   if (mode === 'auto' && p.config.autoEnabled === false) throw new BrowserPolicyError('Select Desktop or Cloud explicitly.');
   const {provider, sessionId} = session;
   try {

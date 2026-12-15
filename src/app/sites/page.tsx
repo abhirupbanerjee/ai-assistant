@@ -1,6 +1,8 @@
 'use client';
 
+import RegionReview from './RegionReview';
 import Link from 'next/link';
+import VisualReview from './VisualReview';
 import { useEffect, useState } from 'react';
 import type { SiteProject, SiteEvent } from '@/lib/db/compat/site-projects';
 import { smokeStatus } from '@/lib/site-hosting/lifecycle-policy';
@@ -14,7 +16,16 @@ const EXAMPLE_BUILD = JSON.stringify({ login: false, collections: [{ name: 'quot
 type SiteStats = { hits: Array<{ path: string; count: number; last_at: number }>; diskBytes: number; limits: { revisions: number; bytes: number } };
 
 export default function WebsitesPage() {
+  const [reviewable,setReviewable]=useState<string[]>([]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    void fetch('/api/dev',{cache:'no-store',signal:controller.signal}).then(async response=>{
+      if (response.ok) setReviewable((await response.json()).sites.map((site:{id:string})=>site.id));
+    }).catch(()=>{}); // Dev is optional and should never prevent site management.
+    return ()=>controller.abort();
+  },[]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [entry, setEntry] = useState<{ id: string; page: string; revision: string }>();
   const [selected, setSelected] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -26,13 +37,22 @@ export default function WebsitesPage() {
   const [stats, setStats] = useState<SiteStats | null>(null);
   const project = projects.find(p => p.id === selected);
 
-  async function load() {
+  async function load(initial = false) {
     const response = await fetch('/api/user/sites', { cache: 'no-store' });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Failed to load websites');
     setProjects(data.projects);
+    if (initial) {
+      const params = new URLSearchParams(window.location.search);
+      const slug = params.get('edit');
+      if (!slug) return;
+      const ownerSite = data.projects.find((p: Project) => p.subdomain === slug);
+      if (!ownerSite) throw new Error('Sign in as the website owner to edit this site.');
+      setSelected(ownerSite.id);
+      setEntry({ id: ownerSite.id, page: params.get('page') || 'index.html', revision: params.get('revision') || '' });
+    }
   }
-  useEffect(() => { load().catch(e => setError(e.message)).finally(() => setLoading(false)); }, []);
+  useEffect(() => { load(true).catch(e => setError(e.message)).finally(() => setLoading(false)); }, []);
   async function act(action: string, extra: Record<string, unknown> = {}) {
     setBusy(true); setError(''); setNotice('');
     try {
@@ -43,7 +63,8 @@ export default function WebsitesPage() {
       if (data.previewUrl && project?.draft_revision) { setPreview({ id: project.id, revision: project.draft_revision, url: data.previewUrl }); setNotice('Preview link expires in 30 minutes. Treat it as a private bearer link.'); }
       else setNotice(action === 'account' ? 'Visitor account saved. Existing sessions for this account were revoked.' : `${action} completed.`);
       if (action === 'delete') { setSelected(''); setPreview(null); setStats(null); }
-      if (['build', 'revise'].includes(action)) { setPreview(null); }
+      if (['build', 'revise', 'annotate'].includes(action)) { setPreview(null); }
+      if (action === 'annotate') setNotice('Draft copied. Ask the assistant to apply your comment, then verify and approve the new revision.');
       await load();
     } catch (e) { setError(e instanceof Error ? e.message : 'Action failed'); }
     finally { setBusy(false); }
@@ -78,6 +99,8 @@ export default function WebsitesPage() {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
   }
   const history: SiteEvent[] = project ? JSON.parse(project.history_json) : [];
+  const annotation = project?.stage === 'preview' && history.find(event =>
+    event.action === 'build' && event.revision === project.draft_revision)?.note;
   const smoke = project ? smokeStatus(project) : 'not_run';
   const releases = [...new Set(history.filter(e => e.action === 'deployed' || e.action === 'rolled_back').map(e => e.revision).filter(Boolean))] as string[];
 
@@ -102,16 +125,39 @@ export default function WebsitesPage() {
           <p>This website is offline. Retry to finish removing its files and release its subdomain.</p>
           <button className={button} disabled={busy} onClick={() => void act('delete')}>Retry deletion</button></section> : project ? <section className="space-y-5 rounded border bg-white p-5" aria-label="Website project">
           <div><h2 className="text-2xl font-semibold">{project.name}</h2><p className="break-all text-sm text-gray-600">Project ID: {project.id}</p><p className="mt-2 whitespace-pre-wrap">{project.brief}</p></div>
+          {reviewable.includes(project.id) && <Link href={'/dev?site='+encodeURIComponent(project.id)}
+            className="inline-block rounded-lg bg-indigo-50 px-3 py-2 font-medium text-indigo-800">Review in Dev</Link>}
           <ol className="flex flex-wrap gap-2" aria-label="Project lifecycle">{SITE_STAGES.map(stage => <li key={stage} aria-current={project.stage === stage ? 'step' : undefined} className={`rounded px-3 py-1 capitalize ${project.stage === stage ? 'bg-blue-700 text-white' : 'bg-gray-100'}`}>{stage}</li>)}</ol>
-          {project.liveUrl && <p>Live release: <a className="text-blue-700 underline" href={project.liveUrl} target="_blank" rel="noopener noreferrer">{project.liveUrl}</a>{project.paused && ' (paused)'}</p>}
+          {project.liveUrl && <p>Live release: <a className="text-blue-700 underline" href={project.liveUrl} target="_blank" rel="noopener noreferrer">{project.liveUrl}</a>{project.paused ? ' (paused)' : <a className="ml-2 text-blue-700 underline" href={project.liveUrl + '/?__edit=1'} target="_blank" rel="noopener noreferrer">Open with editing link</a>}</p>}
+          <VisualReview key={project.id + ':' + project.version} project={project}
+            initialPage={entry?.id === project.id ? entry.page : undefined}
+            initialRevision={entry?.id === project.id ? entry.revision : undefined} />
           <p className="text-sm">In chat, ask: “Continue website project {project.id}”, then describe the next phase or requested changes.</p>
           <details><summary className="cursor-pointer font-semibold">Saved plan and design</summary><h3 className="mt-2 font-semibold">Plan</h3><pre className="whitespace-pre-wrap text-sm">{project.plan || 'Not recorded yet.'}</pre><h3 className="mt-2 font-semibold">Design</h3><pre className="whitespace-pre-wrap text-sm">{project.design || 'Not recorded yet.'}</pre></details>
           {['plan', 'design'].includes(project.stage) && <form className="space-y-2" onSubmit={e => { e.preventDefault(); void act(project.stage === 'plan' ? 'plan' : 'design', { content }); }}>
             <label className="block font-semibold">{project.stage === 'plan' ? 'Plan: requirements, pages, data, acceptance criteria' : 'Design: visual style, navigation, data access, login decision'}<textarea className={`${field} mt-2 font-normal`} value={content} onChange={e => setContent(e.target.value)} required rows={7} maxLength={20000} /></label><button disabled={busy} className={button}>Save {project.stage} and continue</button>
           </form>}
           {['build', 'preview'].includes(project.stage) && <details open={project.stage === 'build'}><summary className="cursor-pointer font-semibold">Build source (advanced)</summary><p className="my-2 text-sm">Normally the assistant authors this. The starter example uses the existing blog theme, two pages, and a SQLite quotes collection. Replace it to match your saved plan/design.</p><form className="space-y-2" onSubmit={e => { e.preventDefault(); try { void act('build', { build: JSON.parse(build) }); } catch { setError('Build source must be valid JSON.'); } }}><textarea aria-label="Build source JSON" className={`${field} font-mono text-xs`} rows={14} value={build} onChange={e => setBuild(e.target.value)} /><button className={button} disabled={busy}>Build isolated preview</button></form></details>}
-          {project.draft_revision && <div className="space-y-3 rounded bg-gray-50 p-3"><p className="font-semibold">Preview revision: <span className="break-all text-sm font-normal">{project.draft_revision}</span></p><button className={button} disabled={busy} onClick={() => void act('preview')}>Create private preview link</button>{preview?.id === project.id && preview.revision === project.draft_revision && <p><a href={preview.url} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">Open isolated preview</a></p>}<p className="text-sm">Preview uses a separate SQLite DB. Login-enabled sites behave exactly like live: sign in to test the real flow (create a preview test account below); login-disabled previews simulate a signed-in visitor. Check every page, responsive layout, content and forms before approving.</p>
+          {project.draft_revision && <div className="space-y-3 rounded bg-gray-50 p-3"><p className="font-semibold">Preview revision: <span className="break-all text-sm font-normal">{project.draft_revision}</span></p><button className={button} disabled={busy} onClick={() => void act('preview')}>Create private preview link</button>{preview?.id === project.id && preview.revision === project.draft_revision && <p><a href={preview.url} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">Open isolated preview</a>
+              <a className="ml-2 text-blue-700 underline" href={preview.url + '&__edit=1'} target="_blank" rel="noopener noreferrer">Open with editing link</a></p>}<p className="text-sm">Preview uses a separate SQLite DB. Login-enabled sites behave exactly like live: sign in to test the real flow (create a preview test account below); login-disabled previews simulate a signed-in visitor. Check every page, responsive layout, content and forms before approving.</p>
             <form className="space-y-2" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); void act('account', { username: f.get('username'), password: f.get('password'), preview: true }); e.currentTarget.reset(); }}><label className="text-sm font-semibold">Preview test account (only affects the preview database)<input className={field} name="username" autoComplete="off" minLength={3} required placeholder="Username" /></label><input className={field} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={72} required placeholder="Password (12–72 bytes)" /><button className="rounded border px-3 py-2 text-sm" disabled={busy}>Create preview test account</button></form>
+            {annotation && <div className="space-y-2 rounded border bg-blue-50 p-3">
+              <strong>Requested change for this draft</strong>
+              <p className="whitespace-pre-wrap break-words text-sm">{annotation}</p>
+              <button className={button} disabled={busy} onClick={() => {
+                try {
+                  const key = crypto.randomUUID();
+                  const prompt = [
+                    `Use site_project to inspect project ${project.id} at version ${project.version}. Stop if the project or draft changed.`,
+                    `Apply this request to the current draft ${project.draft_revision}. Read the source and build only the changed files using that baseRevision. Leave a private preview for review.`,
+                    annotation,
+                  ].join('\n');
+                  sessionStorage.setItem('site-edit:' + key, prompt);
+                  window.location.assign('/chat?siteEdit=' + key);
+                } catch { setError('Unable to open the chat draft. Copy your comment into chat.'); }
+              }}>Review request in chat</button>
+            </div>}
+            <RegionReview key={project.id + project.version} id={project.id} version={project.version} revision={project.draft_revision} busy={busy} act={act} />
             <p role="status">Server browser check: <strong>{smoke.replace('_', ' ')}</strong>{smoke === 'not_run' && ' — no completed check. A sandboxed worker with permitted HTTPS preview access is required.'}</p>
             {['preview', 'deploy'].includes(project.stage) && <button className={button} disabled={busy} onClick={() => void act('verify', { revision: project.draft_revision })}>Run preview check (clears any approval)</button>}
             {project.stage === 'preview' && <button className={button} disabled={busy || smoke !== 'passed'} onClick={() => void act('approve', { revision: project.draft_revision })}>I reviewed this revision — approve for deployment</button>}

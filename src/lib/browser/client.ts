@@ -1,3 +1,4 @@
+import type { ViewerControl } from '@/types/browser';
 /**
  * HTTP client for the browser-worker sidecar.
  *
@@ -22,8 +23,20 @@ export function isBrowserWorkerConfigured(): boolean {
   return Boolean(WORKER_URL && SHARED_SECRET);
 }
 
+export async function workerHealth() {
+  if (!isBrowserWorkerConfigured()) return { status: 'Unconfigured' };
+  try {
+    const response = await fetch(WORKER_URL + '/health', { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(2000) });
+    const data = await response.json();
+    if (response.ok && data.ok === true) return { status: 'Online', preview: data.capabilities?.siteSmoke === true,
+      responsive: data.capabilities?.responsiveReview === true };
+  } catch { /* Do not expose infrastructure diagnostics. */ }
+  return { status: 'Unavailable' };
+}
+
 function authHeaders(): Record<string, string> {
   return {
+    ...(process.env.BROWSER_PROFILE_SECRET ? {'X-Profile-Access':process.env.BROWSER_PROFILE_SECRET} : {}),
     Authorization: `Bearer ${SHARED_SECRET}`,
     'Content-Type': 'application/json',
   };
@@ -37,7 +50,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const res = await fetch(`${WORKER_URL}${path}`, {
-    ...init,
+    ...init, redirect:'error',
     headers: { ...authHeaders(), ...(init?.headers || {}) },
     cache: 'no-store',
   });
@@ -56,17 +69,36 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export const profileWorker = {
+  async ready() {
+    if (!process.env.BROWSER_PROFILE_SECRET || process.env.BROWSER_PROFILE_SECRET.length<32) return false;
+    try {
+      const status=await request<{ready:boolean}>('/profile-sessions',{signal:AbortSignal.timeout(2000)});
+      return status.ready===true;
+    } catch { return false; }
+  },
+  async open(sessionId:string,ttlMs:number,binding:{id:string;user:number;org:number|null;origin:string;until:number},encrypted:string|null) {
+    return request<{workerSessionId:string}>('/profile-sessions',{method:'POST',signal:AbortSignal.timeout(30000),
+      body:JSON.stringify({action:'open',sessionId,ttlMs,binding,encrypted})});
+  },
+  async remember(sessionId:string,epoch:number) {
+    return request<{encrypted:string}>('/profile-sessions',{method:'POST',signal:AbortSignal.timeout(10000),
+      body:JSON.stringify({action:'remember',sessionId,epoch})});
+  },
+  terminate(sessionId:string) { return getBrowserWorkerClient().terminate(sessionId); },
+};
+
 class HttpBrowserWorkerClient implements BrowserWorkerClient {
   stream(sessionId: string, signal: AbortSignal) {
     return fetch(`${WORKER_URL}/sessions/${encodeURIComponent(sessionId)}/stream`, {
-      headers: authHeaders(), cache: 'no-store', signal,
+      headers: authHeaders(), redirect:'error', cache: 'no-store', signal,
     });
   }
 
-  createSession(sessionId: string, allowlist: string[], ttlMs?: number): Promise<BrowserWorkerSnapshot> {
+  createSession(sessionId: string, allowlist: string[], ttlMs?: number, transfers?: boolean): Promise<BrowserWorkerSnapshot> {
     return request<BrowserWorkerSnapshot>('/sessions', {
       method: 'POST',
-      body: JSON.stringify({ sessionId, allowlist, ttlMs }),
+      body: JSON.stringify({ sessionId, allowlist, ttlMs, transfers }),
     });
   }
 
@@ -80,14 +112,21 @@ class HttpBrowserWorkerClient implements BrowserWorkerClient {
   executeAction(
     sessionId: string,
     action: BrowserAction,
-    includeScreenshot?: boolean
+    includeScreenshot?: boolean,
+    policyRevision?: string
   ): Promise<BrowserCommandResult> {
     return request<BrowserCommandResult>(`/sessions/${encodeURIComponent(sessionId)}/action`, {
       method: 'POST',
-      body: JSON.stringify({ action, includeScreenshot, delivery: {
+      body: JSON.stringify({ action, includeScreenshot, policyRevision, delivery: {
         version: 1, id: crypto.randomUUID(), sessionId, expires: Date.now()+60000,
         expectedRevision: 'expectedRevision' in action ? action.expectedRevision : undefined,
       }}),
+    });
+  }
+
+  control(sessionId: string, control: ViewerControl, policyRevision: string) {
+    return request<BrowserWorkerSnapshot & {file?: string}>(`/sessions/${encodeURIComponent(sessionId)}/control`, {
+      method:'POST', body:JSON.stringify({control,policyRevision}),
     });
   }
 
@@ -118,7 +157,7 @@ class HttpBrowserWorkerClient implements BrowserWorkerClient {
 
   async terminate(sessionId: string): Promise<void> {
     await request<{ success: boolean }>(`/sessions/${encodeURIComponent(sessionId)}`, {
-      method: 'DELETE',
+      method: 'DELETE', signal: AbortSignal.timeout(5000),
     });
   }
 }

@@ -7,6 +7,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getBrowserSessionForUser, terminateBrowserSession } from '@/lib/db/compat';
 import { getBrowserWorkerClient } from '@/lib/browser/client';
 import { ownedGrant } from '@/lib/browser/desktop';
+import { liveProfile } from '@/lib/browser/profiles';
+import { getReadyDb } from '@/lib/db/kysely';
 import { command } from '@/lib/browser/providers';
 import { audit } from '@/lib/browser/policy';
 import { resolveActiveOrganizationIdByUserId } from '@/lib/org-membership';
@@ -27,6 +29,11 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ session, observation });
     }
 
+    if (session.provider==='cloud' && session.profileBound) {
+      const p=await liveProfile(await getReadyDb(),userId,session.organizationId,id);
+      return NextResponse.json({session,profile:{origin:p.origin,saved:!!p.consent_at,until:new Date(p.expires_at).getTime()}},
+        {headers:{'Cache-Control':'private, no-store'}});
+    }
     return NextResponse.json({ session });
   } catch (err) {
     const { status, body } = toErrorResponse(err);

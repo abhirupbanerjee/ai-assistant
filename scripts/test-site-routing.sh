@@ -55,8 +55,11 @@ export async function getSiteBySubdomain(name: string): Promise<Row | undefined>
 }
 TS
 if [[ ${1:-} == --browser ]]; then
-  cp "$src/scripts/site-pocket-browser.cjs" .
+  mkdir -p src/app/sites
+  cp "$src/src/app/sites/VisualReview.tsx" src/app/sites/
+  cp "$src/scripts/"{site-pocket-browser.cjs,site-review-browser.cjs} .
   "${clean[@]}" NODE_ENV=test CHROME_BIN="${CHROME_BIN:?Set CHROME_BIN to an installed sandbox-capable Chromium executable}" node --require ./register.cjs site-pocket-browser.cjs
+  "${clean[@]}" NODE_ENV=test CHROME_BIN="$CHROME_BIN" node site-review-browser.cjs
   exit
 fi
 run --require ./register.cjs --test src/lib/site-hosting/{middleware,runtime}.test.ts

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { BrowserSessionState, BrowserCheckpoint } from '@/types/browser';
+import type { BrowserSessionState, BrowserCheckpoint, ViewerDetails } from '@/types/browser';
 
 export interface BrowserSessionStreamState {
   state: BrowserSessionState | null;
@@ -10,6 +10,7 @@ export interface BrowserSessionStreamState {
   checkpoint: BrowserCheckpoint | null;
   frameDataUrl: string | null;
   connected: boolean;
+  viewer?: ViewerDetails;
   epoch: number | null;
 }
 
@@ -25,14 +26,23 @@ export function useBrowserSessionStream(sessionId: string | null): BrowserSessio
   const [checkpoint, setCheckpoint] = useState<BrowserCheckpoint | null>(null);
   const [frameDataUrl, setFrameDataUrl] = useState<string | null>(null);
   const [epoch, setEpoch] = useState<number | null>(null);
+  const [viewer,setViewer] = useState<ViewerDetails>();
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
     if (!sessionId) return;
 
+    let lastEpoch: unknown;
     const es = new EventSource(`/api/browser-sessions/${encodeURIComponent(sessionId)}/stream`);
     es.onopen = () => setConnected(true);
-    es.onerror = () => setConnected(false);
+    es.onerror = () => {
+      setConnected(false);
+      setFrameDataUrl(null);
+      if (es.readyState === EventSource.CLOSED) {
+        setState('expired');
+        setViewer(undefined);
+      }
+    };
 
     es.onmessage = (e) => {
       try {
@@ -41,6 +51,9 @@ export function useBrowserSessionStream(sessionId: string | null): BrowserSessio
           setFrameDataUrl(event.dataUrl);
         } else if (event.type === 'state') {
           if (event.provider === 'desktop') es.close();
+          if (event.takeoverEpoch !== lastEpoch) setFrameDataUrl(null);
+          lastEpoch = event.takeoverEpoch;
+          setViewer(event.viewer as ViewerDetails | undefined);
           setEpoch(typeof event.takeoverEpoch === 'number' ? event.takeoverEpoch : null);
           if (event.state === 'expired' || event.state === 'terminated') {
             es.close();
@@ -62,5 +75,5 @@ export function useBrowserSessionStream(sessionId: string | null): BrowserSessio
     };
   }, [sessionId]);
 
-  return { state, url, title, checkpoint, frameDataUrl, connected, epoch };
+  return { state, url, title, checkpoint, frameDataUrl, connected, epoch, viewer };
 }

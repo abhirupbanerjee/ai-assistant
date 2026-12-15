@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { viewerControl } from './viewer';
 import ExcelJS from 'exceljs';
 import { generateXlsx } from '../xlsxgen/xlsx-builder';
 import { evidenceSheets, recordEvidence, type BrowserEvidence } from './evidence';
@@ -71,4 +72,18 @@ test('a private checkpoint never stores model evidence', () => {
     title:'private',revision:'id',screenshotDataUrl:'data:image/jpeg;base64,private'});
   assert.equal(store.size,0);
   assert.doesNotMatch(JSON.stringify(value),/private/);
+});
+
+test('viewer controls isolate approvals, file transfers and chat commands',()=>{
+  const id = 'bb333333-aaaa-aaaa-aaaa-bbbbbbbbbbbb';
+  const approve = {type:'approve',id};
+  assert.throws(()=>viewerControl(approve,{},'task'));
+  assert.throws(()=>viewerControl(approve,{readOnly:false},null));
+  assert.deepEqual(viewerControl({...approve,text:'extra'},{readOnly:false},'task'),approve);
+  assert.throws(()=>viewerControl({type:'click',selector:'button'},{readOnly:false},'task'));
+  const upload = {type:'upload',id,name:'notes.txt',text:'reviewed'};
+  assert.throws(()=>viewerControl(upload,{},'task'));
+  assert.throws(()=>viewerControl({type:'download',id},{},'task'));
+  assert.throws(()=>viewerControl({...upload,name:'../file.txt'},{fileTransfers:true},'task'));
+  assert.deepEqual(viewerControl(upload,{fileTransfers:true},'task'),upload);
 });

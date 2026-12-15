@@ -1,0 +1,74 @@
+// Synthetic owner session only. No application server, network, sign-ins or real schedules.
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const {buildSync}=require('esbuild');
+const fixture=`
+  import {createRoot} from 'react-dom/client';
+  import ChampPage from './src/app/champ/page';
+  createRoot(document.body).render(<ChampPage/>);
+`;
+async function smoke() {
+  const script=buildSync({stdin:{contents:fixture,loader:'tsx',resolveDir:process.cwd()},
+    bundle:true,jsx:'automatic',write:false,tsconfig:'tsconfig.json',
+    define:{'process.env.NODE_ENV':'"production"'}}).outputFiles[0].text;
+  const browser=await chromium.launch({executablePath:process.env.TEST_CHROMIUM_PATH});
+  try {
+    const page=await browser.newPage({viewport:{width:390,height:840}});
+    page.setDefaultTimeout(6000);
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.on('dialog',dialog=>dialog.accept());
+    const now=new Date().toISOString();
+    const day={context:"1/7",enabled:true,online:true,rate:4,threads:[{id:'chat',title:'Local news'}],bindings:[],responsibilities:[],
+      activity:[{id:'one',thread_id:'chat',state:'waiting_for_user',reason:'login',objective:'Check site',created_at:now,cents:4},
+      {id:'two',thread_id:'chat',state:'completed',objective:'Delivered',coverage:'partial',change:'incomplete',created_at:now,cents:4}]};
+    const actions=[];
+    await page.route('**/*',async route=>{
+      const request=route.request();
+      const path=new URL(request.url());
+      const body=request.postDataJSON() || {};
+      if (body.action) actions.push(body.action);
+      const respond=json=>route.fulfill({json});
+      if (path.pathname==='/api/task-runs') {
+        if (body.action==='retry') day.activity[0].state='queued';
+        return respond({online:true,runs:[{...day.activity[0],generation:1,urls:['https://example.test/'],done:0,total:1,results:[]}]});
+      }
+      if (path.pathname!=='/api/champ') return route.fulfill({body:'<body></body>',contentType:'text/html'});
+      if (path.searchParams.has('report')) return respond({id:'two',brief:{objective:'Delivered'},coverage:'partial',expires:now,
+        audioState:'failed',sources:[{at:now,evidence:{url:'https://example.test/',status:'missing',reason:'login',depth:0}}]});
+      if (body.action==='draft') return respond({content:'Check https://example.test/news weekdays at 7 am America/Nassau for a podcast'});
+      const plan={urls:body.urls,champ:body,maxCents:12,rate:4,term:''};
+      if (body.action==='preview') return respond({plan,next:now});
+      if (body.action==='save') day.responsibilities=[{definition:plan,id:'fixture',thread_id:'chat',generation:1,
+        state:'active',cadence:body.cadence,local_start:body.start,zone:body.zone}];
+      if (body.action==='suspend') day.responsibilities[0].state='disabled';
+      if (body.action==='delete') day.responsibilities=[];
+      return respond(day);
+    });
+    await page.goto('https://app.test/champ?thread=chat');
+    await page.addScriptTag({content:script});
+    const click=name=>page.getByRole('button',{name,exact:typeof name==='string'}).click();
+    await click('New responsibility');
+    await click('Use last chat request');
+    await click('Preview brief');
+    await page.getByText(/including retries/).waitFor();
+    assert.equal(await page.getByLabel('Frequency').inputValue(),'weekdays');
+    await page.getByLabel('Exact phrase').fill('update');
+    assert.equal(await page.getByText('Save responsibility').count(),0);
+    await click('Preview brief');
+    await click('Save responsibility');
+    await click('Suspend');
+    await page.getByText('Edit and resume').waitFor();
+    await click('Delete');
+    await click(/Review login/);
+    await click('Retry this page once');
+    await click(/Delivered/);
+    await page.getByText(/Audio unavailable/).waitFor();
+    await click('Draft maintenance request');
+    assert.match(await page.getByLabel(/Dev request/).inputValue(),/example\.test/);
+    assert.deepEqual(actions,['draft','preview','preview','save','suspend','delete','retry']);
+    assert.deepEqual(errors,[]);
+    console.log('Champ My Day editor, lifecycle, approvals and delivery smoke passed');
+  } finally {await browser.close();}
+}
+smoke().catch(error=>{console.error(error);process.exitCode=1;});

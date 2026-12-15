@@ -1,7 +1,7 @@
 /**
  * Admin Load Test API - Trigger and retrieve k6 Cloud load tests
  *
- * POST /api/admin/tools/loadtest/run - Start a new load test (returns immediately, runs async)
+ * POST /api/admin/tools/loadtest/run - Review or confirm a single admin run
  * GET  /api/admin/tools/loadtest/run?testId=<id> - Poll running test status
  * GET  /api/admin/tools/loadtest/run?url=<url> - Get latest results for a URL
  * GET  /api/admin/tools/loadtest/run - List recent tests
@@ -10,101 +10,35 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import {
-  getLoadTestConfig,
   startTestAsync,
   getTestStatus,
 } from '@/lib/tools/loadtest';
 import { getLatestLoadTestResult, getAllLoadTestResults } from '@/lib/db/compat/loadtest-results';
 
-// Simple in-memory daily rate limit counter (resets on restart, acceptable for admin-only)
-const dailyCounter = { count: 0, resetAt: 0 };
+import { authorizeLoad } from '@/lib/dev/load-approval';
+import { getReadyDb } from '@/lib/db/kysely';
+import { isSameOrigin } from '@/lib/http-origin';
+import { readBoundedJson } from '@/lib/site-hosting/http';
+import { SiteError } from '@/lib/site-hosting/policy';
+import { storedVerdict } from '@/lib/dev/load-policy';
 
-function checkDailyRateLimit(limit: number): { allowed: boolean; remaining: number } {
-  const now = Date.now();
-  if (now > dailyCounter.resetAt) {
-    dailyCounter.count = 0;
-    dailyCounter.resetAt = now + 24 * 60 * 60 * 1000;
-  }
-  if (dailyCounter.count >= limit) {
-    return { allowed: false, remaining: 0 };
-  }
-  return { allowed: true, remaining: limit - dailyCounter.count };
-}
-
-/**
- * POST /api/admin/tools/loadtest/run
- * Start a new load test (non-blocking — returns testId for polling)
- */
 export async function POST(request: NextRequest) {
   try {
-    const user = await getCurrentUser();
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    if (!user.isAdmin) {
-      return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-    }
-
-    const body = await request.json();
-    const { url, users, duration } = body as {
-      url?: string;
-      users?: number;
-      duration?: number;
-    };
-
-    if (!url) {
-      return NextResponse.json({ error: 'URL is required' }, { status: 400 });
-    }
-
-    // Validate URL format
-    try {
-      new URL(url);
-    } catch {
-      return NextResponse.json({ error: 'Invalid URL format' }, { status: 400 });
-    }
-
-    // Get config
-    const { enabled, config } = await getLoadTestConfig();
-    if (!enabled) {
-      return NextResponse.json({ error: 'Load testing is disabled' }, { status: 400 });
-    }
-
-    // Check rate limit
-    const rateCheck = checkDailyRateLimit(config.rateLimitPerDay);
-    if (!rateCheck.allowed) {
-      return NextResponse.json(
-        { error: 'Daily test limit reached. Try again tomorrow.' },
-        { status: 429 }
-      );
-    }
-
-    // Start test async (non-blocking)
-    const effectiveUsers = users || config.maxConcurrentUsers;
-    const effectiveDuration = duration || config.defaultDuration;
-    const testId = `test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-    startTestAsync(
-      testId,
-      url,
-      Math.min(effectiveUsers, config.maxConcurrentUsers),
-      Math.min(effectiveDuration, config.maxDuration),
-      config,
-      user.email
-    );
-
-    dailyCounter.count++;
-
-    return NextResponse.json({
-      success: true,
-      testId,
-      message: 'Load test started. Poll GET ?testId= for status.',
-    });
+    const origin=request.headers.get('origin');
+    if (!origin || !isSameOrigin(request) || request.headers.has('x-agent-bot-api-key') ||
+        request.headers.has('x-workspace-slug') ||
+        (process.env.NEXTAUTH_URL && origin!==new URL(process.env.NEXTAUTH_URL).origin))
+      return NextResponse.json({error:'Access denied.'},{status:403});
+    const user=await getCurrentUser();
+    if (!user?.isAdmin) return NextResponse.json({error:'Admin access required'},{status:user?403:401});
+    const body=await readBoundedJson(request,4096);
+    const {action,id,plan,config}=await authorizeLoad(await getReadyDb(),user.email,body);
+    if (action==='review') return NextResponse.json({success:true,approvalId:id,plan});
+    startTestAsync(id,plan.url,plan.users,plan.duration,config,user.email);
+    return NextResponse.json({success:true,testId:id});
   } catch (error) {
-    console.error('[LoadTest API] Error:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+    if (error instanceof SiteError) return NextResponse.json({error:error.message},{status:error.status});
+    return NextResponse.json({error:'Could not authorize the run.'},{status:503});
   }
 }
 
@@ -147,6 +81,7 @@ export async function GET(request: NextRequest) {
         result: {
           ...result,
           metrics: JSON.parse(result.metrics_json),
+          passed: storedVerdict(result.metrics_json, result.passed),
         },
       });
     }
@@ -157,6 +92,7 @@ export async function GET(request: NextRequest) {
       results: results.map(r => ({
         ...r,
         metrics: JSON.parse(r.metrics_json),
+        passed: storedVerdict(r.metrics_json, r.passed),
       })),
     });
   } catch (error) {

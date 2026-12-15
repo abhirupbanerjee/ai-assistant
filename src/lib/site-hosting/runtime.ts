@@ -29,7 +29,7 @@ function loginPage(preview: boolean) {
     try {
       const r = await fetch('/__site/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});
       const json = r.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json' ? await r.json() : null;
-      if (r.ok && json?.success === true) { location.href='/'; return; }
+      if (r.ok && json?.success === true) { location.href=new URLSearchParams(location.search).get('__edit') === '1' ? location.pathname + '?__edit=1' : '/'; return; }
       if (r.status === 401 && json?.code === 'INVALID_SITE_CREDENTIALS') { error.textContent='Invalid username or password.'; return; }
     } catch { /* Network errors and malformed JSON are not credential failures. */ }
     error.textContent='The sign-in service did not respond as expected. Please try again.';
@@ -60,7 +60,7 @@ export async function serveSite(request: NextRequest, subdomain: string, lookupS
       const token = request.nextUrl.searchParams.get('__preview');
       if (token) {
         if (!checkPreviewToken(token, project.id, revision)) throw new SiteError('PREVIEW_LINK_EXPIRED', 403);
-        const redirect = NextResponse.redirect(`${origin}/`);
+        const redirect = NextResponse.redirect(origin + (request.nextUrl.searchParams.get('__edit') === '1' ? '/?__edit=1' : '/'));
         redirect.cookies.set(previewCookie, token, { ...cookieOptions, sameSite: 'lax', maxAge: 1800 });
         response = redirect;
         return secure(response);
@@ -127,6 +127,30 @@ export async function serveSite(request: NextRequest, subdomain: string, lookupS
       // Live HTML page views are the only analytics signal; preview/assets/API are not counted.
       if (!host.preview && file.path.endsWith('.html') && !path.startsWith('/__site/')) {
         try { recordSiteHit(project.id, file.path); } catch { /* analytics must never break serving */ }
+      }
+      // Explicit editor view only. The link carries no authority, cookies or query
+      // data. The assistant independently checks ownership and revision freshness.
+      if (file.path.endsWith('.html') && request.nextUrl.searchParams.get('__edit') === '1') {
+        const link = new URL('/sites', hostingConfig().app.origin);
+        link.searchParams.set('edit', subdomain);
+        link.searchParams.set('revision', revision);
+        link.searchParams.set('page', file.path);
+        const badge = '<a href="' + link.href.replaceAll('&', '&amp;') +
+          '" target="_blank" rel="noopener noreferrer" style="position:fixed;bottom:16px;right:16px;z-index:2147483647;padding:10px 16px;border-radius:24px;background:#172554;color:white;font:600 15px system-ui">Edit in chat</a>';
+        // Keep the opt-in link on local HTML navigation without forwarding
+        // credentials or altering forms, data calls or off-site links.
+        const navigation = `<script>
+          for (const a of document.querySelectorAll('a[href]')) {
+            const url = new URL(a.href, location.href);
+            if (url.origin === location.origin && !url.pathname.startsWith('/__site/') &&
+                !a.hasAttribute('download') && !a.getAttribute('href').startsWith('#') &&
+                (!url.pathname.split('/').pop().includes('.') || url.pathname.endsWith('.html'))) {
+              url.searchParams.set('__edit', '1');
+              a.href = url.href;
+            }
+          }
+        </script>`;
+        return secure(new Response(file.content.toString() + navigation + badge, { headers: { 'Content-Type': file.contentType } }));
       }
       // Files are immutable but these URLs follow mutable preview/live pointers.
       const etag = `"${project.id}:${revision}:${file.path}"`;

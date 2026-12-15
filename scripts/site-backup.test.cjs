@@ -25,6 +25,7 @@ test('mixed healthy and cleaned-up projects back up and restore; incomplete back
     await sql`create table users(id integer primary key); insert into users values(1); create table agent(id text,tool_allowlist jsonb)`.execute(db);
     await migrations.migrateSiteHosting(db); await migrations.migrateSiteReleaseCoordination(db);
     await migrations.migrateSiteStorageCheckpoint(db);
+    await migrations.migrateSiteRevisionInventory(db);
     return db;
   }
   const source = await registry('backup_fixture'), restored = await registry('restore_fixture');
@@ -73,8 +74,18 @@ test('mixed healthy and cleaned-up projects back up and restore; incomplete back
   fs.renameSync(original,away);
   try { run(); assert.deepEqual(fs.readdirSync(out),[]); }
   finally { fs.renameSync(away,original); }
+  // One surviving directory must not mask loss of either committed build,
+  // including when the history no longer contains any build events.
+  const older=original;
+  [emptied,original]=await supersede(emptied);
+  await sql`update site_projects set history_json='[]' where id=${emptied.id}`.execute(source);
+  for(const missing of [older,original]){
+    fs.renameSync(missing,away);
+    try { run(); assert.deepEqual(fs.readdirSync(out),[]); }
+    finally { fs.renameSync(away,missing); }
+  }
   const cleaned=await manageSiteProject(1,{id:emptied.id,version:emptied.version,action:'cleanup'},true);
-  assert.equal(cleaned.removed,1);
+  assert.equal(cleaned.removed,2);
   assert.deepEqual(fs.readdirSync(join(data,'sites',emptied.id,'revisions')),[]);
   const repeat=await manageSiteProject(1,{id:emptied.id,version:cleaned.project.version,action:'cleanup'},true);
   assert.equal(repeat.removed,0);

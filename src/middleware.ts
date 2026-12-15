@@ -36,7 +36,12 @@ export default async function middleware(req: NextRequest) {
   }
   // Runtime routes cannot be called on the main assistant host, even while disabled.
   if (path.startsWith('/api/site-runtime/')) return new NextResponse('Not found', { status: 404 });
-  if (companion) return NextResponse.next();
+  // The supervised Dev CLI authenticates with a short-lived bearer only.
+  // Keep the exact exception after host checks, never for browser requests.
+  const agent = path === '/api/dev/agent' && req.method === 'POST'
+    && !req.headers.has('origin') && !req.headers.has('cookie')
+    && /^Bearer [a-f0-9]{64}$/.test(req.headers.get('authorization') ?? '');
+  if (companion || agent) return NextResponse.next();
   // Preserve the original public-route exclusions, but only AFTER host isolation.
   if (/^\/(?:api\/(?:auth|w\/|agent-bots|branding|settings\/(?:autonomous|display)|share-target|connectors|csp-report)|auth\/(?:signin|error)|privacy-policy|service-terms|_next\/|favicon\.ico|manifest\.webmanifest|sw\.js|icons)/.test(path)) return NextResponse.next();
   // Embed routes: skip auth (these are public embeddable chat widgets)

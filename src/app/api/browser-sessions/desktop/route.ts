@@ -1,5 +1,7 @@
+import { getReadyDb } from '@/lib/db/kysely';
+import { hasRuns } from '@/lib/task-runs/store';
 import { NextRequest } from 'next/server';
-import { challenge, disconnect, ownedGrant } from '@/lib/browser/desktop';
+import { challenge, disconnect, ownedGrant, requestDesktopStep } from '@/lib/browser/desktop';
 import { getCurrentUser } from '@/lib/auth';
 import { getToolConfig } from '@/lib/db/compat/tool-config';
 import { isSameOrigin, requireDbUserId, toErrorResponse } from '../_helpers';
@@ -11,7 +13,8 @@ export async function POST(request: NextRequest) {
     const {action,threadId,id} = await request.json();
     if (action === 'settings') {
       const cfg = await getToolConfig('browser_task_start');
-      return Response.json({ enabled: !!cfg?.isEnabled, desktop: cfg?.config.desktopEnabled === true,
+      const history = typeof threadId === 'string' && !!threadId && await hasRuns(await getReadyDb(),userId,threadId);
+      return Response.json({ history, profiles:cfg?.config.profilesEnabled===true, enabled: !!cfg?.isEnabled, background: cfg?.config.backgroundEnabled === true && cfg.config.comparisonsEnabled !== false, desktop: cfg?.config.desktopEnabled === true,
         auto: cfg?.config.autoEnabled !== false, cloud: cfg?.config.cloudEnabled !== false });
     }
     if (!threadId || typeof threadId !== 'string') return new Response(null,{status:400});
@@ -22,6 +25,11 @@ export async function POST(request: NextRequest) {
     }
     if (action === 'revoke') {
       await disconnect(userId,threadId,id);
+      return Response.json({ok:true});
+    }
+    if (action === 'focus') {
+      const grant = await ownedGrant(userId,threadId,id);
+      await requestDesktopStep(grant,id,0);
       return Response.json({ok:true});
     }
     if (action === 'status') {

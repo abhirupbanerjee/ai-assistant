@@ -48,10 +48,10 @@ function timeoutMs(minutes: unknown): number {
 }
 
 export async function startBrowserSession(userId: number, threadId: string | null, task: string | null, startUrl?: string,
-  mode: BrowserMode = 'auto', grantId?: string, message = '') {
+  mode: BrowserMode = 'auto', grantId?: string, message = '', model?: string) {
   const started = Date.now();
   const provider = routeBrowser(mode, Boolean(grantId), message, startUrl);
-  const p = await policy(userId,threadId,provider);
+  const p = await policy(userId,threadId,provider,false,undefined,model);
   if (mode === 'auto' && p.config.autoEnabled === false) throw new BrowserPolicyError('Select Desktop or Cloud explicitly.');
   const ttlMs = timeoutMs(p.config.sessionTtlMinutes);
   const desktop = provider === 'desktop';
@@ -59,9 +59,12 @@ export async function startBrowserSession(userId: number, threadId: string | nul
   if (startUrl && !desktop) p.origin(startUrl);
   await expireStaleBrowserSessions();
   const record = await createBrowserSession({
-    userId, threadId, task: desktop ? null : task, allowlist: p.domains, expiresInMs: ttlMs,
+    policyRevision: p.revision, userId, threadId, task: desktop ? null : task, allowlist: p.domains, expiresInMs: ttlMs,
     organizationId: p.organizationId, provider, grantId: desktop ? grantId : null,
     routeReason: desktop ? 'User-shared tab' : mode === 'cloud' ? 'Cloud selected' : 'Independent website task',
+  }).catch(async error => {
+    if (error instanceof BrowserPolicyError) await audit(p,provider,'start','denied');
+    throw error;
   });
   const { sessionId } = record;
   let client: ReturnType<typeof adapter> | undefined;
@@ -89,8 +92,8 @@ async function persistCommandResult(sessionId: string, result: BrowserCommandRes
     expiresAt: result.expiresAt,
     state: result.state,
     pendingCheckpoint: result.checkpoint,
-    currentUrl: result.observation?.url ?? null,
-    pageTitle: result.observation?.title ?? null,
+    currentUrl: result.observation?.url,
+    pageTitle: result.observation?.title,
     lastAriaJson: null,
   });
 }
@@ -131,12 +134,14 @@ export const browserTaskStartTool: ToolDefinition = {
   defaultConfig: {
     allowlist: '',
     screenshotEnabled: true,
-    autoEnabled: true, desktopEnabled: false, cloudEnabled: true, desktopInternal: false, readOnly: true,
+    desktopScroll: false, fileTransfers: false, autoEnabled: true, desktopEnabled: false, cloudEnabled: true, desktopInternal: false, readOnly: true,
     sessionTtlMinutes: 15,
   },
   configSchema: {
     type: 'object',
     properties: {
+      desktopScroll: { type:'boolean', title:'Allow scroll requests reviewed in the desktop companion', default:false },
+      fileTransfers: { type:'boolean', title:'Allow reviewed plain text file transfers during cloud takeover', default:false },
       autoEnabled: { type: 'boolean', title: 'Allow automatic browser routing', default: true },
       desktopEnabled: { type: 'boolean', title: 'Enable desktop snapshots', default: false },
       desktopOrganizations: { type: 'string', title: 'Desktop organization IDs (comma separated, empty for all)' },
@@ -171,7 +176,7 @@ export const browserTaskStartTool: ToolDefinition = {
     ) {
       errors.push('Allowed domains must be a comma-separated string or an array of strings');
     }
-    for (const key of ['autoEnabled','cloudEnabled','desktopEnabled','desktopInternal','screenshotEnabled','readOnly']) {
+    for (const key of ['profilesEnabled','backgroundEnabled','schedulesEnabled','comparisonsEnabled','champEnabled','handoffsEnabled','devEnabled','devChangesEnabled','devWebsitesEnabled','devAuditsEnabled','devGitEnabled','devDesktopEnabled','devSandboxEnabled','desktopScroll','fileTransfers','autoEnabled','cloudEnabled','desktopEnabled','desktopInternal','screenshotEnabled','readOnly']) {
       if (config[key] !== undefined && typeof config[key] !== 'boolean') errors.push(key + ' must be a boolean');
     }
     try { timeoutMs(config.sessionTtlMinutes); }
@@ -185,7 +190,7 @@ export const browserTaskStartTool: ToolDefinition = {
       const { session, observation } = await startBrowserSession(userId, threadId,
         typeof args.task === 'string' ? args.task : null,
         typeof args.startUrl === 'string' ? args.startUrl.trim() : undefined,
-        getRequestContext().browserMode, getRequestContext().desktopGrant, getRequestContext().userMessage);
+        getRequestContext().browserMode, getRequestContext().desktopGrant, getRequestContext().userMessage, getRequestContext().browserModel ?? '');
       return JSON.stringify({ success: true, browserSession: { ...session, grantId: undefined },
         observation: recordEvidence(getRequestContext().browserEvidence, observation) });
     } catch (err) {
@@ -207,10 +212,10 @@ export const browserTaskContinueTool: ToolDefinition = {
     function: {
       name: 'browser_task_continue',
       description:
-        'Perform one action on an existing browser session: observe the current page after handback, navigate to a URL, click an element, fill a ' +
-        'non-sensitive field, or select an option. Returns the resulting sanitized observation and any ' +
-        'checkpoint transition (needs_form_input, takeover, final_confirm). If the action is irreversible ' +
-        '(booking/payment/purchase), the session enters final_confirm and requires the user to confirm.',
+        'Use observe after handback. Desktop reads the approved snapshot and can request locally reviewed scrolling when enabled. Cloud can navigate and, when enabled, scroll or wait. ' +
+        'Use the latest expectedRevision and only selectors in that observation. Interactive steps need review in the viewer. ' +
+        'On a checkpoint or review request stop calling tools and tell the user what is pending. Never infer success from a click. ' +
+        'Use takeover for private values, transfers, sending or submission. Never pass credentials as tool arguments.',
       parameters: {
         type: 'object',
         properties: {
@@ -219,11 +224,15 @@ export const browserTaskContinueTool: ToolDefinition = {
             type: 'object',
             description: 'The action to perform.',
             properties: {
-              type: { type: 'string', enum: ['observe', 'navigate', 'click', 'fill', 'select'] },
+              type: { type: 'string', enum: ['observe', 'navigate', 'click', 'fill', 'select', 'hover', 'scroll', 'key', 'wait', 'back', 'forward', 'reload', 'switchTab'] },
               url: { type: 'string', description: 'For navigate.' },
+              deltaY: { type:'integer', minimum:-1600, maximum:1600, description:'Signed vertical pixels for scroll.' },
+              key: { type:'string', enum:['Tab','Shift+Tab'] },
+              text: { type:'string', description:'Visible text to wait for, up to five seconds.' },
+              tabId: { type:'string', description:'Request a switch to a tab through the viewer.' },
               offset: { type: 'integer', minimum: 0, description: 'For observe, pass nextOffset to read more controls.' },
-              expectedRevision: { type: 'string', description: 'Use the latest observation revision for an action targeting a page element.' },
-              selector: { type: 'string', description: 'CSS selector for click/fill/select.' },
+              expectedRevision: { type: 'string', description: 'Required for all actions except observe and initial navigation.' },
+              selector: { type: 'string', description: 'Exact observed control selector for click, fill, select, hover or wait.' },
               value: { type: 'string', description: 'Value for fill/select.' },
             },
             required: ['type'],
@@ -253,7 +262,7 @@ export const browserTaskContinueTool: ToolDefinition = {
       const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
       if (!sessionId) return fail('VALIDATION_ERROR', 'sessionId is required');
       if (!validAction(args.action)) {
-        return fail('VALIDATION_ERROR', 'A valid action object is required (type: observe|navigate|click|fill|select).');
+        return fail('VALIDATION_ERROR', 'Invalid browser action. Observe again and supply the latest expectedRevision.');
       }
 
       const userId = await resolveDbUserId();
@@ -269,7 +278,7 @@ export const browserTaskContinueTool: ToolDefinition = {
           (session.provider === 'desktop' && session.grantId !== ctx.desktopGrant)) {
         return fail('BROWSER_DISABLED', 'The selected browser does not match this session.');
       }
-      const result = await command(userId,session,args.action,true,ctx.browserMode ?? 'auto');
+      const result = await command(userId,session,args.action,true,ctx.browserMode ?? 'auto',ctx.browserModel ?? '');
       await persistCommandResult(sessionId, result);
 
       return JSON.stringify({

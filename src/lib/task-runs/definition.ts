@@ -1,0 +1,64 @@
+import { createHash } from 'node:crypto';
+import { BrowserPolicyError, privateHost } from '../browser/routing';
+
+export const MAX_ATTEMPTS = 3;
+export const LEASE_SECONDS = 30;
+export type Brief = {
+  objective:string; output:'report'|'xlsx'|'slides'|'podcast'; mode:'research'|'health';
+  pages:number; depth:number; ask:boolean; quietStart:string; quietEnd:string;
+  flex:number; zone:string; binding:string; bindingRevision:number; connectionGeneration:number;
+};
+export type Page = {url:string;depth:number};
+export type Definition = {
+  kind: 'public-comparison'; surface: 'chat'|'champ'; champ?:Brief; version: 1; urls: string[];
+  term: string; rate: number; maxCents: number;
+};
+export const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+export function revision(plan: Definition) {
+  const extra=plan.champ ? [Object.entries(plan.champ).sort(([a],[b])=>a<b?-1:a>b?1:0)] : [];
+  return createHash('sha256').update(JSON.stringify([plan.kind,plan.version,plan.surface,plan.urls,plan.term,plan.rate,plan.maxCents,...extra])).digest('hex');
+}
+
+export function publicUrl(value: unknown) {
+  try {
+    if (typeof value !== 'string' || value.length > 1024 || !/^https:\/\//i.test(value) || /[?#@\\\s]/.test(value)) throw Error();
+    const url = new URL(value);
+    if (url.href.length > 1024 || url.port || url.username || url.password || privateHost(url.hostname) || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname)) throw Error();
+    return url.href;
+  } catch { throw new BrowserPolicyError('Use public HTTPS pages without credentials, ports, fragments or query parameters.'); }
+}
+
+export function comparison(input: Record<string,unknown>, rate: number, minimum = 2): Definition {
+  if (['profile','profileId','cookies','storageState'].some(key=>Object.hasOwn(input,key))) {
+    throw new BrowserPolicyError('Public comparisons cannot use saved sign-ins.');
+  }
+  if (!Array.isArray(input.urls) || input.urls.length < minimum || input.urls.length > 10 ||
+      typeof input.term !== 'string' || input.term.length > 80 || /[\x00-\x1f]/.test(input.term)) {
+    throw new BrowserPolicyError(`Supply ${minimum} to 10 public pages and an optional phrase of up to 80 characters.`);
+  }
+  const urls = input.urls.map(publicUrl);
+  if (new Set(urls).size !== urls.length) throw new BrowserPolicyError('Remove duplicate pages.');
+  if (input.rate !== rate) throw new BrowserPolicyError('The estimated rate changed. Refresh before starting.');
+  return {kind:'public-comparison',surface:'chat',version:1,urls,term:input.term.trim(),rate,
+    maxCents: rate * MAX_ATTEMPTS * urls.length};
+}
+
+export type Outcome =
+  | { status:'ok'; title:string; heading:string; excerpt:string; missingFragments?:number; links?:string[] }
+  | { status:'waiting'; reason:'login'|'redirect' }
+  | { status:'failed'|'retry' };
+
+export function parseOutcome(data: unknown, nonce: string): Outcome {
+  const x = data as Record<string,unknown>;
+  if (!x || x.nonce !== nonce) return {status:'failed'};
+  if (x.status === 'waiting' && (x.reason === 'login' || x.reason === 'redirect')) return {status:'waiting',reason:x.reason};
+  if (x.status === 'retry') return {status:'retry'};
+  if (x.status === 'ok' && typeof x.title === 'string' && x.title.length <= 180 &&
+      typeof x.heading === 'string' && x.heading.length <= 180 && typeof x.excerpt === 'string' && x.excerpt.length <= 400) {
+    return {status:'ok',title:x.title,heading:x.heading,excerpt:x.excerpt,
+      ...(typeof x.missingFragments==='number' && Number.isInteger(x.missingFragments) && x.missingFragments>=0 &&
+        x.missingFragments<=500 ? {missingFragments:x.missingFragments}:{}),
+      ...(Array.isArray(x.links) ? {links:x.links.slice(0,30).filter(v=>typeof v==='string' && v.length<=1024)} : {})};
+  }
+  return {status:'failed'};
+}

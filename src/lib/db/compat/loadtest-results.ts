@@ -40,10 +40,16 @@ export async function getLatestLoadTestResult(
   url: string
 ): Promise<LoadTestResult | null> {
   const db = await getDb();
+  // Legacy entries may omit the trailing slash of an HTTPS origin.
+  const targets=[url];
+  try {
+    const {origin}=new URL(url);
+    if (url===origin || url===origin+'/') targets.push(url===origin?origin+'/':origin);
+  } catch { /* Exact lookup only. */ }
   const result = await db
     .selectFrom('load_test_results')
     .selectAll()
-    .where('url', '=', url)
+    .where('url', 'in', targets)
     .orderBy('created_at', 'desc')
     .limit(1)
     .executeTakeFirst();

@@ -19,7 +19,8 @@ export async function getSiteBySubdomain(subdomain: string) {
   validateSubdomain(subdomain);
   return (await getReadyDb()).selectFrom('site_projects').selectAll().where('subdomain', '=', subdomain).where('deleting', '=', false).executeTakeFirst();
 }
-export async function createSiteProject(ownerId: number, name: string, brief: string, subdomain?: string) {
+export async function createSiteProject(ownerId: number, name: string, brief: string, subdomain?: string,
+  initial?: (project:SiteProject)=>Promise<SitePatch>) {
   const db = await getReadyDb();
   return db.transaction().execute(async trx => {
     // Serialize reservations/quotas per owner, including concurrent chat requests.
@@ -31,20 +32,27 @@ export async function createSiteProject(ownerId: number, name: string, brief: st
       storage_checkpoint: 'unbuilt', history_json: JSON.stringify([{ at: new Date().toISOString(), action: 'created', revision: null }]),
     }).onConflict(oc => oc.column('subdomain').doNothing()).returningAll().executeTakeFirst();
     if (!row) throw new SiteError('SUBDOMAIN_TAKEN', 409);
+    // Dev can attach a validated first preview under the same owner quota lock.
+    if (initial) return updateOn(trx,row,await initial(row),'build');
     return row;
   });
 }
-export type SitePatch = Partial<Pick<SiteProject, 'stage' | 'plan' | 'design' | 'draft_revision' | 'live_revision' | 'approved_revision' | 'paused' | 'seed_epoch' | 'deleting' | 'storage_checkpoint'>>;
+export type SitePatch = Partial<Pick<SiteProject, 'stage' | 'plan' | 'design' | 'draft_revision' | 'live_revision' | 'approved_revision' | 'paused' | 'seed_epoch' | 'deleting' | 'storage_checkpoint' | 'revision_inventory'>>;
 /** Compare-and-swap: approval always refers to the exact draft that was previewed. */
 export async function updateSiteProject(project: SiteProject, patch: SitePatch, action: string, note?: string) {
   return updateOn(await getReadyDb(), project, patch, action, note);
 }
-async function updateOn(db: Kysely<DB>, project: SiteProject, patch: SitePatch, action: string, note?: string) {
+export async function updateOn(db: Kysely<DB>, project: SiteProject, patch: SitePatch, action: string, note?: string) {
   if (action === 'build') {
     if (!patch.draft_revision) throw new SiteError('BUILD_REQUIRED', 409);
     patch = { ...patch, storage_checkpoint: patch.draft_revision };
   }
   const revision = patch.live_revision ?? ('draft_revision' in patch ? patch.draft_revision ?? null : project.draft_revision);
+  if (revision && ['build', 'deployed', 'rolled_back'].includes(action)) {
+    const inventory: Record<string, boolean> = JSON.parse(project.revision_inventory);
+    inventory[revision] = action !== 'build';
+    patch = { ...patch, revision_inventory: JSON.stringify(inventory) };
+  }
   const history = [...siteHistory(project), { at: new Date().toISOString(), action, revision, ...(note ? { note: note.slice(0, 4000) } : {}) }].slice(-200);
   const row = await db.updateTable('site_projects').set({ ...patch, version: project.version + 1, updated_at: new Date().toISOString(), history_json: JSON.stringify(history) }).where('id', '=', project.id).where('owner_id', '=', project.owner_id).where('version', '=', project.version).where('deleting', '=', false).returningAll().executeTakeFirst();
   if (!row) throw new SiteError('SITE_CHANGED_RELOAD', 409);
@@ -52,13 +60,13 @@ async function updateOn(db: Kysely<DB>, project: SiteProject, patch: SitePatch, 
 }
 /** Fence file creators against delete, and serialize seed preparation against other deploys.
  * Do not hold this lock over browser verification: its completion must still CAS its reservation. */
-export async function withSiteStorageLock<T>(project: SiteProject, work: (update: (patch: SitePatch, action: string) => Promise<SiteProject>) => Promise<T>) {
+export async function withSiteStorageLock<T>(project: SiteProject, work: (update: (patch: SitePatch, action: string, note?: string) => Promise<SiteProject>) => Promise<T>) {
   return (await getReadyDb()).transaction().execute(async trx => {
     const locked = await trx.selectFrom('site_projects').select('id').where('id', '=', project.id)
       .where('owner_id', '=', project.owner_id).where('version', '=', project.version)
       .where('deleting', '=', false).forUpdate().executeTakeFirst();
     if (!locked) throw new SiteError('SITE_CHANGED_RELOAD', 409);
-    return work((patch, action) => updateOn(trx, project, patch, action));
+    return work((patch, action, note) => updateOn(trx, project, patch, action, note));
   });
 }
 

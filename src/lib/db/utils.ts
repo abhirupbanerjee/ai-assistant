@@ -164,6 +164,8 @@ export const TOOL_DEFAULTS: Record<string, { enabled: boolean; config: Record<st
   browser_task_start: {
     enabled: false,
     config: {
+      desktopScroll: false,
+      fileTransfers: false,
       autoEnabled: true,
       desktopEnabled: false,
       desktopOrganizations: '',

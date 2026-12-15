@@ -1460,6 +1460,7 @@ export interface ArtifactPreviewCommentsTable {
 }
 export interface SiteProjectsTable {
   storage_checkpoint: string | null;
+  revision_inventory: Generated<string>;
   seed_epoch: Generated<number>;
   deleting: Generated<boolean>;
   id: string;
@@ -1621,6 +1622,7 @@ export interface DB {
 // ============ Browser Sessions ============
 
 export interface BrowserSessionsTable {
+  profile_id: string | null;
   provider: Generated<string>;
   organization_id: number | null;
   grant_id: string | null;

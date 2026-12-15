@@ -1541,7 +1541,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
        {/* Input (wrapped in ErrorBoundary for resilience) */}
        <ErrorBoundary moduleName="MessageInput" fallback={<InputFallback />}>
          <SourcePolicyControls controls={sourceControls} disabled={loading} categoryId={resolveChatCategoryId(null, activeThread) ?? pendingCategoryId} />
-         <MessageInput
+         <MessageInput onOpenBrowser={onBrowserSessionStarted}
            onSend={sendMessage}
            disabled={loading || sourceControls.blocked}
            modelReady={modelReady}

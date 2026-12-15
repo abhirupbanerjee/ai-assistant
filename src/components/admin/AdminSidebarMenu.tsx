@@ -17,7 +17,7 @@ import {
   Database,
   Settings,
   Palette,
-  Wrench,
+  Wrench, Monitor,
   Server,
   Bot,
   ChevronDown,
@@ -31,7 +31,7 @@ import {
 // Type Definitions
 // ============================================================================
 
-type TabType = 'organizations' | 'dashboard' | 'categories' | 'documents' | 'users' | 'prompts' | 'tools' | 'mcp' | 'skills' | 'workspaces' | 'agents' | 'settings';
+type TabType = 'organizations' | 'dashboard' | 'categories' | 'documents' | 'users' | 'prompts' | 'tools' | 'browser' | 'mcp' | 'skills' | 'workspaces' | 'agents' | 'settings';
 
 // Section types for expandable menus
 type DocumentsSection = 'documents' | 'acronyms';
@@ -69,6 +69,7 @@ const MENU_CONFIG: MenuConfigItem[] = [
   { id: 'users', label: 'Users', icon: Users, expandable: false },
   { id: 'prompts', label: 'Prompts', icon: MessageSquare, expandable: false },
   // Tools is now a flat L1 item (renders tool management directly; no submenu).
+  { id: 'browser', label: 'Browser', icon: Monitor, expandable: false },
   { id: 'tools', label: 'Tools', icon: Wrench, expandable: false },
   // MCP moved out of Tools into its own flat L1 item.
   { id: 'mcp', label: 'MCP', icon: Server, expandable: false },

@@ -16,12 +16,35 @@ export type BrowserState =
 
 export type Checkpoint = 'needs_form_input' | 'takeover' | 'final_confirm';
 
-export type Action =
+export type Action = { expectedRevision?: string } & (
   | { type: 'observe'; offset?: number }
   | { type: 'navigate'; url: string }
   | { type: 'click'; selector: string }
   | { type: 'fill'; selector: string; value: string }
-  | { type: 'select'; selector: string; value: string };
+  | { type: 'select'; selector: string; value: string }
+  | { type: 'scroll'; deltaY: number }
+  | { type: 'wait'; text?: string; selector?: string }
+  | { type: 'hover'; selector: string }
+  | { type: 'key'; key: 'Tab' | 'Shift+Tab' }
+  | { type: 'back' | 'forward' | 'reload' }
+  | { type: 'switchTab'; tabId: string }
+);
+
+/** Only authenticated viewer operations can enter this channel. */
+export type ViewerControl =
+  | { type: 'pause' | 'unpause' | 'back' | 'forward' | 'reload' }
+  | { type: 'navigate' | 'newTab'; url: string }
+  | { type: 'switchTab' | 'closeTab'; tabId: string }
+  | { type: 'approve' | 'reject' | 'download' | 'acceptDialog' | 'dismissDialog'; id: string }
+  | { type: 'upload'; id: string; name: string; text: string };
+
+export interface ViewerDetails {
+  paused: boolean;
+  activeTab: string;
+  tabs: { id: string; origin: string }[];
+  notice?: string;
+  review?: { id: string; type: 'step' | 'upload' | 'download' | 'dialog'; label: string; origin: string; expires: number };
+}
 
 /**
  * A single human input event captured in the viewer during takeover and
@@ -54,6 +77,8 @@ export interface Observation {
   aria: AriaNode[];
   observedAt?: string;
   revision?: string;
+  tabId?: string;
+  otherTabIds?: string[];
   text?: string;
   tables?: string[][][];
   nextOffset?: number;
@@ -83,6 +108,7 @@ export interface InputResult {
 }
 
 export interface SessionSnapshot {
+  viewer: ViewerDetails;
   workerSessionId: string;
   state: BrowserState;
   checkpoint: Checkpoint | null;
@@ -94,4 +120,4 @@ export interface SessionSnapshot {
 
 export type StreamEvent =
   | { type: 'frame'; dataUrl: string }
-  | { type: 'state'; takeoverEpoch?: number; state: BrowserState; checkpoint: Checkpoint | null; url: string; title: string };
+  | { type: 'state'; viewer?: ViewerDetails; takeoverEpoch?: number; state: BrowserState; checkpoint: Checkpoint | null; url: string; title: string };

@@ -18,6 +18,7 @@ test('companion sends only approved table data and can revoke the snapshot', {ti
   fs.writeFileSync(manifestPath,JSON.stringify(manifest));
   const approvals = [];
   let stopped = 0;
+  const decisions = [];
   const server = http.createServer(async (req,res) => {
     if (req.method === 'POST') {
       const chunks = [];
@@ -29,10 +30,14 @@ test('companion sends only approved table data and can revoke the snapshot', {ti
       }
       if (body.action === 'approve') approvals.push({body,origin:req.headers.origin});
       if (body.action === 'stop') stopped++;
+      if (body.action === 'pulse' || body.action === 'decide') {
+        if (body.action === 'decide') decisions.push(body.allow);
+        return res.end(JSON.stringify({step:{token:'step',deltaY:180,expires:Date.now()+30000}}));
+      }
       return res.end(JSON.stringify({id:'demo',secret:'synthetic'}));
     }
     res.writeHead(200,{'Content-Type':'text/html'});
-    res.end('<p>Public list</p><p hidden>hidden value</p><textarea>private input</textarea>' +
+    res.end('<body style="min-height:2400px"><p>Public list</p><p hidden>hidden value</p><textarea>private input</textarea>' +
       '<table><tr><td><b>Apples</b></td><td>42</td></tr></table>' +
       '<table><tr><td>Other</td></tr></table>'.repeat(4));
   });
@@ -83,11 +88,18 @@ test('companion sends only approved table data and can revoke the snapshot', {ti
       assert.equal(body.text,'Public list');
       if (include) assert.deepEqual(body.tables[0],[['Apples','42']]);
       else assert.deepEqual(body.tables,[]);
+      const site = ctx.pages()[0];
+      await review.locator('#step').waitFor({timeout:9000});
+      assert.equal(await site.evaluate(()=>scrollY),0);
+      await review.click(include?'#allow':'#decline');
+      await review.waitForFunction(()=>document.querySelector('#activity').textContent.length>0);
+      assert.equal(await site.evaluate(()=>scrollY),include?180:0);
       const done = review.waitForResponse(r => r.url().endsWith('/companion'));
       await review.click('#pause');
       await done;
       await review.close();
     }
+    assert.deepEqual(decisions,[false,true]);
     assert.equal(approvals.length,2);
     assert.equal(stopped,2);
   } finally {

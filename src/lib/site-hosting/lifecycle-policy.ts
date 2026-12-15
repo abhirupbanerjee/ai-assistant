@@ -34,13 +34,15 @@ export function transitionSite(state: LifecycleState, action: string, revision?:
     case 'design':
       assertStage(state.stage, ['design', 'build']);
       return { stage: 'build', approved_revision: null };
+    case 'annotate':
     case 'build':
-      assertStage(state.stage, ['build', 'preview']);
+      if (action === 'annotate' && !ownerAction) throw new SiteError('EXPLICIT_OWNER_ACTION_REQUIRED', 403);
+      assertStage(state.stage, action === 'annotate' ? ['preview', 'deploy', 'maintain'] : ['build', 'preview']);
       if (typeof revision !== 'string' || !revision) throw new SiteError('BUILD_REQUIRED', 409);
       return { stage: 'preview', draft_revision: revision, approved_revision: null };
     case 'feedback':
-      assertStage(state.stage, ['preview']);
-      return { approved_revision: null };
+      assertStage(state.stage, ['preview', 'deploy']);
+      return { stage: 'preview', approved_revision: null };
     case 'revise':
       return { stage: 'plan', draft_revision: null, approved_revision: null };
     case 'approve':

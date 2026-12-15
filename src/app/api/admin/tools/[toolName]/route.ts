@@ -22,6 +22,12 @@ import { invalidateTavilyCache } from '@/lib/redis';
 import { upsertToolConfigAsync } from '@/lib/db/compat';
 import { blockLegacyWriteForPlatform } from '@/lib/legacy-writes';
 
+// Browser updates already commit policy and profile revocation together.
+// A second write could overwrite a newer browser policy outside that lock.
+async function mirrorTool(...args:Parameters<typeof upsertToolConfigAsync>) {
+  if (args[0]!=='browser_task_start' && args[0]!=='browser_task_continue') await upsertToolConfigAsync(...args);
+}
+
 /**
  * Mask sensitive data like API keys in responses
  */
@@ -210,7 +216,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         updated = created;
       }
 
-      await upsertToolConfigAsync(toolName, {
+      await mirrorTool(toolName, {
         isEnabled: updated.isEnabled,
         config: updated.config,
         descriptionOverride: updated.descriptionOverride,
@@ -250,7 +256,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
 
       // Mirror reset to PostgreSQL
-      await upsertToolConfigAsync(toolName, {
+      await mirrorTool(toolName, {
         isEnabled: updated.isEnabled,
         config: updated.config,
         descriptionOverride: updated.descriptionOverride,
@@ -320,7 +326,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
 
       // Mirror to PostgreSQL
-      await upsertToolConfigAsync(toolName, {
+      await mirrorTool(toolName, {
         isEnabled: updated.isEnabled,
         config: updated.config,
         descriptionOverride: updated.descriptionOverride,
@@ -379,7 +385,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
 
       // Mirror to PostgreSQL
-      await upsertToolConfigAsync(toolName, {
+      await mirrorTool(toolName, {
         isEnabled: updated.isEnabled,
         config: updated.config,
         descriptionOverride: updated.descriptionOverride,

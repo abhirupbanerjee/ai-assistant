@@ -45,7 +45,12 @@ async function flow(browser, viewport, app) {
   };
   const cardTitle = async text => { await page.getByRole('heading',{name:text,exact:true}).waitFor(); };
   try {
-    await page.goto(app.link()); await login('visitor-a'); await shown('empty'); await layout(); await hidden('banner');
+    await page.goto(app.link() + '&__edit=1'); await login('visitor-a');
+    const editorLink = page.getByRole('link',{name:'Edit in chat',exact:true});
+    const editUrl = new URL(await editorLink.getAttribute('href'));
+    assert.equal(editUrl.pathname,'/sites'); assert.equal(editUrl.searchParams.get('page'),'index.html');
+    assert.equal(editUrl.searchParams.has('__preview'),false);
+    await shown('empty'); await layout(); await hidden('banner');
     await el('newNoteBtn').press('Enter'); await shown('noteTitle'); await page.keyboard.press('Escape'); await hidden('noteModal');
     await click('newNoteBtn'); await el('noteTitle').fill('First'); await el('noteDesc').fill('Synthetic body');
     // Desktop exercises the current response; mobile simulates an older server.
@@ -62,6 +67,7 @@ async function flow(browser, viewport, app) {
     await el('searchInput').fill('dit'); await count(1); await el('searchInput').fill('absent'); await count(0); await shown('emptySearch');
     await el('searchInput').fill(''); await count(1);
     await page.getByRole('link',{name:'About',exact:true}).press('Enter'); await cardTitle('About Pocket Notes'); await layout();
+    assert.equal(new URL(await editorLink.getAttribute('href')).searchParams.get('page'),'about.html');
     await page.getByRole('link',{name:'My Notes',exact:true}).click(); await cardTitle('Edited');
     app.failList = true; await page.reload(); await shown('banner'); await click('bannerRetry'); await cardTitle('Edited'); await hidden('banner');
     await click('logoutBtn'); await login('visitor-b'); await shown('empty'); await count(0);
@@ -129,4 +135,4 @@ async function main() {
   } finally { if(browser) await browser.close(); chrome?.kill(); server.closeAllConnections(); server.close(); }
 }
 // Do not print Playwright call logs (navigation URLs include a preview capability).
-main().catch(e=>{console.error(e.message.startsWith('Sandboxed browser')?e.message:'Browser regression failed at '+(e.stack?.match(/site-pocket-browser\.cjs:\d+/)?.[0] || 'setup'));process.exitCode=1;});
+main().catch(e=>{console.error(e.message.startsWith('Sandboxed browser')?e.message:'Browser regression failed at '+(e.stack?.match(/site-pocket-browser\.cjs:\d+/g)?.slice(0,3).join(' from ') || 'setup'));process.exitCode=1;});

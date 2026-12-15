@@ -4,7 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { saveSiteBuild, readSiteFile, readSiteManifest, siteDiskUsage, listRevisionFiles, witnessSiteCleanup, removeSiteRevision } from './store';
+import { forkSource } from './review';
+import { saveSiteBuild, readSiteFile, readSiteManifest, siteDiskUsage, listRevisionFiles, witnessSiteCleanupBatch, removeSiteRevision } from './store';
 import { makePreviewToken, checkPreviewToken } from './tokens';
 import { assembleHostedPages } from './assemble';
 
@@ -26,6 +27,12 @@ test('immutable multi-page builds serve only allowlisted files; revisions stay s
     assert.ok(Buffer.isBuffer(asset.content), 'binary assets round-trip as buffers');
     assert.equal(asset.content.subarray(0, 4).toString('hex'), '89504e47', 'PNG magic bytes preserved');
     assert.equal(asset.content.length, 70, 'decoded payload size');
+    const fork = await forkSource(id, first.revision, 'about.html');
+    assert.equal(fork.files['about.html'], 'about');
+    assert.equal(fork.files['index.html'], 'first');
+    assert.deepEqual(fork.files['assets/logo.png'], {base64:png});
+    await assert.rejects(forkSource(id, first.revision, '../index.html'));
+    assert.equal((await readSiteFile(id, first.revision, '/about')).content.toString(), 'about');
     const listed = await listRevisionFiles(id, first.revision);
     assert.deepEqual(listed.map(e => e.path).sort(), ['about.html', 'assets/logo.png', 'assets/main.js', 'index.html']);
     const usage = await siteDiskUsage(id);
@@ -47,10 +54,10 @@ test('cleanup retry evidence identifies the exact previously observed revision',
   try {
     const id = randomUUID();
     const { revision } = await saveSiteBuild(id, { files: { 'index.html': 'draft' } });
-    assert.equal(await witnessSiteCleanup(id, revision), true);
+    assert.equal((await witnessSiteCleanupBatch(id, [revision])).length, 1);
     await removeSiteRevision(id, revision); // interrupted before registry commit
-    assert.equal(await witnessSiteCleanup(id, revision), true);
-    assert.equal(await witnessSiteCleanup(id, randomUUID()), false);
+    assert.equal((await witnessSiteCleanupBatch(id, [revision])).length, 1);
+    assert.equal((await witnessSiteCleanupBatch(id, [randomUUID()])).length, 0);
   } finally {
     if (previous === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous;
     await rm(root, { force: true, recursive: true });

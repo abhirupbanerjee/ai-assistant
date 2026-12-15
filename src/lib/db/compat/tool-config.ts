@@ -15,6 +15,12 @@ import type { ToolConfig, ToolConfigAuditEntry } from '../tool-config';
 
 // ============ Helper Functions ============
 
+async function toolWrite<T>(name:string,write:(tx:Awaited<ReturnType<typeof getDb>>)=>Promise<T>) {
+  if (name!=='browser_task_start' && name!=='browser_task_continue') return transaction(write);
+  const {editBrowserPolicy}=await import('../../browser/profiles');
+  return editBrowserPolicy(await getDb(),write);
+}
+
 interface DbToolConfig {
   id: string;
   tool_name: string;
@@ -121,7 +127,7 @@ export async function createToolConfig(
   const configJson = JSON.stringify(config);
   const createAuditSnapshot = buildAuditSnapshot(config, null);
 
-  return transaction(async (trx) => {
+  return toolWrite(toolName,async (trx) => {
     await trx
       .insertInto('tool_configs')
       .values({
@@ -191,7 +197,7 @@ export async function updateToolConfig(
     updateSet.tool_type = updates.toolType;
   }
 
-  return transaction(async (trx) => {
+  return toolWrite(toolName,async (trx) => {
     await trx
       .updateTable('tool_configs')
       .set(updateSet)
@@ -229,7 +235,7 @@ export async function deleteToolConfig(toolName: string, deletedBy: string): Pro
 
   const oldAuditSnapshot = buildAuditSnapshot(existing.config, existing.descriptionOverride);
 
-  return transaction(async (trx) => {
+  return toolWrite(toolName,async (trx) => {
     await trx
       .deleteFrom('tool_configs')
       .where('tool_name', '=', toolName)

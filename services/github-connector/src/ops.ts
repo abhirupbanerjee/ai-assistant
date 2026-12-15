@@ -38,7 +38,7 @@ const GITHUB_HEADERS = {
 /**
  * Resolve per-user auth for a tool call.
  */
-async function resolveAuth(
+export async function resolveAuth(
   cfg: AppConfig,
   userId: string | undefined
 ): Promise<OpResult<{ token: string }>> {
@@ -68,7 +68,7 @@ async function resolveAuth(
 /**
  * Build auth headers for a GitHub API call.
  */
-function authHeaders(token: string): Record<string, string> {
+export function authHeaders(token: string): Record<string, string> {
   return {
     ...GITHUB_HEADERS,
     Authorization: `Bearer ${token}`,

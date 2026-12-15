@@ -17,9 +17,10 @@ export async function POST(request: Request) {
     if (data.action === 'approve' && /^[a-f0-9]{48}$/.test(data.code)) {
       return Response.json(await approve(data.code,data));
     }
-    if ((data.action === 'pulse' || data.action === 'stop') && typeof data.secret === 'string') {
-      await pulse(data.id,data.secret,data.action === 'stop');
-      return Response.json({ok:true});
+    if ((data.action === 'pulse' || data.action === 'stop' || data.action === 'decide') && typeof data.secret === 'string') {
+      const decision = data.action === 'decide' ? {token:data.token,allow:data.allow === true} : undefined;
+      const step = await pulse(data.id,data.secret,data.action === 'stop',decision);
+      return Response.json({ok:true,step});
     }
   } catch { /* Deliberately do not disclose grant state to unpaired clients. */ }
   return new Response(null,{status:403});

@@ -1,4 +1,5 @@
-import { migrateBrowserSessions } from './browser-migration';
+import { migrateTaskRuns } from './task-run-migration';
+import { migrateBrowserSessions, purgeExpiredBrowserData } from './browser-migration';
 import { migrateStrictSourceRetry } from './strict-source-retry-migration';
 /**
  * Kysely Database Instance Factory
@@ -18,7 +19,7 @@ import type { DB } from './db-types';
 import { assertFeatureFlagCombinations, readFeatureFlagCombinations } from '../feature-flag-combinations';
 import { correctPersistedModelMetadata } from './compat/model-metadata-migration';
 import { migrateArtifactPreviews } from './artifact-preview-migration';
-import { migrateSiteHosting, migrateSiteReleaseCoordination, migrateSiteStorageCheckpoint } from './site-hosting-migration';
+import { migrateSiteHosting, migrateSiteReleaseCoordination, migrateSiteStorageCheckpoint, migrateSiteRevisionInventory } from './site-hosting-migration';
 import { migrateHostedConnectors } from './hosted-connectors-migration';
 import { migrateKnowledgeReads } from './knowledge-read-migration';
 import { migrateStrictSourceReads } from './strict-source-reads-migration';
@@ -36,6 +37,7 @@ pgTypes.setTypeParser(1114, (val: string) => val); // timestamp
 pgTypes.setTypeParser(1184, (val: string) => val); // timestamptz
 
 // Singleton instance
+let browserCleanup: ReturnType<typeof setInterval> | undefined;
 let db: Kysely<DB> | null = null;
 let initialization: Promise<void> | null = null;
 
@@ -73,6 +75,10 @@ export async function getDb(): Promise<Kysely<DB>> {
   initialization = runPostgresMigrations(candidate);
   try {
     await initialization;
+    const cleanup = () => purgeExpiredBrowserData(candidate).catch(() => console.error('[Browser] Retention cleanup failed'));
+    void cleanup();
+    browserCleanup = setInterval(cleanup, 3600000);
+    browserCleanup.unref();
   } catch (error) {
     db = null;
     await candidate.destroy();
@@ -1692,6 +1698,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   }
   console.log('[Kysely] Synced comprehensive model specs for all 25 enabled models (July 2026)');
 
+  await migrateTaskRuns(database);
   await migrateBrowserSessions(database);
   console.log('[Kysely] Ensured browser_sessions table + indexes exist');
 
@@ -2616,6 +2623,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await runMigration(database, '2026-12-11-site-hosting-v1', migrateSiteHosting);
   await runMigration(database, '2026-12-14-site-release-coordination', migrateSiteReleaseCoordination);
   await runMigration(database, '2026-12-14-site-storage-checkpoint', migrateSiteStorageCheckpoint);
+  await runMigration(database, '2026-12-14-site-revision-inventory', migrateSiteRevisionInventory);
 
   // ── Phase B: durable extracted-source storage for chat uploads ──────
   // Originals live on disk (thread_uploads.filepath); these tables persist
@@ -2735,6 +2743,7 @@ export function isDatabaseInitialized(): boolean {
 export async function closeDb(): Promise<void> {
   if (initialization) await initialization;
   if (db) {
+    clearInterval(browserCleanup);
     await db.destroy();
     db = null;
     console.log('[Kysely] Database connection closed');

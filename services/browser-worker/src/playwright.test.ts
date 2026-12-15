@@ -39,7 +39,7 @@ test('browser checkpoints, private handback, masked observations and idle expiry
   assert.notEqual(observation.screenshotDataUrl, await manager.getFrame('demo'));
   assert.equal((await manager.executeAction('demo', { type: 'click', selector: 'button' })).state, 'needs_form_input');
   assert.equal((await manager.executeAction('demo', { type: 'observe' })).checkpoint, null);
-  const action = { type: 'click', selector: 'span' } as const;
+  const action = { type: 'click', selector: (await manager.observe('demo',false)).aria.find(node => node.name === 'Place order')!.selector } as const;
   assert.equal((await manager.executeAction('demo', action)).state, 'final_confirm');
   assert.equal((await manager.executeAction('demo', action, true)).success, false);
   assert.equal(await page.title(), '');
