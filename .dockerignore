@@ -11,6 +11,9 @@ dist
 
 # Testing
 coverage
+# App tests can import separate services that aren't in this build context.
+**/*.test.ts
+**/*.test.tsx
 
 # Environment files (don't include secrets in image)
 .env
