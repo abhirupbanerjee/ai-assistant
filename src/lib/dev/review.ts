@@ -3,6 +3,11 @@
 export type Target = {site:string} | {repo:number; page:number; pr?:number};
 export type Pin = {head:string;base:string|null;targetTip?:string};
 export type Catalog = {
+  reviews?:boolean;
+  chatTransfer?:boolean;
+  followUp?:boolean;
+  prototypes?:boolean;
+  organization?:boolean;
   context:string;
   sites:{id:string;name:string;stage:string}[];
   github:boolean;

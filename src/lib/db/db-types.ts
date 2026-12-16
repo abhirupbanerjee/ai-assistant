@@ -1482,6 +1482,8 @@ export interface SiteProjectsTable {
 }
 
 export interface DB {
+  dev_review_projects: {id:string;org:number|null;owner:number;reviewer:number|null;risk:number|null;version:number;body:unknown;updated:Date};
+  dev_review_events: {project:string;version:number;request:string;actor:number;action:string;reason:string;at:Date;snapshot:unknown};
   site_projects: SiteProjectsTable;
   drive_bindings: import('./drive-bindings-types').DriveBindingsTable;
   strict_source_read_runs: import('./strict-source-reads-types').StrictSourceReadRunsTable;

@@ -1,14 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, Clipboard, Download, FileCode2, FolderGit2, GitPullRequest, Globe, LockKeyhole, RefreshCw, Search } from 'lucide-react';
+import {Checks,Source} from '@/components/reviews/Source';
+import ReviewHome from '@/components/reviews/ReviewHome';
 import {WebsiteHandoff} from '@/app/champ/WebsiteHandoff';
 import ProjectAudit from '@/app/dev/Audit';
 import WebsiteBuilder from '@/app/dev/WebsiteBuilder';
 import { Changes } from '@/app/dev/Changes';
 import { DesktopPanel, SandboxCheck } from '@/app/dev/Environments';
-import { changed, compare, planFor, testFile, type Catalog, type Detail, type Evidence,
-  type Finding, type Project, type Repositories, type Target } from '@/lib/dev/review';
+import { changed, planFor, testFile, type Catalog, type Detail, type Evidence,
+  type Project, type Repositories, type Target } from '@/lib/dev/review';
 
 const panel='rounded-xl border border-slate-200 bg-white';
 const button='inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium hover:bg-slate-100 disabled:opacity-50';
@@ -25,68 +27,6 @@ async function request<T>(body?:object) {
   if (!response.ok) throw new RequestError(json.error || 'Review unavailable.',response.status);
   return json as T;
 }
-function Checks({project}:{project:Project}) {
-  const {items,partial,unavailable}=project.checks;
-  return <section className={panel+' space-y-3 p-4'}>
-    <h3 className="font-semibold">Recorded checks</h3>
-    <p className="break-all text-xs text-slate-500">Results for {project.head}. Dev has not run any tests.</p>
-    {items.map((check,i)=><div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2" key={i}>
-      <span className="min-w-0 break-words">{check.name}</span>
-      <span className={'rounded-md px-2 py-1 text-xs font-medium '+(['success','passed'].includes(check.status)?'bg-emerald-50 text-emerald-800':
-        ['failure','failed','timed_out'].includes(check.status)?'bg-rose-50 text-rose-800':'bg-slate-100')}>{check.status.replaceAll('_',' ')}</span>
-    </div>)}
-    {unavailable?<p>Check history unavailable. Verify provider permissions.</p>:!items.length?<p>No recorded checks for this revision.</p>:null}
-    {partial && <p>Showing the first 50 checks.</p>}
-  </section>;
-}
-
-function Source({detail}:{detail:Detail}) {
-  const [focus,setFocus]=useState<Finding>();
-  const [offset,setOffset]=useState(0);
-  const rows=useMemo(()=>compare(detail.previous,detail.current),[detail]);
-  const size=160;
-  const position=(finding:Finding)=>rows.findIndex(row=>row[finding.side==='base'?'before':'after']===finding.line);
-  const active=focus?position(focus):-1;
-  const observations=(name:string,items:Finding[])=><section className="space-y-2">
-    <h3 className={heading}>{name}</h3>
-    {items.map((item,i)=><button key={i} className="block w-full rounded-md p-1 text-left hover:bg-indigo-50" onClick={()=>{
-      const index=position(item);
-      setOffset(Math.max(0,index-3));setFocus(item);
-      requestAnimationFrame(()=>document.getElementById('dev-focus')?.scrollIntoView({block:'center'}));
-    }}>
-      <span className="mr-2 inline-block rounded bg-indigo-50 px-1.5 font-mono text-xs text-indigo-800">{item.side==='base'?'Base':'Current'} L{item.line}</span>
-      {item.message}
-    </button>)}
-    {!items.length && <p>No review markers found. Other issues may still exist.</p>}
-  </section>;
-  return <article className={panel+' min-w-0 overflow-hidden'}>
-    <div className="space-y-4 p-4">
-      <h2 className="break-all font-mono font-semibold">{detail.path}</h2>
-      <p className="text-xs text-slate-500">Local pattern analysis. Select a note to see its source line.</p>
-      {observations('Code guide',detail.notes)}
-      {observations('Review notes',detail.review)}
-      {detail.redacted && <p className="rounded bg-amber-50 p-2 text-amber-900">Some lines are masked. The comparison may omit changes on those lines.</p>}
-    </div>
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3 text-xs">
-      <span>{detail.base?'Base → Current':'Current source'} · Rows {offset+1}–{Math.min(offset+size,rows.length)} of {rows.length}</span>
-      <div className="flex gap-1"><button className={button} disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-size))}>Previous lines</button>
-        <button className={button} disabled={offset+size>=rows.length} onClick={()=>setOffset(offset+size)}>Next lines</button></div>
-    </div>
-    <div className="max-h-[55vh] overflow-auto bg-slate-950 py-3 font-mono text-xs leading-6 text-slate-200" tabIndex={0} aria-label="File source">
-      {rows.slice(offset,offset+size).map((row,i)=>{
-        const added=detail.base && !row.before;
-        const removed=!row.after;
-        const selected=active===offset+i;
-        return <div key={offset+i} id={selected?'dev-focus':undefined} className={'w-max min-w-full whitespace-pre pr-4 '+(selected?'bg-indigo-800':
-          removed?'bg-red-950 text-red-100':added?'bg-emerald-950 text-emerald-100':'')}>
-          <span className="inline-block select-none px-3 text-slate-400">{detail.base && String(row.before || '').padStart(5)+' '}
-            {String(row.after || '').padStart(5)} {removed?'-':added?'+':' '}</span>{row.text}
-        </div>;
-      })}
-    </div>
-  </article>;
-}
-
 function canLeave(dirty:{current:boolean}) {
   return !dirty.current || window.confirm('Leave this draft? Download it first to keep your edits. Completed actions will remain.');
 }
@@ -218,6 +158,7 @@ export default function DevPage() {
   const [catalog,setCatalog]=useState<Catalog>();
   const [repos,showRepos]=useState<Repositories>();
   const [page,setPage]=useState(1);
+  const [reviewOpen,focusReview]=useState(false);
   const [selected,select]=useState<{target:Target;project:Project}>();
   const [busy,lock]=useState(true);
   const [error,warn]=useState('');
@@ -271,14 +212,16 @@ export default function DevPage() {
       <nav className="flex flex-wrap items-center justify-between gap-3 text-slate-600">
         {selected ? <button className="inline-flex items-center gap-2" onClick={()=>{if (canLeave(dirty)) void reset();}}>
           <ArrowLeft size={16}/>All projects</button> : <span>Dev</span>}
-        {catalog && <span className="inline-flex items-center gap-2 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 font-medium text-violet-900"><LockKeyhole size={14}/>{catalog.changes?"Supervised changes":"Read-only"}</span>}
+        {catalog && <span className="inline-flex items-center gap-2 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 font-medium text-violet-900"><LockKeyhole size={14}/>{catalog.changes?"Supervised changes":catalog.reviews?"Read-only source":"Read-only"}</span>}
       </nav>
-      {!selected && <header><h1 className="text-4xl font-semibold tracking-tight">Projects</h1>
+      {!selected && !catalog?.reviews && <header><h1 className="text-4xl font-semibold tracking-tight">Projects</h1>
         <p className="mt-2 text-base text-slate-600">{catalog ? 'Open a website or repository to review its files, changes and checks.' :
           'Build websites, review code and check changes before release.'}</p></header>}
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-4 text-rose-900">{error} {!catalog && "Check your workspace and project access with an administrator."} <button className="underline" onClick={()=>void reset(true)}>Refresh</button></p>}
       {busy && <p role="status">Loading projects…</p>}
       {catalog && !busy && !selected && <>
+        {catalog.reviews && <ReviewHome key={catalog.context} catalog={catalog} onFocus={focusReview}/> }
+        {(!catalog.reviews||!reviewOpen) && <>
         {handoff && <WebsiteHandoff key={catalog.context+handoff} run={handoff} dev/>}
         {catalog.desktop && <DesktopPanel context={catalog.context}/>}
         {catalog.sandbox && <p className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-indigo-950">Cloud sandbox · Open a supported project file to review and approve an isolated syntax check.</p>}
@@ -302,7 +245,8 @@ export default function DevPage() {
               </>}
           </section>
         </div>
-        {catalog.websites && <WebsiteBuilder context={catalog.context} references={catalog.references}/>}
+        {catalog.prototypes ? <a className="font-semibold text-indigo-700 underline" href="/sites#prototypes">Build a prototype in Sites →</a> : catalog.websites && <WebsiteBuilder context={catalog.context} references={catalog.references}/>}
+        </>}
       </>}
       {selected && catalog && <ProjectReview audits={catalog.audits} websites={catalog.websites} dirty={dirty} changes={catalog.changes} git={catalog.git} sandbox={catalog.sandbox} scope={catalog.context} {...selected} open={target=>void load(target)} reset={()=>void reset()}/>}
     </div>

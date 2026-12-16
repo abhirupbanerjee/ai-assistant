@@ -208,7 +208,8 @@ export default function ChampPage() {
         start=p.year+'-'+p.month+'-'+p.day+start.slice(10);
       }
     }
-    const initial={...draft('',zone),context:day.context,threadId:day.threads.find(t=>t.id===thread)?.id || day.threads[0]?.id || '',
+    const follow=new URLSearchParams(location.search).get('reviewFollowUp')==='1';
+    const initial={...draft(follow?'Weekly health check of an approved public website':'',zone),context:day.context,threadId:day.threads.find(t=>t.id===thread)?.id || day.threads[0]?.id || '',
       forget:false,ask:false,quietStart:'',quietEnd:'',flex:0,binding:'',ceiling:'',requestId:crypto.randomUUID()};
     edit(r && plan?.champ ? {...initial,...plan.champ,threadId:r.thread_id,id:r.id,generation:r.generation,
       term:plan.term,urls:plan.urls.join('\n'),cadence:r.cadence,ceiling:String(plan.maxCents),

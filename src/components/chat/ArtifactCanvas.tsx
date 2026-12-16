@@ -6,6 +6,7 @@ import type { ArtifactCanvasItem, ArtifactComment, ArtifactPreviewReady } from '
 import { useArtifactComments } from '@/hooks/useArtifactComments';
 import { useTextSelection } from '@/hooks/useTextSelection';
 import type { TextSelection } from '@/hooks/useTextSelection';
+import {ReviewSummary} from '@/components/reviews/Chat';
 import CanvasToolbar from './CanvasToolbar';
 import HtmlViewer from './viewers/HtmlViewer';
 import DocumentViewer from './viewers/DocumentViewer';
@@ -328,5 +329,7 @@ function ArtifactCanvasContent({
 // A source/thread transition remounts drafts, async generations, page state and
 // selections together. Late responses cannot enter a different artifact pane.
 export default function ArtifactCanvas(props: ArtifactCanvasProps) {
+  const review=props.artifact.review;
+  if(review)return <ReviewSummary key={review.id+':'+review.version} {...review} close={props.onClose}/>;
   return <ArtifactCanvasContent key={`${props.threadId}:${props.artifact.source?.kind}:${props.artifact.source?.id}:${props.artifact.artifactId}`} {...props}/>;
 }

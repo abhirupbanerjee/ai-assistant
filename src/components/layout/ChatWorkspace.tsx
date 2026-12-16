@@ -11,6 +11,7 @@ import ChatWindow, { type ChatWindowRef } from '@/components/chat/ChatWindow';
 import ThreadSidebar from '@/components/layout/ThreadSidebar';
 
 import ArtifactsPanel from '@/components/chat/ArtifactsPanel';
+import {ReviewAccess} from '@/components/reviews/Chat';
 import ArtifactCanvas from '@/components/chat/ArtifactCanvas';
 import BrowserSessionViewer from '@/components/chat/viewers/BrowserSessionViewer';
 import MobileArtifactCanvas from '@/components/mobile/MobileArtifactCanvas';
@@ -82,6 +83,12 @@ function HomeContent({scope, visible, onThreadChange}: Props) {
   // would recreate handleOpenCanvas each render and break MessageBubble's
   // memoization. openCanvas is individually stable (useCallback with []).
   const { openCanvas } = canvasState;
+  useEffect(()=>{
+    const id=searchParams.get('devReview'),record=Number(searchParams.get('record'));
+    if(!visible || !id || !/^[0-9a-f-]{36}$/i.test(id) || !Number.isSafeInteger(record) || record<1)return;
+    openCanvas({artifactType:'unsupported',artifactId:'dev-'+id,review:{id,version:record},title:'Dev review',downloadUrl:''},[]);
+    window.history.replaceState(null,'','/chat');
+  },[visible,searchParams,openCanvas]);
 
   const [pendingArtifactComments, setPendingArtifactComments] = useState<ArtifactComment[]>([]);
 
@@ -441,7 +448,7 @@ function HomeContent({scope, visible, onThreadChange}: Props) {
             minSize={25}
           >
             <main className="flex flex-col min-h-0 h-full overflow-hidden bg-white">
-              <ErrorBoundary moduleName="ChatWindow">
+              <ReviewAccess><ErrorBoundary moduleName="ChatWindow">
                 <ChatWindow
                   ref={chatWindowRef}
                   activeThread={activeThread}
@@ -464,7 +471,7 @@ function HomeContent({scope, visible, onThreadChange}: Props) {
                   browserSessionId={canvasState.browserSessionId}
                   onBrowserSessionStarted={canvasState.openBrowserSession}
                 />
-              </ErrorBoundary>
+              </ErrorBoundary></ReviewAccess>
             </main>
           </Panel>
 

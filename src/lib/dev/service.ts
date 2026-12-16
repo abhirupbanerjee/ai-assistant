@@ -67,7 +67,12 @@ export async function devAccess(db:Store,user:number) {
   const context=hash(JSON.stringify([user,org,policy.revision,sites,git,git?process.env.DEV_GITHUB_REPOSITORIES:null,config.devSandboxEnabled?runner()?.origin:null,github?.account,github?.account_version,github?.version]));
   const organizations=coerceAllowlist(config.desktopOrganizations);
   const desktop=config.devDesktopEnabled && (!organizations.length || organizations.includes(String(org)));
-  return {context,github,sites,org,desktop,audits:config.devAuditsEnabled,changes,policyRevision:policy.revision,websites,references,git,sandbox:config.devSandboxEnabled};
+  const reviews=config.devReviewsEnabled;
+  const features={reviews,organization:org!==null,chatTransfer:reviews && config.devReviewChatEnabled,
+    followUp:reviews && config.devReviewChampEnabled && config.champEnabled && config.schedulesEnabled &&
+      config.backgroundEnabled && config.cloudEnabled && !!config.allowlist.trim() && !!policy.next?.isEnabled,
+    prototypes:websites && config.sitePrototypesEnabled};
+  return {features,context,github,sites,org,desktop,audits:config.devAuditsEnabled,changes,policyRevision:policy.revision,websites,references,git,sandbox:config.devSandboxEnabled};
 }
 
 export async function catalog(db:Store,user:number):Promise<Catalog> {
@@ -75,7 +80,7 @@ export async function catalog(db:Store,user:number):Promise<Catalog> {
   const sites=scope.sites ? (await sql<Catalog['sites'][number]>`SELECT id,name,stage FROM site_projects
     WHERE owner_id=${user} AND NOT deleting AND coalesce(draft_revision,live_revision) IS NOT NULL
     ORDER BY updated_at DESC`.execute(db)).rows:[];
-  return {context:scope.context,audits:scope.audits,websites:scope.websites,references:scope.references,changes:scope.changes,git:scope.git,github:!!scope.github,sites,desktop:scope.desktop,sandbox:scope.sandbox ? runner()?.origin : undefined};
+  return {...scope.features,context:scope.context,audits:scope.audits,websites:scope.websites,references:scope.references,changes:scope.changes,git:scope.git,github:!!scope.github,sites,desktop:scope.desktop,sandbox:scope.sandbox ? runner()?.origin : undefined};
 }
 
 function verifyPin(input:Input,pin:Pin) {
@@ -128,6 +133,8 @@ async function connector(grant:Grant,body:Input):Promise<ConnectorResult> {
   const response=await fetch(url+'/dev-review',{method:'POST',redirect:'error',cache:'no-store',
     signal:AbortSignal.timeout(32000),headers:{...identity,authorization:'Bearer '+token,'content-type':'application/json'},
     body:JSON.stringify(body)});
+  if (response.status===410) throw new SiteError('This pull request has closed. Choose a new candidate.',410);
+  if (response.status===403) throw denied();
   if (response.status===409) throw stale();
   if (response.status===413) throw new SiteError('Repository or file exceeds the review limits.',413);
   if (response.status===415) throw new SiteError('This file is not readable text.',415);

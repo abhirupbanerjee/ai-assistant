@@ -10,6 +10,10 @@ export const switches = {
   schedulesEnabled: 'Allow scheduled comparisons',
   handoffsEnabled: 'Owner-reviewed Champ to Dev website handoffs',
   champEnabled: 'Champ responsibilities and private reports',
+  devReviewsEnabled: 'Dev versioned design, source and cyber reviews',
+  devReviewChatEnabled: 'Dev review transfers with Chat',
+  devReviewChampEnabled: 'Dev review follow-up with Champ',
+  sitePrototypesEnabled: 'Sites prototype workspace and website builder',
   devEnabled: 'Dev read-only project reviews',
   devChangesEnabled: 'Dev file changes and isolated Python builds and tests',
   devAuditsEnabled: 'Dev project audits and authorized performance comparisons',
@@ -65,6 +69,10 @@ export function settings(config: Record<string, unknown>, strict = false): Setti
   const invalid = (key: string): never => { throw new Error('Invalid browser setting — ' + key); };
   for (const key of Object.keys(switches) as (keyof typeof switches)[]) {
     const value = config[key];
+    if (strict && value===undefined && ['devReviewsEnabled','devReviewChatEnabled','devReviewChampEnabled','sitePrototypesEnabled'].includes(key)) {
+      output[key]=false;
+      continue;
+    }
     if (strict && typeof value !== 'boolean') invalid(key);
     output[key] = ['autoEnabled','cloudEnabled','readOnly','screenshotEnabled','comparisonsEnabled'].includes(key) ? value !== false : value === true;
   }

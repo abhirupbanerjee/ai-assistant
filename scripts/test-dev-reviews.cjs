@@ -1,0 +1,183 @@
+// Run with a TypeScript require hook and TASK_TEST_SOCKET pointing at disposable PostgreSQL.
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const {randomUUID}=require('node:crypto');
+const {chromium}=require('playwright');
+const {buildSync}=require('esbuild');
+const {Pool}=require('pg');
+const {Kysely,PostgresDialect}=require('kysely');
+const {catalog}=require('../src/lib/dev/service');
+const {reviews}=require('../src/lib/dev/reviews/service');
+
+async function main(){
+  const socket=process.env.TASK_TEST_SOCKET;
+  assert.ok(socket?.startsWith('/'));
+  const schema='review_ui_'+randomUUID().replaceAll('-','');
+  const pool=new Pool({host:socket,port:5432,user:'pilot',database:'postgres',options:'-c search_path='+schema});
+  const db=new Kysely({dialect:new PostgresDialect({pool})});
+  const script=buildSync({stdin:{contents:`
+    import {createRoot} from 'react-dom/client';
+    import Dev from './src/app/(workspace)/dev/page';
+    import Sites from './src/app/sites/Prototypes';
+    import {ReviewSummary,ReviewAccess,SendToDev} from './src/components/reviews/Chat';
+    const q=new URLSearchParams(location.search);
+    createRoot(document.body).render(location.pathname==='/sites'?<Sites/>:location.pathname==='/chat'?
+      q.has('review')?<ReviewSummary id={q.get('review')} version={Number(q.get('record'))} close={()=>{}}/>:
+      <ReviewAccess><SendToDev id="msg" text="Two providers"/></ReviewAccess>:<Dev/>);
+  `,loader:'tsx',resolveDir:process.cwd()},bundle:true,jsx:'automatic',write:false,
+    tsconfig:'tsconfig.json',define:{'process.env':'{}','process.env.NODE_ENV':'"production"'}}).outputFiles[0].text;
+  const browser=await chromium.launch({executablePath:process.env.TEST_CHROMIUM_PATH});
+  await pool.query('CREATE SCHEMA '+schema);
+  try{
+    await pool.query(readFileSync('src/lib/db/schema/postgres.sql','utf8'));
+    await pool.query(`
+      INSERT INTO organizations(id,name) VALUES (7,'Example');
+      INSERT INTO users(id,email,role,active_organization_id) VALUES (1,'owner@test','user',7),(2,'reviewer@test','user',7);
+      INSERT INTO organization_memberships(user_id,organization_id) VALUES(1,7),(2,7);
+      INSERT INTO threads(id,user_id,organization_id,title) VALUES ('t',1,7,'Test');
+      INSERT INTO messages(id,thread_id,role,content) VALUES ('msg','t','user','Two providers');
+      INSERT INTO tool_configs(id,tool_name,is_enabled,config_json,updated_by)
+        VALUES ('a','browser_task_start',1,'{"devEnabled":true,"devReviewsEnabled":true,"devReviewChatEnabled":true}','test');`);
+    const errors=[];
+    for(const width of [1280,390]){
+      const page=await browser.newPage({viewport:{width,height:850}});
+      page.setDefaultTimeout(8000);
+      let actor=1,conflicts=0;
+      page.on('pageerror',e=>errors.push(e.message));
+      page.on('dialog',dialog=>dialog.accept());
+      await page.route('**/*',async route=>{
+        const req=route.request(),url=new URL(req.url());
+        assert.equal(url.origin,'https://fixture.test');
+        try{
+          if(url.pathname==='/api/dev')return await route.fulfill({json:{...await catalog(db,actor),prototypes:true}});
+          if(url.pathname==='/api/dev/reviews')return await route.fulfill({json:await reviews(db,actor,req.postDataJSON())});
+          assert.ok(!url.pathname.startsWith('/api/'),url.pathname);
+          return await route.fulfill({contentType:'text/html',body:'<!doctype html><html><body></body></html>'});
+        }catch(e){
+          if(e.status===409)conflicts++;else errors.push(e.message);
+          await route.fulfill({json:{error:e.message},status:e.status||400});
+        }
+      });
+      const go=async path=>{
+        await page.goto('https://fixture.test'+path);
+        if(process.env.REVIEW_CSS)await page.addStyleTag({path:process.env.REVIEW_CSS});
+        await page.addScriptTag({content:script});
+      };
+      const button=name=>page.getByRole('button',{name,exact:typeof name==='string'});
+      const click=name=>button(name).click();
+      const fit=async name=>{
+        if(process.env.REVIEW_CSS)assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width,name);
+        if(process.env.REVIEW_CAPTURES)await page.screenshot({path:process.env.REVIEW_CAPTURES+'/'+name+width+'.png'});
+      };
+      await go('/dev');
+      await button(/Design or review/).waitFor();
+      await fit('home');
+      await click(/Design or review/);
+      await page.getByLabel('Project name').fill('Provider performance');
+      await page.getByLabel('Scope and acceptance criteria').fill('Two providers');
+      await click('Technical design');
+      await click('Use dashboard example');
+      await page.getByLabel('Data owner confirmation reference').fill('Meeting record 2');
+      await click('Save draft');
+      await page.getByText(/Record 2$/).waitFor();
+      for(const view of ['C4 containers','Sequence','Field lineage']){
+        await click(view);
+        await page.locator('svg[id^="mermaid-canvas"]').first().waitFor({state:'attached',timeout:15000});
+        if(view==='C4 containers')await fit('diagram');
+        await click(view);
+      }
+      await fit('design');
+      await click('Decisions');
+      await page.getByText('Manage assignments').click();
+      await page.getByLabel('Independent reviewer email').fill('reviewer@test');
+      await click('Update assignments');
+      await page.getByText(/Reviewer #2/).waitFor();
+      await click('Submit for review');
+      await page.getByText(/v1 · Submitted/).waitFor();
+      const url=new URL(page.url()),id=url.searchParams.get('review');
+      actor=2;
+      await go(url.pathname+url.search);
+      await click('Decisions');
+      await page.getByLabel('Decision or revision rationale').fill('Validated design');
+      await click('Approve Technical design');
+      await page.getByText('Ready for reviewed scope').waitFor();
+      await fit('decision');
+      await click('Findings');
+      await page.getByLabel('Observation').fill('Missing data owner');
+      await click('Technical design');await click('Findings');
+      assert.equal(await page.getByLabel('Observation').inputValue(),'Missing data owner');
+      await click('Decisions');
+      await page.getByLabel('Decision or revision rationale').fill('Confirm with provider');
+      await click('Scope');await click('Decisions');
+      assert.equal(await page.getByLabel('Decision or revision rationale').inputValue(),'Confirm with provider');
+      await click('Findings');await click('Add comment');
+      await page.getByText(/Record 6$/).waitFor();
+      assert.equal(await page.getByLabel('Observation').inputValue(),'');
+      await click('Decisions');
+      assert.equal(await page.getByLabel('Decision or revision rationale').inputValue(),'Confirm with provider');
+      await click('History');await click('View record 1');
+      await page.getByText(/Historical snapshot/).waitFor();
+      await page.getByText(/Record 1$/).waitFor();
+      await click('Decisions');
+      await page.getByText(/Owner #1 · Independent reviewer unassigned/).waitFor();
+      await go('/dev');
+      await page.getByRole('link',{name:/Provider performance/}).first().waitFor();
+      await click('Needs my review');
+      assert.equal(await page.getByRole('link',{name:/Provider performance/}).count(),0);
+      await click('Recent work');
+      await page.getByRole('link',{name:/Provider performance/}).first().waitFor();
+      await go('/chat?review='+id+'&record=6');
+      await page.getByText('Two providers').waitFor();
+      actor=1;
+      await go('/chat');await click('Send to Dev');await click('Confirm excerpt');
+      await page.waitForURL('**/dev?review=*');
+      await go('/sites');
+      await click('Try synthetic data');
+      const frame=page.frameLocator('iframe');
+      await frame.getByText('66.7%').waitFor();
+      await frame.locator('#role').selectOption({label:'Steward'});
+      await frame.getByRole('button',{name:'Confirm date'}).click();
+      await frame.getByText('50%').waitFor();
+      await frame.getByRole('button',{name:'Reset example'}).click();
+      await frame.getByText('66.7%').waitFor();
+      await fit('prototype');
+      await go('/dev');await click(/Design or review/);
+      const scope=page.getByLabel('Scope and acceptance criteria');
+      await scope.fill('Local scope');
+      const key=new URL(page.url()).searchParams.get('review'),context=(await catalog(db,1)).context;
+      const other=(action,version,extra={})=>reviews(db,1,{id:key,context,action,version,request:randomUUID(),...extra});
+      await other('comment',1,{reason:'Concurrent comment'});
+      const save=()=>click(width<1024?'Save changes':'Save draft');
+      await save();
+      await page.getByText(/Review changed · Record 2/).waitFor();
+      assert.equal(JSON.parse(await page.getByLabel('Your unsaved copy').inputValue()).scope,'Local scope');
+      await fit('conflict');
+      await click('Merge my changes');await save();
+      await page.getByText(/Record 3$/).waitFor();
+      const saved=(await other('open',3)).body;
+      assert.equal(saved.messages[0].note.reason,'Concurrent comment');
+      assert.equal(saved.draft.scope,'Local scope');
+      await scope.fill('Local correction');
+      await other('save',3,{draft:{...saved.draft,title:'Remote name',scope:'Remote scope'}});
+      await save();
+      await page.getByText(/Both copies changed/).waitFor();
+      assert.equal(JSON.parse(await page.getByLabel('Latest saved copy').inputValue()).scope,'Remote scope');
+      await click('Merge my changes');
+      assert.equal(await page.getByLabel('Project name').inputValue(),'Remote name');
+      assert.equal(await scope.inputValue(),'Local correction');
+      await save();await page.getByText(/Record 5$/).waitFor();
+      await scope.fill('Discard this');
+      await other('comment',5,{reason:'Another concurrent action'});
+      await save();await click('Discard my changes');
+      assert.equal(await scope.inputValue(),'Local correction');
+      assert.equal(conflicts,3);
+      await page.close();
+      assert.deepEqual(errors,[]);
+      console.log('Passed review and prototype workflow at',width);
+    }
+  }finally{
+    await browser.close();
+    await pool.query('DROP SCHEMA '+schema+' CASCADE');await db.destroy();
+  }
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

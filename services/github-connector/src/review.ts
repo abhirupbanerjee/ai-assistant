@@ -44,17 +44,28 @@ export async function inspect(body:unknown,get:Get) {
   const {page,repo,pr,path,head,base,targetTip,action}=body as Record<string,unknown>;
   if (typeof page!=='number' || !Number.isSafeInteger(page) || page<1 || page>100 ||
       (action!=='catalog' && action!=='review' && action!=='file')) throw new ReviewError(400);
-  const rows=await get('/user/repos?affiliation=owner,collaborator,organization_member&sort=full_name&per_page=50&page='+page) as Repo[];
+  const list=async (n:number)=>await get('/user/repos?affiliation=owner,collaborator,organization_member&sort=full_name&per_page=50&page='+n) as Repo[];
+  const rows=await list(page);
   const repositories=rows.filter(r=>Number.isSafeInteger(r.id) && validName(r.full_name))
     .map(r=>({id:r.id,name:r.full_name,branch:r.default_branch}));
   if (action==='catalog') return {repositories,more:rows.length===50};
-  const project=repositories.find(r=>r.id===repo);
+  // The discovery page is a hint. Each reader has a different, changing catalog.
+  if (!Number.isSafeInteger(repo)) throw new ReviewError(400);
+  let project=repositories.find(r=>r.id===repo);
+  for (let n=1; !project && n<=100; n++) {
+    const batch=n===page?rows:await list(n);
+    const match=batch.find(r=>r.id===repo && validName(r.full_name));
+    if (match) project={id:match.id,name:match.full_name,branch:match.default_branch};
+    if (batch.length<50) break;
+  }
   if (!project) throw new ReviewError(403);
   const root='/repos/'+project.name;
   let revision:string, parent:string|null=null, tip:string|undefined, title=project.branch;
   if (pr!==undefined) {
     if (typeof pr!=='number' || !Number.isSafeInteger(pr) || pr<1) throw new ReviewError(400);
     const pull=await get(root+'/pulls/'+pr) as Pull;
+    // Only an authenticated member with a matching PR can receive this signal.
+    if (action==='review' && pull.state==='closed' && pull.number===pr && pull.base.repo.id===repo) throw new ReviewError(410);
     if (pull.state!=='open' || pull.number!==pr || pull.base.repo.id!==repo || pull.head.repo?.id!==repo ||
         !validSHA(pull.head.sha) || !validSHA(pull.base.sha)) throw new ReviewError(409);
     tip=pull.base.sha;

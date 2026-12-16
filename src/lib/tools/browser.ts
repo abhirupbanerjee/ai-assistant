@@ -186,7 +186,7 @@ export const browserTaskStartTool: ToolDefinition = {
     ) {
       errors.push('Allowed domains must be a comma-separated string or an array of strings');
     }
-    for (const key of ['profilesEnabled','backgroundEnabled','schedulesEnabled','comparisonsEnabled','champEnabled','handoffsEnabled','devEnabled','devChangesEnabled','devWebsitesEnabled','devAuditsEnabled','devGitEnabled','devDesktopEnabled','devSandboxEnabled','desktopScroll','fileTransfers','autoEnabled','cloudEnabled','desktopEnabled','desktopInternal','screenshotEnabled','readOnly']) {
+    for (const key of ['profilesEnabled','backgroundEnabled','schedulesEnabled','comparisonsEnabled','champEnabled','handoffsEnabled','devEnabled','devReviewsEnabled','devReviewChatEnabled','devReviewChampEnabled','sitePrototypesEnabled','devChangesEnabled','devWebsitesEnabled','devAuditsEnabled','devGitEnabled','devDesktopEnabled','devSandboxEnabled','desktopScroll','fileTransfers','autoEnabled','cloudEnabled','desktopEnabled','desktopInternal','screenshotEnabled','readOnly']) {
       if (config[key] !== undefined && typeof config[key] !== 'boolean') errors.push(key + ' must be a boolean');
     }
     try { browserHosts(config.allowlist); }

@@ -1,6 +1,7 @@
 export type CanvasMode = 'normal' | 'canvas' | 'browser';
 
 export interface ArtifactCanvasItem {
+  review?: {id:string;version:number};
   source?: { kind: 'upload' | 'output'; id: string };
   format?: string;
   artifactId: string;

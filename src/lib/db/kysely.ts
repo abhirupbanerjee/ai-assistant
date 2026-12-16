@@ -1,3 +1,4 @@
+import {migrateDevReviews} from './dev-review-migration';
 import { migrateChatRetention, runRetention } from '../chat-retention';
 import { migrateTaskRuns } from './task-run-migration';
 import { migrateBrowserSessions, purgeExpiredBrowserData } from './browser-migration';
@@ -2632,6 +2633,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await migrateStrictSourceReads(database);
   await migrateNotionAuthoring(database);
   await migrateStrictSourceRetry(database);
+  await runMigration(database, '2026-12-16-dev-reviews-v1', migrateDevReviews);
   await runMigration(database, '2026-12-11-site-hosting-v1', migrateSiteHosting);
   await runMigration(database, '2026-12-14-site-release-coordination', migrateSiteReleaseCoordination);
   await runMigration(database, '2026-12-14-site-storage-checkpoint', migrateSiteStorageCheckpoint);

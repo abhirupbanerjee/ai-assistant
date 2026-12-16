@@ -2,7 +2,7 @@
 
 import {useEffect,useState} from 'react';
 import {compare,type Detail,type Pin,type Target} from '@/lib/dev/review';
-import {CompareWebsite,SavedWebsite,type Saved} from './WebsiteBuilder';
+import {CompareWebsite,SavedWebsite,type Saved} from '../sites/BuildReview';
 import {proposedFix} from '@/lib/dev/website-design';
 import {syntaxLanguage} from '@/lib/dev/languages';
 

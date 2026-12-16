@@ -1,5 +1,7 @@
 'use client';
 
+import Prototypes from '@/app/sites/Prototypes';
+
 import RegionReview from '@/app/sites/RegionReview';
 import Link from 'next/link';
 import VisualReview from '@/app/sites/VisualReview';
@@ -116,6 +118,7 @@ export default function WebsitesPage() {
         <h1 className="text-4xl font-semibold tracking-tight">Sites</h1>
         <p className="mt-2 text-slate-600">Plan a website, preview changes privately and decide when to publish.</p>
       </header>
+      <Prototypes/>
       <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">Start here or ask Chat to build a site. Draft edits keep the live version unchanged. Each site includes a SQLite database and optional visitor sign-in.</p>
       {error && <p role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}</p>}
       {notice && <p role="status" className="rounded bg-green-50 p-3 text-green-800">{notice}</p>}

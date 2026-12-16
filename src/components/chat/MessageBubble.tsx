@@ -1,5 +1,6 @@
 'use client';
 
+import {SendToDev} from '@/components/reviews/Chat';
 import { displaySources } from '@/lib/tools/search-ranking';
 import { useState, useMemo, memo, useRef, useLayoutEffect } from 'react';
 import dynamic from 'next/dynamic';
@@ -703,6 +704,7 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
 
         <div className={`flex items-center justify-between gap-2 mt-2 ${isUser ? 'text-white/70' : 'text-gray-500'}`}>
           <span className="text-xs">{formatTime(message.timestamp)}</span>
+          {threadId && !workspaceId && message.id && !isStreaming && <SendToDev id={message.id} text={message.content}/>}
           {!isUser && !isStreaming && message.metadata && (
             <MetadataFooter metadata={message.metadata} />
           )}
