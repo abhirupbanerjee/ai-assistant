@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useCallback, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useCallback, useRef, useState } from 'react';
 
 interface UseDraftPersistenceOptions {
   debounceMs?: number;
+  scope: string;
+  creating: React.MutableRefObject<boolean>;
 }
 
 interface RestoredEvent {
@@ -27,78 +29,73 @@ export function useDraftPersistence(
   threadId: string | null,
   message: string,
   setMessage: (message: string) => void,
-  options: UseDraftPersistenceOptions = {}
+  options: UseDraftPersistenceOptions
 ) {
   const { debounceMs = 300 } = options;
-  const restoredForThread = useRef<string | null>(null);
+  const { scope, creating } = options;
+  const key = 'policybot:draft:' + scope + ':' + (threadId || 'new');
   const [restoredEvent, setRestoredEvent] = useState<RestoredEvent | null>(null);
   const [draftSaveError, setDraftSaveError] = useState<DraftSaveError | null>(null);
+  const [restoredKey, setRestoredKey] = useState<string>();
+  const previousKey = useRef<string | undefined>(undefined);
+  const pending = useRef<(() => void) | undefined>(undefined);
 
-  // Generate storage key based on thread ID
-  const getStorageKey = useCallback((id: string | null) => {
-    return `policybot:draft:${id || 'new'}`;
+  // Flush the previous conversation before restoring. A blank target must
+  // clear the field too, or its first render can save the previous message.
+  useLayoutEffect(() => {
+    if (previousKey.current === key) return;
+    const old = previousKey.current;
+    previousKey.current = key;
+    setRestoredKey(key);
+    setRestoredEvent(null);
+    pending.current?.();
+    try {
+      if (old && creating.current && threadId) {
+        creating.current = false;
+        localStorage.removeItem(old);
+        return;
+      }
+      const saved = localStorage.getItem(key) || '';
+      setMessage(saved);
+      if (saved) setRestoredEvent({ thread: threadId, previousValue: '' });
+    } catch {
+      setMessage('');
+      setDraftSaveError({ type: 'unknown', message: 'Draft storage unavailable' });
+    }
+  }, [key, threadId, creating, setMessage]);
+
+  useEffect(() => {
+    if (restoredKey !== key) return;
+    const save = () => {
+      if (pending.current !== save) return;
+      pending.current = undefined;
+      try {
+        if (message.trim()) localStorage.setItem(key, message);
+        else localStorage.removeItem(key);
+        setDraftSaveError(null);
+      } catch (error) {
+        const quota = error instanceof DOMException && error.name === 'QuotaExceededError';
+        setDraftSaveError({ type: quota ? 'quota' : 'unknown', message: quota ? 'Draft not saved — storage is full' : 'Failed to save draft' });
+      }
+    };
+    pending.current = save;
+    const timer = setTimeout(save, debounceMs);
+    return () => clearTimeout(timer);
+  }, [message, key, debounceMs, restoredKey]);
+
+  useEffect(() => {
+    const flush = () => pending.current?.();
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
   }, []);
 
-  // Save draft to localStorage (debounced)
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const key = getStorageKey(threadId);
-      if (message.trim()) {
-        try {
-          localStorage.setItem(key, message);
-          // Clear any previous save error on success
-          setDraftSaveError(null);
-        } catch (error) {
-          console.warn('Failed to save draft to localStorage:', error);
-          // Detect QuotaExceededError specifically
-          if (error instanceof DOMException && error.name === 'QuotaExceededError') {
-            setDraftSaveError({ type: 'quota', message: 'Draft not saved — storage is full' });
-          } else {
-            setDraftSaveError({ type: 'unknown', message: 'Failed to save draft' });
-          }
-        }
-      } else {
-        // Clear draft if message is empty
-        try {
-          localStorage.removeItem(key);
-        } catch (error) {
-          console.warn('Failed to clear draft from localStorage:', error);
-        }
-      }
-    }, debounceMs);
-
-    return () => clearTimeout(timer);
-  }, [message, threadId, debounceMs, getStorageKey]);
-
-
-  // Restore draft from localStorage on mount or threadId change (once per thread)
-  useEffect(() => {
-    // Only restore once per threadId to avoid re-restoring when user clears input
-    if (restoredForThread.current === threadId) return;
-    restoredForThread.current = threadId;
-
-    const key = getStorageKey(threadId);
-    try {
-      const savedDraft = localStorage.getItem(key);
-      if (savedDraft) {
-        setMessage(savedDraft);
-        // Emit restore event so caller can show feedback (e.g., Toast)
-        setRestoredEvent({ thread: threadId, previousValue: '' });
-      }
-    } catch (error) {
-      console.warn('Failed to restore draft from localStorage:', error);
-    }
-  }, [threadId, getStorageKey, setMessage]);
-
-  // Clear draft after successful send
   const clearDraft = useCallback(() => {
-    const key = getStorageKey(threadId);
-    try {
-      localStorage.removeItem(key);
-    } catch (error) {
-      console.warn('Failed to clear draft from localStorage:', error);
-    }
-  }, [threadId, getStorageKey]);
+    pending.current = undefined;
+    try { localStorage.removeItem(key); } catch { /* Storage is unavailable. */ }
+  }, [key]);
 
   // Dismiss the restored event (called after Toast is shown)
   const dismissRestoredEvent = useCallback(() => {

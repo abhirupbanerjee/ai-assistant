@@ -1,0 +1,133 @@
+// Render the actual workspace with synthetic account, routing and API responses.
+const { build } = require('esbuild');
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const postcss = require('postcss');
+const tailwind = require('tailwindcss');
+
+async function check() {
+  const fixtures = {
+    'next/navigation': 'export const useRouter=()=>({replace(){}}), usePathname=()=>location.pathname, useSearchParams=()=>new URLSearchParams(location.search);',
+    'next-auth/react': 'export const useSession=()=>({status:location.pathname==="/"?"unauthenticated":"authenticated",data:{user:{email:"tester@example.test",name:"Test user",role:"admin"}}}),signOut=()=>{};',
+    'next/link': 'export default function Link({href,children,onClick,...props}){return <a {...props} href={href} onClick={e=>{onClick?.(e);e.preventDefault();history.pushState(null,"",href);window.renderApp()}}>{children}</a>}',
+    'next/dynamic': 'import {lazy} from "react";export default loader=>lazy(loader);',
+  };
+  const [bundle, css] = await Promise.all([
+    build({stdin:{loader:'tsx',resolveDir:process.cwd(),contents:
+      "import {createRoot} from 'react-dom/client';"+
+      "import {ToastProvider} from './src/contexts/ToastContext';"+
+      "import Landing from './src/app/page';"+
+      "import Shell from './src/components/layout/WorkspaceShell';"+
+      "import Champ from './src/app/(workspace)/champ/page';"+
+      "import Dev from './src/app/(workspace)/dev/page';"+
+      "const root=createRoot(document.body);window.renderApp=()=>root.render(location.pathname==='/'?<Landing/>:<ToastProvider><Shell scope='fixture' email='tester@example.test' brand='ABAI' icon='ai-neural' organization='AB'>{location.pathname==='/dev'?<Dev/>:location.pathname==='/champ'?<Champ/>:null}</Shell></ToastProvider>);window.renderApp();"},
+      plugins:[{name:'local-ui',setup(b){
+        b.onResolve({filter:/^(?:next\/(?:navigation|link|dynamic)|next-auth\/react)$/},a=>({path:a.path,namespace:'fixture'}));
+        b.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents:fixtures[a.path],resolveDir:process.cwd(),loader:'tsx'}));
+      }}],bundle:true,write:false,jsx:'automatic',define:{'process.env':'{}','process.env.NODE_ENV':'"production"'},loader:{'.css':'empty'}}),
+    postcss([tailwind('./tailwind.config.ts')]).process(readFileSync('src/app/globals.css','utf8'),{from:'src/app/globals.css'}),
+  ]);
+  const browser=await chromium.launch({executablePath:process.env.TEST_CHROMIUM_PATH});
+  try {
+    for (const width of [1280,768,390,320]) {
+      const page=await browser.newPage({viewport:{width,height:850}});
+      const errors=[];
+      page.on('pageerror',e=>{errors.push(e.message);console.error(e.message.slice(0,200))});
+      page.setDefaultTimeout(5000);
+      const thread={id:'one',title:'Meeting notes',categories:[],createdAt:new Date(),updatedAt:new Date()};
+      const models=[{id:'local',displayName:'Local',enabled:true,isDefault:true}];
+      const responses={
+        '/api/branding':{botName:'ABAI'},
+        '/api/task-runs':{available:true,champ:true,dev:false,unread:0},
+        '/api/user/subscriptions':{subscriptions:[{categoryId:1,categoryName:'AB',isActive:true},{categoryId:2,categoryName:'Research',isActive:true}]},
+        '/api/models':{models},'/api/threads/one/model':{models,availableModels:models,effectiveModel:'local',effectiveModelValid:true},
+        '/api/threads/one':{...thread,messages:[],uploads:[]},
+        '/api/threads/one/sources':{policy:{version:1,mode:'auto',webEnabled:true},revision:0,providerBindings:{}},
+        '/api/browser-sessions/desktop':{enabled:true,auto:true,cloud:true},
+        '/api/connectors/sources':{bindings:[],providers:[]},
+        '/api/champ':{enabled:false,activity:[{id:'report',state:'completed',objective:'Monthly report',coverage:'complete',created_at:new Date()}],responsibilities:[],threads:[]},
+      };
+      await page.route('**/*',route=>{
+        const req=route.request(), path=new URL(req.url()).pathname;
+        if(req.resourceType()==='document') return route.fulfill({contentType:'text/html',body:'<html><body></body></html>'});
+        if(path==='/api/dev')return route.fulfill({status:403,json:{error:'Dev access is unavailable.'}});
+        if(path==='/api/threads')return route.fulfill({json:req.method()==='POST'?thread:{threads:[thread],total:1}});
+        return route.fulfill({json:responses[path]||{}});
+      });
+      const open=async path=>{
+        await page.goto('https://workspace.test'+path);
+        await page.addStyleTag({content:css.css});
+        await page.addScriptTag({content:bundle.outputFiles[0].text});
+      };
+      const click=name=>page.getByRole('button',{name,exact:typeof name==='string'}).click();
+      const nav=name=>page.getByRole('link',{name,exact:true}).click();
+      const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      const snap=async name=>{
+        if(process.env.WORKSPACE_PREVIEWS)await page.screenshot({path:process.env.WORKSPACE_PREVIEWS+'/'+name+'-'+width+'.png',fullPage:true});
+      };
+      await open('/');
+      await page.getByText(/meeting notes/).waitFor();
+      await snap('personal');
+      await click('For my organization');
+      await page.getByText(/regulator/).first().waitFor();
+      await fits();
+      await snap('front');
+      await page.getByText('What can leave the workspace?').click();
+      await page.getByText(/Cloud models can receive prompts/).waitFor();
+      await click(/Explore Champ/);
+      assert.equal(await page.getByRole('link',{name:'Sign in to Champ'}).getAttribute('href'),'/auth/signin?callbackUrl=%2Fchamp');
+      await open('/chat');
+      const message=page.getByRole('textbox',{name:'Message',exact:true});
+      await message.waitFor();
+      await page.getByText('Select category',{exact:true}).waitFor();
+      await fits();
+      await click(/Model · Local/);
+      await click('Auto (recommended)');
+      await page.getByText('Model · Auto',{exact:true}).waitFor();
+      await snap('chat');
+      await click('Select a category');
+      await page.getByRole('option',{name:'Research'}).click();
+      await page.getByRole('button',{name:'Category: Research'}).waitFor();
+      await click('Research a topic');
+      const draft=await message.inputValue();
+      assert.match(draft,/Research/);
+      await nav('Champ');
+      const report=page.getByRole('button',{name:/Monthly report/});
+      await report.waitFor();
+      assert.ok(await report.isDisabled());
+      await nav('Dev');
+      await page.getByRole('alert').waitFor();
+      assert.equal(await page.getByText('Read-only').count(),0);
+      await nav('Chat');
+      assert.equal(await message.inputValue(),draft);
+      await click('Recent chats');
+      await click('Meeting notes');
+      await page.waitForFunction(()=>document.querySelector('textarea[aria-label=Message]')?.value==='');
+      await message.fill('Private thread draft');
+      await click('New chat');
+      await page.waitForFunction(d=>document.querySelector('textarea[aria-label=Message]')?.value===d,draft);
+      await open('/chat');
+      await page.waitForFunction(d=>document.querySelector('textarea[aria-label=Message]')?.value===d,draft);
+      if(width<768) await click('Workspace menu');
+      await nav('Files & outputs');
+      await page.getByText('Choose a chat to see its files').waitFor();
+      await click('Meeting notes');
+      await page.getByText('Artifacts',{exact:true}).first().waitFor();
+      if(width<768) await page.keyboard.press('Escape');
+      await click('New chat');
+      await page.waitForFunction(d=>document.querySelector('textarea[aria-label=Message]')?.value===d,draft);
+      await click(/Attach content/);
+      await page.getByText('Add Content',{exact:true}).waitFor();
+      assert.equal(await message.inputValue(),draft);
+      await page.keyboard.press('Escape');
+      await page.getByText('Tools & sources',{exact:true}).click();
+      await page.getByLabel('Answer source mode').waitFor();
+      await fits();
+      assert.deepEqual(errors,[]);
+      await page.close();
+      console.log('Workspace checks passed at',width);
+    }
+  } finally {await browser.close()}
+}
+check().catch(e=>{console.error(e);process.exitCode=1});

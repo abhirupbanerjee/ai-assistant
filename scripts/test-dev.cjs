@@ -7,11 +7,11 @@ async function smoke() {
   const script=buildSync({stdin:{contents:`
     import {createRoot} from 'react-dom/client';
     import Admin from './src/components/admin/LoadTestConfig';
-    import Dev from './src/app/dev/page';
-    import TaskCenter from './src/components/chat/TaskCenter';
-    createRoot(document.body).render(location.pathname==='/chat'?<TaskCenter/>:location.pathname==='/admin'?<Admin config={{allowedDomains:['qa.example.test']}} onChange={()=>{}} disabled={false}/>:<Dev/>);
+    import Dev from './src/app/(workspace)/dev/page';
+    import WorkspaceNav from './src/components/layout/WorkspaceNav';
+    createRoot(document.body).render(location.pathname==='/chat'?<WorkspaceNav pathname="/chat"/>:location.pathname==='/admin'?<Admin config={{allowedDomains:['qa.example.test']}} onChange={()=>{}} disabled={false}/>:<Dev/>);
   `,loader:'tsx',resolveDir:process.cwd()},bundle:true,jsx:'automatic',write:false,
-    tsconfig:'tsconfig.json',define:{'process.env.NODE_ENV':'"production"'}}).outputFiles[0].text;
+    tsconfig:'tsconfig.json',define:{'process.env':'{}','process.env.NODE_ENV':'"production"'}}).outputFiles[0].text;
   const browser=await chromium.launch({executablePath:process.env.TEST_CHROMIUM_PATH});
   try {
     const page=await browser.newPage({viewport:{width:1360,height:850}});
@@ -90,6 +90,7 @@ async function smoke() {
     const click=name=>button(name).click();
     await page.goto('https://local.test/chat');
     await page.addScriptTag({content:script});
+    assert.deepEqual(errors,[]);
     await page.getByRole('link',{name:'Dev'}).click();
     await page.waitForURL('**/dev');
     await page.addScriptTag({content:script});

@@ -94,7 +94,7 @@ export function Changes({query,detail,name,target,destination,git,dirty,version}
   return <section className="space-y-3 rounded-xl border bg-white p-4">
     <h2 className="break-all font-semibold">Private draft · {detail.path}</h2>
     <p className="text-xs text-slate-600">One file in this tab. Leaving this view clears the draft and pending decisions. Download before leaving.</p>
-    <textarea aria-label="Draft contents" className="w-full rounded-lg border p-3 font-mono text-xs" rows={10}
+    <textarea data-unsaved-dev-draft={draft!==original && !receipt?.saved || undefined} aria-label="Draft contents" className="w-full rounded-lg border p-3 font-mono text-xs" rows={10}
       spellCheck={false} value={draft} disabled={busy || !!decision || !!receipt?.branch && receipt.next!=='branch'} onChange={e=>change(e.target.value)}/>
     <p className="text-xs">{bytes.toLocaleString()} / 131,072 bytes · {remote?'GitHub actions require separate approval.':version!==undefined?'Save a private revision after reviewing the draft.':'Download only. No publishing.'}</p>
     {!decision && fix && <button className={button} onClick={()=>change(fix.replaceAll('\r\n','\n'))}>Propose mobile layout fixes</button>}

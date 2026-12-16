@@ -35,27 +35,27 @@ const scrollPositions = new Map<string, StoredScrollPosition>();
  *   // Restore after loading a thread:
  *   restoreScroll(threadId);
  */
-export function useScrollMemory(containerRef: RefObject<HTMLDivElement | null>) {
+export function useScrollMemory(containerRef: RefObject<HTMLDivElement | null>, scope = '') {
   const pendingRestore = useRef<{ threadId: string; attempts: number } | null>(null);
 
   const saveScroll = useCallback(
     (threadId: string) => {
       const container = containerRef.current;
       if (container && threadId) {
-        scrollPositions.set(threadId, {
+        scrollPositions.set(scope + '/' + threadId, {
           offset: container.scrollTop,
           version: SCROLL_MEMORY_VERSION,
         });
       }
     },
-    [containerRef],
+    [containerRef, scope],
   );
 
   const restoreScroll = useCallback(
     (threadId: string) => {
       if (!threadId) return;
 
-      const saved = scrollPositions.get(threadId);
+      const saved = scrollPositions.get(scope + '/' + threadId);
       const container = containerRef.current;
 
       if (container && saved && saved.version === SCROLL_MEMORY_VERSION) {
@@ -68,7 +68,7 @@ export function useScrollMemory(containerRef: RefObject<HTMLDivElement | null>) 
         });
       }
     },
-    [containerRef],
+    [containerRef, scope],
   );
 
   /**
@@ -80,7 +80,7 @@ export function useScrollMemory(containerRef: RefObject<HTMLDivElement | null>) 
       if (!pendingRestore.current || pendingRestore.current.threadId !== threadId) return;
 
       const container = containerRef.current;
-      const saved = scrollPositions.get(threadId);
+      const saved = scrollPositions.get(scope + '/' + threadId);
 
       if (container && saved && saved.version === SCROLL_MEMORY_VERSION) {
         const hasContent = container.scrollHeight > container.clientHeight;
@@ -95,7 +95,7 @@ export function useScrollMemory(containerRef: RefObject<HTMLDivElement | null>) 
         pendingRestore.current = null;
       }
     },
-    [containerRef],
+    [containerRef, scope],
   );
 
   /**
@@ -110,8 +110,8 @@ export function useScrollMemory(containerRef: RefObject<HTMLDivElement | null>) 
    * Clear saved scroll position for a thread (e.g. on new message sent).
    */
   const clearScroll = useCallback((threadId: string) => {
-    scrollPositions.delete(threadId);
-  }, []);
+    scrollPositions.delete(scope + '/' + threadId);
+  }, [scope]);
 
   return { saveScroll, restoreScroll, confirmRestore, cancelRestore, clearScroll };
 }

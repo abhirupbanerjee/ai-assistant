@@ -35,6 +35,7 @@ export function useKeyboardShortcuts({
     if (disabled || isMobile) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open], [data-modal-root="true"], [role="dialog"][aria-modal="true"]:not([aria-hidden="true"])')) return;
       // Ignore if target is an input/textarea/contenteditable (except our textarea)
       const target = e.target as HTMLElement;
       const isOtherInput =

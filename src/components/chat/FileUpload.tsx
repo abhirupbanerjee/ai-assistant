@@ -96,6 +96,7 @@ interface ImageCapabilities {
 }
 
 interface FileUploadProps {
+  onPrepare?: () => Promise<boolean>;
   threadId: string | null;
   currentUploads: string[];
   onUploadComplete: (result: { filename: string; item?: import('@/types').ThreadUploadItem }) => void;
@@ -148,6 +149,7 @@ function generateId(): string {
 }
 
 export default function FileUpload({
+  onPrepare,
   threadId,
   currentUploads,
   onUploadComplete,
@@ -590,9 +592,9 @@ export default function FileUpload({
   return (
     <>
       <button
-        onClick={() => setIsModalOpen(true)}
-        disabled={disabled || !threadId}
-        className="p-2 text-gray-500 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-200"
+        onClick={async () => { if (threadId || await onPrepare?.()) setIsModalOpen(true); }}
+        disabled={disabled || (!threadId && !onPrepare)}
+        className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
         title="Attach content (File, Web URL, YouTube)"
         aria-label="Attach content (File, Web URL, YouTube)"
         onMouseEnter={(e) => {
@@ -604,7 +606,7 @@ export default function FileUpload({
           e.currentTarget.style.color = '';
         }}
       >
-        <Paperclip size={20} />
+        <Paperclip size={16} />{onPrepare && "Attach"}
       </button>
 
       <Modal

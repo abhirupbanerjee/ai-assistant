@@ -56,7 +56,7 @@ export default function SourcePolicyControls({ controls, disabled, categoryId }:
       <a className="underline" href="/profile">Manage connected sources</a>
     </div>
     {selected && <p className="mt-1 text-gray-600">Web, history, memory and uploads are not evidence. At least one available source is required. Your Auto web preference is preserved.</p>}
-    {selected && <p className="mt-1 text-gray-600">Choose a supported named model below; Auto model selection is not supported for Selected sources. This chat is read-only. Use the separately authorized Notion draft panel for writes.</p>}
+    {selected && <p className="mt-1 text-gray-600">Choose a supported named model; Auto model selection is not supported for Selected sources. This chat is read-only. Use the separately authorized Notion draft panel for writes.</p>}
     {selection.policy.mode === 'selected' && selection.policy.sources.includes('notion') && selection.bindingId && selection.threadId &&
       <NotionDraftTaskPanel key={`${selection.threadId}:${selection.bindingId}:${selection.revision}`} bindingId={selection.bindingId}
         threadId={selection.threadId} sourcePolicyRevision={selection.revision} />}

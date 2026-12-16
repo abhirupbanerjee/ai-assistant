@@ -44,6 +44,8 @@ interface WelcomeConfig {
 }
 
 interface ChatWindowProps {
+  visible: boolean;
+  draftScope: string;
   activeThread?: Thread | null;
   onThreadCreated?: (thread: Thread) => void;
   userSubscriptions?: UserSubscription[];
@@ -115,6 +117,8 @@ function InputFallback() {
 
 const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindow({
   activeThread,
+  visible,
+  draftScope,
   onThreadCreated,
   userSubscriptions = [],
   brandingName = 'AI Assistant',
@@ -210,8 +214,8 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       };
     } else {
       return {
-        title: 'GEA Global Assistant',
-        subtitle: brandingSubtitle || 'Ask questions about GEA Global',
+        title: brandingName,
+        subtitle: brandingSubtitle || 'Ask a question or choose a category.',
       };
     }
   };
@@ -287,7 +291,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   const prevMessageCountRef = useRef(0);
 
   // Per-thread scroll position memory
-  const { saveScroll, restoreScroll, confirmRestore, cancelRestore } = useScrollMemory(messagesContainerRef);
+  const { saveScroll, restoreScroll, confirmRestore, cancelRestore } = useScrollMemory(messagesContainerRef, draftScope);
 
   // Sync scroll state to mobile menu context
   useEffect(() => {
@@ -995,9 +999,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   // Combined error from local state or streaming state
   const displayError = error || streamingState.error;
 
-  const handleStarterSelect = useCallback((prompt: string) => {
-    sendMessage(prompt);
-  }, [sendMessage]);
+  const [starter, setStarter] = useState<{ prompt: string }>();
 
   const handleRegenerate = useCallback((messageId: string) => {
     if (streamingState.isStreaming) return;
@@ -1149,16 +1151,20 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   }, [abortStreaming, streamingState]);
 
   const categoryChipSlot = useMemo(() => {
-    return !threadId ? (
+    if (threadId) {
+      const names = activeThread?.categories?.map(category => category.name).join(', ');
+      return names ? <span className="max-w-full truncate rounded-full border border-slate-200 px-3 py-2 text-sm text-slate-600" title={names}>
+        Category · {names}
+      </span> : null;
+    }
+    return (
       <CategoryChip
         subscriptions={userSubscriptions}
         selectedCategoryId={pendingCategoryId}
         onSelect={setPendingCategoryId}
-        disabled={!!threadId}
-        readOnly={!!activeThread}
       />
-    ) : null;
-  }, [threadId, userSubscriptions, pendingCategoryId, activeThread?.id]);
+    );
+  }, [threadId, userSubscriptions, pendingCategoryId, activeThread?.categories]);
 
   const attachmentChipsSlot = useMemo(() => (
     <AttachmentChipsRow
@@ -1171,11 +1177,18 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     />
   ), [uploads, urlSources, pendingUploads, pendingUrlSources, handleRemoveUpload, handleRemoveUrlSource]);
 
-  const hasFirstContent = messages.length > 0 || archivedMessages.length > 0 || loading || displayError;
+  const hasFirstContent = !!(messages.length || archivedMessages.length || loading || displayError || streamingState.isStreaming);
+  const requireSources = !!(sourceControls.blocked || sourceControls.error || sourceControls.loadError || sourceControls.selection.policy.mode === 'selected');
 
   return (
 
-    <div className={`flex-1 flex flex-col min-w-0 min-h-0 ${EDGE_TO_EDGE_MOBILE_HEADER ? '' : 'pt-[calc(env(safe-area-inset-top,0px)+64px)] md:pt-0'}`}>
+    <div className={'flex min-h-0 min-w-0 flex-1 flex-col '+(hasFirstContent?'':'overflow-y-auto')}>
+      {!hasFirstContent && <div className="mx-auto w-full max-w-4xl px-4 pb-5 pt-5 md:px-9 md:pt-9">
+        <h1 className="text-balance text-3xl font-bold tracking-tight text-slate-900 lg:text-4xl">
+          {fetchedCategoryWelcome?.title || categoryWelcome?.title || 'What would you like to work on?'}
+        </h1>
+        <p className="mt-2 text-base text-slate-600">{fetchedCategoryWelcome?.message || categoryWelcome?.message || 'Ask, explore, write, and create with Chat.'}</p>
+      </div>}
       {/* Summarization Banner — reserve only the device status-bar/notch inset;
           the fixed FABs intentionally overlay this scrollable content. */}
       <ChatSummaryBanner
@@ -1190,7 +1203,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       <div
         ref={messagesContainerRef}
         onScroll={handleMessagesScroll}
-        className={`flex-1 min-h-0 overflow-y-auto p-4 scroll-container relative group${streamingState.isStreaming ? ' is-streaming' : ''}`}
+        className={`${hasFirstContent ? "flex-1 overflow-y-auto p-4" : "hidden"} min-h-0 scroll-container relative group${streamingState.isStreaming ? ' is-streaming' : ''}`}
       >
         {/* Mobile scroll-start clearance reserves only the device status-bar/notch
             inset. Messages intentionally scroll underneath the fixed FABs. */}
@@ -1201,18 +1214,6 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
             aria-hidden="true"
           />
         )}
-
-            {messages.length === 0 && archivedMessages.length === 0 && !loading && (
-              <ChatWelcome
-                title={welcomeContent.title}
-                message={welcomeContent.message}
-                starterPrompts={starterPrompts}
-                globalStarterPrompts={globalStarterPrompts || []}
-                loadingStarters={loadingStarters}
-                loading={loading}
-                onStarterSelect={handleStarterSelect}
-              />
-            )}
 
         {/* Archived messages (from before summarization) */}
         {archivedMessages.map((message, idx) => (
@@ -1564,9 +1565,16 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       </div>
 
        {/* Input (wrapped in ErrorBoundary for resilience) */}
+       <div className={'mx-auto w-full shrink-0 '+(hasFirstContent?'max-w-5xl px-2 md:px-4 has-[details[open]]:max-h-[75%] has-[details[open]]:overflow-y-auto':'max-w-4xl px-4 md:px-9')}>
        <ErrorBoundary moduleName="MessageInput" fallback={<InputFallback />}>
-         <SourcePolicyControls controls={sourceControls} disabled={loading} categoryId={resolveChatCategoryId(null, activeThread) ?? pendingCategoryId} />
          <MessageInput onOpenBrowser={onBrowserSessionStarted}
+           visible={visible}
+           draftScope={draftScope}
+           starter={starter}
+           welcome={!hasFirstContent}
+           onStartThread={createThread}
+           requireSources={requireSources}
+           sourceControls={<SourcePolicyControls controls={sourceControls} disabled={loading} categoryId={resolveChatCategoryId(null, activeThread) ?? pendingCategoryId} />}
            onSend={sendMessage}
            disabled={loading || sourceControls.blocked}
            modelReady={modelReady}
@@ -1597,8 +1605,14 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
            }
          />
        </ErrorBoundary>
-
-
+       {!hasFirstContent && <ChatWelcome
+         title={welcomeContent.title} message={welcomeContent.message}
+         starterPrompts={starterPrompts} globalStarterPrompts={globalStarterPrompts || []}
+         loadingStarters={loadingStarters} loading={loading}
+         onStarterSelect={prompt=>setStarter({prompt})}
+       />}
+       <p className="pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 text-xs text-slate-500">Check important information. &nbsp; / tools &nbsp; · &nbsp; @ agents</p>
+       </div>
     </div>
   );
 });

@@ -166,7 +166,7 @@ async function smoke() {
     const schedule=await page.evaluate(()=>window.ops.at(-1));
     assert.equal(schedule.catchUp,true);
     assert.equal(schedule.cadence,'weekly');
-    await click('Tasks 1 unread');
+    await click(/Tasks & approvals.*1.*unread/);
     await page.getByText('Source excerpts changed',{exact:false}).waitFor();
     await page.getByLabel('Mute routine completions').click();
     await page.getByRole('checkbox',{name:'Mute routine completions',checked:true}).waitFor();

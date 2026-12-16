@@ -70,7 +70,7 @@ export default function CategoryChip({
       const rect = buttonRef.current!.getBoundingClientRect();
       setDropdownPos({
         top: rect.top,
-        left: rect.left,
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - 328)),
       });
     };
 
@@ -125,7 +125,7 @@ export default function CategoryChip({
   const selectedCategory = subscriptions.find(s => s.categoryId === selectedCategoryId);
 
   const filteredSubscriptions = (() => {
-    if (!filterText.trim()) return subscriptions;
+    if (!filterText.trim()) return [...subscriptions].sort((a,b) => Number(recentCategoryIds.includes(b.categoryId)) - Number(recentCategoryIds.includes(a.categoryId)));
     const query = filterText.toLowerCase();
     return subscriptions.filter(s => s.categoryName.toLowerCase().includes(query));
   })();
@@ -146,7 +146,7 @@ export default function CategoryChip({
   // Read-only badge (for active threads)
   if (readOnly && selectedCategory) {
     return (
-      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium bg-gray-100 text-gray-700 border border-gray-300">
+      <div className="inline-flex max-w-full items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium bg-gray-100 text-gray-700 border border-gray-300">
         <span className="truncate">{selectedCategory.categoryName}</span>
         <span className="text-xs font-semibold text-gray-500 ml-1 px-2 py-0.5 bg-gray-200 rounded">
           Active
@@ -155,15 +155,10 @@ export default function CategoryChip({
     );
   }
 
-  // Recent categories that are still valid subscriptions
-  const validRecentCategories = recentCategoryIds
-    .map(id => subscriptions.find(s => s.categoryId === id))
-    .filter(Boolean) as UserSubscription[];
-
   return (
-    <div className="inline-flex items-center gap-2 flex-wrap" ref={wrapperRef}>
+    <div className="inline-flex max-w-full items-center gap-2 flex-wrap" ref={wrapperRef}>
       <div
-        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
+        className={`inline-flex max-w-full items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
           selectedCategory
             ? 'bg-blue-100 text-blue-700 border border-blue-200 hover:bg-blue-200'
             : 'bg-gray-100 text-gray-600 border border-gray-300 hover:bg-gray-200'
@@ -174,7 +169,7 @@ export default function CategoryChip({
           type="button"
           onClick={() => !disabled && setIsOpen(!isOpen)}
           disabled={disabled || readOnly}
-          className="inline-flex items-center gap-2 disabled:cursor-not-allowed"
+          className="inline-flex min-w-0 items-center gap-2 disabled:cursor-not-allowed"
           aria-haspopup="listbox"
           aria-expanded={isOpen}
           aria-label={selectedCategory ? `Category: ${selectedCategory.categoryName}` : 'Select a category'}
@@ -201,37 +196,14 @@ export default function CategoryChip({
         )}
       </div>
 
-      {/* Quick-pick recent categories */}
-      {!selectedCategoryId && !isOpen && validRecentCategories.length > 0 && (
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {validRecentCategories.map((sub) => (
-            <button
-              key={sub.categoryId}
-              onClick={() => handleSelect(sub.categoryId)}
-              className="px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors"
-              title={sub.categoryName}
-            >
-              {sub.categoryName}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Inline hint when required but not selected and no recent categories */}
-      {subscriptions.length > 1 && !selectedCategoryId && validRecentCategories.length === 0 && (
-        <span className="text-xs text-gray-500 hidden sm:inline">
-          Pick a category
-        </span>
-      )}
-
       {/* Portal dropdown — rendered at body level with fixed positioning */}
       {isOpen && subscriptions.length > 1 && dropdownPos && (
         <Portal>
           <div
             ref={portalDropdownRef}
             data-category-dropdown="true"
-            className="fixed w-max min-w-[14rem] bg-white rounded-lg shadow-lg border border-gray-200 z-[9999] flex flex-col"
-            style={{ bottom: `calc(100vh - ${dropdownPos.top}px + 4px)`, left: dropdownPos.left }}
+            className="fixed w-max max-w-[min(20rem,94vw)] min-w-[14rem] bg-white rounded-lg shadow-lg border border-gray-200 z-[9999] flex flex-col"
+            style={{ bottom: `calc(100vh - ${dropdownPos.top}px + 4px)`, left: dropdownPos.left, maxHeight: dropdownPos.top-10 }}
             role="listbox"
           >
             {/* Search input */}

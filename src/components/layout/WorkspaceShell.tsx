@@ -1,0 +1,89 @@
+'use client';
+
+import dynamic from 'next/dynamic';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { signOut, useSession } from 'next-auth/react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Files, HelpCircle, LogOut, Menu, Settings, User, X } from 'lucide-react';
+import BotIcon from '@/components/ui/BotIcon';
+import TaskCenter from '@/components/chat/TaskCenter';
+import WorkspaceNav from './WorkspaceNav';
+
+const ChatWorkspace = dynamic(() => import('./ChatWorkspace'));
+const item = 'flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm text-slate-700 hover:bg-white hover:text-blue-700';
+
+type Props = {scope:string; email:string; organization?:string; brand:string; icon:string; children:ReactNode};
+
+export default function WorkspaceShell({scope,email,organization,brand,icon,children}:Props) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { data: session, status } = useSession();
+  const [menu, setMenu] = useState(false);
+  const [thread, setThread] = useState<string>();
+  const chat = pathname === '/chat';
+  const [visited, setVisited] = useState(chat);
+  const role = (session?.user as {role?:string})?.role;
+  const admin = role === 'admin' || role === 'super_admin';
+  const changed = status === 'authenticated' && session.user?.email !== email;
+
+  useEffect(() => {
+    if (status === 'unauthenticated') router.replace('/auth/signin');
+    else if (changed) router.refresh();
+  }, [status, changed, router]);
+
+  useEffect(() => {
+    if (chat) setVisited(true);
+    setMenu(false);
+  }, [chat, pathname]);
+
+  if (changed || status !== 'authenticated') return <p className="p-6" role="status">Opening workspace…</p>;
+
+  return <div className="min-h-dvh bg-white text-slate-900" onClickCapture={event=>{
+    // Client-side navigation bypasses the browser's beforeunload warning.
+    if (event.target instanceof Element && event.target.closest('a[href]') &&
+        document.querySelector('[data-unsaved-dev-draft]') &&
+        !window.confirm('Leave this draft? Download it first to keep your edits.')) event.preventDefault();
+  }}>
+    <header className="pt-[env(safe-area-inset-top)] sticky top-0 z-30 border-b border-slate-200 bg-white">
+      <div className="flex h-[55px] items-center gap-4 px-4 md:h-[63px] md:px-6">
+        <Link href="/chat" className="flex min-w-0 items-center gap-2 text-lg font-bold tracking-tight">
+          <BotIcon iconKey={icon} size={24} className="shrink-0 text-blue-600"/>
+          <span className="truncate">{brand}</span>
+        </Link>
+        <span className="min-w-0 truncate text-sm text-slate-600">{organization ? 'Workspace · '+organization : 'My workspace'}</span>
+        <button aria-controls="workspace-actions" aria-expanded={menu} aria-label="Workspace menu"
+          onClick={()=>setMenu(!menu)} className="ml-auto grid size-11 shrink-0 place-items-center md:hidden">
+          {menu?<X size={19}/>:<Menu size={19}/>}
+        </button>
+      </div>
+    </header>
+    <div className="flex min-w-0 flex-col md:flex-row">
+      <aside className="z-20 flex shrink-0 flex-col border-slate-200 bg-slate-50 md:sticky md:top-[calc(4rem+env(safe-area-inset-top))] md:h-[calc(100dvh-4rem-env(safe-area-inset-top))] md:w-[clamp(12rem,21vw,17rem)] md:overflow-y-auto md:border-r md:p-4">
+        <WorkspaceNav pathname={pathname} thread={thread}/>
+        <div id="workspace-actions" className={(menu?'flex':'hidden')+' absolute inset-x-0 top-[calc(7.25rem+env(safe-area-inset-top))] max-h-[65dvh] flex-1 flex-col overflow-y-auto border-b bg-slate-50 px-4 pb-3 shadow-md md:static md:flex md:max-h-none md:overflow-visible md:border-0 md:p-0 md:shadow-none'}>
+          <p className="mb-1 mt-5 px-2 text-xs font-medium uppercase tracking-widest text-slate-500 md:mt-8">Shared workspace</p>
+          <TaskCenter/>
+          <Link className={item} onClick={()=>setMenu(false)} href="/chat?files=1"><Files size={17}/>Files & outputs</Link>
+          <div className="mt-auto pt-6">
+            <Link href="/help" className={item}><HelpCircle size={17}/>Help</Link>
+            {(admin || role==='superuser') && <Link className={item} href={admin?'/admin':'/superuser'}><Settings size={17}/>{admin?'Admin dashboard':'Manage'}</Link>}
+            <div className="flex items-center border-t border-slate-200 pt-2">
+              <Link className={item+' min-w-0'} href="/profile"><User className="shrink-0" size={17}/>
+                <span className="min-w-0"><span className="block truncate font-semibold">{session.user?.name || email}</span>Profile & settings</span>
+              </Link>
+              <button className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-white" aria-label="Sign out" onClick={()=>signOut({callbackUrl:'/auth/signin'})}><LogOut size={16}/></button>
+            </div>
+          </div>
+        </div>
+      </aside>
+      <div className="min-w-0 flex-1">
+        {/* Keep the thread, streaming response and canvas alive across these three routes. */}
+        {(visited || chat) && <div hidden={!chat}>
+          <ChatWorkspace scope={scope} visible={chat} onThreadChange={setThread}/>
+        </div>}
+        {children}
+      </div>
+    </div>
+  </div>;
+}

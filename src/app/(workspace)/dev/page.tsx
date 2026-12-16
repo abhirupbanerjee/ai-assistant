@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Clipboard, Download, FileCode2, FolderGit2, GitPullRequest, Globe, LockKeyhole, RefreshCw, Search } from 'lucide-react';
-import {WebsiteHandoff} from '../champ/WebsiteHandoff';
-import ProjectAudit from './Audit';
-import WebsiteBuilder from './WebsiteBuilder';
-import { Changes } from './Changes';
-import { DesktopPanel, SandboxCheck } from './Environments';
+import {WebsiteHandoff} from '@/app/champ/WebsiteHandoff';
+import ProjectAudit from '@/app/dev/Audit';
+import WebsiteBuilder from '@/app/dev/WebsiteBuilder';
+import { Changes } from '@/app/dev/Changes';
+import { DesktopPanel, SandboxCheck } from '@/app/dev/Environments';
 import { changed, compare, planFor, testFile, type Catalog, type Detail, type Evidence,
   type Finding, type Project, type Repositories, type Target } from '@/lib/dev/review';
 
@@ -266,20 +266,20 @@ export default function DevPage() {
     } catch (e) {if (epoch.current===ticket) warn(e instanceof Error?e.message:'Unable to open source.');}
     finally {if (epoch.current===ticket) lock(false);}
   }
-  return <main className="min-h-screen bg-slate-50 px-4 py-6 text-sm text-slate-900 sm:px-8">
+  return <main className="min-h-full bg-white px-4 py-7 text-sm text-slate-900 sm:px-8">
     <div className="mx-auto max-w-6xl space-y-6">
-      <nav className="flex flex-wrap items-center justify-between gap-3">
-        <button className="inline-flex items-center gap-2 text-slate-600" onClick={()=>{if (!selected) location.assign('/chat');else if (canLeave(dirty)) void reset();}}>
-          <ArrowLeft size={16}/>{selected?'All projects':'Chat'}</button>
-        <span className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-medium text-indigo-900"><LockKeyhole size={14}/> Dev · {catalog?.changes?"Supervised changes":"Read-only"}</span>
+      <nav className="flex flex-wrap items-center justify-between gap-3 text-slate-600">
+        {selected ? <button className="inline-flex items-center gap-2" onClick={()=>{if (canLeave(dirty)) void reset();}}>
+          <ArrowLeft size={16}/>All projects</button> : <span>Dev</span>}
+        {catalog && <span className="inline-flex items-center gap-2 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 font-medium text-violet-900"><LockKeyhole size={14}/>{catalog.changes?"Supervised changes":"Read-only"}</span>}
       </nav>
-      {error && <p role="alert" className="rounded-lg bg-rose-50 p-4 text-rose-900">{error} <button className="underline" onClick={()=>void reset()}>Refresh</button></p>}
+      {!selected && <header><h1 className="text-4xl font-semibold tracking-tight">Projects</h1>
+        <p className="mt-2 text-base text-slate-600">{catalog ? 'Open a website or repository to review its files, changes and checks.' :
+          'Build websites, review code and check changes before release.'}</p></header>}
+      {error && <p role="alert" className="rounded-lg bg-rose-50 p-4 text-rose-900">{error} {!catalog && "Check your workspace and project access with an administrator."} <button className="underline" onClick={()=>void reset(true)}>Refresh</button></p>}
       {busy && <p role="status">Loading projects…</p>}
       {catalog && !busy && !selected && <>
-        <header><h1 className="text-3xl font-semibold tracking-tight">Project review</h1>
-          <p className="mt-2 text-slate-600">Inspect a pinned version and prepare a change plan. No checkout. {catalog.changes?'Choose a file to prepare a private change.':'Syntax checks require a separate decision.'}</p></header>
         {handoff && <WebsiteHandoff key={catalog.context+handoff} run={handoff} dev/>}
-        {catalog.websites && <WebsiteBuilder context={catalog.context} references={catalog.references}/>}
         {catalog.desktop && <DesktopPanel context={catalog.context}/>}
         {catalog.sandbox && <p className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-indigo-950">Cloud sandbox · Open a supported project file to review and approve an isolated syntax check.</p>}
         <div className="grid items-start gap-5 md:grid-cols-2">
@@ -302,6 +302,7 @@ export default function DevPage() {
               </>}
           </section>
         </div>
+        {catalog.websites && <WebsiteBuilder context={catalog.context} references={catalog.references}/>}
       </>}
       {selected && catalog && <ProjectReview audits={catalog.audits} websites={catalog.websites} dirty={dirty} changes={catalog.changes} git={catalog.git} sandbox={catalog.sandbox} scope={catalog.context} {...selected} open={target=>void load(target)} reset={()=>void reset()}/>}
     </div>

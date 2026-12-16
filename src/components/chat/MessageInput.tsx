@@ -6,6 +6,7 @@ import { ArrowUp, Loader2, Square, Bot, Globe, Paperclip, Brain, BookOpen, Messa
 import BrowserControls from './BrowserControls';
 import VoiceInput from './VoiceInput';
 import PlusMenu from './PlusMenu';
+import FileUpload from './FileUpload';
 import SlashCommandMenu from './SlashCommandMenu';
 import AgentMentionMenu from './AgentMentionMenu';
 import ModelSelector from './ModelSelector';
@@ -36,6 +37,13 @@ interface UrlSourceInfo {
 }
 
 interface MessageInputProps {
+  visible: boolean;
+  draftScope: string;
+  starter?: { prompt: string };
+  welcome: boolean;
+  sourceControls: React.ReactNode;
+  requireSources: boolean;
+  onStartThread: () => Promise<{id: string} | null>;
   onOpenBrowser?: (sessionId:string) => void;
   onSend: (message: string, mode?: ChatMode, preferences?: ChatPreferences, options?: { artifactComments?: ArtifactComment[] }) => void;
   disabled?: boolean;
@@ -94,6 +102,7 @@ function replaceTriggerToken(
 }
 
 const MessageInput = memo(function MessageInput({
+  visible, draftScope, starter, welcome, sourceControls, requireSources, onStartThread,
   onOpenBrowser,
   onSend,
   disabled,
@@ -123,6 +132,8 @@ const MessageInput = memo(function MessageInput({
   onSendOptions,
 }: MessageInputProps) {
   const [message, setMessage] = useState('');
+  const startingThread = useRef(false);
+  const [creating,setCreating] = useState(false);
   // Mode defaults to normal on every page load.
   // We intentionally do NOT restore autonomous mode from localStorage,
   // because it causes unexpected autonomous executions when users
@@ -153,7 +164,12 @@ const MessageInput = memo(function MessageInput({
   const { addToast } = useToast();
 
   // Draft persistence
-  const { clearDraft, restoredEvent, dismissRestoredEvent, draftSaveError, clearDraftSaveError } = useDraftPersistence(threadId, message, setMessage);
+  const { clearDraft, restoredEvent, dismissRestoredEvent, draftSaveError, clearDraftSaveError } = useDraftPersistence(threadId, message, setMessage, { scope: draftScope, creating: startingThread });
+  useEffect(() => {
+    if (!starter) return;
+    setMessage(prev => prev ? prev + ' ' + starter.prompt : starter.prompt);
+    textareaRef.current?.focus();
+  }, [starter]);
 
   // Phase 2.3: seed the composer once with a shared payload (Android share
   // sheet). Declared AFTER useDraftPersistence so this effect runs after the
@@ -341,7 +357,7 @@ const MessageInput = memo(function MessageInput({
   }, [onPreferencesChange, preferences]);
 
   const handleSubmit = useCallback(() => {
-    if (!message.trim() || isSubmitDisabled) return;
+    if (!message.trim() || isSubmitDisabled || startingThread.current) return;
 
     // Phase 5: pipeline detection — tokens are inline in the textarea text.
     // No chip re-insertion needed. buildSubmitPayload handles slash command
@@ -410,7 +426,7 @@ const MessageInput = memo(function MessageInput({
     onSend: handleSubmit,
     onTogglePlusMenu: undefined,
     textareaRef: textareaRef as React.RefObject<HTMLTextAreaElement>,
-    disabled: disabled || isMobile,
+    disabled: disabled || isMobile || !visible,
   });
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -548,19 +564,17 @@ const MessageInput = memo(function MessageInput({
 
   // Unified layout for both mobile and desktop
   return (
-    <div ref={composerRef} className="bg-white p-2 md:p-4 safe-area-bottom transition-all duration-300" data-state={inputState}>
-      <BrowserControls onOpen={onOpenBrowser} key={threadId ?? 'new'} threadId={threadId} disabled={!!disabled}
-        preferences={preferences} change={onPreferencesChange} />
+    <div ref={composerRef} className="bg-white pt-2" data-state={inputState}>
       {/* Screen reader state announcements */}
       <span role="status" aria-live="polite" className="sr-only">
         {stateAnnouncement}
       </span>
-      <div className="bg-gray-50 rounded-2xl border border-gray-200 p-2 md:p-3 transition-all duration-300 relative">
+      <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_4px_22px_rgba(30,55,90,0.06)] focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-50 md:p-4 relative">
 
         {/* Chip slots: CategoryChip + AttachmentChipsRow + ArtifactComments (visible in EXPANDED state) */}
         {/* On mobile FOCUSED-WRITE, chips are shown in the ChipSheet instead */}
-        {(categoryChipSlot || attachmentChipsSlot || artifactCommentsSlot) && inputState !== 'compact' && (
-          <div className="mb-3 flex flex-wrap items-center gap-2 transition-all duration-300">
+        {(categoryChipSlot || attachmentChipsSlot || artifactCommentsSlot) && (welcome || inputState !== 'compact') && (
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">
             {/* On mobile focused-write, show ChipSheet collapsed pill instead of inline chips */}
             {isMobile && inputState === 'focused-write' ? (
               <ChipSheet
@@ -597,7 +611,6 @@ const MessageInput = memo(function MessageInput({
               />
             ) : (
               <>
-                {categoryChipSlot}
                 {attachmentChipsSlot}
                 {artifactCommentsSlot}
               </>
@@ -729,46 +742,34 @@ const MessageInput = memo(function MessageInput({
           onPaste={handlePaste}
           onFocus={handleFocus}
           onBlur={handleBlur}
-          placeholder="Ask a question..."
+          aria-label="Message"
+          placeholder="Ask a question or describe what you need…"
           disabled={isUploading}
           rows={1}
           enterKeyHint={isMobile ? 'enter' : 'send'}
-          className={`w-full bg-transparent resize-none focus:outline-none text-gray-900 placeholder-gray-400 ${
-            isMobile ? 'min-h-[28px] max-h-[84px] leading-7' : 'min-h-[40px] max-h-[40vh]'
+          className={`w-full bg-transparent resize-none focus:outline-none text-gray-900 placeholder-slate-500 ${
+            welcome ? 'min-h-[72px] text-base md:min-h-[92px] md:text-lg' : isMobile ? 'min-h-[28px] max-h-[84px] leading-7' : 'min-h-[40px] max-h-[40vh]'
           }`}
         />
 
-        {/* Bottom row: Voice + Plus menu + Model selector + Submit */}
-        <div className="flex items-center justify-between mt-1 md:mt-2">
-          {/* Left actions: Voice + Plus menu */}
-          <div className="flex items-center gap-1">
-            <VoiceInput onTranscript={handleVoiceTranscript} />
-            <PlusMenu
-              threadId={threadId}
-              currentUploads={currentUploads}
-              onUploadComplete={onUploadComplete}
-              onUrlSourceAdded={onUrlSourceAdded}
-              mode={mode}
-              onModeChange={setMode}
-              autonomousAdminDisabled={autonomousAdminDisabled}
-              webSearchEnabled={preferences.webSearchEnabled}
-              onWebSearchToggle={handleWebSearchToggle}
-              selectedLanguage={preferences.targetLanguage}
-              onLanguageChange={handleLanguageChange}
-              selectedTone={preferences.responseTone}
-              onToneChange={handleToneChange}
-              selectedVerbosity={preferences.verbosity}
-              onVerbosityChange={handleVerbosityChange}
-              customToneName={preferences.customToneName}
-              customToneInstruction={preferences.customToneInstruction}
-              onCustomToneChange={handleCustomToneChange}
-              showCitationTrajectory={preferences.showCitationTrajectory}
-              onCitationTrajectoryToggle={handleCitationTrajectoryToggle}
-              showSources={preferences.showSources}
-              onSourcesToggle={handleSourcesToggle}
-              adminSourcesDisabled={adminSourcesDisabled}
-              adminCitationTrajectoryDisabled={adminCitationTrajectoryDisabled}
-            />
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <FileUpload threadId={threadId} currentUploads={currentUploads} onUploadComplete={onUploadComplete}
+            onUrlSourceAdded={onUrlSourceAdded} disabled={creating || disabled || preferences.sourcePolicy?.mode==='selected'}
+            onPrepare={async()=>{
+              if (startingThread.current) return false;
+              startingThread.current=true;
+              setCreating(true);
+              try {
+                const thread=await onStartThread();
+                if (!thread) {
+                  startingThread.current=false;
+                  addToast('Could not start a chat. Check the category and try again.', 'error');
+                }
+                return !!thread;
+              } finally { setCreating(false); }
+            }}/>
+          {inputState!=='focused-write' && categoryChipSlot}
+          <div className="contents">
             {currentModelInfo?.thinkingCapable && (
               <button
                 type="button"
@@ -823,6 +824,8 @@ const MessageInput = memo(function MessageInput({
             requireStrictSourceModel={preferences.sourcePolicy?.mode === 'selected'}
           />
 
+          <div className="ml-auto flex items-center gap-1">
+          <VoiceInput onTranscript={handleVoiceTranscript}/>
           {/* Right action: Send or Stop (during streaming) */}
           {isStreaming ? (
             <button
@@ -836,7 +839,7 @@ const MessageInput = memo(function MessageInput({
           ) : (
             <button
               onClick={handleSubmit}
-              disabled={isSubmitDisabled || !message.trim()}
+              disabled={creating || isSubmitDisabled || !message.trim()}
               className="p-2.5 rounded-full text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
               style={{
                 backgroundColor: 'var(--accent-color)',
@@ -855,12 +858,50 @@ const MessageInput = memo(function MessageInput({
               <ArrowUp size={18} strokeWidth={2.5} />
             </button>
           )}
+          </div>
+        </div>
+        <div className="relative mt-1">
+          <span className="block text-xs text-slate-600 empty:hidden">
+            {preferences.sourcePolicy?.mode==='selected' && 'Selected sources only · '}
+            {mode==='autonomous' && 'Advanced mode · '}
+            {preferences.desktopGrant ? 'Tab sharing active' : preferences.browserMode && preferences.browserMode!=='auto' ? 'Browser · '+preferences.browserMode : ''}
+          </span>
+          <div className="float-right">
+            <PlusMenu
+              mode={mode}
+              onModeChange={setMode}
+              autonomousAdminDisabled={autonomousAdminDisabled}
+              webSearchEnabled={preferences.webSearchEnabled}
+              onWebSearchToggle={handleWebSearchToggle}
+              selectedLanguage={preferences.targetLanguage}
+              onLanguageChange={handleLanguageChange}
+              selectedTone={preferences.responseTone}
+              onToneChange={handleToneChange}
+              selectedVerbosity={preferences.verbosity}
+              onVerbosityChange={handleVerbosityChange}
+              customToneName={preferences.customToneName}
+              customToneInstruction={preferences.customToneInstruction}
+              onCustomToneChange={handleCustomToneChange}
+              showCitationTrajectory={preferences.showCitationTrajectory}
+              onCitationTrajectoryToggle={handleCitationTrajectoryToggle}
+              showSources={preferences.showSources}
+              onSourcesToggle={handleSourcesToggle}
+              adminSourcesDisabled={adminSourcesDisabled}
+              adminCitationTrajectoryDisabled={adminCitationTrajectoryDisabled}
+            />
+          </div>
+        <details open={requireSources || !!preferences.desktopGrant || undefined}
+          className="max-w-full text-sm open:pb-1">
+          <summary className="w-fit cursor-pointer py-2 text-sm font-medium text-slate-600 hover:text-blue-700">Tools &amp; sources</summary>
+          <div className="mt-2 max-h-[32dvh] space-y-2 overflow-y-auto rounded-xl bg-slate-50 p-2">
+            {sourceControls}
+            <BrowserControls onOpen={onOpenBrowser} key={threadId ?? 'new'} threadId={threadId} disabled={!!disabled}
+              preferences={preferences} change={onPreferencesChange} />
+          </div>
+        </details>
         </div>
       </div>
-
-      {/* Draft restored toast — fired via useToast on restore */}
     </div>
   );
 });
-
 export default MessageInput;

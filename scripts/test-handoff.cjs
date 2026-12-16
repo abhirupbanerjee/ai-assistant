@@ -5,8 +5,8 @@ const {buildSync}=require('esbuild');
 async function smoke() {
   const bundle=buildSync({stdin:{contents:`
     import {createRoot} from 'react-dom/client';
-    import Dev from './src/app/dev/page';
-    import Champ from './src/app/champ/page';
+    import Dev from './src/app/(workspace)/dev/page';
+    import Champ from './src/app/(workspace)/champ/page';
     createRoot(document.body).render(location.pathname==='/dev'?<Dev/>:<Champ/>);
   `,loader:'tsx',resolveDir:process.cwd()},bundle:true,jsx:'automatic',write:false,
     tsconfig:'tsconfig.json',define:{'process.env.NODE_ENV':'"production"'}}).outputFiles[0].text;

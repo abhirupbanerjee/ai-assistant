@@ -46,11 +46,12 @@ interface ThreadSidebarProps {
   onThreadDeleted?: () => void;
   selectedThreadId?: string | null;
   hidden?: boolean; // For mobile: hide when input is focused
+  historyOnly?: boolean;
   collapsed?: boolean;
   onCollapseChange?: (collapsed: boolean) => void;
-  brandingName: string;
-  brandingBotIcon: string;
-  onHomeClick: () => void;
+  brandingName?: string;
+  brandingBotIcon?: string;
+  onHomeClick?: () => void;
 }
 
 export interface ThreadSidebarRef {
@@ -63,10 +64,11 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
   onThreadDeleted,
   selectedThreadId,
   hidden = false,
+  historyOnly,
   collapsed: collapsedProp = false,
   onCollapseChange,
-  brandingName,
-  brandingBotIcon,
+  brandingName='AI Assistant',
+  brandingBotIcon='ai-neural',
   onHomeClick,
 }, ref) {
   const { data: session } = useSession();
@@ -490,7 +492,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
     <>
       {/* Sidebar */}
       <aside className="w-full h-full bg-white border-r border-gray-200 flex flex-col">
-        {/* Product identity and panel control */}
+        {!historyOnly && <>
         <div className="px-4 py-3 border-b flex items-center justify-between">
           <Link
             href="/chat"
@@ -515,7 +517,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
           <span className="font-medium text-gray-900">Threads</span>
         </div>
 
-        {/* New Thread Button */}
+        </>}
         <div className="p-4 border-b">
           <Button onClick={openNewThreadModal} className="w-full">
             <Plus size={18} className="mr-2" />
@@ -590,7 +592,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
                   >
                     <MessageSquare size={16} className="shrink-0 opacity-50" />
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate">{thread.title}</p>
+                      <button type="button" className="block w-full truncate text-left text-sm font-medium" onClick={e=>{e.stopPropagation();onThreadSelect?.(thread);}}>{thread.title}</button>
                       <div className="flex items-center gap-1.5 mt-0.5">
                         <span className="text-xs text-gray-500">{formatDate(thread.updatedAt)}</span>
                         {thread.isPinned && (
@@ -626,7 +628,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
                         </div>
                       )}
                     </div>
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100">
+                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                       <button
                         onClick={(e) => handleTogglePin(thread, e)}
                         className={`p-1 rounded transition-colors ${
@@ -741,7 +743,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
           )}
         </div>
 
-        {/* Footer with user info and admin link */}
+        {!historyOnly && (
         <div className="border-t p-4 space-y-2">
           <Link
             href="/help"
@@ -799,7 +801,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
               </button>
             </div>
           )}
-        </div>
+        </div>)}
       </aside>
 
       {/* Delete confirmation modal */}

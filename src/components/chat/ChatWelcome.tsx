@@ -1,7 +1,5 @@
 'use client';
 
-import { MessageSquare } from 'lucide-react';
-import { EDGE_TO_EDGE_MOBILE_HEADER } from '@/lib/feature-flags';
 import type { StarterPrompt } from '@/types';
 import StarterButtons from './StarterButtons';
 import SuggestionGrid from './SuggestionGrid';
@@ -25,44 +23,27 @@ export default function ChatWelcome({
   loading,
   onStarterSelect,
 }: ChatWelcomeProps) {
+  const prompts = starterPrompts.length ? starterPrompts : globalStarterPrompts;
   return (
-    <div className="flex flex-col items-center justify-center h-full text-center px-4">
-      {/* Keep the empty-chat welcome below the device status area. The fixed
-          FABs intentionally overlay this surface, matching active threads. */}
-      <MessageSquare className={`w-12 h-12 text-gray-300 mb-4 ${EDGE_TO_EDGE_MOBILE_HEADER ? 'mt-[var(--mobile-top-clearance)] md:mt-0' : 'md:mt-0'}`} />
-      <h2 className="text-lg font-medium text-gray-900 mb-2">
-        {title}
-      </h2>
-      <p className="text-gray-500 max-w-md mb-6">
-        {/* Show different message based on whether we have prompts */}
-        {(starterPrompts.length > 0 || (globalStarterPrompts && globalStarterPrompts.length > 0))
-          ? 'Click a quick start button below or type your own question.'
-          : `${message} or upload a document to check for compliance. Start by typing a question below.`
-        }
-      </p>
-
-      {/* Category-specific Starter Prompts (from category data) */}
-      {starterPrompts.length > 0 && (
-        <div className="max-w-2xl w-full">
-          <StarterButtons
-            starters={starterPrompts}
-            onSelect={onStarterSelect}
-            disabled={loading || loadingStarters}
-          />
+    <div className="mb-2 mt-5 space-y-4">
+      <div className="flex flex-wrap gap-2">
+        {(prompts.length ? prompts.slice(0,3) : [
+          {label:'Review a document', prompt:'Review the attached document and summarize the key decisions.'},
+          {label:'Research a topic', prompt:'Research and compare the following topic: '},
+          {label:'Create something', prompt:'Help me create '},
+        ]).map(({label,prompt},index)=><button key={index}
+          className="min-h-11 rounded-xl border border-slate-200 px-4 text-sm text-slate-800 hover:border-blue-400 hover:bg-blue-50"
+          disabled={loading || loadingStarters} onClick={()=>onStarterSelect(prompt)}>{label}</button>)}
+      </div>
+      <details>
+        <summary className="cursor-pointer text-sm text-slate-600 hover:text-blue-700">More ideas and guidance</summary>
+        <div className="my-4 space-y-2 text-sm text-slate-600">
+          <p className="font-semibold">{title}</p>
+          <p>{message}</p>
         </div>
-      )}
-
-      {/* Global Starter Prompts (from branding) - show when no category */}
-      {/* SuggestionGrid handles empty arrays with internal DEFAULT_PROMPTS fallback */}
-      {!starterPrompts.length && (
-        <div className="w-full">
-          <SuggestionGrid
-            starters={globalStarterPrompts || []}
-            onSelect={onStarterSelect}
-            disabled={loading}
-          />
-        </div>
-      )}
+        {starterPrompts.length ? <StarterButtons starters={starterPrompts.slice(3)} onSelect={onStarterSelect} disabled={loading || loadingStarters}/>
+          : (!globalStarterPrompts.length || globalStarterPrompts.length>3) && <SuggestionGrid starters={globalStarterPrompts.slice(3)} onSelect={onStarterSelect} disabled={loading}/>}
+      </details>
     </div>
   );
 }

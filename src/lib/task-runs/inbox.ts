@@ -5,6 +5,10 @@ import { activeOrganization } from '../active-membership';
 import { BrowserPolicyError } from '../browser/routing';
 import type { Store } from './store';
 
+// Each query aliases an owned run or schedule as x and its thread as t.
+const taskLabel = sql`CASE WHEN x.definition->>'surface'='champ' THEN 'Champ' ELSE 'Chat' END AS owner,
+  coalesce(x.definition->'champ'->>'objective',t.title) AS title`;
+
 async function context(db:Store,user:number) {
   const org=await activeOrganization(db,user);
   // All three queries join the current thread as well as the immutable scope.
@@ -14,10 +18,10 @@ async function context(db:Store,user:number) {
   // Start from owned tasks so the frequent badge poll can use the owner
   // indexes without examining every tenant's notification history.
   const alerts=sql`FROM (
-    SELECT a.*,x.thread_id,t.title FROM task_runs x JOIN threads t ON t.id=x.thread_id
+    SELECT a.*,x.thread_id,${taskLabel} FROM task_runs x JOIN threads t ON t.id=x.thread_id
       JOIN task_alerts a ON a.run_id=x.id WHERE ${owned}
     UNION ALL
-    SELECT a.*,x.thread_id,t.title FROM task_schedules x JOIN threads t ON t.id=x.thread_id
+    SELECT a.*,x.thread_id,${taskLabel} FROM task_schedules x JOIN threads t ON t.id=x.thread_id
       JOIN task_alerts a ON a.schedule_id=x.id WHERE ${owned}
   ) a WHERE a.available_at<=now()`;
   return {bucket:org ?? -user,owned,alerts};
@@ -40,21 +44,23 @@ export async function badge(db:Store,user:number) {
 export async function overview(db:Store,user:number) {
   const {bucket,owned,alerts}=await context(db,user);
   const [history,schedules,notifications,prefs]=await Promise.all([
-    sql<{id:string;thread_id:string;title:string;state:string;done:number;total:number;created_at:string;cents:number;schedule_id:string|null}>`
-      SELECT x.id,x.thread_id,t.title,x.created_at,x.cents,x.schedule_id,x.next_step done,jsonb_array_length(x.definition->'urls')+jsonb_array_length(x.champ_pages) total,
+    sql<{id:string;thread_id:string;title:string;owner:'Chat'|'Champ';state:string;done:number;total:number;created_at:string;cents:number;schedule_id:string|null}>`
+      SELECT x.id,x.thread_id,
+        ${taskLabel},
+        x.created_at,x.cents,x.schedule_id,x.next_step done,jsonb_array_length(x.definition->'urls')+jsonb_array_length(x.champ_pages) total,
         CASE WHEN x.state NOT IN ('completed','failed','cancelled') AND (x.deadline<=now() OR EXISTS (
           SELECT 1 FROM task_run_decisions d WHERE d.run_id=x.id AND d.generation=x.generation AND d.expires_at<=now()
         )) THEN 'failed' ELSE x.state END state
       FROM task_runs x JOIN threads t ON t.id=x.thread_id WHERE ${owned} AND x.handoff_parent IS NULL
       ORDER BY (x.state IN ('completed','failed','cancelled') OR x.deadline<=now()), x.created_at DESC LIMIT 100`.execute(db),
-    sql<{id:string;thread_id:string;title:string;state:string;generation:number;zone:string;cadence:string;
+    sql<{id:string;thread_id:string;title:string;owner:'Chat'|'Champ';state:string;generation:number;zone:string;cadence:string;
       local_start:string;next_at:string|null;last_success:string|null;max_cents:number;catch_up:boolean}>`
-      SELECT x.id,x.thread_id,t.title,x.state,x.generation,x.zone,x.cadence,x.local_start,x.next_at,
+      SELECT x.id,x.thread_id,${taskLabel},x.state,x.generation,x.zone,x.cadence,x.local_start,x.next_at,
         x.last_success,(x.definition->>'maxCents')::int max_cents,x.catch_up
       FROM task_schedules x JOIN threads t ON t.id=x.thread_id WHERE ${owned}
       ORDER BY (x.state='active') DESC,x.next_at,x.updated_at DESC LIMIT 100`.execute(db),
-    sql<{id:string;thread_id:string;title:string;kind:string;created_at:string;read_at:string|null;run_id:string|null;schedule_id:string|null}>`
-      SELECT a.id::text,a.kind,a.created_at,a.read_at,a.run_id,a.schedule_id,a.thread_id,a.title
+    sql<{id:string;thread_id:string;title:string;owner:'Chat'|'Champ';kind:string;created_at:string;read_at:string|null;run_id:string|null;schedule_id:string|null}>`
+      SELECT a.id::text,a.kind,a.created_at,a.read_at,a.run_id,a.schedule_id,a.thread_id,a.owner,a.title
       ${alerts} ORDER BY (a.read_at IS NULL) DESC,a.id DESC LIMIT 100`.execute(db),
     sql`SELECT 1 FROM task_preferences WHERE user_id=${user} AND bucket=${bucket} AND muted`.execute(db),
   ]);

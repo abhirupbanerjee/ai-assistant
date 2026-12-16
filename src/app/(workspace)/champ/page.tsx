@@ -1,15 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, CalendarClock, FileText, Headphones, Plus, RefreshCw } from 'lucide-react';
+import { CalendarClock, FileText, Headphones, Plus, RefreshCw } from 'lucide-react';
 import type { MyDay, Report } from '@/lib/task-runs/champ';
 import type { Definition } from '@/lib/task-runs/definition';
 import BackgroundComparison from '@/components/chat/BackgroundComparison';
 import { firstInstant, slots } from '@/lib/task-runs/calendar';
-import {WebsiteHandoff} from './WebsiteHandoff';
-import { draft } from './draft';
+import {WebsiteHandoff} from '@/app/champ/WebsiteHandoff';
+import { draft } from '@/app/champ/draft';
 
-const panel='rounded-2xl border border-slate-200 bg-white p-5 shadow-sm';
+const panel='rounded-2xl border border-slate-200 bg-white p-5';
 const field='mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 font-normal text-slate-900';
 const button='rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50';
 const primary='inline-flex items-center gap-2 rounded-lg bg-teal-800 px-4 py-2 font-semibold text-white hover:bg-teal-900 disabled:opacity-50';
@@ -143,6 +143,10 @@ function Delivery({report}:{report:Report}) {
   </article>;
 }
 
+function canInspect(a:Activity) {
+  return a.state!=='completed' || !!a.coverage;
+}
+
 export default function ChampPage() {
   const [day,update]=useState<MyDay>();
   const [editor,edit]=useState<Form>();
@@ -160,12 +164,12 @@ export default function ChampPage() {
       if (initialReport.current) {
         initialReport.current=false;
         const id=new URLSearchParams(location.search).get('report');
-        if (id) select(data.activity.find(a=>a.id===id));
+        if (id && data.enabled) select(data.activity.find(a=>a.id===id && canInspect(a)));
       }
       edit(current=>current?.context===data.context?current:undefined);
       if (selected) {
         const activity=data.activity.find(r=>r.id===selected.id);
-        if (!activity) { show(undefined);select(undefined); }
+        if (!data.enabled || !activity || !canInspect(activity)) { show(undefined);select(undefined); }
         else if (activity.coverage) {
           const result=await request<Report>(undefined,'?report='+activity.id);
           if (version===epoch.current) show(result);
@@ -221,27 +225,30 @@ export default function ChampPage() {
   }
   const approvals=day?.activity.filter(r=>r.state==='waiting_for_user') ?? [];
   const inspect=(a:Activity)=>{edit(undefined);show(undefined);select(a);warn('');window.scrollTo(0,0);};
-  return <main className="min-h-screen bg-slate-50 text-sm text-slate-800">
+  return <main className="min-h-full bg-white text-sm text-slate-800">
     <div className="mx-auto max-w-6xl space-y-6 px-5 py-8">
-      <nav className="flex items-center justify-between"><a href="/chat" className="inline-flex items-center gap-2"><ArrowLeft size={16}/> Chat</a>
-        <button onClick={()=>{warn('');void refresh();}} className="inline-flex items-center gap-2"><RefreshCw size={15}/> Refresh</button></nav>
+      <div className="flex items-center justify-between text-slate-600"><span>Champ</span>
+        <button onClick={()=>{warn('');void refresh();}} className="inline-flex items-center gap-2"><RefreshCw size={15}/> Refresh</button></div>
       <header className="flex flex-wrap items-end justify-between gap-3">
-        <div><p className="font-semibold tracking-widest text-teal-800">CHAMP</p><h1 className="text-4xl font-semibold tracking-tight">My Day</h1></div>
+        <div><h1 className="text-4xl font-semibold tracking-tight">My Day</h1><p className="mt-2 text-base text-slate-600">Review what changed and manage upcoming checks.</p></div>
         {!editor && day?.enabled && day.threads.length>0 && <button className={primary} onClick={()=>open()}><Plus size={17}/> New responsibility</button>}
       </header>
       {error && <p className="rounded-xl bg-rose-50 p-4 text-rose-900" role="alert">{error}</p>}
       {!day && !error && <p role="status">Loading your responsibilities…</p>}
       {day && <>
-        {!day.enabled?<p>Champ is disabled. Cloud browsing, background tasks, scheduling and approved sites are required.</p>:
+        {!day.enabled?<section className="rounded-xl bg-teal-50 p-4 text-teal-950">
+          <h2 className="font-semibold">Champ is disabled in this workspace</h2>
+          <p className="mt-1">Past activity is listed below. To run checks or open reports, ask your administrator to review Cloud browsing, background tasks, scheduling and approved sites.</p>
+        </section>:
           !day.threads.length?<p>Start a private conversation in this organization to create a responsibility.</p>:
           !day.online && <p className="rounded-xl bg-amber-50 p-3">The background worker is offline. Checks will wait for it to reconnect.</p>}
         {editor && editor.context===day.context && day.enabled && <Editor key={editor.requestId} initial={editor} day={day} onClose={()=>edit(undefined)} onSaved={()=>{edit(undefined);void refresh();}}/>}
-        {selected && <div className="space-y-3"><button className={button} onClick={()=>{show(undefined);select(undefined);}}>Close details</button>
+        {day.enabled && selected && <div className="space-y-3"><button className={button} onClick={()=>{show(undefined);select(undefined);}}>Close details</button>
           {((day.handoffs && report?.brief.mode==='health') || selected.handoff) &&
             <WebsiteHandoff key={'link-'+selected.id} run={selected.id} linked={!!selected.handoff}/>}
           {report?<Delivery key={report.id} report={report}/>:selected.coverage?<p role="status">{error?'Report unavailable.':'Loading report…'}</p>:<BackgroundComparison key={selected.id} threadId={selected.thread_id} runId={selected.id}
             allowStart={day.enabled} onStarted={()=>void refresh()}/>}</div>}
-        {approvals.length>0 && <section className={panel}><h2 className="mb-2 text-lg font-semibold">Approvals</h2>
+        {day.enabled && approvals.length>0 && <section className={panel}><h2 className="mb-2 text-lg font-semibold">Needs your attention</h2>
           {approvals.map(a=><button className={button} key={a.id} onClick={()=>inspect(a)}>Review {a.reason} · {a.objective}</button>)}</section>}
         <div className="grid items-start gap-5 md:grid-cols-2">
           <section className={panel+' min-w-0 space-y-4'}>
@@ -264,17 +271,21 @@ export default function ChampPage() {
               <div className="flex flex-wrap gap-2">
                 {day.enabled && <button className={button} onClick={()=>open(r)}>{r.state==='active'?'Edit':'Edit and resume'}</button>}
                 {r.state==='active' && <button className={button} onClick={()=>void manage(r,'suspend')}>Suspend</button>}
-                <button className="px-2 text-rose-800" onClick={()=>void manage(r,'delete')}>Delete</button>
+                <details><summary className="cursor-pointer px-2 py-2 text-slate-600">More actions</summary>
+                  <button className="px-2 py-2 text-rose-800" onClick={()=>void manage(r,'delete')}>Delete</button>
+                </details>
               </div>
             </article>)}
           </section>
-          <section className={panel+' min-w-0 space-y-4'}>
-            <h2 className="text-lg font-semibold">Reports, podcasts and activity</h2>
+          <section className={panel+' min-w-0 space-y-4 order-first'}>
+            <h2 className="text-lg font-semibold">Latest reports and activity</h2>
             <p className="text-slate-600">Private outputs are available for 24 hours. Unchanged checks stay here without another alert.</p>
-            {day.activity.map(a=><button key={a.id} className="flex w-full gap-3 border-t pt-4 text-left hover:text-teal-800" onClick={()=>inspect(a)}>
+            {!day.activity.length && <p>No reports yet.</p>}
+            {day.activity.map(a=><button key={a.id} disabled={!day.enabled || !canInspect(a)}
+              className="flex w-full gap-3 border-t pt-4 text-left enabled:hover:text-teal-800 disabled:cursor-default disabled:text-slate-600" onClick={()=>inspect(a)}>
               {a.output==='podcast'?<Headphones size={20}/>:<FileText size={20}/>}
               <span className="min-w-0 break-words"><strong>{a.objective}</strong><br/>{date(a.created_at)} · {a.cents}¢<br/>
-                {a.handoff && 'Dev · '+a.handoff+' · '}{a.change || (a.state==='completed'?'Report expired':a.state)}{a.audio_state && ' · Audio '+a.audio_state}</span>
+                {a.handoff && 'Dev · '+a.handoff+' · '}{!canInspect(a)?'Report expired':!day.enabled?'Unavailable under current policy':a.change || a.state}{a.audio_state && ' · Audio '+a.audio_state}</span>
             </button>)}
           </section>
         </div>

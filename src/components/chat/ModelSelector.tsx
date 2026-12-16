@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Bot, Check, ChevronDown, Loader2, Wrench, Eye, AlertTriangle, Brain, Sparkles } from 'lucide-react';
+import Modal from '@/components/ui/Modal';
 import { AUTO_MODEL_SENTINEL } from '@/lib/auto-model-constants';
 import { strictSourceModelError } from '@/lib/connectors/source-model-policy';
 
@@ -47,7 +48,7 @@ export default function ModelSelector({
   const [globalDefault, setGlobalDefault] = useState<string>('');
   const [loadFailed, setLoadFailed] = useState(false);
   const [reload, setReload] = useState(0);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [isChanging, setIsChanging] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
@@ -290,11 +291,11 @@ export default function ModelSelector({
         disabled={disabled || isLoading || isChanging}
         onMouseEnter={() => !showDropdown && setShowTooltip(true)}
         onMouseLeave={() => setShowTooltip(false)}
-        className={`px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 text-sm ${
+        className={`border border-slate-200 px-2.5 py-2 rounded-full transition-colors flex items-center gap-1.5 text-sm ${
           hasModelError
             ? 'bg-red-50 text-red-600 hover:bg-red-100'
             : isAutoSelected
-            ? 'bg-purple-100 text-purple-700 hover:bg-purple-200'
+            ? 'text-slate-700 hover:bg-blue-50'
             : isNonDefault
             ? 'bg-blue-100 text-blue-700 hover:bg-blue-200'
             : 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'
@@ -309,9 +310,9 @@ export default function ModelSelector({
         ) : (
           <Bot size={16} />
         )}
-        <span className="hidden sm:inline flex flex-col leading-tight">
+        <span className="flex flex-col leading-tight">
           <span className="max-w-[120px] truncate">
-            {getCurrentModelDisplay()}
+            Model · {getCurrentModelDisplay()}
           </span>
           {isAutoSelected && lastAutoPick && (
             <span className="text-[10px] text-purple-500 max-w-[120px] truncate leading-none">
@@ -338,11 +339,7 @@ export default function ModelSelector({
 
       {/* Dropdown */}
       {showDropdown && !isLoading && (
-        <div className="absolute bottom-full left-0 mb-2 bg-white border border-gray-200 rounded-lg shadow-lg z-50 min-w-[260px] max-w-[320px] py-1">
-          <div className="px-3 py-1.5 text-xs text-gray-500 font-medium border-b border-gray-100">
-            Select Model
-          </div>
-
+        <Modal isOpen onClose={()=>setShowDropdown(false)} title="Select model">
           {/* Warning if effective model is invalid */}
           {hasModelError && (
             <div className="px-3 py-2 bg-amber-50 border-b border-amber-100 text-xs text-amber-700 flex items-start gap-1.5">
@@ -449,7 +446,7 @@ export default function ModelSelector({
               No models available
             </div>
           )}
-        </div>
+        </Modal>
       )}
     </div>
   );

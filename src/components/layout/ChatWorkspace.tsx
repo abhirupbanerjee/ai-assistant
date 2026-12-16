@@ -2,25 +2,22 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { useSession } from 'next-auth/react';
+import { History, Plus } from 'lucide-react';
 import { Panel, PanelGroup, PanelResizeHandle, type ImperativePanelHandle, type ImperativePanelGroupHandle } from 'react-resizable-panels';
-import TaskCenter from '@/components/chat/TaskCenter';
+import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
 import ChatWindow, { type ChatWindowRef } from '@/components/chat/ChatWindow';
-import ThreadSidebar, { type ThreadSidebarRef } from '@/components/layout/ThreadSidebar';
+import ThreadSidebar from '@/components/layout/ThreadSidebar';
 
 import ArtifactsPanel from '@/components/chat/ArtifactsPanel';
 import ArtifactCanvas from '@/components/chat/ArtifactCanvas';
 import BrowserSessionViewer from '@/components/chat/viewers/BrowserSessionViewer';
 import MobileArtifactCanvas from '@/components/mobile/MobileArtifactCanvas';
-import AppFooter from '@/components/layout/AppFooter';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useSwipeGesture } from '@/hooks/useSwipeGesture';
 import { useCanvasState } from '@/hooks/useCanvasState';
 import { MobileMenuProvider, useMobileMenuOptional } from '@/contexts/MobileMenuContext';
-import MobileThreadsMenu from '@/components/mobile/MobileThreadsMenu';
 import MobileArtifactsMenu from '@/components/mobile/MobileArtifactsMenu';
-import MobileFABs from '@/components/mobile/MobileFABs';
 import type { Thread, UserSubscription, GeneratedDocumentInfo, GeneratedImageInfo, UrlSource, PodcastHint, DiagramHint, StarterPrompt, ArtifactCanvasItem, ArtifactComment, ThreadUploadItem } from '@/types';
 import { buildDocCanvasItem, buildImageCanvasItem, buildPodcastCanvasItem, buildDiagramCanvasItem, buildUploadCanvasItem, getExpirationVariant } from '@/lib/artifact-builders';
 
@@ -32,11 +29,10 @@ interface WelcomeConfig {
 }
 
 // Inner component that uses the mobile menu context
-function HomeContent() {
-  const { data: session } = useSession();
+type Props = { scope: string; visible: boolean; onThreadChange: (id?: string) => void };
+
+function HomeContent({scope, visible, onThreadChange}: Props) {
   const chatWindowRef = useRef<ChatWindowRef>(null);
-  const sidebarRef = useRef<ThreadSidebarRef>(null);
-  const threadSidebarPanelRef = useRef<ImperativePanelHandle>(null);
   const chatMainPanelRef = useRef<ImperativePanelHandle>(null);
   const artifactsPanelRef = useRef<ImperativePanelHandle>(null);
   const panelGroupRef = useRef<ImperativePanelGroupHandle>(null);
@@ -69,12 +65,9 @@ function HomeContent() {
   const [activeThread, setActiveThread] = useState<Thread | null>(null);
   const [userSubscriptions, setUserSubscriptions] = useState<UserSubscription[]>([]);
   const [brandingName, setBrandingName] = useState<string>('AI Assistant');
-  const [brandingBotIcon, setBrandingBotIcon] = useState<string>('ai-neural');
   const [brandingSubtitle, setBrandingSubtitle] = useState<string>('Ask questions about policy documents');
   const [globalWelcome, setGlobalWelcome] = useState<WelcomeConfig>({});
   const [globalStarterPrompts, setGlobalStarterPrompts] = useState<StarterPrompt[]>([]);
-  const [threadCount, setThreadCount] = useState(0);
-  const [isThreadSidebarCollapsed, setIsThreadSidebarCollapsed] = useState(false);
   // The home view has no artifact to display, so start with the artifact rail
   // collapsed. Opening an artifact or browser session expands it as needed.
   const [isArtifactsPanelCollapsed, setIsArtifactsPanelCollapsed] = useState(true);
@@ -115,9 +108,8 @@ function HomeContent() {
   // Re-apply collapse when the viewport changes so the percentage continues
   // to resolve to the fixed-width icon rail.
   useEffect(() => {
-    if (isThreadSidebarCollapsed) threadSidebarPanelRef.current?.collapse();
     if (isArtifactsPanelCollapsed) artifactsPanelRef.current?.collapse();
-  }, [collapsedPanelSize, isThreadSidebarCollapsed, isArtifactsPanelCollapsed]);
+  }, [collapsedPanelSize, isArtifactsPanelCollapsed]);
 
   const logPanelCollapseResult = useCallback((
     panel: 'threads' | 'artifacts',
@@ -136,14 +128,6 @@ function HomeContent() {
     });
   }, []);
 
-  const handleThreadSidebarCollapseChange = useCallback((collapsed: boolean) => {
-    if (collapsed) {
-      threadSidebarPanelRef.current?.collapse();
-    } else {
-      threadSidebarPanelRef.current?.expand();
-    }
-  }, []);
-
   const handleArtifactsPanelCollapseChange = useCallback((collapsed: boolean) => {
     if (collapsed) {
       artifactsPanelRef.current?.collapse();
@@ -151,16 +135,6 @@ function HomeContent() {
       artifactsPanelRef.current?.expand();
     }
   }, []);
-
-  const handleThreadSidebarCollapsed = useCallback(() => {
-    setIsThreadSidebarCollapsed(true);
-    logPanelCollapseResult('threads', true, threadSidebarPanelRef);
-  }, [logPanelCollapseResult]);
-
-  const handleThreadSidebarExpanded = useCallback(() => {
-    setIsThreadSidebarCollapsed(false);
-    logPanelCollapseResult('threads', false, threadSidebarPanelRef);
-  }, [logPanelCollapseResult]);
 
   const handleArtifactsPanelCollapsed = useCallback(() => {
     setIsArtifactsPanelCollapsed(true);
@@ -189,8 +163,7 @@ function HomeContent() {
     if (!panels) return;
     if (canvasState.mode === 'browser' || canvasState.mode === 'canvas') {
       const layout = panels.getLayout();
-      if (layout.length === 3) previousLayout.current ??= layout;
-      threadSidebarPanelRef.current?.collapse();
+      if (layout.length === 2) previousLayout.current ??= layout;
       artifactsPanelRef.current?.resize(canvasState.mode === 'browser' ? 60 : 66);
     } else if (previousLayout.current) {
       panels.setLayout(previousLayout.current);
@@ -209,7 +182,7 @@ function HomeContent() {
       mobileMenu?.openThreadsMenu();
     },
     rightEdgeOnly: false, // Allow swipes from anywhere
-    disabled: (mobileMenu?.isThreadsMenuOpen || mobileMenu?.isArtifactsMenuOpen) || !isMobile || canvasState.mode === 'canvas',
+    disabled: !visible || (mobileMenu?.isThreadsMenuOpen || mobileMenu?.isArtifactsMenuOpen) || !isMobile || canvasState.mode === 'canvas',
   });
 
   // Artifacts state (lifted from ChatWindow)
@@ -231,7 +204,7 @@ function HomeContent() {
     urlSources: [],
   });
 
-  // Load user subscriptions, branding, and thread count on mount
+  // Load user subscriptions and branding on mount
   useEffect(() => {
     const loadData = async () => {
       try {
@@ -247,7 +220,6 @@ function HomeContent() {
         if (brandingResponse.ok) {
           const brandingData = await brandingResponse.json();
           setBrandingName(brandingData.botName || 'AI Assistant');
-          setBrandingBotIcon(brandingData.botIcon || 'ai-neural');
           setBrandingSubtitle(brandingData.subtitle || 'Ask questions about policy documents');
           setGlobalWelcome({
             title: brandingData.welcomeTitle || undefined,
@@ -256,20 +228,6 @@ function HomeContent() {
           setGlobalStarterPrompts(brandingData.starterPrompts || []);
         }
 
-        // Load thread count for mobile FAB badge
-        const threadsResponse = await fetch('/api/threads');
-        if (threadsResponse.ok) {
-          const threadsData = await threadsResponse.json();
-          if (process.env.NODE_ENV !== 'production') {
-            console.debug('[ChatThreads] count response', {
-              returnedCount: threadsData.threads?.length ?? 0,
-              total: threadsData.total,
-            });
-          }
-          // The endpoint paginates the returned array (50 by default), so use
-          // its total rather than the page length for the badge.
-          setThreadCount(threadsData.total ?? threadsData.threads?.length ?? 0);
-        }
       } catch (err) {
         console.error('Failed to load user data:', err);
       }
@@ -277,18 +235,46 @@ function HomeContent() {
     loadData();
   }, []);
 
+  const hideArtifacts = !activeThread && canvasState.mode !== 'canvas' && canvasState.mode !== 'browser';
+  const [chooseFiles, setChooseFiles] = useState(false);
+  const [showFiles, setShowFiles] = useState(false);
+  const closeThreads = mobileMenu?.closeThreadsMenu;
+  const closeHistory = useCallback(() => {
+    setChooseFiles(false);
+    closeThreads?.();
+  }, [closeThreads]);
   const handleThreadSelect = useCallback((thread: Thread | null) => {
+    if (chooseFiles && thread) setShowFiles(true);
     setActiveThread(thread);
-  }, []);
+    closeHistory();
+  }, [chooseFiles, closeHistory]);
 
-  const handleThreadCreated = useCallback((thread: Thread) => {
-    setActiveThread(thread);
-    setThreadCount(prev => prev + 1);
-  }, []);
+  useEffect(() => {
+    onThreadChange?.(activeThread?.id);
+  }, [activeThread?.id, onThreadChange]);
 
-  const handleThreadDeleted = useCallback(() => {
-    setThreadCount(prev => Math.max(0, prev - 1));
-  }, []);
+  const filesRequested = searchParams.get('files') === '1';
+  const openThreads = mobileMenu?.openThreadsMenu;
+  useEffect(() => {
+    if (!visible || !filesRequested) return;
+    if (activeThread) setShowFiles(true);
+    else {
+      setChooseFiles(true);
+      openThreads?.();
+    }
+    window.history.replaceState(null, '', '/chat');
+  }, [visible, filesRequested, openThreads, activeThread]);
+
+  useEffect(() => {
+    if (!showFiles || !visible || !activeThread || artifactsData.threadId !== activeThread.id) return;
+    if (canvasState.mode === 'canvas') canvasState.closeCanvas();
+    else if (canvasState.mode === 'browser') closeBrowserSession();
+    else {
+      if (isMobile) mobileMenu?.openArtifactsMenu();
+      else artifactsPanelRef.current?.resize(32);
+      setShowFiles(false);
+    }
+  }, [showFiles, visible, activeThread, artifactsData.threadId, isMobile, mobileMenu, canvasState, closeBrowserSession]);
 
   const handleArtifactsChange = useCallback((data: {
     threadId: string | null;
@@ -423,77 +409,42 @@ function HomeContent() {
     mobileMenu?.setInputExpanded(false);
   }, [mobileMenu]);
 
-  // Calculate artifact count for FAB badge
-  const artifactCount = artifactsData.generatedDocs.length +
-    artifactsData.generatedImages.length +
-    artifactsData.generatedPodcasts.length +
-    artifactsData.uploads.length +
-    artifactsData.urlSources.length;
-
-  // Explicitly reset local thread state; same-route navigation to /chat does
-  // not guarantee that this client component will remount.
-  const handleHomeClick = useCallback(() => {
-    setActiveThread(null);
-  }, []);
-
   return (
-    <div className="fixed-layout bg-gray-50">
+    <div className="flex h-[calc(100dvh-7.25rem-env(safe-area-inset-top))] min-h-0 flex-col bg-white md:h-[calc(100dvh-4rem-env(safe-area-inset-top))]">
+      <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 px-4 text-sm text-slate-600 md:px-7 md:pt-3">
+        <button type="button" onClick={()=>handleThreadSelect(null)} className="flex min-h-11 items-center gap-1 hover:text-blue-700">
+          <Plus size={16}/> New chat
+        </button>
+        <span className="hidden min-w-0 truncate font-medium md:block">{activeThread?.title}</span>
+        <button type="button" className="flex min-h-11 items-center gap-2 hover:text-blue-700" onClick={mobileMenu?.openThreadsMenu}>
+          <History size={16}/> Recent chats
+        </button>
+      </div>
+      {mobileMenu?.isThreadsMenuOpen && <MobileMenuDrawer isOpen onClose={closeHistory} title={chooseFiles?"Choose a chat to see its files":"Recent chats"} side="left">
+        <ThreadSidebar historyOnly onThreadSelect={handleThreadSelect} selectedThreadId={activeThread?.id}/>
+      </MobileMenuDrawer>}
       {/* Content area */}
       <div ref={desktopLayoutRef} className="flex flex-1 min-h-0 overflow-hidden">
         <PanelGroup
           direction="horizontal"
-          autoSaveId="chat-layout"
+          autoSaveId="workspace-chat-layout"
           ref={panelGroupRef}
           className="flex-1"
         >
-          {!isMobile && (
-            <>
-              <Panel
-                ref={threadSidebarPanelRef}
-                id="thread-sidebar"
-                defaultSize={20}
-                minSize={15}
-                maxSize={35}
-                collapsible
-                collapsedSize={collapsedPanelSize}
-                onCollapse={handleThreadSidebarCollapsed}
-                onExpand={handleThreadSidebarExpanded}
-              >
-                <ThreadSidebar
-                  ref={sidebarRef}
-                  onThreadSelect={handleThreadSelect}
-                  onThreadCreated={handleThreadCreated}
-                  onThreadDeleted={handleThreadDeleted}
-                  selectedThreadId={activeThread?.id}
-                  collapsed={isThreadSidebarCollapsed}
-                  onCollapseChange={handleThreadSidebarCollapseChange}
-                  brandingName={brandingName}
-                  brandingBotIcon={brandingBotIcon}
-                  onHomeClick={handleHomeClick}
-                />
-              </Panel>
-              <PanelResizeHandle
-                className="group relative w-1.5 bg-gray-200 hover:bg-blue-500 active:bg-blue-600 transition-colors cursor-col-resize hidden md:flex items-center justify-center z-10"
-                onDoubleClick={() => panelGroupRef.current?.setLayout([20, 55, 25])}
-              >
-                <div className="w-0.5 h-6 bg-gray-400/60 rounded-full group-hover:bg-white/80 pointer-events-none" />
-              </PanelResizeHandle>
-            </>
-          )}
-
           <Panel
             ref={chatMainPanelRef}
             id="chat-main"
-            defaultSize={isMobile ? 100 : 55}
+            defaultSize={isMobile ? 100 : 100 - collapsedPanelSize}
             minSize={25}
           >
             <main className="flex flex-col min-h-0 h-full overflow-hidden bg-white">
-              {session?.user && <TaskCenter key={session.user.email} threadId={activeThread?.id} />}
               <ErrorBoundary moduleName="ChatWindow">
                 <ChatWindow
                   ref={chatWindowRef}
                   activeThread={activeThread}
-                  onThreadCreated={handleThreadCreated}
+                  onThreadCreated={handleThreadSelect}
+                  draftScope={scope}
+                  visible={visible}
                   userSubscriptions={userSubscriptions}
                   brandingName={brandingName}
                   brandingSubtitle={brandingSubtitle}
@@ -517,12 +468,14 @@ function HomeContent() {
           {!isMobile && (
             <>
               <PanelResizeHandle
-                className="group relative w-1.5 bg-gray-200 hover:bg-blue-500 active:bg-blue-600 transition-colors cursor-col-resize hidden md:flex items-center justify-center z-10"
-                onDoubleClick={() => panelGroupRef.current?.setLayout([20, 55, 25])}
+                disabled={hideArtifacts}
+                className={!hideArtifacts ? 'group relative w-1.5 bg-gray-200 hover:bg-blue-500 active:bg-blue-600 transition-colors cursor-col-resize hidden md:flex items-center justify-center z-10' : 'hidden'}
+                onDoubleClick={() => panelGroupRef.current?.setLayout([70, 30])}
               >
                 <div className="w-0.5 h-6 bg-gray-400/60 rounded-full group-hover:bg-white/80 pointer-events-none" />
               </PanelResizeHandle>
               <Panel
+                className={hideArtifacts ? 'hidden' : ''}
                 ref={artifactsPanelRef}
                 id="artifacts-panel"
                 defaultSize={collapsedPanelSize}
@@ -576,20 +529,6 @@ function HomeContent() {
       {/* Mobile-only: FABs and full-page menus */}
       {isMobile && (
         <>
-          <MobileFABs
-            threadCount={threadCount}
-            artifactCount={artifactCount}
-            hasActiveThread={!!activeThread}
-          />
-          <MobileThreadsMenu
-            onThreadSelect={handleThreadSelect}
-            onThreadCreated={handleThreadCreated}
-            onThreadDeleted={handleThreadDeleted}
-            selectedThreadId={activeThread?.id}
-            brandingName={brandingName}
-            brandingBotIcon={brandingBotIcon}
-            onHomeClick={handleHomeClick}
-          />
           {canvasState.mode === 'browser' && canvasState.browserSessionId ? (
             <div className="fixed inset-0 z-50 bg-gray-900">
               <BrowserSessionViewer
@@ -626,8 +565,6 @@ function HomeContent() {
         </>
       )}
 
-      {/* Full-width footer */}
-      <AppFooter />
     </div>
   );
 }
@@ -635,11 +572,11 @@ function HomeContent() {
 // Main export wraps content in MobileMenuProvider + Suspense.
 // Suspense is required by Next.js App Router because HomeContent now calls
 // useSearchParams() (Phase 2.3 share-target prefill).
-export default function Home() {
+export default function ChatWorkspace(props: Props) {
   return (
     <MobileMenuProvider>
       <Suspense fallback={null}>
-        <HomeContent />
+        <HomeContent {...props} />
       </Suspense>
     </MobileMenuProvider>
   );

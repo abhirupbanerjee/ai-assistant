@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ListChecks, X } from 'lucide-react';
+import { History, ListChecks, X } from 'lucide-react';
 import type { Overview } from '@/lib/task-runs/inbox';
 import BackgroundComparison from './BackgroundComparison';
 
@@ -19,7 +19,7 @@ function zoned(date:string|null,zone:string) {
   return date ? new Date(date).toLocaleString(undefined,{timeZone:zone}) : '—';
 }
 
-export default function TaskCenter({threadId}:{threadId?:string}) {
+export default function TaskCenter() {
   const dialog=useRef<HTMLDialogElement>(null);
   const [open,setOpen]=useState(false);
   const [badge,setBadge]=useState({available:false,unread:0,champ:false,dev:false});
@@ -66,23 +66,26 @@ export default function TaskCenter({threadId}:{threadId?:string}) {
     } catch (e) { setError(e instanceof Error?e.message:'Action failed.'); }
     finally { await refresh(); setBusy(false); }
   }
-  if (!badge.available && !badge.champ && !badge.dev && !open) return null;
+
   const waiting=data?.runs.filter(r=>r.state==='waiting_for_user') ?? [];
   const runs=tab==='Approvals'?waiting:data?.runs ?? [];
-  return <div className="flex justify-end border-b border-slate-100 px-3 py-1 text-sm">
-    {badge.dev === true && <a className="mr-2 rounded-md bg-indigo-50 px-3 py-1 font-semibold text-indigo-800 hover:bg-indigo-100" href="/dev">Dev</a>}
-    {badge.champ && <a className="mr-2 rounded-md bg-teal-50 px-3 py-1 font-semibold text-teal-800 hover:bg-teal-100"
-      href={'/champ'+(threadId?'?thread='+encodeURIComponent(threadId):'')}>Champ</a>}
-    <button type="button" aria-label={badge.unread?'Tasks '+badge.unread+' unread':'Tasks'} className="flex items-center gap-2 rounded-md px-2 py-1 text-slate-700 hover:bg-slate-100"
-      onClick={()=>{setOpen(true); setTab(badge.unread?'Inbox':'Runs'); dialog.current?.showModal();}}>
-      <ListChecks size={16}/> Tasks
-      {badge.unread>0 && <span aria-live="polite" className="rounded-full bg-blue-700 px-2 text-xs text-white">{badge.unread} unread</span>}
+  function showTab(name:string) {
+    setOpen(true);
+    setTab(name);
+    dialog.current?.showModal();
+  }
+  const action="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm text-slate-700 hover:bg-white hover:text-blue-700";
+  return <div className="text-sm">
+    <button type="button" className={action} onClick={()=>showTab(badge.unread?'Inbox':'Approvals')}>
+      <ListChecks className="shrink-0" size={17}/> Tasks &amp; approvals
+      {badge.unread>0 && <span aria-live="polite" className="rounded-full bg-blue-700 px-2 text-xs text-white">{badge.unread}<span className="sr-only"> unread</span></span>}
     </button>
+    <button type="button" className={action} onClick={()=>showTab('Runs')}><History size={17}/> Activity</button>
     <dialog ref={dialog} aria-label="My tasks" onClose={()=>{setOpen(false);setData(undefined);setSelected(undefined);setError('');}}
       className="m-auto max-h-[90dvh] w-[min(42rem,95vw)] rounded-2xl bg-slate-50 p-0 text-slate-800 shadow-xl backdrop:bg-slate-900/40">
       <div className="sticky top-0 z-10 space-y-3 border-b bg-white p-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">My tasks</h2>
+          <h2 className="text-lg font-semibold">{tab==='Runs'?'Activity':'Tasks & approvals'}</h2>
           <button type="button" aria-label="Close tasks" className="p-1" onClick={()=>dialog.current?.close()}><X size={20}/></button>
         </div>
         <nav aria-label="Task views" className="flex flex-wrap gap-1">
@@ -107,7 +110,7 @@ export default function TaskCenter({threadId}:{threadId?:string}) {
           {!data.alerts.length && <p>No notifications yet.</p>}
           {data.alerts.map(a=><article key={a.id} className={card}>
             <p className="font-semibold">{!a.read_at && <span className="text-blue-700">New · </span>}{labels[a.kind]}</p>
-            <p className="break-words">{a.title} · {show(a.created_at)}</p>
+            <p className="break-words">{a.owner} · {a.title} · {show(a.created_at)}</p>
             <div className="flex flex-wrap gap-2">
               <button className={button} onClick={()=>{
                 if (!a.read_at) void act({action:'read',id:a.id});
@@ -122,10 +125,12 @@ export default function TaskCenter({threadId}:{threadId?:string}) {
             : <p>New schedules are disabled. An administrator can enable Cloud background comparisons and scheduling.</p>}
           {!data.schedules.length && <p>No schedules yet.</p>}
           {data.schedules.map(s=><article className={card} key={s.id}>
-            <p className="break-words font-semibold">{s.title} · {s.state}</p>
+            <p className="break-words font-semibold">{s.owner} · {s.title} · {s.state}</p>
             <p>{s.cadence} · {s.local_start.replace('T',' ')} · {s.zone} · {s.catch_up?'Catch up once':'Skip missed runs'}</p>
             <p>Next · {zoned(s.next_at,s.zone)}<br/>Last success · {zoned(s.last_success,s.zone)}</p>
-            <p>Up to {s.max_cents}¢ estimated per run · {s.id.slice(0,8)}</p>
+            <details className="text-xs text-slate-600"><summary className="cursor-pointer">Schedule details</summary>
+              <p>Up to {s.max_cents}¢ estimated per run · {s.id.slice(0,8)}</p>
+            </details>
             {s.state==='active' && <button className={button} disabled={busy} onClick={()=>{
               if (window.confirm('Disable future runs? Existing runs will continue.'))
                 void act({action:'disableSchedule',id:s.id,threadId:s.thread_id,generation:s.generation});
@@ -134,9 +139,13 @@ export default function TaskCenter({threadId}:{threadId?:string}) {
         </>:<>
           {!runs.length && <p>{tab==='Approvals'?'No approvals pending.':'No runs yet.'}</p>}
           {runs.map(r=><article key={r.id} className={card}>
-            <p className="break-words font-semibold">{r.title} · {r.state.replaceAll('_',' ')}</p>
-            <p>{show(r.created_at)} · {r.done}/{r.total} pages · {r.cents}¢ estimated{r.schedule_id?' · '+r.schedule_id.slice(0,8):''}</p>
-            <progress className="block w-full accent-blue-700" aria-label="Pages verified" value={r.done} max={r.total}/>
+            <p className="text-xs font-medium text-slate-600">{r.owner} · {show(r.created_at)}</p>
+            <p className="break-words font-semibold">{r.title}</p>
+            <p className="text-slate-700">{r.state==='waiting_for_user'?'Needs your approval':r.state.replaceAll('_',' ')} · {r.done}/{r.total} pages</p>
+            {r.state==='running' && r.total>0 && <progress className="block w-full accent-blue-700" aria-label="Pages verified" value={r.done} max={r.total}/>}
+            <details className="text-xs text-slate-600"><summary className="cursor-pointer">Run details</summary>
+              <p>{r.cents}¢ estimated · Run {r.id.slice(0,8)}{r.schedule_id?' · Schedule '+r.schedule_id.slice(0,8):''}</p>
+            </details>
             <button className={button} onClick={()=>setSelected({thread:r.thread_id,id:r.id})}>
               {r.state==='waiting_for_user'?'Review request':'Results and controls'}
             </button>

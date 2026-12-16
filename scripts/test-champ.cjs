@@ -4,7 +4,7 @@ const {chromium}=require('playwright');
 const {buildSync}=require('esbuild');
 const fixture=`
   import {createRoot} from 'react-dom/client';
-  import ChampPage from './src/app/champ/page';
+  import ChampPage from './src/app/(workspace)/champ/page';
   createRoot(document.body).render(<ChampPage/>);
 `;
 async function smoke() {
@@ -59,6 +59,7 @@ async function smoke() {
     await click('Save responsibility');
     await click('Suspend');
     await page.getByText('Edit and resume').waitFor();
+    await page.getByText('More actions').click();
     await click('Delete');
     await click(/Review login/);
     await click('Retry this page once');
