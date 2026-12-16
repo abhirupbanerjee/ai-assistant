@@ -9,6 +9,7 @@
  */
 
 import { Mistral } from '@mistralai/mistralai';
+import { mistralMessages } from './mistral-messages';
 import { resolveProviderCredentialForRequest } from '../../provider-credential';
 
 // ============ Client (per-call; Mistral SDK is not in the factory union) ============
@@ -76,7 +77,7 @@ export async function callMistralChat(
 
   const response = await client.chat.complete({
     model: cleanModel,
-    messages: messages as any,
+    messages: messages.filter(message => message.role !== 'assistant' || message.content?.trim()),
     temperature: options?.temperature,
     maxTokens: options?.maxTokens,
     ...(options?.thinkingParams ?? {}),
@@ -109,7 +110,7 @@ export interface MistralStreamResult {
  */
 export async function streamMistralCompletion(
   model: string,
-  messages: Array<{ role: string; content: string | any }>,
+  messages: Parameters<typeof mistralMessages>[0],
   options?: {
     temperature?: number;
     maxTokens?: number;
@@ -156,7 +157,7 @@ export async function streamMistralCompletion(
   try {
     const stream = await client.chat.stream({
       model: cleanModel,
-      messages: messages as any,
+      messages: mistralMessages(messages),
       temperature: options?.temperature,
       maxTokens: options?.maxTokens,
       tools: options?.tools as any,

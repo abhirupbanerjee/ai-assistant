@@ -46,11 +46,26 @@ const { inflateRawSync } = require('node:zlib');
       if (!safeName(resolved)) throw Error();
       return resolved;
     };
-    function readPackage(input, depth) {
-      if (depth > 1 || input.readUInt32LE(0) !== 0x04034b50) throw Error();
+    // Reserve declared sizes before spending the worker deadline parsing XML.
+    // Actual inflated length, CRC, package graph and content checks still apply.
+    function reserveDirectory(input) {
+      if (input.readUInt32LE(0) !== 0x04034b50) throw Error();
       const entries = new Zip(input).getEntries();
       budget.entries += entries.length;
       if (budget.entries > 2000) throw Error();
+      for (const e of entries) {
+        if (e.isDirectory) continue;
+        budget.bytes += e.header.size;
+        if (budget.bytes > 80*1024*1024 || e.header.size > 16*1024*1024 || e.header.size > Math.max(1024*1024,e.header.compressedSize*100)) throw Error();
+      }
+      return entries;
+    }
+    function readPackage(input, depth, entries = reserveDirectory(input)) {
+      if (depth > 1) throw Error();
+      // Account for embedded workbooks before processing large slide parts.
+      if (!depth && workerData.format === 'pptx') {
+        entries.sort((a,b) => Number(b.entryName.startsWith('ppt/embeddings/')) - Number(a.entryName.startsWith('ppt/embeddings/')));
+      }
       const parts = new Map(), names = new Set(), defaults = new Map(), overrides = new Map();
       for (const e of entries) {
         const name = e.entryName;
@@ -66,8 +81,6 @@ const { inflateRawSync } = require('node:zlib');
         if (!(e.header.flags & 8) && (input.readUInt32LE(offset+14) !== e.header.crc ||
             input.readUInt32LE(offset+18) !== e.header.compressedSize || input.readUInt32LE(offset+22) !== e.header.size)) throw Error();
         if (e.isDirectory) continue;
-        budget.bytes += e.header.size;
-        if (budget.bytes > 80*1024*1024 || e.header.size > 16*1024*1024 || e.header.size > Math.max(1024*1024,e.header.compressedSize*100)) throw Error();
         const embedded = depth === 0 && workerData.format === 'pptx' && /^ppt\/embeddings\/[^/]+\.xlsx$/.test(name);
         if (/vba|activex|externallinks|connections\.xml|customui/i.test(name) || (/embeddings/i.test(name) && !embedded)) throw Error();
         const compressed = e.getCompressedData();
@@ -77,6 +90,7 @@ const { inflateRawSync } = require('node:zlib');
         // bypass nested inspection. Only graph-approved chart XLSX is eligible.
         if (!embedded && data.length >= 4 && [0x04034b50,0x06054b50,0x08074b50].includes(data.readUInt32LE(0))) throw Error();
         const part = { name, embedded, data: embedded ? data : undefined, rels: [], refs: [], root: null };
+        if (embedded) part.entries = reserveDirectory(data);
         parts.set(name, part);
         if (/\.(xml|rels)$/i.test(name)) {
           const xml = new TextDecoder('utf-8', {fatal:true}).decode(data);
@@ -176,8 +190,8 @@ const { inflateRawSync } = require('node:zlib');
       if (!rootIs(pkg, '[Content_Types].xml', CT, 'Types')) throw Error();
       for (const rel of pkg.relationships) if (!pkg.parts.has(rel.target)) throw Error();
     }
-    function inspectWorkbook(input) {
-      const pkg = readPackage(input, 1);
+    function inspectWorkbook(input, entries) {
+      const pkg = readPackage(input, 1, entries);
       typedPackage(pkg);
       // A small passive SpreadsheetML subset sufficient for editable chart data.
       // Paths, content types, roots AND allowed relationship edges must agree.
@@ -230,7 +244,7 @@ const { inflateRawSync } = require('node:zlib');
         if (pkg.typeOf(part.name) !== MIME+'spreadsheetml.sheet') throw Error();
         const incoming = pkg.relationships.filter(r => r.target === part.name);
         if (!incoming.length || incoming.some(r => !charts.has(r.source) || r.type !== R+'/package' || !reference(pkg, r.source, r, C, 'externalData'))) throw Error();
-        inspectWorkbook(part.data);
+        inspectWorkbook(part.data, part.entries);
       }
     }
     parentPort.postMessage({pages:0}); return;

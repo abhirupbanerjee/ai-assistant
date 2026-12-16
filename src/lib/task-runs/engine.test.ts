@@ -82,6 +82,12 @@ test('durable claims, approval replay, lease loss, budgets, policy and private r
     const config={allowlist:'example.test',cloudStartCents:4,backgroundEnabled:true,backgroundConcurrency:1};
     const set = (extra={})=>pool.query("UPDATE tool_configs SET config_json=$1 WHERE id='a'",[JSON.stringify({...config,...extra})]);
     await set();
+    assert.equal((await badge(db,1)).dev,false);
+    assert.equal((await overview(db,1)).canSchedule,false);
+    await set({devEnabled:true,schedulesEnabled:true});
+    assert.equal((await badge(db,1)).dev,true);
+    assert.equal((await overview(db,1)).canSchedule,true);
+    await set();
     await pool.query("INSERT INTO task_plans(id,thread_id,user_id,title,tasks_json) VALUES('plan','owned','a@test','Fixture','[]')");
     await assert.rejects(enqueue(db,1,{...input(),planId:'missing'}));
     const req={...input(),planId:'plan'};

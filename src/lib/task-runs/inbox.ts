@@ -29,7 +29,7 @@ export async function badge(db:Store,user:number) {
   const config=settings(policy.start?.config ?? {});
   const enabled=!!(policy.start?.isEnabled && policy.next?.isEnabled && config.champEnabled && config.backgroundEnabled && config.schedulesEnabled && config.cloudEnabled);
   return (await sql<{unread:number;available:boolean;champ:boolean;dev:boolean}>`SELECT
-    ${!!policy.start?.isEnabled && config.devEnabled} dev,
+    ${!!policy.start?.isEnabled && config.devEnabled}::boolean dev,
     (${enabled} OR EXISTS(SELECT 1 FROM task_schedules x JOIN threads t ON t.id=x.thread_id
       WHERE ${owned} AND x.definition->>'surface'='champ')) champ,
     (SELECT count(*)::int ${alerts} AND a.read_at IS NULL) unread,
@@ -58,7 +58,11 @@ export async function overview(db:Store,user:number) {
       ${alerts} ORDER BY (a.read_at IS NULL) DESC,a.id DESC LIMIT 100`.execute(db),
     sql`SELECT 1 FROM task_preferences WHERE user_id=${user} AND bucket=${bucket} AND muted`.execute(db),
   ]);
-  return {runs:history.rows,schedules:schedules.rows,alerts:notifications.rows,muted:!!prefs.rows.length};
+  const policy = await browserSettings(db);
+  const config = settings(policy.start?.config ?? {});
+  const canSchedule = !!(policy.start?.isEnabled && policy.next?.isEnabled && config.cloudEnabled &&
+    config.backgroundEnabled && config.comparisonsEnabled && config.schedulesEnabled);
+  return {canSchedule,runs:history.rows,schedules:schedules.rows,alerts:notifications.rows,muted:!!prefs.rows.length};
 }
 export type Overview=Awaited<ReturnType<typeof overview>>;
 

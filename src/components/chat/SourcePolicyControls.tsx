@@ -7,7 +7,7 @@ export default function SourcePolicyControls({ controls, disabled, categoryId }:
 }) {
   const { availability, selection, change, busy, error, loadError, retry } = controls;
   if (loadError) return <div className="mx-3 mb-2 rounded border p-2 text-xs" role="status">
-    <p>{loadError}. {selection.policy.mode === 'selected'
+    <p>{loadError.replace(/\.$/,'')}. {selection.policy.mode === 'selected'
       ? 'Your Selected sources policy is preserved. Retry before sending; no Auto fallback is allowed.'
       : 'The saved source policy is unverified. You may send an ordinary request, but the server will reject it if this conversation requires Selected sources. No source policy will be changed.'}</p>
     <button type="button" className="mt-1 underline" disabled={disabled || busy} onClick={() => void retry()}>Retry source settings</button>

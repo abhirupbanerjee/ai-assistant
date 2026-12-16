@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { chromium, type Browser } from 'playwright';
+import { browserFailure } from './readiness';
 
 // loadConfig validates the sidecar secret at import; use only a synthetic value.
 process.env.BROWSER_WORKER_SHARED_SECRET = 'synthetic-health-test-secret';
 process.env.BROWSER_ALLOWLIST = 'preview--notes.example.test';
 
-test('health exposes only liveness and preview capabilities, without a browser session', async () => {
+test('health stays public, while a blank-page probe requires authentication and reports launch failures', async t => {
   const { server } = require('./server') as typeof import('./server');
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -20,6 +22,32 @@ test('health exposes only liveness and preview capabilities, without a browser s
     assert.equal(response.headers.get('set-cookie'), null);
     const endpoint='http://127.0.0.1:'+address.port+'/profile-sessions';
     const headers={authorization:'Bearer '+process.env.BROWSER_WORKER_SHARED_SECRET};
+    const probe = 'http://127.0.0.1:' + address.port + '/ready';
+    let launches = 0;
+    const launch = t.mock.method(chromium, 'launch', async () => {
+      launches++;
+      throw Error('Failed to move to new namespace: synthetic-private-URL');
+    });
+    assert.equal((await fetch(probe)).status,401);
+    assert.equal(launches,0);
+    const failed = await fetch(probe,{headers});
+    assert.equal(failed.status,503);
+    assert.deepEqual(await failed.json(),{ready:false,reason:'sandbox_unavailable'});
+    assert.equal(launches,1);
+    assert.equal((await fetch(`http://127.0.0.1:${address.port}/health`)).status,200);
+    assert.equal(launches,1);
+    let closed = 0;
+    launch.mock.mockImplementation(async () => ({
+      isConnected: () => true, on: () => {},
+      newContext: async () => ({
+        newPage: async () => ({url: () => 'about:blank', isClosed: () => false}),
+        close: async () => { closed++; },
+      }),
+    } as unknown as Browser));
+    const recovered = await fetch(probe,{headers});
+    assert.equal(recovered.status,200);
+    assert.deepEqual(await recovered.json(),{ready:true});
+    assert.equal(closed,1);
     const oldSecret=process.env.BROWSER_PROFILE_SECRET, oldKey=process.env.BROWSER_PROFILE_KEY;
     try {
       process.env.BROWSER_PROFILE_SECRET='synthetic-app-profile-secret-for-testing';
@@ -36,4 +64,16 @@ test('health exposes only liveness and preview capabilities, without a browser s
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
+});
+
+test('browser diagnostics use fixed labels and never echo exception details', () => {
+  for (const [message, expected] of [
+    ["Executable doesn't exist", 'missing_executable'],
+    ['Failed to move to new namespace: Operation not permitted', 'sandbox_unavailable'],
+    ['EROFS: read-only file system', 'read_only_storage'],
+    ['EACCES', 'permission_denied'],
+    ['ENOSPC', 'storage_full'],
+    ['browser closed', 'browser_closed'],
+    ['unexpected error', 'unknown'],
+  ]) assert.equal(browserFailure(Error(message+' synthetic-private-URL')), expected);
 });

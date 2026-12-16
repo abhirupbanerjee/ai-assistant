@@ -15,6 +15,7 @@ import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import { createEgressGuard } from './egress';
 import { logger } from './logger';
+import { browserFailure } from './readiness';
 import type {
   Action,
   AriaNode,
@@ -75,6 +76,8 @@ const SENSITIVE_URL_RE =
 
 export class BrowserSessionManager extends EventEmitter {
   private browser: Browser | null = null;
+  private launching?: Promise<void>;
+  private probing?: Promise<{ready:true} | {ready:false; reason:string}>;
   private sessions = new Map<string, Session>(); // keyed by app sessionId
   private ttlMs: number;
 
@@ -85,18 +88,56 @@ export class BrowserSessionManager extends EventEmitter {
 
   async start(): Promise<void> {
     if (this.browser && this.browser.isConnected()) return;
-    this.browser = await chromium.launch({
+    if (!this.launching) {
+      this.launching = this.launch().finally(() => { this.launching = undefined; });
+    }
+    return this.launching;
+  }
+
+  private async launch(): Promise<void> {
+    const browser = await chromium.launch({
       headless: true, chromiumSandbox:true,
+      timeout: 15_000,
       // Keep worker credentials out of the browser child process.
-      env: { HOME: process.env.HOME || '/tmp', PATH: process.env.PATH || '/usr/bin:/bin' },
+      env: { HOME: process.env.HOME || '/tmp', TMPDIR: process.env.TMPDIR || '/tmp', PATH: process.env.PATH || '/usr/bin:/bin' },
       // Sandbox stays enabled. The container must provide a compatible seccomp
       // profile / user-namespace configuration (see Dockerfile note).
       args: ['--disable-dev-shm-usage', '--disable-gpu', '--font-render-hinting=none'],
+    }).catch(error => {
+      logger.warn('Chromium launch failed', { reason: browserFailure(error) });
+      throw error;
     });
-    this.browser.on('disconnected', () => {
-      this.browser = null;
+    this.browser = browser;
+    browser.on('disconnected', () => {
+      if (this.browser === browser) this.browser = null;
     });
     logger.info('Chromium launched (sandbox enabled)');
+  }
+
+  // Admin-only check. No session record, URL, storage state or user data.
+  checkReadiness() {
+    if (!this.probing) {
+      this.probing = this.probe().finally(() => { this.probing = undefined; });
+    }
+    return this.probing;
+  }
+
+  private async probe(): Promise<{ready:true} | {ready:false; reason:string}> {
+    let context: BrowserContext | undefined;
+    try {
+      await this.start();
+      if (!this.browser) return {ready:false, reason:'browser_closed'};
+      context = await this.browser.newContext({ serviceWorkers: 'block', acceptDownloads: false, offline: true });
+      const page = await context.newPage();
+      if (page.url() !== 'about:blank' || page.isClosed()) return {ready:false, reason:'browser_closed'};
+      return {ready:true};
+    } catch (error) {
+      const reason = browserFailure(error);
+      logger.warn('Blank page check failed', { reason });
+      return {ready:false, reason};
+    } finally {
+      await context?.close().catch(() => undefined);
+    }
   }
 
   async createSession(sessionId: string, allowlist: string[], ttlMs = this.ttlMs, transfers = false) {
@@ -184,7 +225,7 @@ export class BrowserSessionManager extends EventEmitter {
       void this.terminate(sessionId,'expired');
     },Math.max(0,profile.until-Date.now()));
 
-    logger.info('Session created', { sessionId, workerSessionId, allowlist });
+    logger.info('Session created', { hostCount: allowlist.length });
     return this.getSnapshot(sessionId);
   }
 
@@ -895,6 +936,7 @@ export class BrowserSessionManager extends EventEmitter {
   }
 
   async stop(): Promise<void> {
+    await this.launching?.catch(() => undefined);
     for (const id of Array.from(this.sessions.keys())) {
       await this.terminate(id);
     }

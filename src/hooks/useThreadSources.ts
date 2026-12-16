@@ -57,7 +57,13 @@ export function useThreadSources(threadId: string | null, webEnabled: boolean) {
       operation.assertCurrent();
       const data = await guardedJson<SavedSelection>(operation, res);
       // SQLite deployments have no source policies. Other 503s are NOT proof of Auto.
-      if (!res.ok && !(res.status === 503 && data.code === 'POSTGRES_REQUIRED')) throw new Error('Source settings could not be loaded');
+      if (!res.ok && !(res.status === 503 && data.code === 'POSTGRES_REQUIRED')) {
+        const reason = res.status === 401 ? 'Sign in again to load source settings.'
+          : res.status === 403 ? 'Source settings access denied. Check the site address and permissions.'
+          : res.status === 404 ? 'This conversation is unavailable in the current organization.'
+          : 'Source settings could not be loaded. Retry when the service is available.';
+        throw new Error(reason);
+      }
       operation.assertCurrent();
       updateSelection({ ...(res.ok ? data : defaults(identity, true)), threadId: identity.threadId, ready: true, identity });
     } catch (e) {

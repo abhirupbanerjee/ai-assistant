@@ -5,6 +5,7 @@
  * PATCH /api/admin/tools/[toolName] - Update tool configuration
  */
 
+import { browserHosts } from '@/lib/browser/settings';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import {
@@ -299,6 +300,10 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           { error: 'Invalid configuration', details: validation.errors },
           { status: 400 }
         );
+      }
+
+      if (toolName === 'browser_task_start') {
+        mergedConfig.allowlist = browserHosts(mergedConfig.allowlist).join(', ');
       }
 
       // Update configuration (or create if doesn't exist)

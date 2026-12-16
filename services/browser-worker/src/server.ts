@@ -12,6 +12,7 @@ import { loadConfig, WorkerConfig } from './config';
 import { logger, setLogLevel } from './logger';
 import { isValidInputEvent } from './input';
 import { BrowserSessionManager } from './playwright';
+import { browserFailure } from './readiness';
 import { profilesReady } from './profile';
 import { publicRead } from './public-read';
 import { siteSmoke } from './site-smoke';
@@ -189,6 +190,10 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
   }
 
   try {
+    if (req.method === 'GET' && url.pathname === '/ready') {
+      const result = await manager.checkReadiness();
+      return sendJson(res, result.ready ? 200 : 503, result);
+    }
     const profileAccess=profilesReady() && safeEqual(String(req.headers['x-profile-access'] || ''),process.env.BROWSER_PROFILE_SECRET!);
     if (req.method==='GET' && url.pathname==='/profile-sessions') {
       if (!profileAccess) return sendError(res,403,'Profiles unavailable');
@@ -328,7 +333,11 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const status = message.startsWith('Unknown session') ? 404 : 500;
-    logger.warn('Request failed', { method: req.method, status });
+    logger.warn('Request failed', {
+      method: req.method, status,
+      ...(url.pathname === '/sessions' && req.method === 'POST'
+        ? { operation: 'create_session', reason: browserFailure(err) } : {}),
+    });
     sendError(res, status, status === 404 ? 'Unknown session' : 'Browser operation failed');
   }
 }

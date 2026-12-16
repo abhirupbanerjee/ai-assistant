@@ -39,7 +39,8 @@ import {
   RequestBudgetExceeded,
   type RequestBudget,
 } from './request-budget';
-import { getToolDefinitions, executeTool, REQUEST_CLARIFICATION_TOOL } from './tools';
+import { directPdfRequest, validDocumentReceipt } from './docgen/delivery';
+import { getToolDefinitions, TAVILY_TOOL_NAMES, executeTool, REQUEST_CLARIFICATION_TOOL } from './tools';
 import { resolveToolRouting } from './tool-routing';
 import { resolveSkills, determineToolChoice } from './skills/resolver';
 import { toolsLogger as logger } from './logger';
@@ -1899,6 +1900,8 @@ export async function generateResponseWithTools(
   browserContext.browserModel = effectiveModel;
   const privateVisuals = new Set<OpenAI.Chat.ChatCompletionMessageParam>();
   const desktopOnly = !!browserContext.desktopGrant || browserContext.browserMode === 'desktop';
+  const cloudOnly = browserContext.browserMode === 'cloud';
+  if (cloudOnly) excludeTools = [...(excludeTools ?? []), ...TAVILY_TOOL_NAMES];
   if (desktopOnly && tools) {
     const allowed = desktopTools;
     excludeTools = [...(excludeTools ?? []), ...tools.map(t => t.function.name).filter(n => !allowed.has(n))];
@@ -2124,13 +2127,19 @@ export async function generateResponseWithTools(
   // Ollama small models can't reliably handle most tools and the tool definitions
   // consume thousands of tokens. Keep only local-generation tools that don't need external APIs.
   const isOllama = isOllamaModel(effectiveModel);
-  if (browserContext.browserMode && tools && (!toolChoiceAppliedByRouting || desktopOnly)) {
+  if (browserContext.browserMode && tools && (!toolChoiceAppliedByRouting || desktopOnly || cloudOnly)) {
     const preferred = preferredBrowserTool(userMessage,browserContext.browserMode,!!browserContext.desktopGrant,
       tools.map(tool => tool.function.name));
     if (preferred) {
       toolChoice = { type:'function', function:{name:preferred} };
       toolChoiceAppliedByRouting = true;
     }
+  }
+  const directPdf = !desktopOnly && !cloudOnly && directPdfRequest(userMessage) &&
+    tools?.some(tool => tool.function.name === 'doc_gen');
+  if (directPdf) {
+    toolChoice = {type:'function',function:{name:'doc_gen'}};
+    toolChoiceAppliedByRouting = true;
   }
   let effectiveToolChoice = toolChoice;
   if (isOllama) {
@@ -2239,6 +2248,9 @@ export async function generateResponseWithTools(
   });
 
   // First API call — streaming so content tokens are forwarded via onChunk if no tool calls
+  // Hold direct PDF completion claims until the tool returns its persisted receipt.
+  const emitChunk = callbacks?.onChunk;
+  if (directPdf && emitChunk) callbacks = {...callbacks, onChunk: undefined};
   let responseMessage: StreamCompletionResult & ToolCompletionStateCarrier;
   let accumulatedTokens = 0;
 
@@ -2281,13 +2293,9 @@ export async function generateResponseWithTools(
     accumulatedTokens += responseMessage.totalTokens;
   } else if (useMistralDirect) {
     // Mistral direct (Route 2) — use native SDK streaming
-    const mistralMessages = messages.map(m => ({
-      role: m.role as string,
-      content: m.content,
-    }));
     const mistralResult = await streamMistralCompletion(
       effectiveModel,
-      mistralMessages,
+      messages,
       {
         temperature: effectiveTemperature,
         maxTokens: effectiveMaxTokens,
@@ -2374,6 +2382,8 @@ export async function generateResponseWithTools(
   // Accumulate agent results for context bridging (Fix 2)
   const priorAgentResults: Array<{ toolName: string; artifactContent: string; confidence: number; suggestedReason: string }> = [];
   let terminalToolSucceeded = false;
+  let deliveryError = '';
+  const deliveredDocumentIds = new Set<string>();
   // Collect every successful terminal tool's metadata so the post-loop status marker
   // can name the correct count. Previously a scalar that was overwritten on each
   // success, causing the summary to mention only the last artifact. The handoff
@@ -2447,10 +2457,31 @@ export async function generateResponseWithTools(
             delete entry.image;
           }
         }
+        if (toolName === 'doc_gen' || toolName === 'xlsx_gen' || toolName === 'pptx_gen') {
+          const expected = directPdf ? 'pdf' : toolName === 'xlsx_gen' ? 'xlsx' : toolName === 'pptx_gen' ? 'pptx' : undefined;
+          const id = String(parsed.document?.id);
+          if (!parsed.success || parsed.error || parsed.errorCode ||
+              !validDocumentReceipt(parsed.document, expected) || deliveredDocumentIds.has(id)) {
+            deliveryError = 'I could not verify a new document for this request. Please retry the document export.';
+            terminalToolSucceeded = true;
+            result = JSON.stringify({success:false,error:deliveryError,errorCode:'DOCUMENT_UNAVAILABLE'});
+            Object.assign(parsed, JSON.parse(result));
+            delete parsed.document;
+          } else {
+            deliveredDocumentIds.add(id);
+          }
+        }
         const hasError = parsed.error || parsed.errorCode || parsed.success === false;
         const errorValue = parsed.error;
 
         if (hasError) {
+          if (cloudOnly && !parsed.checkpoint && (toolName === 'browser_task_start' || toolName === 'browser_task_continue')) {
+            deliveryError = parsed.errorCode === 'BROWSER_HOST_DENIED'
+              ? 'This website is outside the approved Cloud browser hosts. No alternate retrieval was attempted.'
+              : parsed.errorCode === 'BROWSER_DISABLED' ? 'Cloud access was denied by browser policy.'
+              : 'The Cloud browser request failed. Check browser readiness or start a new session.';
+            terminalToolSucceeded = true;
+          }
           success = false;
           if (typeof errorValue === 'string') {
             errorMsg = errorValue;
@@ -2952,13 +2983,9 @@ export async function generateResponseWithTools(
       );
       accumulatedTokens += responseMessage.totalTokens;
     } else if (useMistralDirect) {
-      const mistralMessages = messages.map(m => ({
-        role: m.role as string,
-        content: m.content,
-      }));
       const mistralResult = await streamMistralCompletion(
         effectiveModel,
-        mistralMessages,
+        messages,
         {
           temperature: effectiveTemperature,
           maxTokens: effectiveMaxTokens,
@@ -3031,7 +3058,7 @@ export async function generateResponseWithTools(
     }
   }
 
-  if (totalToolCalls >= maxTotalToolCalls && responseMessage.tool_calls) {
+  if (!terminalToolSucceeded && totalToolCalls >= maxTotalToolCalls && responseMessage.tool_calls) {
     logger.warn('[Tools] Max tool call iterations reached');
 
     const maxToolsMsg = 'You have reached the maximum number of tool calls. Based on all the information gathered so far, please provide a complete and helpful response to the original question.';
@@ -3076,14 +3103,10 @@ export async function generateResponseWithTools(
       accumulatedTokens += responseMessage.totalTokens;
     } else if (useMistralDirect || useGeminiDirect) {
       // Mistral/Gemini: push user message and re-call with tools disabled
-      const finalMessages = messages.map(m => ({
-        role: m.role as string,
-        content: m.content,
-      }));
       if (useMistralDirect) {
         const mistralResult = await streamMistralCompletion(
           effectiveModel,
-          finalMessages,
+          messages,
           {
             temperature: effectiveTemperature,
             maxTokens: effectiveMaxTokens,
@@ -3101,7 +3124,7 @@ export async function generateResponseWithTools(
       } else {
         const geminiResult = await streamGeminiCompletion(
           effectiveModel,
-          finalMessages,
+          messages.map(m => ({ role: m.role as string, content: m.content })),
           {
             temperature: effectiveTemperature,
             maxTokens: effectiveMaxTokens,
@@ -3183,13 +3206,22 @@ export async function generateResponseWithTools(
   // The status line is streamed via onChunk so it persists as the assistant
   // message text (so shared threads / history show something and the bubble is
   // never empty). The rich per-artifact detail lives in the cards below it.
-  if (terminalToolSucceeded && terminalToolResults.length > 0) {
-    const count = terminalToolResults.length;
-    const statusLine = count === 1
+  if (directPdf) {
+    responseMessage = {...responseMessage,content:''};
+    if (!deliveredDocumentIds.size && !deliveryError) {
+      deliveryError = 'No PDF was attached. Retry the export with a model that supports document generation.';
+    }
+  }
+  if (deliveryError) {
+    emitChunk?.(deliveryError);
+    responseMessage = {...responseMessage, content:deliveryError};
+  } else if (terminalToolSucceeded && terminalToolResults.length > 0) {
+    const count = terminalToolResults.filter(r => TERMINAL_TOOLS.has(r.toolName)).length;
+    const statusLine = count === 0 ? 'Tool run completed.' : count === 1
       ? 'Tool run completed — 1 artifact generated below.'
       : `Tool run completed — ${count} artifacts generated below.`;
     logger.info(`[Tools] Terminal turn completed with ${count} artifact(s); streaming status marker (no summary LLM call)`);
-    callbacks?.onChunk?.(statusLine);
+    emitChunk?.(statusLine);
     // Ensure responseMessage.content carries the marker so callers that read
     // `content` (e.g. the agent invoker's rawOutput) see it instead of ''.
     responseMessage = {
@@ -3203,7 +3235,7 @@ export async function generateResponseWithTools(
     toolCalls: responseMessage.tool_calls as ToolCall[] | undefined,
     fullHistory: messages.filter(message => !privateVisuals.has(message)),
     cacheKey: ctx.cache.key,
-    cacheable: ctx.cache.isCacheable && !desktopOnly && !browserContext.browserEvidence?.size,
+    cacheable: ctx.cache.isCacheable && !deliveryError && !terminalToolSucceeded && !cloudOnly && !desktopOnly && !browserContext.browserEvidence?.size,
     toolExecutionResults,
     totalTokens: accumulatedTokens,
   };

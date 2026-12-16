@@ -40,6 +40,21 @@ export const bounds = {
 export type Settings = Record<keyof typeof switches, boolean> & Record<keyof typeof fields, string> &
   Record<keyof typeof bounds, number> & { blockedCategories: number[] };
 
+// Accept only bare names, explicit wildcard hosts and HTTP(S) roots.
+// A path, credentials, query or port must never silently grant an entire site.
+export function browserHosts(value: unknown, strict = true): string[] {
+  const hosts = coerceAllowlist(value).map(raw => {
+    const match = /^(?:https?:\/\/)?([a-z0-9.-]+)\/?$/i.exec(raw);
+    const host = (match?.[1] ?? raw).toLowerCase();
+    if (strict && (host.length > 253 || !/^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/.test(host)
+        || host.split('.').some(label => label.length > 63))) {
+      throw new Error('Use a hostname or a site root without a path, port, credentials or query.');
+    }
+    return host;
+  });
+  return [...new Set(hosts)];
+}
+
 export function settings(config: Record<string, unknown>, strict = false): Settings {
   const output = {} as Settings;
   const invalid = (key: string): never => { throw new Error('Invalid browser setting — ' + key); };
@@ -51,9 +66,8 @@ export function settings(config: Record<string, unknown>, strict = false): Setti
   for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
     const value = config[key];
     if (strict && (typeof value !== 'string' || value.length > 8192)) invalid(key);
-    const list = coerceAllowlist(value);
-    if (strict && list.some(item => !({
-      allowlist: /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i,
+    const list = key === 'allowlist' ? browserHosts(value, strict) : coerceAllowlist(value);
+    if (strict && key !== 'allowlist' && list.some(item => !({
       profileHosts: /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i,
       desktopOrganizations: /^[1-9]\d*$/, browserModels: /^[\w.:/@+-]+$/,
     }[key]).test(item))) invalid(key);

@@ -3,7 +3,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { resolveHostedPrincipal, resolveKnowledgeScope, assertKnowledgeBindingLive, listKnowledgeBindings,
   saveReadKnowledgeBinding, getThreadSourcePolicy, saveThreadSourcePolicy, getKnowledgeBinding, assertKnowledgeCategory, resolveSourcePolicyPrincipal, listKnowledgeCategories,
   listDriveBindings, listDriveBindingAccounts, saveDriveBinding, assertDriveBindingLive } from '@/lib/db/compat';
-import { assertHostedRequest, hostedSessionHash, privateConnectorJson } from './notion-mcp-routes';
+import { assertHostedRequest, matchesHostedOrigin, hostedSessionHash, privateConnectorJson } from './notion-mcp-routes';
 import { readHostedBody } from './hosted-http';
 import { hostedCallbackUrl, hostedCapabilities, HostedConnectorError } from './hosted-policy';
 import { notionPageId, validateReadBinding, sourcePolicyFromRequest, selectedProviderBindings } from './knowledge-policy';
@@ -88,8 +88,8 @@ export async function threadSourcesRoute(request: NextRequest, threadId: string,
     if (request.headers.has('x-agent-bot-api-key') || request.headers.has('x-workspace-slug')) throw new HostedConnectorError('USER_SURFACE_REQUIRED', 403);
     hostedSessionHash(request);
     const origin = new URL(hostedCallbackUrl()).origin;
-    if (new URL(request.url).origin !== origin || request.method !== 'GET' &&
-        (request.headers.get('origin') !== origin || request.headers.get('sec-fetch-site') === 'cross-site')) throw new HostedConnectorError('CSRF_REJECTED', 403);
+    if (!matchesHostedOrigin(request,origin) || request.headers.get('sec-fetch-site') === 'cross-site' || request.method !== 'GET' &&
+        request.headers.get('origin') !== origin) throw new HostedConnectorError('CSRF_REJECTED', 403);
     const user = await services.getCurrentUser();
     if (!user) throw new HostedConnectorError('AUTH_REQUIRED', 401);
     const p = await services.resolveSourcePolicyPrincipal(user.email);

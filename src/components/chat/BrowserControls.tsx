@@ -32,7 +32,17 @@ export default function BrowserControls({threadId, preferences, change, disabled
   const [copy,setCopy] = useState(false);
   const mode = browserMode(preferences.browserMode, settings?.auto);
   const grant = preferences.desktopGrant;
-  useEffect(() => { desktop<Settings>('settings',threadId).then(setSettings).catch(()=>{}); }, [threadId]);
+  const [failed,setFailed] = useState(false);
+  const [reload,setReload] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setSettings(undefined);
+    setFailed(false);
+    desktop<Settings>('settings',threadId)
+      .then(next=>{ if (current) setSettings(next); })
+      .catch(()=>{ if (current) setFailed(true); });
+    return ()=>{ current = false; };
+  }, [threadId,reload]);
   useEffect(() => {
     if (!threadId || !grant || !settings?.enabled) return;
     let cancelled = false;
@@ -59,6 +69,8 @@ export default function BrowserControls({threadId, preferences, change, disabled
     return () => { cancelled = true; clearTimeout(timer); };
   }, [pair, grant, threadId, settings?.enabled]);
 
+  if (failed) return <span role="alert" className="text-xs text-amber-800">Browser settings unavailable.
+    <button type="button" className="ml-1 underline" onClick={()=>setReload(v=>v+1)}>Retry</button></span>;
   if (!settings) return null;
   const browsing = settings.enabled && preferences.sourcePolicy?.mode !== 'selected';
   const allowStart = browsing && preferences.sourcePolicy?.webEnabled !== false && !!settings.background &&

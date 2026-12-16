@@ -180,7 +180,7 @@ The generated file will be available for download.`,
                 },
                 rows: {
                   type: 'array',
-                  description: 'Data rows (array of arrays)',
+                  description: 'Data rows (array of arrays). Keep numbers numeric and blanks null. For literal codes such as =2+3 pass the exact string without adding an apostrophe. Put calculations only in formulas.',
                   items: {
                     type: 'array',
                     items: {

@@ -1070,7 +1070,8 @@ export async function ragQuery(
     const cached = await getCachedQuery(queryHash);
     if (cached) {
       try {
-        return JSON.parse(cached) as RAGResponse;
+        const response = JSON.parse(cached) as RAGResponse;
+        if (!response.generatedDocuments?.length) return response;
       } catch {
         // Invalid cache, continue with fresh query
       }

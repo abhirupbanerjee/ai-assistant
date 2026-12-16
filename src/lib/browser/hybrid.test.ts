@@ -47,7 +47,8 @@ test('model evidence strips image bytes, preserves sources and produces a readab
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(result.buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
   assert.equal(workbook.worksheets[0].getCell('B3').value,'42');
-  assert.equal(workbook.worksheets[0].getCell('A4').value,"'=UNTRUSTED()");
+  assert.equal(workbook.worksheets[0].getCell('A4').value,"=UNTRUSTED()");
+  assert.equal(workbook.worksheets[0].getCell('A4').formula, undefined);
   assert.equal(workbook.worksheets[0].getCell('B4').value ?? '', '');
   assert.equal(workbook.worksheets[1].getCell('B3').value,'38');
   const sources = workbook.getWorksheet('Browser sources')!;

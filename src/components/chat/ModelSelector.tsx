@@ -45,6 +45,8 @@ export default function ModelSelector({
   const [effectiveModel, setEffectiveModel] = useState<string>('');
   const [effectiveModelValid, setEffectiveModelValid] = useState<boolean>(true);
   const [globalDefault, setGlobalDefault] = useState<string>('');
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [isChanging, setIsChanging] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
@@ -75,15 +77,18 @@ export default function ModelSelector({
   }, [onModelInfoChange, onModelStatusChange, requireStrictSourceModel]);
 
   // Load thread model when thread changes
-  const loadThreadModel = useCallback(async () => {
+  const loadThreadModel = useCallback(async (signal: AbortSignal) => {
     setIsLoading(true);
+    setLoadFailed(false);
     onModelStatusChange?.(false);
     try {
       if (!threadId) {
         // No thread yet (welcome screen) — just load the available model list
-        const response = await fetch('/api/models');
+        const response = await fetch('/api/models',{signal,cache:'no-store'});
+        if (!response.ok) throw Error('Model list unavailable');
         if (response.ok) {
           const data = await response.json();
+          if (signal.aborted) return;
           const models = data.models || [];
           setAvailableModels(models);
           const defaultModel = models.find((m: EnabledModel) => m.isDefault);
@@ -110,6 +115,9 @@ export default function ModelSelector({
               ? models.some((m: EnabledModel) => m.id === nextEffectiveModel)
               : false);
 
+          if (isAuto && pendingModelId !== AUTO_MODEL_SENTINEL && !requireStrictSourceModel) {
+            onPendingModelChange?.(AUTO_MODEL_SENTINEL);
+          }
           setSelectedModel(nextSelectedModel);
           setGlobalDefault(defaultModel?.id || '');
           setEffectiveModel(nextEffectiveModel);
@@ -117,9 +125,11 @@ export default function ModelSelector({
           updateModelStatus(models, isValid, nextEffectiveModel || null);
         }
       } else {
-        const response = await fetch(`/api/threads/${threadId}/model`);
+        const response = await fetch(`/api/threads/${threadId}/model`,{signal,cache:'no-store'});
+        if (!response.ok) throw Error('Thread model unavailable');
         if (response.ok) {
           const data = await response.json();
+          if (signal.aborted) return;
           const models = data.availableModels || [];
           const isValid = data.effectiveModelValid ?? true;
           setAvailableModels(models);
@@ -131,15 +141,20 @@ export default function ModelSelector({
         }
       }
     } catch (error) {
+      if (signal.aborted) return;
+      setLoadFailed(true);
+      setAvailableModels([]);
       console.error('Failed to load thread model:', error);
     } finally {
-      setIsLoading(false);
+      if (!signal.aborted) setIsLoading(false);
     }
-  }, [pendingModelId, threadId, updateModelStatus, onModelStatusChange]);
+  }, [pendingModelId, threadId, updateModelStatus, onModelStatusChange, onPendingModelChange, requireStrictSourceModel]);
 
   useEffect(() => {
-    loadThreadModel();
-  }, [loadThreadModel]);
+    const controller = new AbortController();
+    void loadThreadModel(controller.signal);
+    return () => controller.abort();
+  }, [loadThreadModel, reload]);
 
   // Handle model change
   const handleModelChange = async (newModelId: string) => {
@@ -260,7 +275,15 @@ export default function ModelSelector({
 
   return (
     <div className="relative" ref={dropdownRef}>
-      {strictError && !isLoading && <p role="alert" className="mb-2 max-w-sm text-xs text-amber-800">{strictError}</p>}
+      {hasModelError && <div role="alert" className="mb-1 max-w-xs text-xs text-red-700">
+        {loadFailed ? 'Model settings failed to load.' : !availableModels.length
+          ? 'No models available. Ask an administrator to enable a route.'
+          : 'This model is unavailable. Choose an enabled model to send.'}
+        {loadFailed && <button type="button" className="ml-1 underline" onClick={()=>setReload(v=>v+1)}>Retry</button>}
+        {!!availableModels.length && !requireStrictSourceModel && <button type="button" className="ml-1 underline"
+          disabled={isChanging || disabled} onClick={()=>void handleModelChange(AUTO_MODEL_SENTINEL)}>Use Auto</button>}
+      </div>}
+      {strictError && !isLoading && !loadFailed && <p role="alert" className="mb-2 max-w-sm text-xs text-amber-800">{strictError}</p>}
       <button
         type="button"
         onClick={() => setShowDropdown(!showDropdown)}

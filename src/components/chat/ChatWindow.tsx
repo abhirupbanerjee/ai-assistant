@@ -869,6 +869,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     return null;
   }, [onThreadCreated, pendingCategoryId, pendingModelId]);
 
+  const retryTurn = useRef<{threadId:string;content:string} | null>(null);
   const sendMessage = useCallback(async (content: string, mode?: ChatMode, preferences?: ChatPreferences, options?: { truncateFromMessageId?: string; artifactComments?: ArtifactComment[] }) => {
     setError(null);
     if (sourceControls.blocked) { setError('Select valid sources and wait for this conversation’s source settings to finish loading.'); return; }
@@ -933,6 +934,8 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       truncateFromMessageId: options?.truncateFromMessageId,
       artifactComments: options?.artifactComments?.length ? options.artifactComments : artifactComments,
     };
+    retryTurn.current = mode !== 'autonomous' && !pendingUploads.length && !pendingUrlSources.length &&
+      !sendOptions.artifactComments?.length && !prefsToUse.desktopGrant ? {threadId:currentThreadId,content} : null;
     try {
       await sendStreamingMessage(content, currentThreadId, mode, prefsToUse, sendOptions);
     } finally {
@@ -943,17 +946,29 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     setPendingUploads([]);
     setPendingUrlSources([]);
     onClearArtifactComments?.();
-  }, [threadId, createThread, sendStreamingMessage, chatPreferences, activeThread, artifactComments, onClearArtifactComments, sourceControls]);
+  }, [threadId, createThread, sendStreamingMessage, chatPreferences, activeThread, artifactComments, onClearArtifactComments, sourceControls, pendingUploads.length, pendingUrlSources.length]);
 
 
 
 
+  const lastTurn = messages.at(-1);
+  // Never replay an approval, a write, an autonomous run or an upload.
+  // Only replace the failed user turn while it is still the latest message.
+  const retryable = !!streamingState.error && lastTurn?.role === 'user' &&
+    retryTurn.current?.threadId === threadId && retryTurn.current.content === lastTurn.content &&
+    !lastTurn.metadata?.artifactComments?.length && !streamingState.currentContent &&
+    !streamingState.documents.length && !streamingState.images.length &&
+    !streamingState.processingDetails.toolsExecuted.some(tool =>
+      !['web_search','web_extract','kb_search','kb_read','kb_summary'].includes(tool.name)) &&
+    !pendingUploads.length && !pendingUrlSources.length && !artifactComments?.length;
   const retry = () => {
-    setError(null);
-    // Also reset streaming state if there was a streaming error
-    if (streamingState.error) {
-      resetStreaming();
-    }
+    if (!retryable || !lastTurn || !threadId || isSendingRef.current || isStreamingRef.current ||
+        sourceControls.blocked || !modelReady) return;
+    setMessages(prev => prev.at(-1)?.id === lastTurn.id ? prev.slice(0,-1) : prev);
+    resetStreaming();
+    void sendMessage(lastTurn.content, undefined, undefined, {
+      truncateFromMessageId: lastTurn.id.startsWith('user-') ? undefined : lastTurn.id,
+    });
   };
 
   // Expose methods to parent via ref
@@ -1289,13 +1304,18 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
           <div className="flex justify-center mb-4">
             <div className="bg-red-50 text-red-600 rounded-lg px-4 py-3 flex items-center gap-3">
               <span>{displayError}</span>
-              <button
+              {retryable && <button
+                disabled={!threadId || !modelReady || sourceControls.blocked || loading}
                 onClick={retry}
                 className="flex items-center gap-1 text-sm font-medium hover:underline"
               >
                 <RefreshCw size={14} />
                 Retry
-              </button>
+              </button>}
+              <button type="button" className="text-sm underline" onClick={()=>{
+                setError(null);
+                if (streamingState.error) resetStreaming();
+              }}>Dismiss</button>
             </div>
           </div>
         )}

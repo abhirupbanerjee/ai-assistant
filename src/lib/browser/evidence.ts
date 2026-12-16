@@ -32,10 +32,6 @@ export function visionParts(id: string, image: string) {
   };
 }
 
-function literal(value: string) {
-  return /^\s*[=+@-]/.test(value) ? "'" + value : value;
-}
-
 /** Import captured values directly, never interpolating website text into formulas. */
 export function evidenceSheets(ids: string[], store?: Map<string, BrowserEvidence>): SheetDefinition[] {
   if (!Array.isArray(ids) || !ids.length || ids.length > 8) throw new Error('Choose 1–8 current browser observations.');
@@ -45,14 +41,14 @@ export function evidenceSheets(ids: string[], store?: Map<string, BrowserEvidenc
     const entry = store?.get(id);
     if (!entry) throw new Error('Browser evidence is unavailable in this turn.');
     const source = 'Source ' + (sources.length + 1);
-    sources.push([source, literal(entry.source), entry.captured]);
+    sources.push([source, entry.source, entry.captured]);
     entry.tables.forEach((table,index) => {
       if (!table.length) return;
       const n = Math.max(...table.map(row => row.length));
       if (!n) return;
       sheets.push({ name: source + ' table ' + (index+1),
         headers: Array.from({length:n},(_,i) => 'Column ' + (i+1)),
-        rows: table.map(row => Array.from({length:n},(_,i) => literal(row[i] ?? ''))) });
+        rows: table.map(row => Array.from({length:n},(_,i) => row[i] ?? '')) });
     });
   }
   return [...sheets, {name:'Browser sources', headers:['Reference','Website','Observed (UTC)'], rows:sources}];

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { matchesHostedOrigin } from './notion-mcp-routes';
 import { NextRequest } from 'next/server';
 import { driveBindingsRoute, driveBindingRouteServices, threadSourcesRoute, threadSourceRouteServices, sourceAvailabilityRoute, sourceAvailabilityServices } from './knowledge-routes';
 import { HostedConnectorError } from './hosted-policy';
@@ -21,6 +22,17 @@ function services(): typeof driveBindingRouteServices {
     hostedCapabilities: () => capabilities, listDriveBindings: async () => [binding], listDriveBindingAccounts: async () => [{ id: binding.accountId, provider: binding.provider, label: 'My Google account' }],
     listKnowledgeCategories: async () => [{ id: 7, name: 'Managed category' }], assertDriveBindingLive: async () => binding, saveDriveBinding: async () => binding };
 }
+test('source settings accept the internal Next listener only for the configured same-origin site', () => {
+  const origin='https://app.example.test';
+  const proxy = (headers:Record<string,string>={}) => new NextRequest('http://0.0.0.0:3000/api/threads/a/sources', {
+    headers:{host:'app.example.test','sec-fetch-site':'same-origin',...headers}
+  });
+  assert.equal(matchesHostedOrigin(proxy(),origin),true);
+  assert.equal(matchesHostedOrigin(proxy({host:'evil.test','x-forwarded-host':'app.example.test'}),origin),false);
+  assert.equal(matchesHostedOrigin(proxy({'sec-fetch-site':'cross-site'}),origin),false);
+  assert.equal(matchesHostedOrigin(new NextRequest('https://evil.test/'),origin),false);
+});
+
 test('Drive route normalizes exact resources, uses real account IDs, and strips fingerprints', async () => {
   const s = services(); let saved = false;
   s.saveDriveBinding = async (_p, input, id, revision) => {

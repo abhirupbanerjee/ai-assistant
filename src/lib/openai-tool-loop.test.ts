@@ -4,6 +4,7 @@
  * The function bodies are not reimplemented; only external services are mocked.
  */
 import { desktopTools, preferredBrowserTool } from './browser/routing';
+import { directPdfRequest, validDocumentReceipt } from './docgen/delivery';
 import { visionParts } from './browser/evidence';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -113,6 +114,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     getHistoryForAPI: (ctx: { history: { all: unknown[] } }) => ctx.history.all,
     formatUserMessage: (_ctx: unknown, _context: unknown, user: string) => user,
     countTokens: (text: string) => text.length,
+    directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen']),
     getToolDefinitions: async () => tools,
     resolveSkills: async () => ({}), resolveToolRouting: async () => ({ matches: [] }),
     determineToolChoice: () => 'required',
@@ -432,5 +434,53 @@ test('browser tool loop sends actual image parts after tool outputs to Responses
     assert.match(JSON.stringify(input),claude ? /"type":"image","source":\{"type":"base64"/ : /"type":"input_image"/);
     assert.equal(JSON.stringify(input).split('/9j/TEST').length,2);
     assert.equal(browserEvidence.get('sample')?.image,undefined);
+  }
+});
+
+test('missing document receipt and denied Cloud stop the actual tool loop without a success claim', async () => {
+  for (const cloud of [false,true]) {
+    const mock = responsesMock();
+    const name = cloud ? 'browser_task_start' : 'doc_gen';
+    mock.outputs[0][2].name = name;
+    const api = harness({
+      getRequestContext: () => ({browserMode:cloud?'cloud':'auto'}),
+      getToolDefinitions: async () => [name,'web_extract'].map(tool=>({type:'function',function:{name:tool,parameters:{type:'object',properties:{}}}})),
+      streamOpenAICompletion: mock.stream,
+      executeTool: async () => JSON.stringify(cloud
+        ? {success:false,errorCode:'BROWSER_HOST_DENIED',error:'Website not permitted.'}
+        : {success:true,document:{id:0,downloadUrl:''}}),
+      isTerminalTool: async () => !cloud,
+    });
+    const result = await api.generateResponseWithTools('system', [], '', cloud?'Open the page':'Generate a document');
+    assert.equal(mock.requests.length,1);
+    assert.match(result.content, cloud?/outside the approved/:/could not verify/);
+    assert.doesNotMatch(result.content,/artifact generated/);
+    if (cloud) assert.doesNotMatch(JSON.stringify(mock.requests[0].tools), /web_extract/);
+  }
+});
+
+test('direct PDF reports success only with a new matching receipt and emits one attachment', async () => {
+  for (const scenario of ['success','wrong format','no tool']) {
+    const mock = responsesMock();
+    if (scenario === 'no tool') mock.outputs[0].pop();
+    else mock.outputs[0][2].name = 'doc_gen';
+    const format = scenario === 'success' ? 'pdf' : 'docx';
+    const api = harness({
+      getToolDefinitions: async () => [{type:'function',function:{name:'doc_gen',parameters:{type:'object',properties:{}}}}],
+      streamOpenAICompletion: mock.stream,
+      executeTool: async () => JSON.stringify({success:true,document:{id:14,fileType:format,
+        filename:'brief.'+format,downloadUrl:'/api/documents/14/download',fileSize:400}}),
+      isTerminalTool: async () => true,
+    });
+    const artifacts: unknown[] = [];
+    let visible = '';
+    const result = await api.generateResponseWithTools('system', [], '', 'Make a one-page PDF', true, [], {
+      onChunk: text => {visible += text;},
+      onArtifact: (_type, doc) => {artifacts.push(doc);},
+    });
+    assert.equal(result.content, visible);
+    assert.equal(artifacts.length,scenario === 'success' ? 1 : 0);
+    if (scenario === 'success') assert.match(visible,/1 artifact generated/);
+    else assert.match(visible,/could not verify|No PDF was attached/);
   }
 });

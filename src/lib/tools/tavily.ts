@@ -1,3 +1,5 @@
+import { getRequestContext } from '../request-context';
+import { preferredHosts, rankSearchResults } from './search-ranking';
 import { getWebSearchConfig } from '../db/compat/tool-config';
 import { hashQuery, getCachedQuery, cacheQuery } from '../redis';
 import { validateUrlIsPublic } from '../ssrf-guard';
@@ -1139,7 +1141,8 @@ export const tavilyWebSearch: ToolDefinition = {
     const domainKey = includeDomains.length > 0 || excludeDomains.length > 0
       ? `:inc=${includeDomains.join(',')}:exc=${excludeDomains.join(',')}`
       : '';
-    const cacheKey = hashQuery(`${args.query}:${maxResults}:${searchDepth}:${includeAnswer}${domainKey}:${includeRawContent}:${timeRange}:${country}:${includeImages}:${exactMatch}`);
+    const hosts = preferredHosts(args.query + ' ' + (getRequestContext().userMessage ?? ''));
+    const cacheKey = hashQuery(`rank-v1:${hosts.join(',')}:${args.query}:${maxResults}:${searchDepth}:${includeAnswer}${domainKey}:${includeRawContent}:${timeRange}:${country}:${includeImages}:${exactMatch}`);
     const cached = await getCachedQuery(`tavily:${cacheKey}`);
 
     if (cached) {
@@ -1221,6 +1224,9 @@ export const tavilyWebSearch: ToolDefinition = {
       }
 
       const data = await response.json() as Record<string, unknown>;
+      if (hosts.length && Array.isArray(data.results)) {
+        data.results = rankSearchResults(data.results, hosts).slice(0, maxResults);
+      }
       // This outcome describes the upstream tool call only. Tool-loop/LLM
       // failures are recorded separately by the orchestration layer and must
       // not be presented as a Tavily credential failure.

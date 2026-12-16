@@ -70,7 +70,7 @@ export default function TaskCenter({threadId}:{threadId?:string}) {
   const waiting=data?.runs.filter(r=>r.state==='waiting_for_user') ?? [];
   const runs=tab==='Approvals'?waiting:data?.runs ?? [];
   return <div className="flex justify-end border-b border-slate-100 px-3 py-1 text-sm">
-    {badge.dev && <a className="mr-2 rounded-md bg-indigo-50 px-3 py-1 font-semibold text-indigo-800 hover:bg-indigo-100" href="/dev">Dev</a>}
+    {badge.dev === true && <a className="mr-2 rounded-md bg-indigo-50 px-3 py-1 font-semibold text-indigo-800 hover:bg-indigo-100" href="/dev">Dev</a>}
     {badge.champ && <a className="mr-2 rounded-md bg-teal-50 px-3 py-1 font-semibold text-teal-800 hover:bg-teal-100"
       href={'/champ'+(threadId?'?thread='+encodeURIComponent(threadId):'')}>Champ</a>}
     <button type="button" aria-label={badge.unread?'Tasks '+badge.unread+' unread':'Tasks'} className="flex items-center gap-2 rounded-md px-2 py-1 text-slate-700 hover:bg-slate-100"
@@ -118,7 +118,8 @@ export default function TaskCenter({threadId}:{threadId?:string}) {
             </div>
           </article>)}
         </>:tab==='Schedules'?<>
-          <p>Create a schedule in a chat under <strong>Background tasks</strong>. Disabling it leaves existing runs active.</p>
+          {data.canSchedule ? <p>In an eligible Cloud or Auto chat, open <strong>Background tasks</strong> to create a schedule.</p>
+            : <p>New schedules are disabled. An administrator can enable Cloud background comparisons and scheduling.</p>}
           {!data.schedules.length && <p>No schedules yet.</p>}
           {data.schedules.map(s=><article className={card} key={s.id}>
             <p className="break-words font-semibold">{s.title} · {s.state}</p>

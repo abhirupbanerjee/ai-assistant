@@ -15,11 +15,25 @@ export function hostedSessionHash(request: NextRequest) {
   if (!cookies.length) throw new HostedConnectorError('SESSION_REQUIRED', 401);
   return connectorDigest(cookies);
 }
+// Next standalone can construct the URL from its private listener behind TLS
+// termination. Always pin public authority to NEXTAUTH_URL, never X-Forwarded-*.
+export function matchesHostedOrigin(request: NextRequest, origin: string) {
+  const url = new URL(request.url);
+  const expected = new URL(origin);
+  const host = request.headers.get('host')?.toLowerCase();
+  if (host && host !== expected.host) return false;
+  if (url.origin === expected.origin) return true;
+  if (request.headers.get('sec-fetch-site') === 'cross-site') return false;
+  return host === expected.host && expected.protocol === 'https:' &&
+    ['localhost','127.0.0.1','[::1]','0.0.0.0','app'].includes(url.hostname) &&
+    ['http:','https:'].includes(url.protocol) &&
+    (request.headers.get('sec-fetch-site') === 'same-origin' || request.headers.get('origin') === expected.origin);
+}
 export function assertHostedRequest(request: NextRequest, mutation: boolean) {
   if (request.headers.has('x-agent-bot-api-key') || request.headers.has('x-workspace-slug')) throw new HostedConnectorError('USER_SURFACE_REQUIRED', 403);
   requireHostedStorage();
   const origin = new URL(hostedCallbackUrl()).origin;
-  if (new URL(request.url).origin !== origin) throw new HostedConnectorError('APP_ORIGIN_MISMATCH', 403);
+  if (!matchesHostedOrigin(request,origin)) throw new HostedConnectorError('APP_ORIGIN_MISMATCH', 403);
   if (mutation && (request.headers.get('origin') !== origin || request.headers.get('sec-fetch-site') === 'cross-site')) {
     throw new HostedConnectorError('CSRF_REJECTED', 403);
   }

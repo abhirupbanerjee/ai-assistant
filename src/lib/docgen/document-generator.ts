@@ -9,6 +9,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { verifyPdfDelivery } from './delivery';
 import { generatePdf } from './pdf-builder';
 import { generateDocx } from './docx-builder';
 import { generateMd } from './md-builder';
@@ -233,6 +234,11 @@ export class DocumentGenerator {
         expiresAt
       );
       docId = outputResult.id;
+      if (options.format === 'pdf') {
+        await verifyPdfDelivery(await getThreadOutputById(docId), {
+          id: docId, thread: effectiveThreadId, path: filepath, filename, bytes: buffer,
+        });
+      }
       downloadUrlPrefix = '/api/documents';
     }
 

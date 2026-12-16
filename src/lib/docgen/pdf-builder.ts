@@ -157,8 +157,7 @@ export class PdfBuilder {
     // Render title
     this.renderTitle(title);
 
-    // Add page break so content starts on page 2
-    this.doc.addPage();
+    // Keep the title and body together. PDFKit paginates longer content.
 
     // Render content (pass title to skip duplicate heading)
     this.renderContent(content, title);

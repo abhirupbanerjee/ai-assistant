@@ -151,6 +151,12 @@ export class XlsxBuilder {
 
   private addDataRows(worksheet: ExcelJS.Worksheet, sheet: SheetDefinition): void {
     sheet.rows.forEach((rowData, rowIndex) => {
+      // ExcelJS accepts formula objects. Only the separate formulas field may
+      // introduce those. A string starting with "=" stays an exact text cell.
+      if (!Array.isArray(rowData) || rowData.some(value =>
+        value != null && !['string', 'number', 'boolean'].includes(typeof value))) {
+        throw new Error('Spreadsheet rows must contain plain values.');
+      }
       const row = worksheet.addRow(rowData);
 
       // Alternate row coloring

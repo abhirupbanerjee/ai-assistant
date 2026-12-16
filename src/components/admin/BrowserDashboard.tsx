@@ -66,6 +66,7 @@ export default function BrowserDashboard() {
     {data && <>
       <div className="grid gap-3 sm:grid-cols-3">
         <div className={section}><strong>Cloud worker · {data.health.status}</strong>
+          <p>Chromium · {data.health.browser ?? 'Unconfirmed'}</p>
           <p>Cloud sign-in service · {data.profilesReady?'Ready':'Unavailable or unconfigured'}</p>
           <p>Preview checks {data.health.preview ? 'supported' : 'unconfirmed'} · Layout reviews {data.health.responsive ? 'supported' : 'unconfirmed'}</p>
         </div>

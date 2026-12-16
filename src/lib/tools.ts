@@ -633,6 +633,9 @@ export async function executeTool(
       !desktopTools.has(name)) {
     return JSON.stringify({ success:false, error:'External tools unavailable while reading a desktop snapshot.' });
   }
+  if (browser.browserMode === 'cloud' && TAVILY_TOOL_NAMES.includes(name)) {
+    return JSON.stringify({success:false, errorCode:'CLOUD_ONLY', error:'Cloud selected. Switch to Auto to use public search or extraction.'});
+  }
   if (browser.browserMode === 'auto' && privateIntent(browser.userMessage ?? '') &&
       TAVILY_TOOL_NAMES.includes(name)) {
     return JSON.stringify({ success:false, error:'Private browsing requests require a shared tab.' });

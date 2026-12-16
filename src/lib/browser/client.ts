@@ -28,8 +28,30 @@ export async function workerHealth() {
   try {
     const response = await fetch(WORKER_URL + '/health', { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(2000) });
     const data = await response.json();
-    if (response.ok && data.ok === true) return { status: 'Online', preview: data.capabilities?.siteSmoke === true,
-      responsive: data.capabilities?.responsiveReview === true };
+    if (response.ok && data.ok === true) {
+      let browser = 'Unconfirmed';
+      try {
+        const probe = await fetch(WORKER_URL + '/ready', {
+          cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(6000),
+          headers: { Authorization: `Bearer ${SHARED_SECRET}` },
+        });
+        if (probe.status === 401) browser = 'Worker authentication failed';
+        else if (probe.status === 503) {
+          browser = 'Blank page check failed';
+          const {reason} = await probe.json();
+          const labels: Record<string,string> = {
+            missing_executable:'Chromium executable missing', missing_library:'Runtime library missing',
+            sandbox_unavailable:'Sandbox unavailable', permission_denied:'Permission denied',
+            storage_full:'Storage full', read_only_storage:'Read-only storage',
+            memory_unavailable:'Insufficient memory', timeout:'Launch timed out', browser_closed:'Browser closed',
+          };
+          if (typeof reason === 'string' && Object.hasOwn(labels, reason)) browser += ' · ' + labels[reason];
+        }
+        else if (probe.ok && (await probe.json()).ready === true) browser = 'Blank page opened';
+      } catch { /* Unconfirmed on timeout or when using an older worker. */ }
+      return { status: 'Online', browser, preview: data.capabilities?.siteSmoke === true,
+        responsive: data.capabilities?.responsiveReview === true };
+    }
   } catch { /* Do not expose infrastructure diagnostics. */ }
   return { status: 'Unavailable' };
 }

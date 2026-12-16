@@ -89,7 +89,7 @@ export async function command(userId: number, session: BrowserSessionInfo, actio
     await audit(p,provider,action.type,result.success ? 'ok' : 'paused',sessionId,result.observation?.url,start);
     return result;
   } catch (error) {
-    await audit(p,provider,action.type,'failed',sessionId,undefined,start);
+    await audit(p,provider,action.type,error instanceof BrowserPolicyError ? 'denied' : 'failed',sessionId,undefined,start);
     throw error;
   }
 }

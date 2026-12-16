@@ -8,6 +8,7 @@
  * refuses those fields and the checkpoint machine hands control to the user.
  */
 
+import { browserHosts } from '../browser/settings';
 import { recordEvidence } from '../browser/evidence';
 import { adapter, command, validAction } from '../browser/providers';
 import { audit, policy } from '../browser/policy';
@@ -56,7 +57,16 @@ export async function startBrowserSession(userId: number, threadId: string | nul
   const ttlMs = timeoutMs(p.config.sessionTtlMinutes);
   const desktop = provider === 'desktop';
   if (desktop && startUrl) throw new BrowserPolicyError('Desktop reads the shared snapshot only. Omit startUrl.');
-  if (startUrl && !desktop) p.origin(startUrl);
+  if (startUrl && !desktop) {
+    try { p.origin(startUrl); }
+    catch (error) {
+      // Only an ordinary denied origin belongs in the ledger. Never persist
+      // userinfo, paths, query strings or malformed input.
+      const denied = error instanceof BrowserPolicyError && error.message === 'Website not permitted.';
+      await audit(p,provider,'start','denied',undefined,denied ? new URL(startUrl).origin : undefined,started);
+      throw error;
+    }
+  }
   await expireStaleBrowserSessions();
   const record = await createBrowserSession({
     policyRevision: p.revision, userId, threadId, task: desktop ? null : task, allowlist: p.domains, expiresInMs: ttlMs,
@@ -72,7 +82,7 @@ export async function startBrowserSession(userId: number, threadId: string | nul
     client = adapter(p, record);
     const workerSessionId = await client.initialize(ttlMs);
     const result = await client.execute(startUrl && !desktop ? {type:'navigate',url:startUrl} : {type:'observe'}, true);
-    if (!result.success || !result.observation) throw new BrowserPolicyError('Browser startup failed.');
+    if (!result.success || !result.observation) throw new Error('Browser startup failed.');
     const observation = result.observation;
     const session = await updateBrowserSession(sessionId, {
       workerSessionId, expiresAt: result.expiresAt, state: observation.state, currentUrl: observation.url,
@@ -179,6 +189,8 @@ export const browserTaskStartTool: ToolDefinition = {
     for (const key of ['profilesEnabled','backgroundEnabled','schedulesEnabled','comparisonsEnabled','champEnabled','handoffsEnabled','devEnabled','devChangesEnabled','devWebsitesEnabled','devAuditsEnabled','devGitEnabled','devDesktopEnabled','devSandboxEnabled','desktopScroll','fileTransfers','autoEnabled','cloudEnabled','desktopEnabled','desktopInternal','screenshotEnabled','readOnly']) {
       if (config[key] !== undefined && typeof config[key] !== 'boolean') errors.push(key + ' must be a boolean');
     }
+    try { browserHosts(config.allowlist); }
+    catch (error) { errors.push((error as Error).message); }
     try { timeoutMs(config.sessionTtlMinutes); }
     catch { errors.push('Session timeout must be positive and at most 35791 minutes'); }
     return { valid: errors.length === 0, errors };
@@ -194,8 +206,8 @@ export const browserTaskStartTool: ToolDefinition = {
       return JSON.stringify({ success: true, browserSession: { ...session, grantId: undefined },
         observation: recordEvidence(getRequestContext().browserEvidence, observation) });
     } catch (err) {
-      if (err instanceof BrowserPolicyError) return fail('BROWSER_DISABLED', err.message);
-      return fail('BROWSER_EXECUTION_ERROR', err instanceof BrowserPolicyError ? err.message : 'Browser request failed. Check the session and try again.');
+      if (err instanceof BrowserPolicyError) return fail(err.message === 'Website not permitted.' ? 'BROWSER_HOST_DENIED' : 'BROWSER_DISABLED', err.message);
+      return fail('BROWSER_EXECUTION_ERROR', 'Browser startup failed. Check Chromium readiness in Browser administration.');
     }
   },
 };
@@ -290,7 +302,8 @@ export const browserTaskContinueTool: ToolDefinition = {
         sessionId,
       });
     } catch (err) {
-      return fail('BROWSER_EXECUTION_ERROR', err instanceof BrowserPolicyError ? err.message : 'Browser request failed. Check the session and try again.');
+      if (err instanceof BrowserPolicyError) return fail(err.message === 'Website not permitted.' ? 'BROWSER_HOST_DENIED' : 'BROWSER_DISABLED', err.message);
+      return fail('BROWSER_EXECUTION_ERROR', 'Browser request failed. Check the session and try again.');
     }
   },
 };
