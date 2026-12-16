@@ -1352,6 +1352,7 @@ export async function ragQuery(
     minScoreOverride: 0.3, // Apply minimum relevance threshold for web results
   });
   const webSources = rerankedWebChunks.map(chunk => ({
+    url: chunk.url,
     documentName: chunk.documentName,
     pageNumber: chunk.pageNumber,
     chunkText: chunk.text.substring(0, CHUNK_PREVIEW_LENGTH),
@@ -1477,7 +1478,8 @@ function extractWebSourcesAsChunks(
           for (let i = 0; i < toolResult.results.length; i++) {
             const result = toolResult.results[i];
             webChunks.push({
-              id: `web-${i}`,
+              id: `web-${webChunks.length}`,
+              url: result.url,
               text: result.content || '',
               documentName: `[WEB] ${result.title || result.url}`,
               pageNumber: 0, // N/A for web results

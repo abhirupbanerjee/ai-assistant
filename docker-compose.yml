@@ -215,9 +215,7 @@ services:
   # Browser Worker — isolated Playwright Chromium sidecar for remote browser
   # sessions. Runs non-root (in-image user), read-only root FS, no app/secret
   # mounts, and is only reachable from the app over the internal network.
-  # NOTE: Chromium runs with its sandbox enabled (no --no-sandbox). If the host
-  # kernel's default Docker seccomp profile blocks user namespaces, mount a
-  # Chromium-compatible seccomp profile (e.g. --security-opt seccomp=chrome.json).
+  # Worker-only namespace policy for sandboxed Chromium. See deploy/browser/README.md.
   browser-worker:
     build:
       context: ./services/browser-worker
@@ -240,8 +238,10 @@ services:
     tmpfs:
       - /tmp/browser-profile:rw,size=256m,uid=1001,gid=1001,mode=0700
       - /tmp:rw,size=64m
+    cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+      - seccomp=./deploy/browser/seccomp.json
     deploy:
       resources:
         limits:

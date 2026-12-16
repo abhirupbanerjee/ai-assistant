@@ -1,5 +1,6 @@
 'use client';
 
+import { displaySources } from '@/lib/tools/search-ranking';
 import { useState, useMemo, memo, useRef, useLayoutEffect } from 'react';
 import dynamic from 'next/dynamic';
 import ReactMarkdown from 'react-markdown';
@@ -328,8 +329,8 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
   // Sort sources by score (highest first) and limit to top sources
   const sortedSources = useMemo(() => {
     if (!message.sources) return [];
-    return [...message.sources].sort((a, b) => b.score - a.score);
-  }, [message.sources]);
+    return displaySources(message.sources, query);
+  }, [message.sources, query]);
 
   const displayedSources = showAllSources
     ? sortedSources
@@ -749,6 +750,7 @@ function areMessageBubblePropsEqual(
   if (prev.isStreaming !== next.isStreaming) return false;
   if (prev.threadId !== next.threadId) return false;
   if (prev.showSources !== next.showSources) return false;
+  if (prev.query !== next.query) return false;
   if (prev.showCitationTrajectory !== next.showCitationTrajectory) return false;
   // Callback identity — only compare by reference (parent should useCallback)
   if (prev.onRegenerate !== next.onRegenerate) return false;

@@ -303,8 +303,9 @@ export class PdfBuilder {
       }
 
       // Headings
-      if (line.startsWith('### ')) {
-        this.renderHeading(line.substring(4), 3);
+      const subheading = /^(#{3,6})\s+(.+)$/.exec(line);
+      if (subheading) {
+        this.renderHeading(subheading[2], subheading[1].length);
       } else if (line.startsWith('## ')) {
         this.renderHeading(line.substring(3), 2);
       } else if (line.startsWith('# ')) {
@@ -330,7 +331,7 @@ export class PdfBuilder {
       // Bold text line
       else if (line.startsWith('**') && line.endsWith('**')) {
         doc.font(FONTS.bold).fontSize(12).fillColor('black');
-        doc.text(this.substituteUnicode(line.slice(2, -2)));
+        this.renderInline(line.slice(2, -2));
         doc.font(FONTS.regular);
         doc.moveDown(0.5);
       }
@@ -365,14 +366,13 @@ export class PdfBuilder {
     const { doc, primaryColor } = this;
     const sizes = [20, 16, 14];
     const size = sizes[level - 1] || 12;
-    const processedText = this.substituteUnicode(text);
 
     doc.moveDown(0.5);
     doc
       .font(FONTS.bold)
       .fontSize(size)
-      .fillColor([primaryColor.r, primaryColor.g, primaryColor.b])
-      .text(processedText);
+      .fillColor([primaryColor.r, primaryColor.g, primaryColor.b]);
+    this.renderInline(text);
     doc.fillColor('black');
     doc.moveDown(0.5);
   }
@@ -383,7 +383,6 @@ export class PdfBuilder {
   private renderBullet(text: string): void {
     const { doc } = this;
     const bulletIndent = 20;
-    const processedText = this.processInlineFormatting(text);
 
     doc.font(FONTS.regular).fontSize(12).fillColor('black');
 
@@ -392,9 +391,11 @@ export class PdfBuilder {
     doc.circle(PAGE.margin.left + 5, y, 2).fill('black');
 
     // Draw text
-    doc.text(processedText, PAGE.margin.left + bulletIndent, doc.y, {
+    doc.x = PAGE.margin.left + bulletIndent;
+    this.renderInline(text, {
       width: PAGE.width - PAGE.margin.left - PAGE.margin.right - bulletIndent,
     });
+    doc.x = PAGE.margin.left;
     doc.moveDown(0.3);
   }
 
@@ -404,7 +405,6 @@ export class PdfBuilder {
   private renderNumberedItem(number: number, text: string): void {
     const { doc } = this;
     const numberIndent = 25;
-    const processedText = this.processInlineFormatting(text);
 
     doc.font(FONTS.regular).fontSize(12).fillColor('black');
 
@@ -412,9 +412,10 @@ export class PdfBuilder {
     doc.text(`${number}.`, PAGE.margin.left, doc.y, { continued: true });
 
     // Draw text
-    doc.text(` ${processedText}`, {
+    this.renderInline(' ' + text, {
       width: PAGE.width - PAGE.margin.left - PAGE.margin.right - numberIndent,
     });
+    doc.x = PAGE.margin.left;
     doc.moveDown(0.3);
   }
 
@@ -426,30 +427,45 @@ export class PdfBuilder {
 
     doc.font(FONTS.regular).fontSize(12).fillColor('black');
 
-    // Handle inline bold and italic
-    const processedText = this.processInlineFormatting(text);
-
-    // Use left alignment to avoid stretching short lines
-    doc.text(processedText, {
-      align: 'left',
-      lineGap: 2,
-    });
+    this.renderInline(text, { align: 'left', lineGap: 2 });
     doc.moveDown(0.5);
   }
 
-  /**
-   * Process inline formatting (simplified - PDFKit doesn't easily support mixed formatting)
-   */
-  private processInlineFormatting(text: string): string {
-    // Remove markdown formatting for now (could be enhanced with RichText)
-    const processed = text
-      .replace(/\*\*([^*]+)\*\*/g, '$1') // Bold
-      .replace(/\*([^*]+)\*/g, '$1') // Italic
-      .replace(/`([^`]+)`/g, '$1') // Inline code
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'); // Links (show text only)
-
-    // Substitute Unicode characters that Helvetica doesn't support
-    return this.substituteUnicode(processed);
+  // Keep link destinations in print as well as in PDF link annotations.
+  // PDFKit carries link options between continued fragments, so clear each one explicitly.
+  private renderInline(text: string, options: PDFKit.Mixins.TextOptions = {}): void {
+    const runs: { value: string; link: string | null }[] = [];
+    const append = (value: string, link: string | null = null) => {
+      if (value) runs.push({ value: this.substituteUnicode(value), link });
+    };
+    const plain = (value: string) => append(value.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*([^*]+)\*/g, '$1'));
+    const tokens = /\x60([^\x60]+)\x60|\[([^\]\n]+)\]\(((?:[^\s()]|\([^()\s]*\))+)\)|https?:\/\/[^\s<>"\x60]+/gi;
+    let offset = 0;
+    for (const match of text.matchAll(tokens)) {
+      plain(text.slice(offset, match.index));
+      offset = match.index! + match[0].length;
+      if (match[1]) { append(match[1]); continue; }
+      const target = match[3] ?? match[0].replace(/[.,;:!?\])]+$/, '');
+      let link: URL;
+      try {
+        link = new URL(target);
+        if (!/^https?:\/\//i.test(target) || link.username || link.password || /[\x00-\x1f\\]/.test(target)) {
+          append(match[2] ?? match[0]);
+          continue;
+        }
+      } catch {
+        append(match[2] ?? match[0]);
+        continue;
+      }
+      const label = match[2];
+      const printed = label && label !== target && !options.height ? label + ' (' + target + ')' : label || target;
+      append(printed, link.href);
+      if (!label) append(match[0].slice(target.length));
+    }
+    plain(text.slice(offset));
+    runs.forEach(({ value, link }, i) => {
+      this.doc.text(value, { ...options, link, underline: !!link, continued: i < runs.length - 1 });
+    });
   }
 
   /**
@@ -584,7 +600,7 @@ export class PdfBuilder {
     return line
       .split('|')
       .slice(1, -1) // Remove empty first and last elements
-      .map(cell => this.substituteUnicode(cell.trim()));
+      .map(cell => cell.trim());
   }
 
   /**
@@ -652,13 +668,15 @@ export class PdfBuilder {
         doc
           .font(isHeader ? FONTS.bold : FONTS.regular)
           .fontSize(10)
-          .fillColor(isHeader ? 'white' : 'black')
-          .text(cellText, cellX, textY, {
-            width: maxWidth,
-            height: cellHeight - cellPadding,
-            align: 'left',
-            lineBreak: false,
-          });
+          .fillColor(isHeader ? 'white' : 'black');
+        doc.x = cellX;
+        doc.y = textY;
+        this.renderInline(cellText, {
+          width: maxWidth,
+          height: cellHeight - cellPadding,
+          align: 'left',
+          lineBreak: false,
+        });
       });
 
       currentY += cellHeight;

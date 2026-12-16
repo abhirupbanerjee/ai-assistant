@@ -33,3 +33,9 @@ export function rankSearchResults<T>(results: T[], hosts: string[]): T[] {
   }
   return [...primary, ...others];
 }
+
+// Parallel tool calls are merged before display. Keep the provider scores
+// intact and promote requested hosts before the panel truncates its list.
+export function displaySources<T extends { score: number; url?: string }>(sources: readonly T[], query = '') {
+  return rankSearchResults([...sources].sort((a, b) => b.score - a.score), preferredHosts(query));
+}

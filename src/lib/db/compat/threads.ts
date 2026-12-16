@@ -4,6 +4,7 @@
  * Uses Kysely query builder for PostgreSQL.
  */
 
+import { activeOrganization } from '../../active-membership';
 import { getDb, transaction } from '../kysely';
 import { v4 as uuidv4 } from 'uuid';
 import { sql } from 'kysely';
@@ -58,14 +59,15 @@ export async function createThread(
   title: string = 'New Conversation',
   categoryIds: number[] = [],
   selectedModel: string | null = null,
-  organizationId: number | null = null
+  organizationId: number | null = null,
+  runTransaction = transaction
 ): Promise<DbThread> {
   const threadId = uuidv4();
 
-  return transaction(async (trx) => {
-    // Derive the organization from the thread's categories when not explicit.
-    // A thread spanning multiple organizations (or uncategorized) stays NULL.
-    let resolvedOrgId = organizationId ?? null;
+  return runTransaction(async (trx) => {
+    // Never infer a tenant for ambiguous category scopes. Plain chats use
+    // the same server-side membership resolution as connector source reads.
+    let resolvedOrgId = organizationId ?? (categoryIds.length ? null : await activeOrganization(trx, userId));
     if (resolvedOrgId === null && categoryIds.length > 0) {
       const categoryOrgs = await trx
         .selectFrom('categories')
@@ -104,7 +106,7 @@ export async function createThread(
 
     const thread = await trx
       .selectFrom('threads')
-      .select(['id', 'user_id', 'title', 'selected_model', 'created_at', 'updated_at', 'is_summarized', 'total_tokens', 'is_pinned'])
+      .select(['id', 'user_id', 'title', 'selected_model', 'created_at', 'updated_at', 'is_summarized', 'total_tokens', 'is_pinned', 'organization_id'])
       .where('id', '=', threadId)
       .executeTakeFirstOrThrow();
 

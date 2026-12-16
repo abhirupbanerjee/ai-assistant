@@ -67,8 +67,13 @@ export class XlsxBuilder {
     const sheetName = sheet.name.substring(0, 31);
     const worksheet = this.workbook.addWorksheet(sheetName);
 
-    // Set column widths
-    this.setColumnWidths(worksheet, sheet);
+    // Keep source labels, URLs and timestamps together in print and converted previews.
+    const metadata = /^(?:browser )?sources?$/i.test(sheetName.trim());
+    if (metadata) {
+      worksheet.pageSetup = { ...worksheet.pageSetup, fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+        orientation: 'landscape', paperSize: 9 };
+    }
+    this.setColumnWidths(worksheet, sheet, metadata);
 
     // Add AI disclaimer row if enabled
     if (this.options.disclaimerConfig?.enabled) {
@@ -91,6 +96,20 @@ export class XlsxBuilder {
 
     // Add data rows
     this.addDataRows(worksheet, sheet);
+    if (metadata) {
+      // An export time is not an observation time. Never invent a missing capture.
+      worksheet.headerFooter.oddFooter = '&LGenerated (UTC) ' + this.workbook.created.toISOString();
+      worksheet.eachRow(row => {
+        let lines = 1;
+        row.eachCell((cell, col) => {
+          cell.alignment = { ...cell.alignment, wrapText: true, vertical: 'middle' };
+          const width = worksheet.getColumn(col).width ?? 20;
+          lines = Math.max(lines, cell.text.split('\n').reduce((n, part) =>
+            n + Math.max(1, Math.ceil(part.length / Math.max(1, width - 4))), 0));
+        });
+        row.height = Math.min(400, 17 * lines + 6);
+      });
+    }
 
     // Add formulas
     if (sheet.formulas && sheet.formulas.length > 0) {
@@ -101,14 +120,15 @@ export class XlsxBuilder {
     this.applyFormatting(worksheet, sheet);
   }
 
-  private setColumnWidths(worksheet: ExcelJS.Worksheet, sheet: SheetDefinition): void {
+  private setColumnWidths(worksheet: ExcelJS.Worksheet, sheet: SheetDefinition, metadata: boolean): void {
     const widths = sheet.columnWidths || {};
 
     sheet.headers.forEach((header, index) => {
       const colLetter = this.getColumnLetter(index);
       // Use custom width or calculate based on header length
       const width = widths[colLetter] || Math.max(header.length + 2, 12);
-      worksheet.getColumn(index + 1).width = width;
+      worksheet.getColumn(index + 1).width = metadata
+        ? Math.min(64, Math.max(width, index === 1 ? 55 : 26)) : width;
     });
   }
 

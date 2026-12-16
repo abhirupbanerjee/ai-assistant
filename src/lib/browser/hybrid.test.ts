@@ -88,3 +88,13 @@ test('viewer controls isolate approvals, file transfers and chat commands',()=>{
   assert.throws(()=>viewerControl({...upload,name:'../file.txt'},{fileTransfers:true},'task'));
   assert.deepEqual(viewerControl(upload,{fileTransfers:true},'task'),upload);
 });
+
+test('workbook evidence labels a missing observation time and normalizes offsets to UTC',()=>{
+  const store=new Map<string,BrowserEvidence>([
+    ['x',{source:'https://example.test/',tables:[],captured:''}],
+    ['y',{source:'https://example.test/',tables:[],captured:'2026-12-15T18:00:00-05:00'}],
+  ]);
+  const [sheet]=evidenceSheets(['x','y'],store);
+  assert.equal(sheet.rows[0][2],'Unavailable');
+  assert.equal(sheet.rows[1][2],'2026-12-15T23:00:00.000Z');
+});

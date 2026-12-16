@@ -1212,9 +1212,10 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
             )}
 
         {/* Archived messages (from before summarization) */}
-        {archivedMessages.map((message) => (
+        {archivedMessages.map((message, idx) => (
           <MessageBubble
             key={`archived-${message.id}`}
+            query={archivedMessages[idx - 1]?.role === 'user' ? archivedMessages[idx - 1].content : undefined}
             message={message}
             threadId={threadId}
             showSources={effectiveShowSources}
@@ -1292,6 +1293,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
                 thinkingContent: streamingState.currentThinkingContent || undefined,
               }}
               isStreaming={true}
+              query={messages.at(-1)?.role === 'user' ? messages.at(-1)?.content : undefined}
               threadId={threadId}
               showSources={effectiveShowSources}
               showCitationTrajectory={effectiveShowCitationTrajectory}

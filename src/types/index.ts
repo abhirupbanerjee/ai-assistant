@@ -476,6 +476,7 @@ export interface RAGContext {
 }
 
 export interface RetrievedChunk {
+  readonly url?: string;
   readonly id: string;
   readonly text: string;
   readonly documentName: string;

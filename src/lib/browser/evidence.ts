@@ -41,7 +41,10 @@ export function evidenceSheets(ids: string[], store?: Map<string, BrowserEvidenc
     const entry = store?.get(id);
     if (!entry) throw new Error('Browser evidence is unavailable in this turn.');
     const source = 'Source ' + (sources.length + 1);
-    sources.push([source, entry.source, entry.captured]);
+    const observed = entry.captured;
+    const timestamp = /^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:\d{2})$/.test(observed) ? Date.parse(observed) : NaN;
+    sources.push([source, entry.source, Number.isFinite(timestamp)
+      ? (observed.endsWith('Z') ? observed : new Date(timestamp).toISOString()) : 'Unavailable']);
     entry.tables.forEach((table,index) => {
       if (!table.length) return;
       const n = Math.max(...table.map(row => row.length));

@@ -101,13 +101,17 @@ services:
       - BROWSER_ALLOWLIST=${BROWSER_ALLOWLIST:-booking.com}
       - BROWSER_SESSION_TTL_MS=${BROWSER_SESSION_TTL_MS:-900000}
       - BROWSER_SCREENSHOT_INTERVAL_MS=${BROWSER_SCREENSHOT_INTERVAL_MS:-1000}
+      - HOME=/tmp/browser-profile
+      - TMPDIR=/tmp/browser-profile
       - LOG_LEVEL=${LOG_LEVEL:-info}
     read_only: true
     tmpfs:
-      - /tmp/browser-profile:rw,size=256m
+      - /tmp/browser-profile:rw,size=256m,uid=1001,gid=1001,mode=0700
       - /tmp:rw,size=64m
+    cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+      - seccomp=./deploy/browser/seccomp.json
     deploy:
       resources:
         limits:

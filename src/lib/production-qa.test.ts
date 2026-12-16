@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import ExcelJS from 'exceljs';
-import { preferredHosts, rankSearchResults } from './tools/search-ranking';
+import { displaySources, preferredHosts, rankSearchResults } from './tools/search-ranking';
 import { settings, browserHosts } from './browser/settings';
 import { browserInstructions, permittedOrigin, preferredBrowserTool } from './browser/routing';
 import { DEFAULT_BRANDING } from './docgen/branding';
@@ -77,4 +77,53 @@ test('primary evidence is stable and rejects misleading suffixes',()=>{
   assert.deepEqual(rankSearchResults(links, preferredHosts('official WCAG 2.2')),[links[2],links[0],links[1]]);
   assert.deepEqual(rankSearchResults(links, preferredHosts('compare two articles')),links);
   assert.deepEqual(preferredHosts('site:example.test official news'),['example.test']);
+});
+
+test('official hosts stay first when the panel merges parallel searches and orders by score', () => {
+  const results = [
+    {url:'https://www.w3.org.other.test/', score:.81},
+    {url:'https://www.w3.org/TR/WCAG22/', score:.80},
+    {url:'https://other.test/',score:.90},
+  ];
+  assert.deepEqual(displaySources(results,'official W3C WCAG 2.2'),[results[1],results[2],results[0]]);
+  assert.deepEqual(displaySources(results,'compare articles'),[results[2],results[0],results[1]]);
+  assert.equal(results[1].score,.80);
+});
+
+test('one-page PDF renders deep headings, literal codes and safe link annotations', async () => {
+  const {buffer}=await generatePdf({title:'Harbour Workshop',branding:DEFAULT_BRANDING,
+    content:[
+      'Start time: 10 am', '#### Class fees', '|Class|USD|Code|','|---|---|---|',
+      '|Clay|12|H1|','|Ink|Unknown|H2|','|Wood|18|`=2+3`|',
+      '##### Sources', 'Source: [Reference link](https://bbc.simper.net/) (supplied).',
+      '- https://example.test/path?a=1&b=2.', '###### Notes',
+      '1. [Do not link](javascript:alert(1)) or [private](https://name:pass@example.test/)',
+    ].join('\n')});
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const pdf = await pdfjs.getDocument({data:new Uint8Array(buffer),isEvalSupported:false,verbosity:0}).promise;
+  try {
+    assert.equal(pdf.numPages,1);
+    const page = await pdf.getPage(1);
+    const text = (await page.getTextContent()).items.map(item=>'str' in item ? item.str : '').join(' ');
+    assert.match(text,/Class fees/);
+    assert.match(text,/https:\/\/bbc\.simper\.net\//);
+    assert.match(text,/=2\+3/);
+    assert.doesNotMatch(text,/####|`|javascript:|name:pass/);
+    const links = (await page.getAnnotations()).map(a=>a.url);
+    assert.deepEqual([...new Set(links)],['https://bbc.simper.net/','https://example.test/path?a=1&b=2']);
+  } finally { await pdf.destroy(); }
+});
+
+test('metadata sheets fit to width, wrap labels and separate generation from observation',async()=>{
+  const {buffer}=await generateXlsx({filename:'qa.xlsx',sheets:[{
+    name:'Source',headers:['Field','Value'],columnWidths:{A:30,B:120},
+    rows:[['Source','Supplied test data'],['Capture time','Unavailable']]}]});
+  const wb=new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer as unknown as Parameters<typeof wb.xlsx.load>[0]);
+  const sheet=wb.worksheets[0];
+  assert.equal(sheet.pageSetup.fitToPage,true);
+  assert.equal(sheet.pageSetup.fitToWidth,1);
+  assert.equal(sheet.getCell('B3').value,'Unavailable');
+  assert.ok(sheet.getCell('B3').alignment.wrapText);
+  assert.match(sheet.headerFooter.oddFooter ?? '',/Generated \(UTC\) \d{4}-/);
 });

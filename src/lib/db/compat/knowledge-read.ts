@@ -92,15 +92,33 @@ export async function saveReadKnowledgeBinding(p: ConnectorPrincipal, contract: 
     return newId;
   });
 }
-export async function getThreadSourcePolicy(p: ConnectorPrincipal, threadId: string) {
-  // Must remain readable with flags off, so disabling authority cannot silently turn Selected into Auto.
-  const db = await getReadyDb();
+// A legacy thread with no tenant can expose only an empty Auto default.
+// Never infer an organization for shared, categorized or policy-bearing rows.
+async function sourceThread(db: Kysely<DB>, p: ConnectorPrincipal, threadId: string) {
+  let query = db.selectFrom('threads').select(['organization_id', 'thread_kind', 'shared_by_user_id'])
+    .where('id', '=', threadId).where('user_id', '=', p.userId);
+  if (db.isTransaction) query = query.forUpdate();
+  const thread = await query.executeTakeFirst();
+  if (!thread || (thread.organization_id !== null && thread.organization_id !== p.organizationId)) {
+    throw new HostedConnectorError('THREAD_NOT_FOUND', 404);
+  }
+  const legacy = thread.organization_id === null;
+  if (legacy && (thread.thread_kind !== 'owned' || thread.shared_by_user_id !== null ||
+      await db.selectFrom('thread_categories').select('category_id').where('thread_id', '=', threadId).executeTakeFirst())) {
+    throw new HostedConnectorError('THREAD_NOT_FOUND', 404);
+  }
+  const row = await db.selectFrom('thread_source_policies').selectAll().where('thread_id', '=', threadId).executeTakeFirst();
+  if (row && (legacy || row.owner_id !== p.userId || row.organization_id !== p.organizationId)) {
+    throw new HostedConnectorError('THREAD_NOT_FOUND', 404);
+  }
+  return { legacy, row };
+}
+
+export async function getThreadSourcePolicy(p: ConnectorPrincipal, threadId: string, database = getReadyDb) {
+  // Remain readable after disabling connectors so Selected never silently becomes Auto.
+  const db = await database();
   await assertCurrentHostedActor(db, p);
-  const thread = await db.selectFrom('threads').select('id').where('id', '=', threadId).where('user_id', '=', p.userId)
-    .where('organization_id', '=', p.organizationId).executeTakeFirst();
-  if (!thread) throw new HostedConnectorError('THREAD_NOT_FOUND', 404);
-  const row = await db.selectFrom('thread_source_policies').selectAll().where('thread_id', '=', threadId)
-    .where('owner_id', '=', p.userId).where('organization_id', '=', p.organizationId).executeTakeFirst();
+  const { row } = await sourceThread(db, p, threadId);
   const policy: SourcePolicy = row ? JSON.parse(row.policy) : { version: 1, mode: 'auto', webEnabled: true };
   validateSourcePolicy(policy);
   const providerBindings = storedProviderBindings(policy, row?.provider_bindings, row?.binding_id ?? null);
@@ -178,18 +196,24 @@ export async function setKnowledgeReadRunState(p: ConnectorPrincipal, id: string
   });
 }
 export async function saveThreadSourcePolicy(p: ConnectorPrincipal, threadId: string, policy: SourcePolicy,
-  bindingId: string | null, expectedRevision: number, selection?: ProviderBindingSelection) {
+  bindingId: string | null, expectedRevision: number, selection?: ProviderBindingSelection, database = getReadyDb) {
   if (process.env.DATABASE_PROVIDER !== 'postgres') throw new HostedConnectorError('POSTGRES_REQUIRED', 503);
   validateSourcePolicy(policy); // An explicit switch back to Auto remains possible with authority flags off.
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new HostedConnectorError('INVALID_SOURCE_POLICY', 400);
   const providerBindings = selectedProviderBindings(policy, selection, bindingId);
   if (policy.mode === 'selected' && !hostedCapabilities().authoritativeReads) throw new HostedConnectorError('SELECTED_PROVIDER_UNAVAILABLE', 422);
-  const db = await getReadyDb();
+  const db = await database();
   return await db.transaction().execute(async trx => {
-    const thread = await trx.selectFrom('threads').select('id').where('id', '=', threadId).where('user_id', '=', p.userId)
-      .where('organization_id', '=', p.organizationId).forUpdate().executeTakeFirst();
-    if (!thread) throw new HostedConnectorError('THREAD_NOT_FOUND', 404);
+    const { legacy, row: old } = await sourceThread(trx, p, threadId);
     await assertCurrentHostedActor(trx, p, true);
+    if ((old?.revision ?? 0) !== expectedRevision) throw new HostedConnectorError('SOURCE_POLICY_STALE');
+    if (legacy) {
+      if (policy.mode !== 'auto') throw new HostedConnectorError('THREAD_CATEGORY_MISMATCH', 403);
+      // Claim only on an explicit save, under the thread and actor locks.
+      await trx.updateTable('threads').set({ organization_id: p.organizationId })
+        .where('id', '=', threadId).where('user_id', '=', p.userId).where('organization_id', 'is', null)
+        .returning('id').executeTakeFirstOrThrow();
+    }
     if (policy.mode === 'selected') {
       for (const provider of policy.sources) {
         const id = providerBindings[provider]!;
@@ -206,8 +230,6 @@ export async function saveThreadSourcePolicy(p: ConnectorPrincipal, threadId: st
         await categoryAccess(trx, p, categoryId);
       }
     }
-    const old = await trx.selectFrom('thread_source_policies').select('revision').where('thread_id', '=', threadId).executeTakeFirst();
-    if ((old?.revision ?? 0) !== expectedRevision) throw new HostedConnectorError('SOURCE_POLICY_STALE');
     const values = { owner_id: p.userId, organization_id: p.organizationId, revision: expectedRevision + 1,
       policy: JSON.stringify(policy), provider_bindings: JSON.stringify(providerBindings), binding_id: providerBindings.notion ?? null, updated_at: new Date().toISOString() };
     await trx.insertInto('thread_source_policies').values({ thread_id: threadId, ...values })
