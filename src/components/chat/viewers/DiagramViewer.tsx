@@ -122,7 +122,7 @@ export default function DiagramViewer({ artifact }: DiagramViewerProps) {
       {viewMode === 'split' ? (
         <div className="flex-1 min-h-0 flex flex-col md:flex-row">
           <div className="w-full md:w-1/2 h-1/2 md:h-full border-b md:border-b-0 md:border-r flex flex-col min-h-0">
-            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-gray-50">
+            <div className="flex-1 overflow-auto p-4 flex items-start justify-center bg-gray-50">
               {error ? (
                 <p className="text-sm text-red-600">{error}</p>
               ) : svg ? (
@@ -155,7 +155,7 @@ export default function DiagramViewer({ artifact }: DiagramViewerProps) {
           </pre>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-auto p-4 flex items-center justify-center bg-gray-50">
+        <div className="flex-1 min-h-0 overflow-auto p-4 flex items-start justify-center bg-gray-50">
           {error ? (
             <p className="text-sm text-red-600">{error}</p>
           ) : svg ? (

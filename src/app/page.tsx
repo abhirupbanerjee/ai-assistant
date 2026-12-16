@@ -21,9 +21,9 @@ const examples = {
     team: ['Check a regulator’s notices each morning and prepare a brief.', 'Morning brief · One new consultation appeared today. Review the notice before the comment period closes.'],
   },
   Dev: {
-    title: 'Review and improve code',
-    personal: ['Find out why my contact form stopped working.', 'Code review · The submit button still points to the old form. Review the proposed change and run the checks.'],
-    team: ['Review our release changes and flag failing checks.', 'Review · Two checks passed. A failing navigation test needs attention before release.'],
+    title: 'Technical design and review',
+    personal: ['Review my app’s code and cyber risks before launch.', 'Design review · Map where the form sends data. Check the code change and record who can access submissions in the cyber review.'],
+    team: ['Review our dashboard code and assess cyber risks.', 'Design review · Trace both data sources to the dashboard. Assign a code reviewer and request access-control evidence for the cyber review.'],
   },
   Sites: {
     title: 'Build and publish',
@@ -66,7 +66,7 @@ export default function LandingPage() {
         AI for your work.<br/><span className="text-blue-600">On your terms.</span>
       </h1>
       <p className="mx-auto mb-6 mt-4 max-w-xl text-balance text-base text-slate-600 md:text-lg">
-        Ask questions, monitor changes, review code and publish websites in one workspace you can host yourself.
+        Ask questions, monitor changes, design systems and publish websites in one workspace you can host yourself.
       </p>
       <div role="group" aria-label="Show examples for" className="inline-flex rounded-2xl border border-slate-200 bg-slate-50 p-1">
         {(['personal','team'] as const).map(value => <button key={value} aria-pressed={value===audience}

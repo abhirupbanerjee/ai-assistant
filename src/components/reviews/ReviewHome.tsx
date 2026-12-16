@@ -4,7 +4,8 @@ import {useEffect,useState} from 'react';
 import {Blocks,FileCode2,ShieldCheck} from 'lucide-react';
 import {kinds,labels,type Draft,type Kind,type Opened,type Summary} from '@/lib/dev/reviews/model';
 import type {Catalog} from '@/lib/dev/review';
-import {button,call,Field,field,ReviewError,grid,link,panel,primary,row,type Mutation} from './shared';
+import {button,call,Field,ReviewError,grid,link,panel,primary,row,type Mutation} from './shared';
+import DraftComparison from './DraftComparison';
 import Views from './Views';
 import Design from './Design';
 import Code from './Code';
@@ -38,22 +39,6 @@ function changes(a:Draft,b:Draft){
   }
   return parts;
 }
-// Merge independent edits recursively. Collections are indivisible to avoid
-// silently overwriting reordered rows or recreating deleted references.
-function mergeDraft(base:Draft,local:Draft,latest:Draft){
-  const conflicts:string[]=[];
-  function merge(a:unknown,b:unknown,c:unknown,path:string):unknown{
-    if(JSON.stringify(a)===JSON.stringify(b))return c;
-    if(JSON.stringify(a)===JSON.stringify(c)||JSON.stringify(b)===JSON.stringify(c))return b;
-    if(a && b && c && typeof a==='object' && typeof b==='object' && typeof c==='object' && !Array.isArray(a)){
-      return Object.fromEntries(Object.keys(a).map(k=>[k,merge(Reflect.get(a,k),Reflect.get(b,k),Reflect.get(c,k),path?path+'.'+k:k)]));
-    }
-    conflicts.push(path);
-    return b;
-  }
-  return {draft:merge(base,local,latest,'') as Draft,conflicts};
-}
-
 function Workspace({catalog,v,refresh,act,edit,change}:{catalog:Catalog;v:Opened;refresh:(version?:number)=>void;act:Mutation;edit?:Draft;change:(d?:Draft)=>void}){
   const c=v.body;
   const d=edit||c.draft,dirty=!!edit;
@@ -157,7 +142,6 @@ export default function ReviewHome({catalog,onFocus}:Page){
   const [opened,show]=useState<Opened>(),[busy,lock]=useState(false),[error,warn]=useState('');
   const [edit,change]=useState<Draft>();
   const [latest,offer]=useState<Opened>();
-  const merge=opened && edit && latest && mergeDraft(opened.body.draft,edit,latest.body.draft);
   function resolve(value?:Draft){
     show(latest);change(value);offer(undefined);warn('');render(n=>n+1);
   }
@@ -209,21 +193,9 @@ export default function ReviewHome({catalog,onFocus}:Page){
     filter==='Changes requested'?i.state===filter:!!i.expiry&&Date.parse(i.expiry)<=Date.now()+30*86400000));
   return <fieldset className="min-w-0 space-y-5 border-b pb-7" disabled={busy} aria-busy={busy}>
     {error && <p role="alert" className="sticky top-1 z-10 rounded-lg bg-rose-50 p-3 text-rose-950">{error} <a href="/dev" className="underline">Review queue</a></p>}
-    {latest && merge && edit?<section className={panel}>
-      <h2 role="alert" className="text-xl font-semibold">Review changed · Record {latest.version}</h2>
-      <p>Compare the copies below. Merging keeps your changes and independent updates from the latest draft. You can edit the result before saving.</p>
-      {merge.conflicts.length>0 && <p className="text-amber-800">Both copies changed these fields. A merge will use your values for {merge.conflicts.join(', ')}.</p>}
-      <div className={grid}>
-        <label>Your unsaved copy<textarea readOnly className={field} rows={10} value={JSON.stringify(edit,null,2)}/></label>
-        <label>Latest saved copy<textarea readOnly className={field} rows={10} value={JSON.stringify(latest.body.draft,null,2)}/></label>
-      </div>
-      <div className={row}>
-        {latest.body.state==='Draft' && latest.actor===latest.owner?
-          <button className={primary} onClick={()=>resolve(merge.draft)}>Merge my changes</button>:
-          <p>This record is no longer editable. Copy your work before continuing.</p>}
-        <button className={button} onClick={()=>{if(confirm('Discard your unsaved changes and open the latest record?'))resolve();}}>Discard my changes</button>
-      </div>
-    </section>:opened?<Workspace key={epoch} catalog={catalog} v={opened} edit={edit} change={change} refresh={history=>void act('open',{history})} act={act}/>:<>
+    {latest && opened && edit?
+      <DraftComparison base={opened.body.draft} local={edit} latest={latest} resolve={resolve}/>:
+      opened?<Workspace key={epoch} catalog={catalog} v={opened} edit={edit} change={change} refresh={history=>void act('open',{history})} act={act}/>:<>
       <h1 className="text-3xl font-semibold tracking-tight">What would you like to work on?</h1>
       <div className="grid gap-3 md:grid-cols-3">{starts.map(({icon:Icon,name,detail},i)=>
         <button className={panel+' text-left transition hover:border-indigo-400 hover:bg-indigo-50'} key={name} onClick={()=>void act('create',{track:kinds[i] as Kind})}>

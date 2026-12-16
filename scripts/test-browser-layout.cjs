@@ -23,7 +23,7 @@ async function smoke() {
       createRoot(document.body).render(<Chat visible scope="sample" onThreadChange={()=>{}}/>);`,resolveDir:process.cwd(),loader:'tsx'},
     plugins:[{name:'chat-fixtures',setup(builder) {
       builder.onResolve({filter:/^(next\/navigation|next-auth\/react|@\/(components|contexts|hooks)\/)/},args=>{
-        if(args.path!=='@/hooks/useCanvasState') return {path:args.path,namespace:'fixture'};
+        if(args.path!=='@/hooks/useCanvasState' && args.path!=='@/components/reviews/Chat') return {path:args.path,namespace:'fixture'};
       });
       builder.onLoad({filter:/.*/,namespace:'fixture'},args=>({
         contents:mocks[args.path] || 'export default ()=>null;',loader:'tsx',resolveDir:process.cwd(),

@@ -27,7 +27,7 @@ The flags use the application's browser policy. They are instance settings. Use 
 ## Changes during a review
 
 - The queue tracks approvals still needed for the current submission. An approved track returns for review when a finding clears its decision.
-- Switching review tabs keeps unfinished observations and rationale on the current record. If another change prevents saving a draft, compare both copies. Merge keeps local values for overlapping edits and preserves independent changes. Lists merge as a unit. Review the result and save again, or discard the local copy.
+- Switching review tabs keeps unfinished observations and rationale on the current record. If a save conflicts with another update, compare the changed fields. For overlapping edits, choose your value or the latest saved value. Your value is selected initially. Lists stay together. Independent edits are preserved. Expand **View full copies (JSON)** to retrieve either copy. Review the merged draft before saving. If the review was submitted elsewhere, copy any work you want to keep before discarding your edits.
 - History uses the assignments recorded at the time. Older events without this information display an unavailable label. Current membership and source access still govern access. Internal exports include current tracks and project-wide comments.
 - A closed pull request keeps authorized evidence available with readiness suspended. Start a new draft and pin another candidate in the same repository. Replacing a pin reopens code findings and clears inspection and test evidence. Reviewers must verify the new evidence or document a removed range.
 - Keep private Site code in an owner-only review. Shared designs can link a private prototype without giving collaborators Site access.

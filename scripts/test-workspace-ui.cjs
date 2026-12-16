@@ -128,11 +128,24 @@ async function check() {
       assert.equal(policy.categorizedDays,120);
       await open('/');
       await page.getByText(/meeting notes/).waitFor();
+      const checkDev=async example=>{
+        const card=page.getByRole('button',{name:/Explore Dev/});
+        assert.match(await card.innerText(),/Technical design and review/);
+        assert.match(await card.innerText(),example);
+        await card.click();
+        await page.getByText(/Design review · .*cyber review/).waitFor();
+        assert.equal(await page.getByRole('link',{name:'Sign in to Dev'}).getAttribute('href'),'/auth/signin?callbackUrl=%2Fdev');
+        await fits();
+        await page.keyboard.press('Escape');
+        await page.getByRole('link',{name:'Sign in to Dev'}).waitFor({state:'hidden'});
+      };
       await snap('personal');
+      await checkDev(/my app’s code and cyber risks/);
       await click('For my organization');
       await page.getByText(/regulator/).first().waitFor();
       await fits();
       await snap('front');
+      await checkDev(/dashboard code and assess cyber risks/);
       await page.getByText('What can leave the workspace?').click();
       await page.getByText(/Cloud models can receive prompts/).waitFor();
       await click(/Explore Sites/);

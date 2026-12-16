@@ -82,8 +82,26 @@ async function main(){
       await page.getByText(/Record 2$/).waitFor();
       for(const view of ['C4 containers','Sequence','Field lineage']){
         await click(view);
-        await page.locator('svg[id^="mermaid-canvas"]').first().waitFor({state:'attached',timeout:15000});
-        if(view==='C4 containers')await fit('diagram');
+        for(const mode of ['Preview','Split']){
+          if(mode==='Split')await click(mode);
+          // Wait for the mounted preview, bypassing Mermaid's temporary render surface.
+          const diagram=page.locator('div.max-w-full > svg[id^="mermaid-canvas"]').first();
+          await diagram.waitFor({state:'visible',timeout:15000});
+          await page.evaluate(()=>document.fonts.ready);
+          const reachable=await diagram.evaluate(el=>{
+            const panel=el.parentElement.parentElement;
+            const box=panel.getBoundingClientRect();
+            const labels=[...el.querySelectorAll('text,foreignObject')].map(n=>n.getBoundingClientRect()).filter(b=>b.width&&b.height);
+            return panel.clientWidth>0 && panel.clientHeight>0 && labels.length>0 && labels.every(b=>
+              b.top-box.top+panel.scrollTop>=-1 && b.bottom-box.top+panel.scrollTop<=panel.scrollHeight+1 &&
+              b.left-box.left+panel.scrollLeft>=-1 && b.right-box.left+panel.scrollLeft<=panel.scrollWidth+1);
+          });
+          assert.ok(reachable,view+' '+mode+' has unreachable labels at '+width);
+          console.log('Reachable diagram labels',view,mode,width);
+          await fit(view.replaceAll(' ','-')+'-'+mode);
+        }
+        await click('Source');
+        await page.locator('[data-mode="source"] code').waitFor();
         await click(view);
       }
       await fit('design');
@@ -150,7 +168,12 @@ async function main(){
       const save=()=>click(width<1024?'Save changes':'Save draft');
       await save();
       await page.getByText(/Review changed · Record 2/).waitFor();
+      const copies=page.getByText('View full copies (JSON)');
+      assert.equal(await page.getByLabel('Your unsaved copy').isVisible(),false);
+      await page.getByText('Local scope',{exact:true}).waitFor();
+      await copies.click();
       assert.equal(JSON.parse(await page.getByLabel('Your unsaved copy').inputValue()).scope,'Local scope');
+      await copies.click();
       await fit('conflict');
       await click('Merge my changes');await save();
       await page.getByText(/Record 3$/).waitFor();
@@ -158,19 +181,51 @@ async function main(){
       assert.equal(saved.messages[0].note.reason,'Concurrent comment');
       assert.equal(saved.draft.scope,'Local scope');
       await scope.fill('Local correction');
-      await other('save',3,{draft:{...saved.draft,title:'Remote name',scope:'Remote scope'}});
+      await page.getByLabel('Exclusions and limitations').fill('My exclusions');
+      await other('save',3,{draft:{...saved.draft,title:'Remote name',scope:'Remote scope',exclusions:'Saved exclusions'}});
       await save();
       await page.getByText(/Both copies changed/).waitFor();
+      const group=name=>page.getByRole('group',{name,exact:true});
+      const scopeDiff=group('Scope and acceptance criteria');
+      await scopeDiff.getByText('Local correction',{exact:true}).waitFor();
+      await scopeDiff.getByText('Remote scope',{exact:true}).waitFor();
+      assert.ok(await scopeDiff.getByRole('radio',{name:'Your edit'}).isChecked());
+      await group('Exclusions and limitations').getByRole('radio',{name:'Latest saved'}).check();
+      await fit('overlap');
+      await copies.click();
       assert.equal(JSON.parse(await page.getByLabel('Latest saved copy').inputValue()).scope,'Remote scope');
       await click('Merge my changes');
       assert.equal(await page.getByLabel('Project name').inputValue(),'Remote name');
       assert.equal(await scope.inputValue(),'Local correction');
+      assert.equal(await page.getByLabel('Exclusions and limitations').inputValue(),'Saved exclusions');
+      assert.equal((await other('open',4)).version,4);
       await save();await page.getByText(/Record 5$/).waitFor();
       await scope.fill('Discard this');
       await other('comment',5,{reason:'Another concurrent action'});
       await save();await click('Discard my changes');
       assert.equal(await scope.inputValue(),'Local correction');
-      assert.equal(conflicts,3);
+      // Simultaneous list edits stay intact, including removed or reordered rows.
+      await click('Technical design');await click('Use dashboard example');
+      const remote=(await other('open',6)).body.draft;
+      remote.design.components=[{id:randomUUID(),name:'Saved service',owner:'QA',location:'Local',responsibility:'Combine'}];
+      remote.design.decision='Record the scope';remote.design.target='QA target';
+      await other('save',6,{draft:remote});await save();
+      const listDiff=group('Technical design · Components');
+      await listDiff.getByText(/Saved service/).waitFor();
+      await listDiff.getByRole('radio',{name:'Your edit'}).check();
+      await click('Merge my changes');await click('Technical design');
+      assert.equal(await page.getByLabel('Component',{exact:true}).count(),3);
+      await save();await page.getByText(/Record 8$/).waitFor();
+      await page.getByLabel('Data owner confirmation reference').fill('Confirmation');
+      await save();await page.getByText(/Record 9$/).waitFor();
+      await click('Scope');await scope.fill('Unsaved after submission');
+      await other('submit',9);await save();
+      await page.getByText(/no longer editable/).waitFor();
+      await page.getByText('Unsaved after submission',{exact:true}).waitFor();
+      assert.equal(await button('Merge my changes').count(),0);
+      await click('Discard my changes');
+      await page.getByText(/Record 10$/).waitFor();
+      assert.equal(conflicts,5);
       await page.close();
       assert.deepEqual(errors,[]);
       console.log('Passed review and prototype workflow at',width);
