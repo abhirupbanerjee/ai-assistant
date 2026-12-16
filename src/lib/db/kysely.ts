@@ -1,3 +1,4 @@
+import { migrateChatRetention, runRetention } from '../chat-retention';
 import { migrateTaskRuns } from './task-run-migration';
 import { migrateBrowserSessions, purgeExpiredBrowserData } from './browser-migration';
 import { migrateStrictSourceRetry } from './strict-source-retry-migration';
@@ -75,7 +76,17 @@ export async function getDb(): Promise<Kysely<DB>> {
   initialization = runPostgresMigrations(candidate);
   try {
     await initialization;
-    const cleanup = () => purgeExpiredBrowserData(candidate).catch(() => console.error('[Browser] Retention cleanup failed'));
+    let sweeping = false;
+    const cleanup = () => {
+      void purgeExpiredBrowserData(candidate).catch(() => console.error('[Browser] Retention cleanup failed'));
+      if (sweeping) return;
+      sweeping = true;
+      void runRetention(candidate, async (email,ids) => {
+        const { cleanupRemovedThreads } = await import('../threads');
+        await cleanupRemovedThreads(email,ids);
+      }).catch(error => console.error('[Chat] Retention cleanup failed',error))
+        .finally(() => { sweeping = false; });
+    };
     void cleanup();
     browserCleanup = setInterval(cleanup, 3600000);
     browserCleanup.unref();
@@ -1759,21 +1770,22 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS thread_kind TEXT NOT NULL DEFAULT 'owned'`.execute(database);
   await sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS shared_by_user_id INTEGER REFERENCES users(id)`.execute(database);
   await sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS shared_at TIMESTAMPTZ`.execute(database);
+  await migrateChatRetention(database);
+  // Avoid null-to-null updates, which reset the inactivity clock on every startup.
   // Backfill threads.organization_id from their categories when every category
   // shares a single non-null organization. Uncategorized and multi-org threads
   // remain NULL (non-shareable), which is the intended policy.
   await sql`
     UPDATE threads t
-    SET organization_id = (
-      SELECT c.organization_id
+    SET organization_id = linked.org
+    FROM (
+      SELECT tc.thread_id, MIN(c.organization_id) AS org
       FROM thread_categories tc
       JOIN categories c ON c.id = tc.category_id
-      WHERE tc.thread_id = t.id
-      GROUP BY c.organization_id
-      HAVING COUNT(DISTINCT c.organization_id) = 1
-      LIMIT 1
-    )
-    WHERE t.organization_id IS NULL
+      GROUP BY tc.thread_id
+      HAVING COUNT(DISTINCT c.organization_id) = 1 AND COUNT(c.organization_id) = COUNT(*)
+    ) linked
+    WHERE t.id = linked.thread_id AND t.organization_id IS NULL
   `.execute(database);
   console.log('[Kysely] Backfilled threads.organization_id from categories');
   await sql`

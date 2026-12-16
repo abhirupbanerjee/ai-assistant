@@ -9,6 +9,7 @@ import {
 import { useSession, signOut } from 'next-auth/react';
 import Link from 'next/link';
 import type { Thread } from '@/types';
+import ChatCleanup from '@/components/chat/ChatCleanup';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 import CategorySelector from '@/components/ui/CategorySelector';
@@ -258,6 +259,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
       if (response.ok) {
         setThreads((prev) => prev.filter((t) => t.id !== deleteThread.id));
         setThreadTotal((prev) => Math.max(0, prev - 1));
+        window.dispatchEvent(new Event('retention-change'));
         onThreadDeleted?.();
         if (selectedThreadId === deleteThread.id) {
           onThreadSelect?.(null);
@@ -281,6 +283,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
 
       if (response.ok) {
         const updatedThread = await response.json();
+        window.dispatchEvent(new Event('retention-change'));
         setThreads((prev) =>
           prev.map((t) =>
             t.id === thread.id ? { ...t, isPinned: updatedThread.isPinned } : t
@@ -521,8 +524,9 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
         <div className="p-4 border-b">
           <Button onClick={openNewThreadModal} className="w-full">
             <Plus size={18} className="mr-2" />
-            New Thread
+            New chat
           </Button>
+          <div className="mt-1 flex justify-center"><ChatCleanup current={selectedThreadId} refresh={loadThreads} onDeleted={()=>onThreadSelect?.(null)}/></div>
         </div>
 
         {/* Search Input */}

@@ -89,7 +89,6 @@ export interface UploadConfig {
 }
 
 export interface RetentionConfig {
-  threadRetentionDays: number;
   storageAlertThreshold: number;
 }
 
@@ -560,7 +559,6 @@ function getHardcodedDefaults(): AppConfig {
       adminMaxFilesPerFolder: 500,
     },
     retention: {
-      threadRetentionDays: 90,
       storageAlertThreshold: 70,
     },
     memory: {

@@ -40,7 +40,7 @@ type PromptsSection = 'system-prompt' | 'category-prompts';
 // Tools is now a flat L1 item (management only). ToolsSection retained for backward-compat
 // but no longer used as a sidebar submenu.
 type ToolsSection = 'management';
-type SettingsSection = 'autonomous-mode' | 'agent-registry' | 'branding' | 'tokens' | 'usage' | 'audit-logs' | 'ai-setup' | 'api-keys' | 'routes' | 'llm' | 'slash-commands' | 'rag' | 'reranker' | 'uploads' | 'ocr' | 'speech' | 'cache' | 'backup' | 'display';
+type SettingsSection = 'autonomous-mode' | 'agent-registry' | 'branding' | 'tokens' | 'usage' | 'audit-logs' | 'ai-setup' | 'api-keys' | 'routes' | 'llm' | 'slash-commands' | 'rag' | 'reranker' | 'uploads' | 'chat-retention' | 'ocr' | 'speech' | 'cache' | 'backup' | 'display';
 
 // Generic submenu item type
 interface SubmenuItem {
@@ -97,6 +97,7 @@ const MENU_CONFIG: MenuConfigItem[] = [
       { id: 'rag', label: 'RAG' },
       { id: 'reranker', label: 'Reranker' },
       { id: 'uploads', label: 'File Uploads' },
+      { id: 'chat-retention', label: 'Chat Retention' },
       { id: 'ocr', label: 'Document Processing' },
       { id: 'speech', label: 'Speech' },
       { id: 'cache', label: 'Cache' },
@@ -148,8 +149,7 @@ export const SETTINGS_SUBMENU: { id: SettingsSection; label: string }[] =
 // Tabs that superusers can access (dashboard only)
 const SUPERUSER_ALLOWED_TABS: TabType[] = ['dashboard'];
 
-// BYOK org admins (global role `user`) may reach the consolidated AI & API
-// Setup surface via Settings; everything else stays admin-only.
+// Organization admins can manage their own AI setup and chat retention.
 const ORG_ADMIN_ALLOWED_TABS: TabType[] = ['settings'];
 
 // Filter menu items based on user role
@@ -158,7 +158,9 @@ const getFilteredMenuConfig = (userRole?: 'super_admin' | 'admin' | 'superuser' 
     return MENU_CONFIG.filter(item => SUPERUSER_ALLOWED_TABS.includes(item.id));
   }
   if (userRole === 'org_admin') {
-    return MENU_CONFIG.filter(item => ORG_ADMIN_ALLOWED_TABS.includes(item.id));
+    return MENU_CONFIG.filter(item => ORG_ADMIN_ALLOWED_TABS.includes(item.id)).map(item => ({
+      ...item, submenu: item.submenu?.filter(sub => sub.id === 'ai-setup' || sub.id === 'chat-retention'),
+    }));
   }
   return MENU_CONFIG;
 };

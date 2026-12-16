@@ -205,7 +205,7 @@ export async function GET() {
         updatedBy: uploadMeta?.updatedBy || 'system',
       },
       retention: {
-        ...retentionSettings,
+        storageAlertThreshold: retentionSettings.storageAlertThreshold,
         updatedAt: retentionMeta?.updatedAt || new Date().toISOString(),
         updatedBy: retentionMeta?.updatedBy || 'system',
       },
@@ -702,15 +702,12 @@ export async function PUT(request: NextRequest) {
       }
 
       case 'retention': {
-        const { threadRetentionDays, storageAlertThreshold } = settings;
-
-        if (typeof threadRetentionDays !== 'number' || !isFinite(threadRetentionDays) || threadRetentionDays < 1 || threadRetentionDays > 365) {
-          return NextResponse.json<ApiError>(
-            { error: 'Thread retention days must be between 1 and 365', code: 'VALIDATION_ERROR' },
-            { status: 400 }
-          );
+        // Storage thresholds remain platform settings. Chat deletion must go
+        // through the organization-scoped preview and activation endpoint.
+        if ('threadRetentionDays' in Object(settings) || 'uncategorizedDays' in Object(settings) || 'categorizedDays' in Object(settings)) {
+          return NextResponse.json({error:'Use Settings → Chat Retention to preview and save a workspace policy.'},{status:400});
         }
-
+        const { storageAlertThreshold } = settings;
         if (typeof storageAlertThreshold !== 'number' || !isFinite(storageAlertThreshold) || storageAlertThreshold < 50 || storageAlertThreshold > 100) {
           return NextResponse.json<ApiError>(
             { error: 'Storage alert threshold must be between 50 and 100 percent', code: 'VALIDATION_ERROR' },
@@ -719,7 +716,6 @@ export async function PUT(request: NextRequest) {
         }
 
         result = await setRetentionSettings({
-          threadRetentionDays,
           storageAlertThreshold,
         }, user.email);
         break;

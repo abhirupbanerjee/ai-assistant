@@ -282,22 +282,35 @@ export async function deleteThread(
   // Delete from database (cascades to messages, uploads metadata, etc.)
   const result = await dbDeleteThread(threadId);
 
-  // Phase B3: cascade — extraction documents + vectors for this thread.
-  try {
-    await deleteUploadDocumentsByThread(threadId);
-    await deleteUploadCollection(threadId);
-  } catch (error) {
-    console.warn(
-      `[threads] Upload document cleanup failed for thread ${threadId}:`,
-      error instanceof Error ? error.message : error
-    );
-  }
-
-  // Delete uploads directory from filesystem
-  const uploadsDir = getThreadUploadPath(userId, threadId);
-  await deleteDir(uploadsDir);
-
+  await cleanupRemovedThreads(userId,[threadId]);
   return result;
+}
+
+// Run only after ownership checks and a committed deletion. The existing
+// output-expiry job retains responsibility for generated files.
+export async function cleanupRemovedThreads(userId:string, ids:string[]) {
+  for (const threadId of ids) {
+    try {
+      const { cleanupEphemeralCsvsForThread } = await import('./data-sources/ephemeral-csv');
+      await cleanupEphemeralCsvsForThread(threadId,userId);
+    } catch (error) {
+      console.warn('[threads] CSV cleanup failed',error);
+    }
+    // Phase B3: cascade — extraction documents + vectors for this thread.
+    try {
+      await deleteUploadDocumentsByThread(threadId);
+      await deleteUploadCollection(threadId);
+    } catch (error) {
+      console.warn(
+        `[threads] Upload document cleanup failed for thread ${threadId}:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+
+    // Delete uploads directory from filesystem
+    const uploadsDir = getThreadUploadPath(userId, threadId);
+    await deleteDir(uploadsDir);
+  }
 }
 
 /**

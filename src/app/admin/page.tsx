@@ -14,6 +14,7 @@ import AdminSidebarMenu, { type SettingsSection as SidebarSettingsSection } from
 import McpServersTab from '@/components/admin/McpServersTab';
 import SlashCommandsTab from '@/components/admin/SlashCommandsTab';
 // AgentsSection type removed - now separate L1 tabs for autonomous-mode and agent
+import ChatRetentionSettings from '@/components/admin/settings/ChatRetentionSettings';
 import FileUploadSettings from '@/components/admin/settings/FileUploadSettings';
 import CacheSettingsTab from '@/components/admin/CacheSettingsTab';
 import WorkspacesTab from '@/components/admin/WorkspacesTab';
@@ -124,7 +125,7 @@ type TabType = 'organizations' | 'dashboard' | 'categories' | 'documents' | 'use
 type DocumentsSection = 'documents' | 'acronyms';
 type UsersSection = 'management' | 'superuser' | 'credentials-auth';
 type PromptsSection = 'system-prompt' | 'category-prompts';
-type SettingsSection = 'autonomous-mode' | 'agent-registry' | 'branding' | 'tokens' | 'usage' | 'audit-logs' | 'ai-setup' | 'api-keys' | 'routes' | 'llm' | 'slash-commands' | 'rag' | 'reranker' | 'uploads' | 'ocr' | 'speech' | 'cache' | 'backup' | 'display';
+type SettingsSection = 'autonomous-mode' | 'agent-registry' | 'branding' | 'tokens' | 'usage' | 'audit-logs' | 'ai-setup' | 'api-keys' | 'routes' | 'llm' | 'slash-commands' | 'rag' | 'reranker' | 'uploads' | 'chat-retention' | 'ocr' | 'speech' | 'cache' | 'backup' | 'display';
 
 type TokensSection = 'memory' | 'summarization' | 'limits';
 
@@ -259,7 +260,7 @@ interface SystemStats {
   };
 }
 
-const VALID_SETTINGS_SECTIONS: SettingsSection[] = ['autonomous-mode', 'agent-registry', 'branding', 'tokens', 'usage', 'audit-logs', 'ai-setup', 'api-keys', 'routes', 'llm', 'slash-commands', 'rag', 'reranker', 'uploads', 'ocr', 'speech', 'cache', 'backup', 'display'];
+const VALID_SETTINGS_SECTIONS: SettingsSection[] = ['autonomous-mode', 'agent-registry', 'branding', 'tokens', 'usage', 'audit-logs', 'ai-setup', 'api-keys', 'routes', 'llm', 'slash-commands', 'rag', 'reranker', 'uploads', 'chat-retention', 'ocr', 'speech', 'cache', 'backup', 'display'];
 const VALID_TABS: TabType[] = ['organizations', 'dashboard', 'categories', 'documents', 'users', 'prompts', 'tools', 'browser', 'mcp', 'skills', 'workspaces', 'agents', 'settings'];
 
 function AdminPageContent() {
@@ -385,14 +386,13 @@ function AdminPageContent() {
       if (response.ok) {
         const data = await response.json();
         const role = data.role || 'user';
-        // If user is not admin or superuser, redirect to home — unless they are
-        // an `org_admin` (BYOK org admin whose global role may be `user`), who
-        // is admitted for the consolidated AI & API Setup surface. The
-        // server-side `requireAiSetupActor` authorizes the same set.
+        // Organization admins use dedicated, membership-checked endpoints.
+        // Requests for global settings and statistics would redirect them away.
         if (role !== 'super_admin' && role !== 'admin' && role !== 'superuser') {
           if (data.membershipRole === 'org_admin') {
             setUserRole('org_admin');
-            return true;
+            setSettingsLoading(false);
+            return false;
           }
           router.push('/chat');
           return false;
@@ -412,10 +412,6 @@ function AdminPageContent() {
   // Load RAG/LLM settings
   const loadSettings = useCallback(async () => {
     try {
-      // First check user role
-      const hasAccess = await loadUserRole();
-      if (!hasAccess) return;
-
       const response = await fetch('/api/admin/settings');
 
       if (response.status === 403) {
@@ -523,7 +519,7 @@ function AdminPageContent() {
     } finally {
       setSettingsLoading(false);
     }
-  }, [router, loadUserRole]);
+  }, [router]);
 
   // Load system stats
   const loadStats = useCallback(async () => {
@@ -559,14 +555,22 @@ function AdminPageContent() {
   }, []);
 
   useEffect(() => {
-    loadSettings();
-    loadStats();
-  }, [loadSettings, loadStats]);
+    void loadUserRole().then(platformAccess => {
+      if (!platformAccess) return;
+      void loadSettings();
+      void loadStats();
+    });
+  }, [loadUserRole, loadSettings, loadStats]);
 
   // Sync URL tab parameter to state (with backward compatibility for legacy URLs)
   useEffect(() => {
     const tab = searchParams.get('tab');
     const section = searchParams.get('section');
+    if (userRole === 'org_admin') {
+      setActiveTab('settings');
+      setSettingsSection(section === 'chat-retention' ? 'chat-retention' : 'ai-setup');
+      return;
+    }
     const toolsSectionParam = searchParams.get('toolsSection');
     if (tab) {
       // Handle legacy URLs:
@@ -595,7 +599,7 @@ function AdminPageContent() {
         setSettingsSection(section as SettingsSection);
       }
     }
-  }, [searchParams, router]); // Only depend on searchParams and router
+  }, [searchParams, router, userRole]);
 
   // LLM settings handlers
   const handleLlmChange = <K extends keyof Omit<LLMSettings, 'updatedAt' | 'updatedBy'>>(
@@ -1225,7 +1229,7 @@ function AdminPageContent() {
               {settingsSection === 'usage' && <TokenUsageDashboard userRole={userRole} />}
 
               {/* Audit Logs Section */}
-              {settingsSection === 'audit-logs' && <AuditLogs />}
+              {settingsSection === 'audit-logs' && <div className="space-y-6"><AuditLogs /><ChatRetentionSettings auditOnly /></div>}
 
               {/* Organization AI Setup & BYOK Section */}
               {settingsSection === 'ai-setup' && <AiApiSetup />}
@@ -1255,6 +1259,7 @@ function AdminPageContent() {
 
               {/* File Uploads Section */}
               {settingsSection === 'uploads' && <FileUploadSettings />}
+              {settingsSection === 'chat-retention' && <ChatRetentionSettings initialScope={searchParams.get('retentionScope')} />}
 
               {/* Document Processing (OCR) Section */}
               {settingsSection === 'ocr' && <DocumentProcessingTab />}

@@ -21,9 +21,14 @@ const examples = {
     team: ['Check a regulator’s notices each morning and prepare a brief.', 'Morning brief · One new consultation appeared today. Review the notice before the comment period closes.'],
   },
   Dev: {
-    title: 'Build and improve',
-    personal: ['Build a portfolio site I can preview before publishing.', 'Private preview · A home page, a gallery of selected work and a contact section are ready for review.'],
-    team: ['Update the services page on our public website.', 'Proposed change · The draft groups services by department and moves application links next to each service. Review the preview before publishing.'],
+    title: 'Review and improve code',
+    personal: ['Find out why my contact form stopped working.', 'Code review · The submit button still points to the old form. Review the proposed change and run the checks.'],
+    team: ['Review our release changes and flag failing checks.', 'Review · Two checks passed. A failing navigation test needs attention before release.'],
+  },
+  Sites: {
+    title: 'Build and publish',
+    personal: ['Build a portfolio website and preview it privately.', 'Private preview · Your portfolio includes a gallery, an introduction and a contact page. You decide when to publish.'],
+    team: ['Update our services website and preview it before release.', 'Draft · The services page now groups forms by department. The published version is unchanged.'],
   },
 };
 
@@ -61,7 +66,7 @@ export default function LandingPage() {
         AI for your work.<br/><span className="text-blue-600">On your terms.</span>
       </h1>
       <p className="mx-auto mb-6 mt-4 max-w-xl text-balance text-base text-slate-600 md:text-lg">
-        Ask questions, keep up with changes and build websites in one workspace you can host yourself.
+        Ask questions, monitor changes, review code and publish websites in one workspace you can host yourself.
       </p>
       <div role="group" aria-label="Show examples for" className="inline-flex rounded-2xl border border-slate-200 bg-slate-50 p-1">
         {(['personal','team'] as const).map(value => <button key={value} aria-pressed={value===audience}
@@ -69,11 +74,11 @@ export default function LandingPage() {
           {value==='personal'?'For me':'For my organization'}
         </button>)}
       </div>
-      <div aria-live="polite" className="my-6 grid gap-4 text-left md:grid-cols-3">
+      <div aria-live="polite" className="my-6 grid gap-4 text-left sm:grid-cols-2 lg:grid-cols-4">
         {destinations.map(item => {
           const { name, icon: Icon, color, tint } = item;
           return <button key={name} onClick={()=>setPreview(item)} aria-haspopup="dialog"
-            className={'group flex flex-col items-start rounded-2xl border border-slate-200 bg-gradient-to-br to-white p-5 text-left transition-shadow hover:shadow-md lg:p-7 '+tint}>
+            className={'group flex flex-col items-start rounded-2xl border border-slate-200 bg-gradient-to-br to-white p-5 text-left transition-shadow hover:shadow-md xl:p-6 '+tint}>
             <span className={'flex items-center gap-2 text-2xl font-bold tracking-tight '+color}><Icon size={24}/>{name}</span>
             <strong className="mb-1 mt-3 text-lg font-semibold">{examples[name].title}</strong>
             <span className="mb-5 text-[15px] leading-relaxed text-slate-600">{examples[name][audience][0]}</span>

@@ -76,7 +76,6 @@ Guidelines:
 - Be concise but thorough`,
   },
   'retention-settings': {
-    threadRetentionDays: 90,
     storageAlertThreshold: 70,
   },
   'memory-settings': {

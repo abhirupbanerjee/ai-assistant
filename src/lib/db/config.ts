@@ -109,7 +109,6 @@ export interface SystemPrompt {
 }
 
 export interface RetentionSettings {
-  threadRetentionDays: number;
   storageAlertThreshold: number;
 }
 

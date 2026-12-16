@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { History, Plus } from 'lucide-react';
 import { Panel, PanelGroup, PanelResizeHandle, type ImperativePanelHandle, type ImperativePanelGroupHandle } from 'react-resizable-panels';
 import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
+import ChatCleanup from '@/components/chat/ChatCleanup';
 import ChatWindow, { type ChatWindowRef } from '@/components/chat/ChatWindow';
 import ThreadSidebar from '@/components/layout/ThreadSidebar';
 
@@ -420,6 +421,7 @@ function HomeContent({scope, visible, onThreadChange}: Props) {
           <History size={16}/> Recent chats
         </button>
       </div>
+      {visible && <ChatCleanup noticeOnly current={activeThread?.id} onDeleted={()=>handleThreadSelect(null)}/>}
       {mobileMenu?.isThreadsMenuOpen && <MobileMenuDrawer isOpen onClose={closeHistory} title={chooseFiles?"Choose a chat to see its files":"Recent chats"} side="left">
         <ThreadSidebar historyOnly onThreadSelect={handleThreadSelect} selectedThreadId={activeThread?.id}/>
       </MobileMenuDrawer>}

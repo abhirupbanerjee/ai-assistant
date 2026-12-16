@@ -169,6 +169,7 @@ export async function getThreadsForUser(
     .where('user_id', '=', userId)
     .orderBy('is_pinned', 'desc')
     .orderBy('updated_at', 'desc')
+    .orderBy('id', 'desc')
     .limit(limit)
     .offset(offset)
     .execute();
@@ -339,6 +340,9 @@ export async function getThreadCategorySlugs(threadId: string): Promise<string[]
 
 export async function setThreadCategories(threadId: string, categoryIds: number[]): Promise<void> {
   await transaction(async (trx) => {
+    // A category change is activity. Lock the parent before changing links
+    // so cleanup never sees a transfer as an uncategorized conversation.
+    await trx.updateTable('threads').set({updated_at:sql`now()`}).where('id','=',threadId).execute();
     await trx.deleteFrom('thread_categories').where('thread_id', '=', threadId).execute();
 
     if (categoryIds.length > 0) {
@@ -375,6 +379,9 @@ export async function transferThreadCategory(
   toCategoryId: number
 ): Promise<number[]> {
   await transaction(async (trx) => {
+    // A category change is activity. Lock the parent before changing links
+    // so cleanup never sees a transfer as an uncategorized conversation.
+    await trx.updateTable('threads').set({updated_at:sql`now()`}).where('id','=',threadId).execute();
     // Detach the source category (no-op if it isn't attached).
     await trx
       .deleteFrom('thread_categories')

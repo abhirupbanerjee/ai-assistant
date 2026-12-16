@@ -1985,7 +1985,6 @@ function initializeDefaultSettings(database: Database.Database): void {
       content: getDefaultSystemPrompt(),
     },
     'retention-settings': {
-      threadRetentionDays: 90,
       storageAlertThreshold: 70,
     },
     'memory-settings': {

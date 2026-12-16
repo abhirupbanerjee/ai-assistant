@@ -1,8 +1,8 @@
 'use client';
 
-import RegionReview from './RegionReview';
+import RegionReview from '@/app/sites/RegionReview';
 import Link from 'next/link';
-import VisualReview from './VisualReview';
+import VisualReview from '@/app/sites/VisualReview';
 import { useEffect, useState } from 'react';
 import type { SiteProject, SiteEvent } from '@/lib/db/compat/site-projects';
 import { smokeStatus } from '@/lib/site-hosting/lifecycle-policy';
@@ -104,13 +104,16 @@ export default function WebsitesPage() {
   const smoke = project ? smokeStatus(project) : 'not_run';
   const releases = [...new Set(history.filter(e => e.action === 'deployed' || e.action === 'rolled_back').map(e => e.revision).filter(Boolean))] as string[];
 
-  return <main className="min-h-screen bg-gray-50 p-4 text-gray-900 sm:p-8">
+  return <main className="min-h-full bg-white p-4 text-gray-900 sm:p-8">
     <div className="mx-auto max-w-6xl space-y-6">
-      <header className="flex items-center justify-between"><div><h1 className="text-3xl font-bold">Websites</h1><p>Every website follows Plan → Design → Build → Preview → Deploy → Maintain.</p></div><Link href="/chat" className="text-blue-700 underline">Back to chat</Link></header>
-      <p className="rounded border border-blue-200 bg-blue-50 p-3">Ask the assistant to build or maintain a website, or use the controls below. Draft edits never replace a live release. SQLite is included; visitor login is optional.</p>
+      <header>
+        <h1 className="text-4xl font-semibold tracking-tight">Sites</h1>
+        <p className="mt-2 text-slate-600">Plan a website, preview changes privately and decide when to publish.</p>
+      </header>
+      <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">Start here or ask Chat to build a site. Draft edits keep the live version unchanged. Each site includes a SQLite database and optional visitor sign-in.</p>
       {error && <p role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}</p>}
       {notice && <p role="status" className="rounded bg-green-50 p-3 text-green-800">{notice}</p>}
-      {loading ? <p>Loading websites…</p> : <div className="grid gap-6 md:grid-cols-[18rem_1fr]">
+      {loading ? <p>Loading websites…</p> : <div className="grid gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
         <aside className="space-y-4">
           <form className="space-y-2 rounded border bg-white p-4" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); void act('create', { name: f.get('name'), brief: f.get('brief'), ...(f.get('subdomain') ? { subdomain: f.get('subdomain') } : {}) }); }}>
             <h2 className="text-xl font-semibold">New website</h2>
@@ -123,7 +126,7 @@ export default function WebsitesPage() {
         </aside>
         {project?.deleting ? <section className="space-y-2 rounded border bg-white p-5"><h2>{project.name}: deletion pending</h2>
           <p>This website is offline. Retry to finish removing its files and release its subdomain.</p>
-          <button className={button} disabled={busy} onClick={() => void act('delete')}>Retry deletion</button></section> : project ? <section className="space-y-5 rounded border bg-white p-5" aria-label="Website project">
+          <button className={button} disabled={busy} onClick={() => void act('delete')}>Retry deletion</button></section> : project ? <section className="min-w-0 space-y-5 rounded border bg-white p-5" aria-label="Website project">
           <div><h2 className="text-2xl font-semibold">{project.name}</h2><p className="break-all text-sm text-gray-600">Project ID: {project.id}</p><p className="mt-2 whitespace-pre-wrap">{project.brief}</p></div>
           {reviewable.includes(project.id) && <Link href={'/dev?site='+encodeURIComponent(project.id)}
             className="inline-block rounded-lg bg-indigo-50 px-3 py-2 font-medium text-indigo-800">Review in Dev</Link>}

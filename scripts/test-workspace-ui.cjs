@@ -8,7 +8,7 @@ const tailwind = require('tailwindcss');
 
 async function check() {
   const fixtures = {
-    'next/navigation': 'export const useRouter=()=>({replace(){}}), usePathname=()=>location.pathname, useSearchParams=()=>new URLSearchParams(location.search);',
+    'next/navigation': 'const router={replace(){},push(){}};export const useRouter=()=>router, usePathname=()=>location.pathname, useSearchParams=()=>new URLSearchParams(location.search);',
     'next-auth/react': 'export const useSession=()=>({status:location.pathname==="/"?"unauthenticated":"authenticated",data:{user:{email:"tester@example.test",name:"Test user",role:"admin"}}}),signOut=()=>{};',
     'next/link': 'export default function Link({href,children,onClick,...props}){return <a {...props} href={href} onClick={e=>{onClick?.(e);e.preventDefault();history.pushState(null,"",href);window.renderApp()}}>{children}</a>}',
     'next/dynamic': 'import {lazy} from "react";export default loader=>lazy(loader);',
@@ -17,13 +17,21 @@ async function check() {
     build({stdin:{loader:'tsx',resolveDir:process.cwd(),contents:
       "import {createRoot} from 'react-dom/client';"+
       "import {ToastProvider} from './src/contexts/ToastContext';"+
+      "import Admin from './src/app/admin/page';"+
       "import Landing from './src/app/page';"+
       "import Shell from './src/components/layout/WorkspaceShell';"+
       "import Champ from './src/app/(workspace)/champ/page';"+
+      "import Sites from './src/app/(workspace)/sites/page';"+
       "import Dev from './src/app/(workspace)/dev/page';"+
-      "const root=createRoot(document.body);window.renderApp=()=>root.render(location.pathname==='/'?<Landing/>:<ToastProvider><Shell scope='fixture' email='tester@example.test' brand='ABAI' icon='ai-neural' organization='AB'>{location.pathname==='/dev'?<Dev/>:location.pathname==='/champ'?<Champ/>:null}</Shell></ToastProvider>);window.renderApp();"},
+      "const root=createRoot(document.body);window.renderApp=()=>root.render(location.pathname==='/admin'?<Admin/>:location.pathname==='/'?<Landing/>:<ToastProvider><Shell scope='fixture' email='tester@example.test' brand='ABAI' icon='ai-neural' organization='AB'>{location.pathname==='/sites'?<Sites/>:location.pathname==='/dev'?<Dev/>:location.pathname==='/champ'?<Champ/>:null}</Shell></ToastProvider>);window.renderApp();"},
       plugins:[{name:'local-ui',setup(b){
         b.onResolve({filter:/^(?:next\/(?:navigation|link|dynamic)|next-auth\/react)$/},a=>({path:a.path,namespace:'fixture'}));
+        // Exercise the real dashboard, sidebar and retention editor without bundling unrelated admin tabs.
+        b.onResolve({filter:/^@\/components\/admin\//},a=>{
+          if (!a.path.endsWith('/AdminSidebarMenu') && !a.path.endsWith('/ChatRetentionSettings'))
+            return {path:'other-admin-tabs',namespace:'fixture'};
+        });
+        fixtures['other-admin-tabs']='export default function Stub(){return null} export {Stub as AgentBotsManagement,Stub as AgentBotDetail}';
         b.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents:fixtures[a.path],resolveDir:process.cwd(),loader:'tsx'}));
       }}],bundle:true,write:false,jsx:'automatic',define:{'process.env':'{}','process.env.NODE_ENV':'"production"'},loader:{'.css':'empty'}}),
     postcss([tailwind('./tailwind.config.ts')]).process(readFileSync('src/app/globals.css','utf8'),{from:'src/app/globals.css'}),
@@ -37,7 +45,12 @@ async function check() {
       page.setDefaultTimeout(5000);
       const thread={id:'one',title:'Meeting notes',categories:[],createdAt:new Date(),updatedAt:new Date()};
       const models=[{id:'local',displayName:'Local',enabled:true,isDefault:true}];
+      let policy={enabled:false,uncategorizedDays:30,categorizedDays:180,protectPinned:true,notify:true,warningDays:7,revision:0,graceUntil:null};
+      let chats=[{id:'old',title:'Old notes',categorized:false,due:new Date(Date.now()+4*86400000).toISOString()}];
+      const changes=[];
       const responses={
+        '/api/auth/me':{role:'user',membershipRole:'org_admin'},
+        '/api/user/sites':{projects:[]},
         '/api/branding':{botName:'ABAI'},
         '/api/task-runs':{available:true,champ:true,dev:false,unread:0},
         '/api/user/subscriptions':{subscriptions:[{categoryId:1,categoryName:'AB',isActive:true},{categoryId:2,categoryName:'Research',isActive:true}]},
@@ -51,6 +64,25 @@ async function check() {
       await page.route('**/*',route=>{
         const req=route.request(), path=new URL(req.url()).pathname;
         if(req.resourceType()==='document') return route.fulfill({contentType:'text/html',body:'<html><body></body></html>'});
+        if(new URL(page.url()).pathname==='/admin' && (path==='/api/admin/settings'||path==='/api/admin/stats')) {
+          errors.push('Organization admins should only load scoped settings');
+          return route.fulfill({status:403,json:{}});
+        }
+        if(path==='/api/admin/settings/chat-retention') {
+          if(req.method()==='GET')return route.fulfill({json:{workspaces:[{id:7,name:'AB'}],scope:7,policy,audit:[]}});
+          const body=req.postDataJSON();
+          if(body.action==='preview')return route.fulfill({json:{token:'reviewed',grace:true,counts:{uncategorized:12,categorized:3,protected:6}}});
+          assert.equal(body.token,'reviewed');
+          policy={...body.policy,revision:1,graceUntil:null};
+          return route.fulfill({json:{saved:true}});
+        }
+        if(path==='/api/threads/retention') {
+          if(req.method()==='GET')return route.fulfill({json:req.url().includes('warnings=1')?
+            {count:chats.length,unassigned:false}:{scope:7,name:'AB',chats,policy,canViewUnassigned:true,canManage:true,hasMore:false}});
+          changes.push(req.postDataJSON());
+          chats=[];
+          return route.fulfill({json:{pinned:true}});
+        }
         if(path==='/api/dev')return route.fulfill({status:403,json:{error:'Dev access is unavailable.'}});
         if(path==='/api/threads')return route.fulfill({json:req.method()==='POST'?thread:{threads:[thread],total:1}});
         return route.fulfill({json:responses[path]||{}});
@@ -66,6 +98,23 @@ async function check() {
       const snap=async name=>{
         if(process.env.WORKSPACE_PREVIEWS)await page.screenshot({path:process.env.WORKSPACE_PREVIEWS+'/'+name+'-'+width+'.png',fullPage:true});
       };
+      await open('/admin?tab=settings&section=chat-retention&retentionScope=7');
+      const field=name=>page.getByRole('spinbutton',{name,exact:true});
+      assert.equal(await field('Uncategorized chats').inputValue(),'30');
+      assert.equal(await field('Categorized chats').inputValue(),'180');
+      await page.getByLabel('Automatically delete inactive chats').check();
+      await click('Preview affected chats');
+      await page.getByText(/seven-day grace/).waitFor();
+      await fits();
+      await snap('retention');
+      await field('Categorized chats').fill('120');
+      assert.equal(await page.getByRole('button',{name:'Save policy'}).count(),0);
+      await field('Uncategorized chats').fill('45');
+      await click('Preview affected chats');
+      await click('Save policy');
+      await page.getByText(/Policy saved/).waitFor();
+      assert.equal(policy.uncategorizedDays,45);
+      assert.equal(policy.categorizedDays,120);
       await open('/');
       await page.getByText(/meeting notes/).waitFor();
       await snap('personal');
@@ -75,6 +124,9 @@ async function check() {
       await snap('front');
       await page.getByText('What can leave the workspace?').click();
       await page.getByText(/Cloud models can receive prompts/).waitFor();
+      await click(/Explore Sites/);
+      assert.equal(await page.getByRole('link',{name:'Sign in to Sites'}).getAttribute('href'),'/auth/signin?callbackUrl=%2Fsites');
+      await page.keyboard.press('Escape');
       await click(/Explore Champ/);
       assert.equal(await page.getByRole('link',{name:'Sign in to Champ'}).getAttribute('href'),'/auth/signin?callbackUrl=%2Fchamp');
       await open('/chat');
@@ -99,9 +151,29 @@ async function check() {
       await nav('Dev');
       await page.getByRole('alert').waitFor();
       assert.equal(await page.getByText('Read-only').count(),0);
+      await nav('Sites');
+      await page.getByText('New website',{exact:true}).waitFor();
+      await fits();
+      await snap('sites');
       await nav('Chat');
       assert.equal(await message.inputValue(),draft);
+      await click(/due for deletion soon/);
+      await page.getByText('Old notes',{exact:true}).waitFor();
+      await click('Delete now');
+      await click('Cancel');
+      await page.keyboard.press('Escape');
+      assert.deepEqual(changes,[]);
       await click('Recent chats');
+      await click('Storage & retention');
+      await page.getByText('Old notes',{exact:true}).waitFor();
+      await page.getByText('Uncategorized · 45 days',{exact:true}).waitFor();
+      await fits();
+      assert.match(await page.getByRole('link',{name:'Manage retention'}).getAttribute('href'),/retentionScope=7/);
+      await snap('cleanup');
+      await click('Pin to keep');
+      await page.getByText('No chats scheduled in this view.').waitFor();
+      assert.deepEqual(changes,[{action:'pin',id:'old',scope:7}]);
+      await page.keyboard.press('Escape');
       await click('Meeting notes');
       await page.waitForFunction(()=>document.querySelector('textarea[aria-label=Message]')?.value==='');
       await message.fill('Private thread draft');

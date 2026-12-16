@@ -78,7 +78,7 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
         </div>
       </aside>
       <div className="min-w-0 flex-1">
-        {/* Keep the thread, streaming response and canvas alive across these three routes. */}
+        {/* Keep the thread, streaming response and canvas alive across workspace routes. */}
         {(visited || chat) && <div hidden={!chat}>
           <ChatWorkspace scope={scope} visible={chat} onThreadChange={setThread}/>
         </div>}
