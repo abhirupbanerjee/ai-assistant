@@ -12,6 +12,8 @@ import { AsyncLocalStorage } from 'async_hooks';
  * Context available during request processing
  */
 export interface RequestContext {
+  browserSessionId?: string;
+  browserUserId?: number;
   browserModel?: string;
   browserMode?: import('@/types/browser').BrowserMode;
   desktopGrant?: string;

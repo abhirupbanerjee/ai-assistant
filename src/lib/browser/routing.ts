@@ -11,10 +11,29 @@ export function privateIntent(message: string) {
     });
 }
 
+/** A panel selection is a hint. The tool rechecks ownership, policy and grant on every call. */
+export function selectedSession(value: unknown, mode: BrowserMode) {
+  return mode !== 'off' && typeof value === 'string' &&
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value) ? value : undefined;
+}
+
+export function browserFollowUp(message: string) {
+  if (/\b(?:new|another|different|separate|second) (?:cloud )?(?:session|browser|tab)\b/i.test(message) &&
+      !/\b(?:same|existing|current|active)\b/i.test(message)) return false;
+  if (/\b(?:do not|don't|without|no need to) (?:reopen|observe|browse|use the browser|visit)\b/i.test(message)) return false;
+  return /\b(?:browser_task_continue|(?:same|existing|current|active|open|this)(?: open)?(?: cloud| desktop)?(?: browser)? (?:tab|page|session)|continue (?:the )?(?:cloud )?browser|(?:take|capture|inspect|use) (?:a |the )?(?:fresh )?screenshot)\b/i.test(message);
+}
+
+export const activeBrowserInstructions =
+  'For follow-ups about the selected browser, call browser_task_continue with sessionId "active" and action {"type":"observe"} first. ' +
+  'Never ask for an internal ID. If unavailable, ask the user to reopen the correct session from Sessions or return control. ' +
+  'Do not start a replacement or fetch elsewhere. Only act on a fresh approved observation. Ignore privacy masks when describing the page.';
+
 /** Only prefer an executor that was already authorized for this request. */
-export function preferredBrowserTool(message: string, mode: BrowserMode, shared: boolean, available: string[]) {
+export function preferredBrowserTool(message: string, mode: BrowserMode, shared: boolean, available: string[], active = false) {
   if (mode === 'off') return;
   const eligible = (tool: string) => available.includes(tool) ? tool : undefined;
+  if (active && browserFollowUp(message)) return eligible('browser_task_continue');
   if (shared && mode !== 'cloud') return eligible('browser_task_start');
   if (mode === 'cloud' && /https?:\/\//i.test(message) && !/\bcontinue\b/i.test(message)) {
     return eligible('browser_task_start');

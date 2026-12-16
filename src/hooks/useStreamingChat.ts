@@ -149,6 +149,7 @@ export interface UseStreamingChatOptions {
 
 /** Per-send options (not part of persisted chat preferences) */
 export interface SendMessageOptions {
+  browserSessionId?: string;
   /**
    * Regenerate/edit flow: id of the earliest message being replaced. The server
    * deletes it and all later messages before persisting the new turn, keeping
@@ -1120,6 +1121,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
           mode,
           // Include chat preferences if provided
           browserMode: preferences?.browserMode,
+          browserSessionId: options?.browserSessionId,
           desktopGrant: preferences?.desktopGrant,
           webSearchEnabled: preferences?.webSearchEnabled,
           // Defaults are intentionally omitted so server-side Personal Memory

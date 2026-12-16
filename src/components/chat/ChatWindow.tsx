@@ -79,6 +79,7 @@ interface ChatWindowProps {
   onRemoveArtifactComment?: (commentId: string) => void;
   /** Called after a message is sent so the parent can clear pending comments. */
   onClearArtifactComments?: () => void;
+  browserSessionId?: string | null;
   /** Called when a remote browser session starts — the parent opens the browser panel. */
   onBrowserSessionStarted?: (sessionId: string) => void;
 }
@@ -129,6 +130,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   artifactComments = [],
   onRemoveArtifactComment,
   onClearArtifactComments,
+  browserSessionId,
   onBrowserSessionStarted,
 }, ref) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -931,6 +933,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       activeCategoryId: resolveChatCategoryId(createdThread, activeThread),
     };
     const sendOptions = {
+      browserSessionId: prefsToUse.browserMode === 'off' ? undefined : browserSessionId ?? undefined,
       truncateFromMessageId: options?.truncateFromMessageId,
       artifactComments: options?.artifactComments?.length ? options.artifactComments : artifactComments,
     };
@@ -946,7 +949,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     setPendingUploads([]);
     setPendingUrlSources([]);
     onClearArtifactComments?.();
-  }, [threadId, createThread, sendStreamingMessage, chatPreferences, activeThread, artifactComments, onClearArtifactComments, sourceControls, pendingUploads.length, pendingUrlSources.length]);
+  }, [browserSessionId, threadId, createThread, sendStreamingMessage, chatPreferences, activeThread, artifactComments, onClearArtifactComments, sourceControls, pendingUploads.length, pendingUrlSources.length]);
 
 
 
@@ -974,9 +977,9 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   // Expose methods to parent via ref
   useImperativeHandle(ref, () => ({
     resumeBrowser: (ownerThread, sessionId) => {
-      if (ownerThread !== threadId || isStreamingRef.current || isSendingRef.current || loading ||
+      if (ownerThread !== threadId || sessionId !== browserSessionId || isStreamingRef.current || isSendingRef.current || loading ||
           pendingUploads.length || pendingUrlSources.length || artifactComments?.length || sourceControls.blocked) return false;
-      void sendMessage(`Continue the browser task in session ${sessionId}. Observe the current page first. I returned control, without authorizing any final action.`);
+      void sendMessage('Continue the active browser session. Observe the current page first. Include the page link and briefly describe the visible layout if available. I returned control without authorizing any final action.');
       return true;
     },
     removeUpload: (filename: string) => {

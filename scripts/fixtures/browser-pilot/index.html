@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Harbour Workshop · Demo schedule</title>
+<meta name="description" content="A fictional workshop timetable for browser testing.">
+<meta name="robots" content="noindex,nofollow">
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:20px;width:min(100%,960px);color:#103a42;background:#f6f3eb;font:17px/1.5 system-ui,sans-serif}
+nav,nav div{display:flex;align-items:center;gap:16px;justify-content:space-between;flex-wrap:wrap}a{color:inherit}
+h1{font:normal clamp(34px,5vw,56px)/1.1 Georgia,serif;margin:20px 0 8px}h2{font-size:20px;margin:0 0 14px}p{margin:5px 0 14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}section{padding:21px;background:#fff;border-radius:14px;margin-top:12px}
+.chart{height:140px;display:flex;align-items:end;gap:12%;padding:0 10%;border-bottom:1px solid #666}
+.chart span{display:block;width:30%;border-radius:8px 8px 0 0}.labels{display:flex;justify-content:space-between;padding:4px 14%;font-weight:600}
+table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:9px 4px;border-bottom:1px solid #e2e5de}
+input,select{display:block;padding:10px;max-width:100%;width:300px;margin:6px 0 18px;font:inherit;border:1px solid #7b908c;border-radius:6px;background:white}
+#visit{background:#103a42;color:white;padding:32px 22px}footer{font-size:14px;padding:20px 0}
+@media(max-width:710px){.grid{grid-template-columns:1fr}section{padding:16px}body{padding:14px}}
+</style></head>
+<body><nav><strong>HARBOUR / DEMO</strong><div><a href="#classes">Classes</a><a href="#visit">Contact</a></div></nav>
+<main>
+<h1>Harbour Workshop</h1>
+<p>Saturday workshops start at 10 am. Check-in code for this demo is SAND-42.</p>
+<div class="grid">
+<section><h2>Weekly attendance</h2>
+<div class="chart" role="img" aria-label="Bar chart comparing three weeks">
+<span style="height:52%;background:#108a82"></span>
+<span style="height:91%;background:#e86826"></span>
+<span style="height:28%;background:#4456c1"></span></div>
+<div class="labels"><span>A</span><span>B</span><span>C</span></div></section>
+<section id="classes"><h2>Class fees</h2>
+<table><thead><tr><th>Class</th><th>USD</th><th>Code</th></tr></thead>
+<tbody><tr><td>Clay</td><td>12</td><td>H1</td></tr>
+<tr><td>Ink</td><td></td><td>H2</td></tr>
+<tr><td>Wood</td><td>18</td><td>=2+3</td></tr></tbody></table>
+<p>Blank fees are unconfirmed.</p></section></div>
+<section><h2>Practice controls</h2><p>Use sample data only. These controls have no submit action.</p>
+<label>Visitor name<input type="text" name="visitor" autocomplete="off"></label>
+<label>Class choice<select name="course"><option>Choose</option><option>Clay</option><option>Ink</option><option>Wood</option></select></label>
+<details><summary>What should I bring?</summary><p>Bring a sketchbook.</p></details></section>
+<section id="visit"><h2>Contact the workshop</h2><p>Meet at the blue desk on Pier 7. This is a fictional venue.</p></section>
+<section><h2>Workshop information</h2>
+<p><a href="materials.html">Materials and supplies</a></p>
+<p><a href="arrival.html">Arrival details</a></p></section>
+</main><footer>Sample data only · No bookings or payments</footer></body></html>

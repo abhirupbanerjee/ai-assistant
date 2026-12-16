@@ -172,22 +172,31 @@ function HomeContent() {
     logPanelCollapseResult('artifacts', false, artifactsPanelRef);
   }, [logPanelCollapseResult]);
 
+  // Keep the user's split through browser, document and normal view transitions.
+  const previousLayout = useRef<number[] | null>(null);
+  const { closeBrowserSession } = canvasState;
+  const previousThread = useRef(activeThread?.id);
+  useEffect(() => {
+    if (previousThread.current !== activeThread?.id && canvasState.mode === 'browser') closeBrowserSession();
+    previousThread.current = activeThread?.id;
+  }, [activeThread?.id, canvasState.mode, closeBrowserSession]);
+
   // Imperatively collapse/expand panels when canvas mode changes
   useEffect(() => {
     if (isMobile) return;
 
-    if (canvasState.mode === 'canvas') {
+    const panels = panelGroupRef.current;
+    if (!panels) return;
+    if (canvasState.mode === 'browser' || canvasState.mode === 'canvas') {
+      const layout = panels.getLayout();
+      if (layout.length === 3) previousLayout.current ??= layout;
       threadSidebarPanelRef.current?.collapse();
-      artifactsPanelRef.current?.resize(66);
-    } else {
-      threadSidebarPanelRef.current?.expand();
-      if (isArtifactsPanelCollapsed) {
-        artifactsPanelRef.current?.collapse();
-      } else {
-        artifactsPanelRef.current?.resize(25);
-      }
+      artifactsPanelRef.current?.resize(canvasState.mode === 'browser' ? 60 : 66);
+    } else if (previousLayout.current) {
+      panels.setLayout(previousLayout.current);
+      previousLayout.current = null;
     }
-  }, [canvasState.mode, isArtifactsPanelCollapsed, isMobile]);
+  }, [canvasState.mode, isMobile]);
 
   // Swipe gestures for mobile navigation
   useSwipeGesture({
@@ -498,6 +507,7 @@ function HomeContent() {
                   artifactComments={pendingArtifactComments}
                   onRemoveArtifactComment={handleRemoveArtifactComment}
                   onClearArtifactComments={handleClearArtifactComments}
+                  browserSessionId={canvasState.browserSessionId}
                   onBrowserSessionStarted={canvasState.openBrowserSession}
                 />
               </ErrorBoundary>

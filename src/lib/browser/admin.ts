@@ -5,8 +5,8 @@ import { getReadyDb, sql } from '../db/kysely';
 import { expireStaleBrowserSessions, terminateBrowserSession } from '../db/compat/browser-sessions';
 import { audit, browserSettings } from './policy';
 import { listShares, ownedGrant, revokeShare } from './desktop';
-import { profileWorker, workerHealth, getBrowserWorkerClient } from './client';
-import { settings } from './settings';
+import { backgroundHostCheck, profileWorker, workerHealth, getBrowserWorkerClient } from './client';
+import { browserHosts, settings } from './settings';
 import { purgeBrowserHistory } from '../db/browser-migration';
 import { BrowserPolicyError } from './routing';
 
@@ -23,7 +23,8 @@ export async function dashboard(actor?:number) {
   if (next?.config.screenshotEnabled === false) config.screenshotEnabled = false;
   await expireStaleBrowserSessions();
   // Redis outages must not prevent an operator from stopping a cloud session.
-  const [health,shares,sessions,events,usage,categories,profilesReady] = await Promise.all([
+  const hosts = browserHosts(config.allowlist, false);
+  const [health,shares,sessions,events,usage,categories,profilesReady,hostCheck] = await Promise.all([
     workerHealth(), Promise.race([listShares().catch(() => null), new Promise<null>(resolve => setTimeout(() => resolve(null), 2000))]),
     db.selectFrom('browser_sessions').select(['id','user_id','organization_id','provider','state','created_at','expires_at'])
       .where('state','in',active).orderBy('created_at','desc').execute(),
@@ -32,8 +33,10 @@ export async function dashboard(actor?:number) {
     sql<Usage>`SELECT bucket,starts,cents FROM browser_daily_usage WHERE day=(now() AT TIME ZONE 'UTC')::date ORDER BY starts DESC`.execute(db),
     db.selectFrom('categories').select(['id','name']).orderBy('name').execute(),
     profileWorker.ready(),
+    backgroundHostCheck(hosts.filter(h => !h.startsWith('*.'))),
   ]);
-  return { config, revision, start: !!start?.isEnabled, next: !!next?.isEnabled, health, categories, shares,
+  return { config, revision, hostCheck, wildcardCount:hosts.filter(h => h.startsWith('*.')).length,
+    start: !!start?.isEnabled, next: !!next?.isEnabled, health, categories, shares,
     profilesReady, profiles:actor ? await adminProfiles(db,actor) : [],
     tasks:actor ? await operations(db,actor) : null, sessions, events: events.rows, usage: usage.rows };
 }

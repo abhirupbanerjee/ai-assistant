@@ -6,6 +6,7 @@
  */
 
 import { getRequestContext } from './request-context';
+import { browserSources, priorBrowserSources } from './browser/evidence';
 import { browserInstructions } from './browser/routing';
 import { createEmbeddings, generateResponseWithTools } from './openai';
 import { createInternalCompletion } from './llm-client';
@@ -1064,7 +1065,8 @@ export async function ragQuery(
 
   // Check cache (only for queries without user documents and if caching is enabled)
   const browser = getRequestContext();
-  if (cacheEnabled && userDocPaths.length === 0 && !browser.desktopGrant &&
+  if (cacheEnabled && userDocPaths.length === 0 && !browser.desktopGrant && !browser.browserSessionId &&
+      !priorBrowserSources(conversationHistory, userMessage).length &&
       (!browser.browserMode || browser.browserMode === 'auto')) {
     const queryHash = hashQuery(cacheKeyBase);
     const cached = await getCachedQuery(queryHash);
@@ -1358,13 +1360,8 @@ export async function ragQuery(
     chunkText: chunk.text.substring(0, CHUNK_PREVIEW_LENGTH),
     score: chunk.score,
   }));
-  sources.push(...webSources);
-  for (const {source, captured} of browser.browserEvidence?.values() ?? []) {
-    if (/^https?:\/\//.test(source) && !sources.some(item => item.url === source)) sources.push({
-      documentName: '[WEB] ' + new URL(source).hostname, pageNumber: 0, url:source,
-      chunkText: 'Browser observation · ' + captured, score:1,
-    });
-  }
+  const observed = browserSources(browser.browserEvidence);
+  sources.push(...observed, ...webSources.filter(s => !observed.some(o => o.url === s.url)));
 
   // Extract generated documents from tool call results
   const generatedDocuments = extractGeneratedDocumentsFromHistory(fullHistory);

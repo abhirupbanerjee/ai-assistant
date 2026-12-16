@@ -482,6 +482,7 @@ export interface StreamChatRequest {
   mode?: 'normal' | 'autonomous'; // Optional mode selection (defaults to 'normal')
   modelConfigPreset?: string; // For autonomous mode: 'default', 'quality', 'economy', 'compliance'
   // Chat preferences
+  browserSessionId?: string;
   browserMode?: import('./browser').BrowserMode;
   desktopGrant?: string;
   webSearchEnabled?: boolean; // default: true (follows admin setting)

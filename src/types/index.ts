@@ -227,6 +227,8 @@ export interface MessageVisualization {
 }
 
 export interface Source {
+  /** Server-created citation from an ordinary Cloud observation. No screen or page content. */
+  readonly browserObservation?: { captured: string; organizationId: number | null };
   readonly documentName: string;
   readonly pageNumber: number;
   readonly chunkText: string;
@@ -282,6 +284,7 @@ export interface ChunkMetadata {
 // ============ API Request Types ============
 
 export interface ChatRequest {
+  browserSessionId?: string;
   browserMode?: import('./browser').BrowserMode;
   desktopGrant?: string;
   sourcePolicy?: import('./hosted-connectors').SourcePolicy;

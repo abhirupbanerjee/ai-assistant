@@ -94,13 +94,22 @@ export async function extract(browser:Browser, html:string, term:string, base?:s
   } finally { await context.close(); }
 }
 
+/** Check policy only. No DNS lookup, navigation or disclosure of the worker list. */
+export function publicHostAllowed(host: string, allowlist: string[]) {
+  if (host.length > 253 || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) return false;
+  try {
+    const url = new URL('https://' + host);
+    return url.hostname === host && isAllowed(url, allowlist);
+  } catch { return false; }
+}
+
 export async function publicRead(body:Record<string,unknown>, allowlist:string[], disconnected:AbortSignal) {
   const {nonce,term,url:target}=body;
   if (typeof nonce!=='string' || !/^[\da-f-]{36}$/.test(nonce) || typeof target!=='string' ||
       typeof term!=='string' || term.length>80 || target.length>1024 || /[?#@\\\s]/.test(target)) throw Error();
   const url=new URL(target);
-  if (url.protocol!=='https:' || url.port || url.href!==target || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) ||
-      !isAllowed(url,allowlist) || process.env.DEBUG || process.env.PWDEBUG) return {nonce,status:'failed'};
+  if (url.protocol!=='https:' || url.port || url.href!==target ||
+      !publicHostAllowed(url.hostname,allowlist) || process.env.DEBUG || process.env.PWDEBUG) return {nonce,status:'failed'};
   const signal=AbortSignal.any([disconnected,AbortSignal.timeout(20000)]);
   let browser:Browser|undefined;
   const close=()=>{ void browser?.close().catch(()=>{}); };

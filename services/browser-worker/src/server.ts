@@ -14,7 +14,7 @@ import { isValidInputEvent } from './input';
 import { BrowserSessionManager } from './playwright';
 import { browserFailure } from './readiness';
 import { profilesReady } from './profile';
-import { publicRead } from './public-read';
+import { publicRead, publicHostAllowed } from './public-read';
 import { siteSmoke } from './site-smoke';
 import type { Action, InputEvent, StreamEvent, ViewerControl } from './types';
 
@@ -190,6 +190,13 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
   }
 
   try {
+    if (req.method === 'POST' && url.pathname === '/public-read/hosts') {
+      const { hosts } = await readJsonBody(req, 32768);
+      if (!Array.isArray(hosts) || hosts.length > 1024 || !hosts.every(h => typeof h === 'string')) {
+        return sendError(res, 400, 'Invalid host list');
+      }
+      return sendJson(res, 200, { allowed: hosts.map(h => publicHostAllowed(h, config.defaultAllowlist)) });
+    }
     if (req.method === 'GET' && url.pathname === '/ready') {
       const result = await manager.checkReadiness();
       return sendJson(res, result.ready ? 200 : 503, result);

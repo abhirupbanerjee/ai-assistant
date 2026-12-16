@@ -203,8 +203,9 @@ export const browserTaskStartTool: ToolDefinition = {
         typeof args.task === 'string' ? args.task : null,
         typeof args.startUrl === 'string' ? args.startUrl.trim() : undefined,
         getRequestContext().browserMode, getRequestContext().desktopGrant, getRequestContext().userMessage, getRequestContext().browserModel ?? '');
+      getRequestContext().browserSessionId = session.sessionId;
       return JSON.stringify({ success: true, browserSession: { ...session, grantId: undefined },
-        observation: recordEvidence(getRequestContext().browserEvidence, observation) });
+        observation: recordEvidence(getRequestContext().browserEvidence, observation, session) });
     } catch (err) {
       if (err instanceof BrowserPolicyError) return fail(err.message === 'Website not permitted.' ? 'BROWSER_HOST_DENIED' : 'BROWSER_DISABLED', err.message);
       return fail('BROWSER_EXECUTION_ERROR', 'Browser startup failed. Check Chromium readiness in Browser administration.');
@@ -231,7 +232,7 @@ export const browserTaskContinueTool: ToolDefinition = {
       parameters: {
         type: 'object',
         properties: {
-          sessionId: { type: 'string', description: 'The browser session id from browser_task_start.' },
+          sessionId: { type: 'string', description: 'Use "active" for the currently selected browser or the session id returned by browser_task_start in this turn.' },
           action: {
             type: 'object',
             description: 'The action to perform.',
@@ -271,7 +272,9 @@ export const browserTaskContinueTool: ToolDefinition = {
   },
   execute: async (args): Promise<string> => {
     try {
-      const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+      const ctx = getRequestContext();
+      const sessionId = args.sessionId === 'active' || !args.sessionId
+        ? ctx.browserSessionId : typeof args.sessionId === 'string' ? args.sessionId : undefined;
       if (!sessionId) return fail('VALIDATION_ERROR', 'sessionId is required');
       if (!validAction(args.action)) {
         return fail('VALIDATION_ERROR', 'Invalid browser action. Observe again and supply the latest expectedRevision.');
@@ -283,7 +286,6 @@ export const browserTaskContinueTool: ToolDefinition = {
         return fail('NOT_FOUND', 'Browser session not found or not owned by the current user.');
       }
 
-      const ctx = getRequestContext();
       if (session.threadId !== (ctx.threadId ?? null) || ctx.browserMode === 'off' ||
           (ctx.browserMode === 'cloud' && session.provider !== 'cloud') ||
           ((ctx.browserMode === 'desktop' || ctx.desktopGrant) && session.provider !== 'desktop') ||
@@ -298,7 +300,7 @@ export const browserTaskContinueTool: ToolDefinition = {
         state: result.state,
         checkpoint: result.checkpoint,
         message: result.message,
-        observation: recordEvidence(ctx.browserEvidence, result.observation),
+        observation: recordEvidence(ctx.browserEvidence, result.observation, result.success ? session : undefined),
         sessionId,
       });
     } catch (err) {

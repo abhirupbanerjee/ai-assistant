@@ -19,6 +19,11 @@ export const switches = {
   devSandboxEnabled: 'Dev isolated cloud syntax checks',
   responsiveReview: 'Cloud layout reviews for website owners',
 };
+// Draft only. Never include permissions for Git, external runners or unattended handoffs.
+export const pilotSettings = {
+  dev: {devEnabled:true, devChangesEnabled:true, devWebsitesEnabled:true, devAuditsEnabled:true},
+  champ: {backgroundEnabled:true, comparisonsEnabled:true, schedulesEnabled:true, champEnabled:true},
+} as const;
 export const fields = {
   allowlist: 'Allowed hosts (example.org, *.example.org)', desktopOrganizations: 'Desktop organization IDs (empty allows all)',
   profileHosts: 'Remembered sign-in hosts (exact names only)',

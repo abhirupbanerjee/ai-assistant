@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { Dashboard } from '@/lib/browser/admin';
-import { bounds, fields, switches, type Settings } from '@/lib/browser/settings';
+import { bounds, fields, pilotSettings, switches, type Settings } from '@/lib/browser/settings';
 
 const button = 'rounded border border-blue-600 px-3 py-1.5 text-blue-700 disabled:opacity-50';
 const section = 'space-y-3 rounded-lg border bg-white p-4';
@@ -78,6 +78,16 @@ export default function BrowserDashboard() {
         </div>
       </div>
       <section className={section}>
+        <h3 className="font-semibold">Background host policy</h3>
+        {data.hostCheck ? <>
+          <p>{data.hostCheck.matched.length} saved exact hosts accepted by the browser worker. This checks policy only.</p>
+          {!!data.hostCheck.missing.length && <p className="break-words text-amber-800">
+            Background reads unavailable for {data.hostCheck.missing.join(', ')}. Check BROWSER_ALLOWLIST on the worker.
+          </p>}
+          {!!data.wildcardCount && <p>Wildcard entries require a separate check of the actual site.</p>}
+        </> : <p>Host check unavailable. Check the browser worker version and connectivity.</p>}
+      </section>
+      <section className={section}>
         <h3 className="font-semibold">Active sessions and desktop shares</h3>
         <p>Ending a cloud session clears its temporary profile. Revoking a desktop share removes the shared snapshot and leaves the user’s local browser data intact.</p>
         {!data.sessions.length && !data.shares?.length && <p>No active entries to display.</p>}
@@ -125,6 +135,17 @@ export default function BrowserDashboard() {
         <summary className="cursor-pointer font-semibold">Platform policy and limits {dirty && '· Unsaved'}</summary>
         <form onSubmit={e => { e.preventDefault(); void submit('save'); }}>
           <fieldset disabled={busy} className="space-y-4">
+            <div className="space-y-2 rounded-lg bg-gray-50 p-3">
+              <strong>Prepare a pilot</strong>
+              <p>These buttons select settings for review. Saving applies the changes platform-wide and resets desktop shares.</p>
+              <p><button type="button" className={button} onClick={() => change(pilotSettings.dev)}>Select Dev settings</button>
+                {' '}Project reviews, file changes, private websites and audits. Existing permissions stay selected.</p>
+              <p><button type="button" className={button} onClick={() => change(pilotSettings.champ)}>Select Champ settings</button>
+                {' '}Background comparisons, schedules and Champ reports. Use approved public HTTPS pages.</p>
+              {data.config.backgroundEnabled && (!data.start || !data.next || !data.config.cloudEnabled ||
+                !data.tasks?.summary.online || !data.hostCheck?.matched.length) &&
+                <p className="text-amber-800">Check both browser tools, Cloud, the task worker and matching saved hosts before starting a background run.</p>}
+            </div>
             <div className="grid gap-3 md:grid-cols-2">
               {(['start','next'] as const).map(k => <label key={k}><input type="checkbox" checked={data[k]}
                 onChange={e => { setData({...data,[k]:e.target.checked}); setDirty(true); }} /> {k === 'start' ? 'Enable browser starts' : 'Enable continuations and desktop pairing'}</label>)}

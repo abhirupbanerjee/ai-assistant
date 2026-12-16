@@ -22,6 +22,11 @@ test('health stays public, while a blank-page probe requires authentication and 
     assert.equal(response.headers.get('set-cookie'), null);
     const endpoint='http://127.0.0.1:'+address.port+'/profile-sessions';
     const headers={authorization:'Bearer '+process.env.BROWSER_WORKER_SHARED_SECRET};
+    const check = 'http://127.0.0.1:' + address.port + '/public-read/hosts';
+    const body = JSON.stringify({ hosts: ['preview--notes.example.test', 'other.example.test', 'localhost', '*.example.test'] });
+    assert.equal((await fetch(check, {method:'POST',body})).status,401);
+    assert.deepEqual(await (await fetch(check,{method:'POST',headers,body})).json(), {allowed:[true,false,false,false]});
+    assert.equal((await fetch(check,{method:'POST',headers,body:'{"hosts":[42]}'})).status,400);
     const probe = 'http://127.0.0.1:' + address.port + '/ready';
     let launches = 0;
     const launch = t.mock.method(chromium, 'launch', async () => {

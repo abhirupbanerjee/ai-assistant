@@ -1,8 +1,8 @@
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
 import { getRequestContext } from './request-context';
-import { desktopTools, preferredBrowserTool } from './browser/routing';
-import { visionParts } from './browser/evidence';
+import { activeBrowserInstructions, browserFollowUp, desktopTools, preferredBrowserTool } from './browser/routing';
+import { citationContext, priorBrowserSources, visionParts } from './browser/evidence';
 import { isModelVisionCapable } from './db/compat/enabled-models';
 import { getModelCompatibility } from './model-compatibility';
 import {
@@ -1820,6 +1820,23 @@ export async function generateResponseWithTools(
   // Use the same catalog-capped output allowance that was reserved above.
   const effectiveMaxTokens = requestBudget.maxOutputTokens;
 
+  const browserContext = getRequestContext();
+  browserContext.browserModel = effectiveModel;
+  const chatTurn = browserContext.userMessage === userMessage && browserContext.browserMode &&
+    browserContext.browserMode !== 'off' && browserContext.threadId;
+  const activeBrowser = !!(chatTurn && browserContext.browserSessionId);
+  const continuing = activeBrowser && browserFollowUp(userMessage);
+  if (activeBrowser) systemPrompt += '\n' + activeBrowserInstructions;
+  const prior = chatTurn && !browserContext.desktopGrant && browserContext.browserMode !== 'desktop'
+    ? priorBrowserSources(conversationHistory, userMessage) : [];
+  if (prior.length && browserContext.browserUserId && browserContext.threadId) {
+    try {
+      const { policy } = await import('./browser/policy');
+      const access = await policy(browserContext.browserUserId, browserContext.threadId, 'cloud', true, undefined, effectiveModel);
+      context = citationContext(prior, access.organizationId, access.origin) + context;
+    } catch { /* Current browser policy must allow citation reuse. */ }
+  }
+
   // Build unified conversation context with anchors, follow-up detection, and cache keys
   const limitsSettings = await getLimitsSettings();
   const ctx = buildConversationContext(conversationHistory, userMessage, {
@@ -1896,11 +1913,10 @@ export async function generateResponseWithTools(
   // category filter that shapes the tools actually sent to the provider.
   let tools = effectiveEnableTools ? await getToolDefinitions(categoryIds) : undefined;
 
-  const browserContext = getRequestContext();
-  browserContext.browserModel = effectiveModel;
   const privateVisuals = new Set<OpenAI.Chat.ChatCompletionMessageParam>();
   const desktopOnly = !!browserContext.desktopGrant || browserContext.browserMode === 'desktop';
   const cloudOnly = browserContext.browserMode === 'cloud';
+  if (continuing) excludeTools = [...(excludeTools ?? []), 'browser_task_start', ...TAVILY_TOOL_NAMES];
   if (cloudOnly) excludeTools = [...(excludeTools ?? []), ...TAVILY_TOOL_NAMES];
   if (desktopOnly && tools) {
     const allowed = desktopTools;
@@ -2127,15 +2143,15 @@ export async function generateResponseWithTools(
   // Ollama small models can't reliably handle most tools and the tool definitions
   // consume thousands of tokens. Keep only local-generation tools that don't need external APIs.
   const isOllama = isOllamaModel(effectiveModel);
-  if (browserContext.browserMode && tools && (!toolChoiceAppliedByRouting || desktopOnly || cloudOnly)) {
+  if (browserContext.browserMode && tools && (!toolChoiceAppliedByRouting || desktopOnly || cloudOnly || continuing)) {
     const preferred = preferredBrowserTool(userMessage,browserContext.browserMode,!!browserContext.desktopGrant,
-      tools.map(tool => tool.function.name));
+      tools.map(tool => tool.function.name),activeBrowser);
     if (preferred) {
       toolChoice = { type:'function', function:{name:preferred} };
       toolChoiceAppliedByRouting = true;
     }
   }
-  const directPdf = !desktopOnly && !cloudOnly && directPdfRequest(userMessage) &&
+  const directPdf = !continuing && !desktopOnly && !cloudOnly && directPdfRequest(userMessage) &&
     tools?.some(tool => tool.function.name === 'doc_gen');
   if (directPdf) {
     toolChoice = {type:'function',function:{name:'doc_gen'}};
@@ -3235,7 +3251,7 @@ export async function generateResponseWithTools(
     toolCalls: responseMessage.tool_calls as ToolCall[] | undefined,
     fullHistory: messages.filter(message => !privateVisuals.has(message)),
     cacheKey: ctx.cache.key,
-    cacheable: ctx.cache.isCacheable && !deliveryError && !terminalToolSucceeded && !cloudOnly && !desktopOnly && !browserContext.browserEvidence?.size,
+    cacheable: ctx.cache.isCacheable && !activeBrowser && !prior.length && !deliveryError && !terminalToolSucceeded && !cloudOnly && !desktopOnly && !browserContext.browserEvidence?.size,
     toolExecutionResults,
     totalTokens: accumulatedTokens,
   };

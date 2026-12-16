@@ -24,7 +24,8 @@ import { retrieveCategoryMemory } from '@/lib/category-memory';
 import { runCategoryMemoryCandidateLearning } from '@/lib/category-memory-learning';
 import { countTokens, updateThreadTokenCount, shouldSummarize, summarizeThread, getThreadSummary, formatSummaryForContext } from '@/lib/summarization';
 import { getMemorySettings, getSummarizationSettings } from '@/lib/db/compat';
-import { runWithContextAsync } from '@/lib/request-context';
+import { getRequestContext, runWithContextAsync } from '@/lib/request-context';
+import { browserSources } from '@/lib/browser/evidence';
 import { resolveUserOrganizationId } from '@/lib/org-membership';
 import { generateResponseWithTools } from '@/lib/openai';
 import { recordTokenUsage } from '@/lib/token-logger';
@@ -136,7 +137,7 @@ export async function POST(request: NextRequest) {
         const organizationId = await resolveUserOrganizationId(user);
 
         const body = parsedBody;
-        const {requestedBrowser, selectedBrowser, desktopGrant, error: browserError} = await chatBrowser(body);
+        const {requestedBrowser, selectedBrowser, desktopGrant, browserSessionId, error: browserError} = await chatBrowser(body);
         if (browserError) {
           send({type:'error',code:'FEATURE_DISABLED',message:browserError,recoverable:false});
           cleanup();
@@ -821,6 +822,8 @@ export async function POST(request: NextRequest) {
             threadId,
             messageId: assistantMessageId,
             browserMode: selectedBrowser,
+            browserSessionId,
+            browserUserId: dbUser?.id,
             desktopGrant,
             browserEvidence: new Map(),
             categoryIds: categoryIds,
@@ -1327,15 +1330,6 @@ export async function POST(request: NextRequest) {
                 const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
                 const parsed = JSON.parse(content);
 
-                if ((toolName === 'browser_task_start' || toolName === 'browser_task_continue') &&
-                    parsed.success && parsed.observation?.state === 'observing' && parsed.observation?.observedAt &&
-                    /^https?:\/\//i.test(parsed.observation.url)) {
-                  const {url, observedAt} = parsed.observation;
-                  if (!webSources.some(source => source.url === url)) webSources.push({
-                    documentName: '[WEB] ' + new URL(url).hostname, pageNumber: 0, url,
-                    chunkText: 'Browser observation · ' + observedAt, score: 1,
-                  });
-                }
                 if ((toolName === 'web_search' || toolName === 'web_extract') && parsed.results && Array.isArray(parsed.results)) {
                   for (const result of parsed.results) {
                     const docName = `[WEB] ${result.title || result.url}`;
@@ -1384,7 +1378,9 @@ export async function POST(request: NextRequest) {
 
             // Combine all sources: automatic RAG (deduped per document),
             // kb_search tool passages (deduped per document+page), web results
-            const allSources = [...ragResult.sources, ...kbToolSources.values(), ...webSources];
+            const observed = browserSources(getRequestContext().browserEvidence);
+            const allSources = [...ragResult.sources, ...kbToolSources.values(), ...observed,
+              ...webSources.filter(s => !observed.some(o => o.url === s.url))];
 
             // Send combined sources (including web search results)
             if (allSources.length > 0) {

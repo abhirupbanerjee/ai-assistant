@@ -4,7 +4,7 @@ export { browserSettings } from './access';
 import { getReadyDb, sql } from '../db/kysely';
 import { resolveActiveOrganizationIdByUserId } from '../org-membership';
 import type { BrowserProvider, BrowserSessionInfo } from '../../types/browser';
-import { browserMode, BrowserPolicyError, coerceAllowlist, permittedOrigin } from './routing';
+import { selectedSession, browserMode, BrowserPolicyError, coerceAllowlist, permittedOrigin } from './routing';
 
 export interface Scope {
   userId: number;
@@ -23,7 +23,7 @@ export async function audit(scope: Scope, provider: BrowserProvider, action: str
 
 // Both chat transports must handle a stale Auto selection without silently
 // routing a previously shared tab to public tools.
-export async function chatBrowser(body: {browserMode?: unknown; desktopGrant?: unknown; sourcePolicy?: {webEnabled?: boolean}}) {
+export async function chatBrowser(body: {browserSessionId?: unknown; browserMode?: unknown; desktopGrant?: unknown; sourcePolicy?: {webEnabled?: boolean}}) {
   const requestedBrowser = body.sourcePolicy?.webEnabled === false ? 'off' : browserMode(body.browserMode);
   const autoEnabled = requestedBrowser !== 'auto' ||
     (await browserSettings(await getReadyDb())).start?.config.autoEnabled !== false;
@@ -32,7 +32,7 @@ export async function chatBrowser(body: {browserMode?: unknown; desktopGrant?: u
     ? body.desktopGrant : undefined;
   const error = !autoEnabled && body.desktopGrant
     ? 'Automatic routing is disabled. Disconnect and select Desktop to share again.' : undefined;
-  return {requestedBrowser, selectedBrowser, desktopGrant, error};
+  return {requestedBrowser, selectedBrowser, desktopGrant, browserSessionId: selectedSession(body.browserSessionId,selectedBrowser), error};
 }
 
 export async function policy(userId: number, threadId: string | null, provider: BrowserProvider,

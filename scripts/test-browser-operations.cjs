@@ -16,7 +16,7 @@ const fixture = `
   import BrowserDashboard from './src/components/admin/BrowserDashboard';
   import {settings} from './src/lib/browser/settings';
   const data = {start:true,next:true,config:settings({}),categories:[{id:10,name:'Restricted'}],
-    health:{status:'Online',responsive:true},revision:'policy',shares:[],events:[],usage:[],
+    hostCheck:{matched:[],missing:['example.test']},wildcardCount:0,health:{status:'Online',responsive:true},revision:'policy',shares:[],events:[],usage:[],
     profiles:[{id:'sign-in',user_id:1,organization_id:2,origin:'https://example.test',expires_at:new Date().toISOString()}],
     tasks:{summary:{online:true,age:10,failures:0,queued:1,attempts:2,cents:4},audit:[],
       items:[{id:'runtest',user_id:1,organization_id:2,generation:4,state:'queued',scheduled:false}]},
@@ -104,8 +104,12 @@ async function smoke() {
     await page.getByLabel('Desktop sharing').check();
     await page.getByLabel('Remember cloud sign-in with owner consent').check();
     await page.getByLabel('Remembered sign-in hosts',{exact:false}).fill('example.test');
-    await page.getByLabel('Allow scheduled comparisons').check();
-    await page.getByLabel('Read-only cloud comparisons in the background').check();
+    await page.getByText(/Background reads unavailable for example/).waitFor();
+    await click('Select Dev settings');
+    await click('Select Champ settings');
+    assert.equal(await page.evaluate(()=>window.ops.length),3);
+    await page.getByText(/Check both browser tools/).waitFor();
+    assert.equal(await page.getByLabel('Read-only cloud sessions').isChecked(),true);
     await page.getByText('Block additional categories',{exact:false}).click();
     await page.getByLabel('Restricted').check();
     await click('Save browser policy');
@@ -114,7 +118,12 @@ async function smoke() {
     assert.deepEqual(ops[2],{action:'terminate',id:'session'});
     assert.equal(ops[3].config.desktopEnabled,true);
     assert.deepEqual(ops[3].config.blockedCategories,[10]);
-    assert.equal(ops[3].config.backgroundEnabled,true);
+    for (const key of ['devEnabled','devChangesEnabled','devWebsitesEnabled','devAuditsEnabled','backgroundEnabled','champEnabled','schedulesEnabled']) {
+      assert.equal(ops[3].config[key],true,key);
+    }
+    for (const key of ['devGitEnabled','handoffsEnabled','devDesktopEnabled','devSandboxEnabled']) {
+      assert.equal(ops[3].config[key],false,key);
+    }
     assert.equal(ops[3].config.schedulesEnabled,true);
     assert.equal(ops[3].config.profileHosts,'example.test');
     assert.equal(ops[3].config.profilesEnabled,true);

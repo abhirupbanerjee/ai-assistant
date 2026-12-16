@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
     const strictResponse = await strictChatGate(request, body as unknown as Record<string, unknown>, false);
     if (strictResponse) return strictResponse;
     const { message, threadId, activeCategoryId } = body;
-    const {selectedBrowser, desktopGrant, error: browserError} = await chatBrowser(body);
+    const {selectedBrowser, desktopGrant, browserSessionId, error: browserError} = await chatBrowser(body);
     if (browserError) return NextResponse.json({error:browserError,code:'FEATURE_DISABLED'}, {status:403});
 
     if (!message || typeof message !== 'string') {
@@ -207,6 +207,8 @@ export async function POST(request: NextRequest) {
               threadId,
               messageId: assistantMessageId,
               browserMode: selectedBrowser,
+              browserSessionId,
+              browserUserId: dbUser?.id,
               browserEvidence: new Map(),
               userMessage: message,
               desktopGrant,
