@@ -494,7 +494,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
   return (
     <>
       {/* Sidebar */}
-      <aside className="w-full h-full bg-white border-r border-gray-200 flex flex-col">
+      <aside className="w-full h-full min-w-0 min-h-0 bg-white border-r border-gray-200 flex flex-col">
         {!historyOnly && <>
         <div className="px-4 py-3 border-b flex items-center justify-between">
           <Link
@@ -538,7 +538,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search threads or categories..."
-              className="w-full pl-8 pr-8 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              className="w-full pl-8 pr-8 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             />
             {searchQuery && (
               <button
@@ -552,7 +552,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
         </div>
 
         {/* Thread List */}
-        <div className="flex-1 overflow-y-auto px-2 pb-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-2 pb-4">
           {loading ? (
             <div className="flex items-center justify-center h-32">
               <div className="animate-pulse text-gray-400">Loading...</div>
@@ -622,7 +622,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
                             return (
                               <span
                                 key={category.id}
-                                className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border ${colors.bg} ${colors.text} ${colors.border}`}
+                                className={`inline-flex max-w-full break-all items-center px-1.5 py-0.5 rounded text-[10px] font-medium border ${colors.bg} ${colors.text} ${colors.border}`}
                                 title={category.name}
                               >
                                 {category.name}
@@ -632,7 +632,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
                         </div>
                       )}
                     </div>
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                    <div className="flex shrink-0 items-center gap-1 sm:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                       <button
                         onClick={(e) => handleTogglePin(thread, e)}
                         className={`p-1 rounded transition-colors ${

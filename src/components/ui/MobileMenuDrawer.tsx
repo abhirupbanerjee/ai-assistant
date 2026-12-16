@@ -12,6 +12,7 @@ interface MobileMenuDrawerProps {
   children: ReactNode;
   headerRight?: ReactNode;
   titleContent?: ReactNode;
+  historyDrawer?: boolean;
 }
 
 /**
@@ -26,6 +27,7 @@ export default function MobileMenuDrawer({
   children,
   headerRight,
   titleContent,
+  historyDrawer = false,
 }: MobileMenuDrawerProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -165,7 +167,7 @@ export default function MobileMenuDrawer({
       {/* Drawer */}
       <div
         ref={drawerRef}
-        className={`fixed inset-y-0 ${side === 'left' ? 'left-0' : 'right-0'} w-full max-w-sm bg-white z-50 transform transition-transform duration-200 ease-out ${getTransformClass()} flex flex-col safe-area-top safe-area-bottom`}
+        className={`fixed inset-y-0 ${side === 'left' ? 'left-0' : 'right-0'} w-full bg-white z-50 ${historyDrawer && isOpen ? 'h-dvh min-h-0 overflow-hidden sm:max-w-sm' : 'max-w-sm transform transition-transform duration-200 ease-out '+getTransformClass()} flex flex-col safe-area-top safe-area-bottom`}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -192,7 +194,7 @@ export default function MobileMenuDrawer({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden">
+        <div className={historyDrawer ? 'min-h-0 flex-1 overflow-hidden' : 'flex-1 overflow-y-auto overflow-x-hidden'}>
           {children}
         </div>
       </div>

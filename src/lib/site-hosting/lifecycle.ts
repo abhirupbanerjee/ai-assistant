@@ -98,8 +98,8 @@ export async function manageSiteProject(ownerId: number, input: ProjectInput, ow
       if (!revision || revision !== input.revision) throw new SiteError('REVISION_MISMATCH', 409);
       // Reserve before I/O. A recheck (including a crashed one) revokes approval.
       const checking = await updateSiteProject(project, { stage: 'preview', approved_revision: null }, 'smoke_not_run', project.id);
-      const status = await verifyPreview(project.id, revision, project.subdomain).catch(() => 'failed' as const);
-      return { project: await updateSiteProject(checking, {}, `smoke_${status}`, project.id) };
+      const check = await verifyPreview(project.id, revision, project.subdomain).catch(() => ({ status: 'failed' as const, message: undefined }));
+      return { project: await updateSiteProject(checking, {}, `smoke_${check.status}`, project.id), check };
     }
     case 'approve':
       return { project: await updateSiteProject(project, transitionSite(project, 'approve', input.revision, ownerAction), 'approved') };

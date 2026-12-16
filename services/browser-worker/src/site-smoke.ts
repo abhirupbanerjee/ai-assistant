@@ -88,12 +88,29 @@ export async function reviewViewports(page: Page, job: Job, file: string) {
   return views;
 }
 
+// Only for the fixed preview script. Never add the Sites domain to interactive
+// browsing or public reads. The trusted base comes from the worker environment.
+export function previewAllowed(origin: URL, allowlist: string[], baseUrl?: string) {
+  if (!baseUrl) return isAllowed(origin, allowlist);
+  try {
+    const base = new URL(baseUrl);
+    if (base.protocol !== 'https:' || base.pathname !== '/' || base.username || base.password ||
+        base.search || base.hash || origin.protocol !== 'https:' || origin.port !== base.port ||
+        !isAllowed(base, [base.hostname]) || !isAllowed(origin, [origin.hostname])) return false;
+    const [label, ...domain] = origin.hostname.split('.');
+    return domain.join('.') === base.hostname && /^preview--[a-z][a-z0-9-]{1,38}[a-z0-9]$/.test(label)
+      && !label.slice(9).includes('--');
+  } catch { return false; }
+}
+
 let active = false;
-export async function siteSmoke(input: Record<string, unknown>, allowlist: string[]) {
+export async function siteSmoke(input: Record<string, unknown>, allowlist: string[], baseUrl?: string) {
   const job = validate(input);
   const result = { id: job.id, revision: job.revision, run: job.run, status: 'not_run' };
   // Protocol/debug tracing could log cookies; don't run in diagnostic mode.
-  if (active || !isAllowed(new URL(job.origin), allowlist) || process.env.DEBUG || process.env.PWDEBUG) return result;
+  if (active) return { ...result, reason: 'busy' };
+  if (!previewAllowed(new URL(job.origin), allowlist, baseUrl)) return { ...result, reason: 'host' };
+  if (process.env.DEBUG || process.env.PWDEBUG) return { ...result, reason: 'debug' };
   active = true;
   let browser: Browser | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -129,5 +146,5 @@ export async function siteSmoke(input: Record<string, unknown>, allowlist: strin
     if (!broken) result.status = 'passed';
   } catch { /* no URL, exception, page text or browser diagnostics in reports */ }
   finally { clearTimeout(timer); try { await browser?.close(); } finally { active = false; } }
-  return result;
+  return result.status === 'not_run' ? { ...result, reason: 'launch' } : result;
 }

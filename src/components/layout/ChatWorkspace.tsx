@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, Suspense } from 'rea
 import { useSearchParams } from 'next/navigation';
 import { History, Plus } from 'lucide-react';
 import { Panel, PanelGroup, PanelResizeHandle, type ImperativePanelHandle, type ImperativePanelGroupHandle } from 'react-resizable-panels';
+import Portal from '@/components/ui/Portal';
 import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
 import ChatCleanup from '@/components/chat/ChatCleanup';
 import ChatWindow, { type ChatWindowRef } from '@/components/chat/ChatWindow';
@@ -422,9 +423,9 @@ function HomeContent({scope, visible, onThreadChange}: Props) {
         </button>
       </div>
       {visible && <ChatCleanup noticeOnly current={activeThread?.id} onDeleted={()=>handleThreadSelect(null)}/>}
-      {mobileMenu?.isThreadsMenuOpen && <MobileMenuDrawer isOpen onClose={closeHistory} title={chooseFiles?"Choose a chat to see its files":"Recent chats"} side="left">
+      {mobileMenu?.isThreadsMenuOpen && visible && <Portal><MobileMenuDrawer isOpen historyDrawer onClose={closeHistory} title={chooseFiles?"Choose a chat to see its files":"Recent chats"} side="left">
         <ThreadSidebar historyOnly onThreadSelect={handleThreadSelect} selectedThreadId={activeThread?.id}/>
-      </MobileMenuDrawer>}
+      </MobileMenuDrawer></Portal>}
       {/* Content area */}
       <div ref={desktopLayoutRef} className="flex flex-1 min-h-0 overflow-hidden">
         <PanelGroup

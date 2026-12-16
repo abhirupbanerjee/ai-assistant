@@ -24,6 +24,6 @@ export function validPolicy(input: unknown): input is Policy {
 }
 
 export function needsGrace(old: Policy, next: Policy) {
-  return next.enabled && (!old.enabled || next.uncategorizedDays < old.uncategorizedDays ||
+  return next.enabled && (!old.enabled ||
     next.categorizedDays < old.categorizedDays || (old.protectPinned && !next.protectPinned));
 }

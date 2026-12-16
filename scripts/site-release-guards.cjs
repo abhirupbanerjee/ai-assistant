@@ -39,6 +39,13 @@ test('owner-only versioned smoke reservation, authenticated runtime, redaction a
   process.env.BROWSER_WORKER_URL = 'http://worker.invalid';
   let last, respond = job => ({...job,status:'passed'});
   global.fetch = async (_url,init) => { last = JSON.parse(init.body); return Response.json(await respond(last)); };
+  respond = job => ({id,revision,run:job.run,status:'not_run',reason:'host'});
+  const unavailable = await act('verify');
+  assert.match(unavailable.check.message,/preview host/);
+  assert.equal(smokeStatus(unavailable.project),'not_run');
+  await assert.rejects(act('approve'),/PREVIEW_SMOKE_REQUIRED/);
+  respond = job => ({id,revision,run:job.run,status:'not_run',reason:'SYNTHETIC_DO_NOT_PERSIST'});
+  assert.ok(!JSON.stringify(await act('verify')).includes('SYNTHETIC_DO_NOT_PERSIST'));
   respond = async job => {
     const host = new URL(job.origin).host;
     const visit = (path, signedIn, method='GET') => serveSite(new NextRequest(job.origin+path,{method,headers:{host,origin:job.origin,'x-hosted-site-path':path,cookie:`site-preview=${job.preview}`+(signedIn?`; site-session=${job.session}`:'')}}),'notes');

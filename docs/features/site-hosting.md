@@ -40,7 +40,9 @@ The owner-only `verify` action takes the current project ID, version and draft r
 
 The worker uses a fresh explicitly sandboxed Chromium, a host-only HTTP-only preview cookie (no token in the request URL), and for protected sites a short-lived synthetic visitor session in **that revision's preview database only**. No owner password is used. The probe checks a 200 HTML response with the exact project's, revision's and file's ETag and a visible nonempty main landmark. For a multi-page build it clicks one visible internal link and checks the destination the same way. It then visits the session endpoint and each declared collection, checking real response status, type and JSON shape. This is a read-only smoke test, not an exhaustive page crawl or a test of login forms, writes or visual quality. Continue manual review. There is no screenshot, trace, interactive worker session, response body or raw error in the registry report.
 
-**Prerequisites:** app and worker must both include the smoke protocol; their private authenticated channel, sandbox-capable Chromium and existing worker egress policy must permit the exact configured HTTPS preview origin. No redirects, external dependencies, WebSockets or writes are needed. One browser job per worker, 160 requests, 8 seconds for launch and 30 seconds after launch. **Not run** means there is no qualifying execution (for example no eligible worker, empty/denying allowlist, or no browser sandbox); **failed** means verification did not complete successfully. Both block approval and deployment. Do not open network policy, disable certificate validation or turn off the sandbox to obtain a pass. Local section-4 verification lacks a usable Chrome sandbox: scripted worker/registry tests are not evidence that any real preview passed.
+The app and worker both need the smoke protocol, a private authenticated channel and sandbox-capable Chromium. Compose passes the public `SITE_BASE_URL` and `SITE_HOSTING_ENABLED` to the worker. With hosting enabled, the fixed preview script accepts only direct `preview--<slug>` hosts under the configured HTTPS base on the same port. Each run stays on one origin. Interactive browsing and public reads keep their own allowlists. Workers without the Sites base retain the existing `BROWSER_ALLOWLIST` check.
+
+The worker supports one browser job at a time, 160 requests, eight seconds for launch and 30 seconds after launch. **Not run** means there was no qualifying execution. Check the displayed worker guidance and retry. **Failed** means verification did not finish successfully. Both block approval and deployment. Keep the sandbox, TLS validation and outbound restrictions enabled. Only a successful check on the current revision qualifies for approval.
 7. If login is enabled in the build, create visitor accounts in Websites. Resetting a password revokes that visitor's existing sessions. There is no public signup or password-recovery flow in this version.
 8. Use Maintain/request changes to start another Plan → Design → Build → Preview → Deploy cycle. The previous release stays live throughout draft editing. Pause/resume and front-end rollback are explicit owner actions.
 
@@ -127,7 +129,7 @@ docker compose -f docker-compose.yml \
   up -d --no-deps --force-recreate --no-build traefik app
 ```
 
-3. **Rebuild the browser worker only when required.** If the diagnostic below reports `worker=rebuild_required_for_site_smoke_protocol`, rebuild that image alone:
+3. **Update the browser worker.** Rebuild it when adopting the scoped preview permission or when the diagnostic reports `worker=rebuild_required_for_site_smoke_protocol`. For a worker-only rebuild, run
 
 ```sh
 docker compose -f docker-compose.yml \

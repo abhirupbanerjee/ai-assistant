@@ -8,15 +8,28 @@ import type { SmokeStatus } from './lifecycle-policy';
 
 // The owner supplies no URL, browser steps, credentials or result. Never surface
 // transport errors: Playwright and fetch diagnostics may contain request data.
-export async function verifyPreview(id: string, revision: string, subdomain: string): Promise<SmokeStatus> {
+const reasons = {
+  busy: 'The browser worker is busy. Retry in a moment.',
+  host: 'The browser worker does not allow this preview host. Check its Sites base URL.',
+  debug: 'Browser tracing must be off during private preview checks.',
+  launch: 'The worker could not start sandboxed Chromium. Check the worker image and sandbox configuration.',
+  configuration: 'Check the browser worker connection settings and HTTPS preview configuration.',
+  worker: 'Check the browser worker connection, authorization and preview check support.',
+};
+
+export async function verifyPreview(id: string, revision: string, subdomain: string): Promise<{status: SmokeStatus; message?: string}> {
   const result = await runPreview(id, revision, subdomain);
-  if (!result) return 'not_run';
-  return result.status === 'passed' || result.status === 'not_run' ? result.status : 'failed';
+  if (result.status === 'not_run') {
+    const reason = typeof result.reason === 'string' && Object.hasOwn(reasons, result.reason)
+      ? result.reason as keyof typeof reasons : 'worker';
+    return {status: 'not_run', message: reasons[reason]};
+  }
+  return {status: result.status === 'passed' ? 'passed' : 'failed'};
 }
 
 export async function reviewPreview(id: string, revision: string, subdomain: string, page: string) {
   const result = await runPreview(id, revision, subdomain, page).catch(() => null);
-  if (!result) throw new SiteError('REVIEW_UNAVAILABLE', 503);
+  if (!result || result.status === 'not_run') throw new SiteError('REVIEW_UNAVAILABLE', 503);
   return reviewReport(result);
 }
 
@@ -24,7 +37,7 @@ async function runPreview(id: string, revision: string, subdomain: string, revie
   const worker = process.env.BROWSER_WORKER_URL;
   const key = process.env.BROWSER_WORKER_SHARED_SECRET;
   const origin = siteOrigin(subdomain, true);
-  if (!worker || !key || !origin.startsWith('https://')) return null;
+  if (!worker || !key || !origin.startsWith('https://')) return {status:'not_run',reason:'configuration'};
   const run = randomUUID();
   const manifest = await readSiteManifest(id, revision);
   const session = manifest.login ? openPreviewSmokeSession(id, revision) : undefined;
@@ -36,7 +49,7 @@ async function runPreview(id: string, revision: string, subdomain: string, revie
         pages: manifest.files.filter(f => f.endsWith('.html')), collections: manifest.collections.map(c => c.name),
         prefix: process.env.NODE_ENV === 'production' ? '__Host-' : '' }),
     });
-    if (!response.ok) return null;
+    if (!response.ok) return {status:'not_run',reason:'worker'};
     const result = await response.json();
     if (result.id !== id || result.revision !== revision || result.run !== run) throw new SiteError('PREVIEW_MISMATCH', 502);
     return result;

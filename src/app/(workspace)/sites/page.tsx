@@ -60,7 +60,13 @@ export default function WebsitesPage() {
       const data = await response.json();
       if (!response.ok) { if (response.status === 409 || action === 'delete') await load(); throw new Error(data.error || 'Action failed'); }
       if (data.project) setSelected(data.project.id);
-      if (data.previewUrl && project?.draft_revision) { setPreview({ id: project.id, revision: project.draft_revision, url: data.previewUrl }); setNotice('Preview link expires in 30 minutes. Treat it as a private bearer link.'); }
+      if (action === 'plan' || action === 'design' || action === 'revise') setContent('');
+      if (action === 'verify') {
+        const status = data.project && smokeStatus(data.project);
+        if (status === 'passed') setNotice('Preview check passed for this revision.');
+        else if (status === 'failed') setError('Preview check failed. Check the preview pages, navigation and data access, then retry.');
+        else setError('Preview check did not run. ' + (data.check?.message || 'Check the browser worker and retry.'));
+      } else if (data.previewUrl && project?.draft_revision) { setPreview({ id: project.id, revision: project.draft_revision, url: data.previewUrl }); setNotice('Preview link expires in 30 minutes. Treat it as a private bearer link.'); }
       else setNotice(action === 'account' ? 'Visitor account saved. Existing sessions for this account were revoked.' : `${action} completed.`);
       if (action === 'delete') { setSelected(''); setPreview(null); setStats(null); }
       if (['build', 'revise', 'annotate'].includes(action)) { setPreview(null); }
@@ -161,7 +167,7 @@ export default function WebsitesPage() {
               }}>Review request in chat</button>
             </div>}
             <RegionReview key={project.id + project.version} id={project.id} version={project.version} revision={project.draft_revision} busy={busy} act={act} />
-            <p role="status">Server browser check: <strong>{smoke.replace('_', ' ')}</strong>{smoke === 'not_run' && ' — no completed check. A sandboxed worker with permitted HTTPS preview access is required.'}</p>
+            <p role="status">Server browser check: <strong>{smoke.replace('_', ' ')}</strong>{smoke === 'not_run' && ' — run the preview check before approval.'}</p>
             {['preview', 'deploy'].includes(project.stage) && <button className={button} disabled={busy} onClick={() => void act('verify', { revision: project.draft_revision })}>Run preview check (clears any approval)</button>}
             {project.stage === 'preview' && <button className={button} disabled={busy || smoke !== 'passed'} onClick={() => void act('approve', { revision: project.draft_revision })}>I reviewed this revision — approve for deployment</button>}
             {project.stage === 'deploy' && <button className={button} disabled={busy || smoke !== 'passed' || project.approved_revision !== project.draft_revision} onClick={() => { if (window.confirm('Publish this approved revision at its public URL?')) void act('deploy'); }}>Deploy approved revision</button>}

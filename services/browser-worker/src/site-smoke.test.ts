@@ -4,13 +4,26 @@ import { randomUUID } from 'node:crypto';
 import type { Page } from 'playwright';
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { checkPages, reviewViewports, siteSmoke } from './site-smoke';
+import { checkPages, previewAllowed, reviewViewports, siteSmoke } from './site-smoke';
 
 const job = { id: randomUUID(), revision: randomUUID(), run: randomUUID(), origin: 'https://preview--notes.example.test', prefix: '' as const,
   preview: 'synthetic-preview', session: 'a'.repeat(64), pages: ['index.html', 'about.html'], collections: ['notes'] };
 
 test('denied worker allowlist returns only nonsecret identity/status; no browser launch', async () => {
-  assert.deepEqual(await siteSmoke(job, []), { id: job.id, revision: job.revision, run: job.run, status: 'not_run' });
+  assert.deepEqual(await siteSmoke(job, []), { id: job.id, revision: job.revision, run: job.run, status: 'not_run', reason: 'host' });
+});
+
+test('the hosted preview grant is exact, HTTPS only and separate from general browsing', () => {
+  const base = 'https://example.test';
+  assert.ok(previewAllowed(new URL(job.origin), [], base));
+  assert.ok(previewAllowed(new URL(job.origin), ['*.example.test']));
+  for (const origin of ['http://preview--notes.example.test', 'https://notes.example.test',
+    'https://preview--notes.other.example.test', 'https://preview--notes.example.test.evil.test',
+    'https://preview--notes.example.test:8080', 'https://preview--abc--def.example.test']) {
+    assert.equal(previewAllowed(new URL(origin), ['*.example.test'], base), false);
+  }
+  assert.equal(previewAllowed(new URL(job.origin), [], 'bad base'), false);
+  assert.equal(previewAllowed(new URL('https://preview--notes.localhost'), [], 'https://localhost'), false);
 });
 
 // Scripted Playwright interface; tests the evidence predicates, not browser availability.
@@ -33,6 +46,26 @@ test('document identity, rendered main, clicked navigation and authenticated run
 });
 
 const executablePath = process.env.TEST_CHROMIUM_PATH || chromium.executablePath();
+test('Chromium follows a preview link and checks the session and collection against the same origin',
+  {skip: !existsSync(executablePath)}, async t => {
+    const browser = await chromium.launch({executablePath, headless:true});
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const visited: string[] = [];
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      assert.equal(url.origin, job.origin);
+      visited.push(url.pathname);
+      if (url.pathname === '/__site/me') return route.fulfill({json:{authenticated:true,preview:true}});
+      if (url.pathname === '/__site/data/notes') return route.fulfill({json:{records:[]}});
+      const file = url.pathname === '/' ? 'index.html' : 'about.html';
+      return route.fulfill({contentType:'text/html',headers:{etag:'"'+job.id+':'+job.revision+':'+file+'"'},
+        body:'<main>Notes <a href="/about">About</a></main>'});
+    });
+    await checkPages(page,job);
+    assert.deepEqual(visited,['/','/about','/__site/me','/__site/data/notes']);
+  });
+
 test('layout review measures all viewports and reports missing page links without exporting their URLs',
   {skip: !existsSync(executablePath)}, async t => {
     const browser = await chromium.launch({executablePath, headless:true});

@@ -231,7 +231,10 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
     }
     if (req.method === 'POST' && url.pathname === '/site-smoke') {
       // This endpoint must not pass browser/body diagnostics to the shared logger.
-      try { sendJson(res, 200, await siteSmoke(await readJsonBody(req, 16_384), config.defaultAllowlist)); }
+      try {
+        const base = process.env.SITE_HOSTING_ENABLED === 'true' ? process.env.SITE_BASE_URL : undefined;
+        sendJson(res, 200, await siteSmoke(await readJsonBody(req, 16_384), config.defaultAllowlist, base));
+      }
       catch { sendError(res, 400, 'Invalid smoke request'); }
       return;
     }

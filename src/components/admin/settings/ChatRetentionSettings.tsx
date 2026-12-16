@@ -58,7 +58,7 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope}:{au
         body:JSON.stringify({action,scope:view.scope,revision:view.policy.revision,policy:form,token:preview?.token})});
       if (action==='preview') setPreview(data);
       else {
-        setNotice('Policy saved. '+(form.enabled?'Automatic cleanup is scheduled.':'Automatic cleanup is off.'));
+        setNotice('Policy saved. '+(form.enabled?'Automatic cleanup is scheduled for categorized chats.':'Automatic cleanup is off.'));
         setScope(view.scope);
         reload(n=>n+1);
       }
@@ -90,26 +90,26 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope}:{au
     {!error && !view && <p role="status">Loading retention settings…</p>}
     {view && !auditOnly && <>
       <div className="space-y-1 rounded-lg bg-slate-50 p-4">
-        <p className="font-semibold">Automatic deletion is {view.policy.enabled?'on':'off'}{view.policy.enabled!==form.enabled?' until you save':''}</p>
+        <p className="font-semibold">Automatic deletion for categorized chats is {view.policy.enabled?'on':'off'}{view.policy.enabled!==form.enabled?' until you save':''}</p>
         <p>{view.scope===0?'This policy covers all accounts’ chats without a workspace.':'This policy applies to all members of the selected workspace.'} Each chat uses the time since its last activity. A single category link makes it categorized.</p>
         {view.policy.graceUntil && Date.parse(view.policy.graceUntil)>Date.now() && <p>Grace period ends {date(view.policy.graceUntil)}.</p>}
       </div>
       <fieldset className="space-y-4" disabled={busy}>
         <label className="flex items-center gap-2 font-medium">
-          <input type="checkbox" checked={form.enabled} onChange={e=>change({enabled:e.target.checked})}/>Automatically delete inactive chats
+          <input type="checkbox" checked={form.enabled} onChange={e=>change({enabled:e.target.checked})}/>Automatically delete inactive categorized chats
         </label>
         <div className="grid gap-4 sm:grid-cols-2">
-          {days('uncategorizedDays','Uncategorized chats')}
-          {days('categorizedDays','Categorized chats')}
+          {days('uncategorizedDays','Uncategorized chats · manual review')}
+          {days('categorizedDays','Categorized chats · automatic')}
         </div>
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={form.protectPinned} onChange={e=>change({protectPinned:e.target.checked})}/>Protect pinned chats
+          <input type="checkbox" checked={form.protectPinned} onChange={e=>change({protectPinned:e.target.checked})}/>Protect pinned categorized chats
         </label>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={form.notify} onChange={e=>change({notify:e.target.checked})}/>Show advance warnings in Chat
         </label>
         {form.notify && days('warningDays','Warning period')}
-        <p className="text-slate-600">Enter whole days from 1 to 365. Shared chats and ongoing work are protected. Cleanup runs daily, with additional batches for large backlogs.</p>
+        <p className="text-slate-600">Enter whole days from 1 to 365. Owners can review and manually delete eligible uncategorized chats even when automatic deletion is off. Pinned uncategorized chats, shared chats and ongoing work are protected. Automatic cleanup runs daily.</p>
         <button type="button" className={control} disabled={!validPolicy(form)} onClick={()=>void submit('preview')}>Preview affected chats</button>
       </fieldset>
       {preview && <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4" aria-live="polite">
@@ -117,11 +117,11 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope}:{au
         <p>{view.workspaces.find(w=>w.id===view.scope)?.name} · Counts show chats past each limit today, before any grace period. Protected chats include all ages.</p>
         <dl className="grid gap-2 sm:grid-cols-3">
           {(['uncategorized','categorized','protected'] as const).map(k=><div className="rounded-lg bg-white p-3" key={k}>
-            <dt className="capitalize">{k}</dt><dd className="text-xl font-semibold">{preview.counts[k]}</dd>
+            <dt>{{uncategorized:'Manual review only',categorized:'Categorized',protected:'Protected'}[k]}</dt><dd className="text-xl font-semibold">{preview.counts[k]}</dd>
           </div>)}
         </dl>
         {preview.grace && <p className="font-medium">Saving starts a seven-day grace period. No automatic deletions will occur during that time.</p>}
-        {form.enabled ? <p className="text-red-800">Deletion is permanent. {!form.protectPinned && 'Pinned chats are included.'}</p> :
+        {form.enabled ? <p className="text-red-800">Only categorized chats will be deleted automatically. Deletion is permanent. {!form.protectPinned && 'Pinned chats are included.'}</p> :
           <p>Automatic deletion will remain off until enabled.</p>}
         <button type="button" disabled={busy} className={primary} onClick={()=>void submit('save')}>Save policy</button>
       </div>}
@@ -131,7 +131,7 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope}:{au
       {!view.audit.length && <p>No changes or cleanup runs yet.</p>}
       {view.audit.map((entry,i)=><div className="border-b pb-2" key={i}>
         <p className="font-medium">{entry.event} · {date(entry.created)}</p>
-        <p className="break-words text-slate-600">{entry.actor || 'System'} · {entry.details}{entry.event==='Automatic cleanup'?' · '+entry.deleted:''}</p>
+        <p className="break-words text-slate-600">{entry.actor || 'System'} · {entry.details}{(entry.event==='Automatic cleanup' || entry.event==='Manual cleanup')?' · '+entry.deleted:''}</p>
       </div>)}
     </div>}
   </section>;

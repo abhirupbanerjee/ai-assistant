@@ -46,11 +46,13 @@ async function check() {
       const thread={id:'one',title:'Meeting notes',categories:[],createdAt:new Date(),updatedAt:new Date()};
       const models=[{id:'local',displayName:'Local',enabled:true,isDefault:true}];
       let policy={enabled:false,uncategorizedDays:30,categorizedDays:180,protectPinned:true,notify:true,warningDays:7,revision:0,graceUntil:null};
-      let chats=[{id:'old',title:'Old notes',categorized:false,due:new Date(Date.now()+4*86400000).toISOString()}];
+      let manual=[{id:'old',title:'Old notes',categorized:false,due:new Date().toISOString()}];
+      let site={id:'site-id',name:'Test website',subdomain:'qa-site',stage:'plan',version:1,revision_inventory:'{}',history_json:'[]'};
+      const statuses=['not_run','failed','passed'];
+      let chats=[{id:'scheduled',title:'Scheduled notes',categorized:true,due:new Date(Date.now()+4*86400000).toISOString()}];
       const changes=[];
       const responses={
         '/api/auth/me':{role:'user',membershipRole:'org_admin'},
-        '/api/user/sites':{projects:[]},
         '/api/branding':{botName:'ABAI'},
         '/api/task-runs':{available:true,champ:true,dev:false,unread:0},
         '/api/user/subscriptions':{subscriptions:[{categoryId:1,categoryName:'AB',isActive:true},{categoryId:2,categoryName:'Research',isActive:true}]},
@@ -76,11 +78,20 @@ async function check() {
           policy={...body.policy,revision:1,graceUntil:null};
           return route.fulfill({json:{saved:true}});
         }
+        if(path==='/api/user/sites') {
+          if(req.method()==='GET')return route.fulfill({json:{projects:[site]}});
+          const {action,content}=req.postDataJSON();
+          if(action==='plan')site={...site,plan:content,stage:'design'};
+          if(action==='design')site={...site,design:content,stage:'build'};
+          if(action==='build')site={...site,stage:'preview',draft_revision:'r1'};
+          if(action==='verify')site={...site,history_json:JSON.stringify([{action:'smoke_'+statuses.shift(),revision:'r1',note:site.id}])};
+          return route.fulfill({json:{project:site}});
+        }
         if(path==='/api/threads/retention') {
           if(req.method()==='GET')return route.fulfill({json:req.url().includes('warnings=1')?
-            {count:chats.length,unassigned:false}:{scope:7,name:'AB',chats,policy,canViewUnassigned:true,canManage:true,hasMore:false}});
+            {count:chats.length,unassigned:false}:{scope:7,name:'AB',chats:req.url().includes('automatic=1')?chats:manual,policy,canViewUnassigned:true,canManage:true,hasMore:false}});
           changes.push(req.postDataJSON());
-          chats=[];
+          if(req.postDataJSON().action==='delete-reviewed')manual=[];else chats=[];
           return route.fulfill({json:{pinned:true}});
         }
         if(path==='/api/dev')return route.fulfill({status:403,json:{error:'Dev access is unavailable.'}});
@@ -100,16 +111,16 @@ async function check() {
       };
       await open('/admin?tab=settings&section=chat-retention&retentionScope=7');
       const field=name=>page.getByRole('spinbutton',{name,exact:true});
-      assert.equal(await field('Uncategorized chats').inputValue(),'30');
-      assert.equal(await field('Categorized chats').inputValue(),'180');
-      await page.getByLabel('Automatically delete inactive chats').check();
+      assert.equal(await field('Uncategorized chats · manual review').inputValue(),'30');
+      assert.equal(await field('Categorized chats · automatic').inputValue(),'180');
+      await page.getByLabel('Automatically delete inactive categorized chats').check();
       await click('Preview affected chats');
       await page.getByText(/seven-day grace/).waitFor();
       await fits();
       await snap('retention');
-      await field('Categorized chats').fill('120');
+      await field('Categorized chats · automatic').fill('120');
       assert.equal(await page.getByRole('button',{name:'Save policy'}).count(),0);
-      await field('Uncategorized chats').fill('45');
+      await field('Uncategorized chats · manual review').fill('45');
       await click('Preview affected chats');
       await click('Save policy');
       await page.getByText(/Policy saved/).waitFor();
@@ -155,24 +166,51 @@ async function check() {
       await page.getByText('New website',{exact:true}).waitFor();
       await fits();
       await snap('sites');
+      if(width===1280) {
+        await click(/Test website/);
+        await page.getByLabel(/Plan: requirements/).fill('Synthetic plan');
+        await click('Save plan and continue');
+        assert.equal(await page.getByLabel(/Design: visual/).inputValue(),'');
+        await page.getByLabel(/Design: visual/).fill('Separate design');
+        await click('Save design and continue');
+        await click('Build isolated preview');
+        for(const text of ['Preview check did not run','Preview check failed','Preview check passed']) {
+          await click(/Run preview check/);
+          await page.getByText(text,{exact:false}).waitFor();
+          await page.getByText(/Server browser check/).getByText(text.endsWith('run')?'not run':text.split(' ').pop(),{exact:true}).waitFor();
+          assert.equal(await page.getByRole('button',{name:/approve for deployment/}).isDisabled(),!text.endsWith('passed'));
+          assert.equal(await page.getByText('verify completed.').count(),0);
+        }
+      }
       await nav('Chat');
       assert.equal(await message.inputValue(),draft);
       await click(/due for deletion soon/);
-      await page.getByText('Old notes',{exact:true}).waitFor();
-      await click('Delete now');
-      await click('Cancel');
-      await page.keyboard.press('Escape');
-      assert.deepEqual(changes,[]);
-      await click('Recent chats');
-      await click('Storage & retention');
-      await page.getByText('Old notes',{exact:true}).waitFor();
-      await page.getByText('Uncategorized · 45 days',{exact:true}).waitFor();
-      await fits();
-      assert.match(await page.getByRole('link',{name:'Manage retention'}).getAttribute('href'),/retentionScope=7/);
-      await snap('cleanup');
+      await page.getByText('Scheduled notes',{exact:true}).waitFor();
+      assert.equal(await page.getByText('Delete now').count(),0);
       await click('Pin to keep');
       await page.getByText('No chats scheduled in this view.').waitFor();
-      assert.deepEqual(changes,[{action:'pin',id:'old',scope:7}]);
+      await page.keyboard.press('Escape');
+      await click('Recent chats');
+      const drawer=page.getByRole('dialog',{name:'Recent chats'});
+      await drawer.getByText('Meeting notes',{exact:true}).waitFor();
+      assert.ok(await drawer.evaluate(el=>el.parentElement===document.body && el.scrollWidth<=el.clientWidth &&
+        el.getBoundingClientRect().height===innerHeight && getComputedStyle(el).transform==='none' &&
+        (innerWidth>=640 || el.getBoundingClientRect().width===innerWidth)));
+      await snap('sidebar');
+      await click('Storage & retention');
+      await page.getByText('Old notes',{exact:true}).waitFor();
+      await page.getByText(/inactive for over 45 days/).waitFor();
+      await fits();
+      assert.match(await page.getByRole('link',{name:'Manage retention'}).getAttribute('href'),/retentionScope=7/);
+      await page.getByLabel('Old notes').check();
+      await snap('cleanup');
+      await click('Review deletion (1)');
+      await click('Cancel');
+      assert.deepEqual(changes,[{action:'pin',id:'scheduled',scope:7}]);
+      await click('Review deletion (1)');
+      await click('Permanently delete');
+      await page.getByText('No chats eligible for manual cleanup.').waitFor();
+      assert.deepEqual(changes[1],{action:'delete-reviewed',ids:['old'],scope:7});
       await page.keyboard.press('Escape');
       await click('Meeting notes');
       await page.waitForFunction(()=>document.querySelector('textarea[aria-label=Message]')?.value==='');

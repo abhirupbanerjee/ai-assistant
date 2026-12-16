@@ -59,7 +59,7 @@ function candidates(scope:number, p:Policy, user?:number, ids?:string[]) {
       (SELECT max(s.updated_at) FROM task_schedules s WHERE s.thread_id=t.id)
     ) + interval '24 hours' * (CASE WHEN k.categorized THEN ${p.categorizedDays}::int
         ELSE ${p.uncategorizedDays}::int END) AS expires,
-    (t.thread_kind<>'owned' OR (${p.protectPinned} AND t.is_pinned IS DISTINCT FROM 0)
+    (t.thread_kind<>'owned' OR ((NOT k.categorized OR ${p.protectPinned}) AND t.is_pinned IS DISTINCT FROM 0)
       OR t.created_at IS NULL OR t.updated_at IS NULL
       OR EXISTS (SELECT 1 FROM thread_categories tc JOIN categories c ON c.id=tc.category_id
         WHERE tc.thread_id=t.id AND c.organization_id IS DISTINCT FROM t.organization_id)
@@ -116,7 +116,7 @@ export async function reviewPolicy(db:Store,user:number,body:Record<string,unkno
     const old=await policyFor(tx,scope);
     if (old.revision!==revision) throw new RetentionError('Policy changed. Reload and preview again.',409);
     const counts=(await sql<Impact>`SELECT
-      count(*) FILTER (WHERE NOT protected AND expires<=now() AND NOT categorized)::int AS uncategorized,
+      count(*) FILTER (WHERE NOT protected AND expires<now() AND NOT categorized)::int AS uncategorized,
       count(*) FILTER (WHERE NOT protected AND expires<=now() AND categorized)::int AS categorized,
       count(*) FILTER (WHERE protected)::int AS protected
       FROM (${candidates(scope,policy)}) c`.execute(tx)).rows[0];
@@ -133,20 +133,22 @@ export async function reviewPolicy(db:Store,user:number,body:Record<string,unkno
         next_check=excluded.next_check,revision=chat_retention_policies.revision+1`.execute(tx);
     const actor=await tx.selectFrom('users').select('email').where('id','=',user).executeTakeFirstOrThrow();
     await record(tx,scope,policy.enabled?'Policy enabled or updated':'Policy disabled',
-      `${policy.uncategorizedDays} / ${policy.categorizedDays} days · pins ${policy.protectPinned?'protected':'included'} · warnings ${policy.notify?policy.warningDays+' days':'off'}${grace?' · 7-day grace period':''}`,0,actor.email);
+      `Manual after ${policy.uncategorizedDays} days · categorized after ${policy.categorizedDays} days · pins ${policy.protectPinned?'protected':'included'} · warnings ${policy.notify?policy.warningDays+' days':'off'}${grace?' · 7-day grace period':''}`,0,actor.email);
     return {saved:true};
   });
 }
 
-export async function personalView(db:Store,user:number,unassigned:boolean,offset:number):Promise<PersonalView> {
+export async function personalView(db:Store,user:number,unassigned:boolean,offset:number,automatic=false):Promise<PersonalView> {
   const active=await activeOrganization(db,user);
   const scope=unassigned ? 0 : active ?? 0;
   const policy=await policyFor(db,scope);
   const name=scope===0?'Unassigned chats':(await db.selectFrom('organizations').select('name')
     .where('id','=',scope).executeTakeFirst())?.name || 'Workspace';
-  const rows=policy.enabled ? (await sql<Expiring>`SELECT id,title,categorized,
-    greatest(expires,${policy.graceUntil}::timestamptz) AS due FROM (${candidates(scope,policy,user)}) c
-    WHERE NOT protected ORDER BY due,id LIMIT 51 OFFSET ${offset}`.execute(db)).rows : [];
+  const rows=automatic && !policy.enabled ? [] : (await sql<Expiring>`SELECT id,title,categorized,
+    CASE WHEN categorized THEN greatest(expires,${policy.graceUntil}::timestamptz) ELSE expires END AS due
+    FROM (${candidates(scope,policy,user)}) c
+    WHERE NOT protected AND ${automatic ? sql`categorized` : sql`NOT categorized AND expires<now()`}
+    ORDER BY due,id LIMIT 51 OFFSET ${offset}`.execute(db)).rows;
   const canManage=(await adminScopes(db,user)).some(w=>w.id===scope);
   return {scope,policy,name,canManage,chats:rows.slice(0,50),hasMore:rows.length>50,canViewUnassigned:active!==null};
 }
@@ -159,7 +161,7 @@ export async function retentionWarnings(db:Store,user:number) {
     const p=await policyFor(db,scope);
     if (!p.enabled || !p.notify) continue;
     const result=await sql<{n:number}>`SELECT count(*)::int AS n FROM (${candidates(scope,p,user)}) c
-      WHERE NOT protected AND greatest(expires,${p.graceUntil}::timestamptz)
+      WHERE categorized AND NOT protected AND greatest(expires,${p.graceUntil}::timestamptz)
         <=now()+interval '24 hours' * ${p.warningDays}::int`.execute(db);
     if (scope===0 && active!==null && !count && result.rows[0].n>0) unassigned=true;
     count+=result.rows[0].n;
@@ -170,14 +172,39 @@ export async function retentionWarnings(db:Store,user:number) {
 type Deleted = {id:string; email:string};
 type Cleanup = (email:string,ids:string[])=>Promise<void>;
 
+// Only the explicit selection is eligible. A stale selection rolls back as a
+// unit, so a refresh can never silently substitute other chats for reviewed IDs.
+export async function deleteReviewedChats(db:Store,user:number,scope:number,ids:unknown,cleanup:Cleanup) {
+  if (!Array.isArray(ids) || !ids.length || ids.length>50 || new Set(ids).size!==ids.length ||
+      ids.some(id=>typeof id!=='string' || !id || id.length>128)) {
+    throw new RetentionError('Select up to 50 distinct chats.');
+  }
+  const removed=await db.transaction().execute(async tx=>{
+    if (scope!==0 && await activeOrganization(tx,user)!==scope) throw new RetentionError('Workspace changed.',409);
+    await sql`SELECT pg_advisory_xact_lock_shared(178034,${scope}::int)`.execute(tx);
+    const policy=await policyFor(tx,scope);
+    await sql`SELECT id FROM threads WHERE user_id=${user} AND id IN (${sql.join(ids)})
+      AND organization_id IS NOT DISTINCT FROM ${scope||null}::int ORDER BY id FOR UPDATE`.execute(tx);
+    const result=await sql<Deleted>`DELETE FROM threads t USING (${candidates(scope,policy,user,ids)}) c
+      WHERE t.id=c.id AND NOT c.categorized AND NOT c.protected AND c.expires<now()
+      RETURNING t.id,c.email`.execute(tx);
+    if (result.rows.length!==ids.length) throw new RetentionError('Selection changed. Refresh and review again.',409);
+    await record(tx,scope,'Manual cleanup','Uncategorized chats removed',ids.length,result.rows[0].email);
+    return result.rows;
+  });
+  try { await cleanup(removed[0].email,removed.map(row=>row.id)); }
+  catch { await record(db,scope,'Cleanup failed','File cleanup failed for manual deletion'); }
+  return {deleted:removed.length};
+}
+
 async function deleteBatch(tx:Store,scope:number,p:Policy) {
   const ids=(await sql<{id:string}>`SELECT t.id FROM threads t JOIN (${candidates(scope,p)}) c ON t.id=c.id
-    WHERE NOT c.protected AND c.expires<=now()
+    WHERE c.categorized AND NOT c.protected AND c.expires<=now()
     ORDER BY c.expires,t.id LIMIT 50 FOR UPDATE OF t SKIP LOCKED`.execute(tx)).rows.map(r=>r.id);
   if (!ids.length) return [];
   // Re-read activity, ownership, pins and category links after acquiring locks.
   return (await sql<Deleted>`DELETE FROM threads t USING (${candidates(scope,p,undefined,ids)}) c
-    WHERE t.id=c.id AND NOT c.protected AND c.expires<=now() RETURNING t.id,c.email`.execute(tx)).rows;
+    WHERE t.id=c.id AND c.categorized AND NOT c.protected AND c.expires<=now() RETURNING t.id,c.email`.execute(tx)).rows;
 }
 
 export async function runRetention(db:Store, cleanup:Cleanup) {
@@ -195,7 +222,7 @@ export async function runRetention(db:Store, cleanup:Cleanup) {
         await sql`UPDATE chat_retention_policies SET next_check=now()+
           ${deleted.length===50?sql`interval '1 hour'`:sql`interval '24 hours'`}
           WHERE scope=${job.scope}`.execute(tx);
-        await record(tx,job.scope,'Automatic cleanup','Chats removed',deleted.length);
+        await record(tx,job.scope,'Automatic cleanup','Categorized chats removed',deleted.length);
         return {scope:job.scope,deleted};
       });
       if (!batch) break;

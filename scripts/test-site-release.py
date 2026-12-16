@@ -483,6 +483,12 @@ class DiagnosticTests(unittest.TestCase):
         self.assertIn('tls=invalid_or_untrusted', lines)
         self.assertIn('worker=ready_not_smoke_passed', lines)
 
+    def test_worker_scoped_preview_host(self):
+        self.worker_env.update(SITE_BASE_URL='https://sites.example.test', SITE_HOSTING_ENABLED='true', BROWSER_ALLOWLIST='')
+        self.assertTrue(self.check()[1])
+        self.worker_env['SITE_BASE_URL'] = 'https://other.example.test'
+        self.assertFalse(self.check()[1])
+
     def test_worker_allowlist_is_distinct(self):
         self.worker_env['BROWSER_ALLOWLIST'] = 'example.invalid'
         lines, ready = self.check()

@@ -131,7 +131,13 @@ def worker_status(docker, app_env, preview):
         app_secret = app_env.get('BROWSER_WORKER_SHARED_SECRET', '')
         if len(app_secret) < 16 or app_secret != worker_env.get('BROWSER_WORKER_SHARED_SECRET'):
             return 'shared_secret_mismatch'
-        if not host_allowed(preview, worker_env.get('BROWSER_ALLOWLIST', '')):
+        base = worker_env.get('SITE_BASE_URL') if worker_env.get('SITE_HOSTING_ENABLED') == 'true' else None
+        if base:
+            label, _, domain = preview.partition('.')
+            if (base.rstrip('/').lower() != 'https://' + domain or '--' in label[9:] or
+                    not re.fullmatch(r'preview--[a-z][a-z0-9-]{1,38}[a-z0-9]', label)):
+                return 'preview_host_not_allowed'
+        elif not host_allowed(preview, worker_env.get('BROWSER_ALLOWLIST', '')):
             return 'preview_host_not_allowed'
         health = docker.worker_health()
         if not health.get('ok'):

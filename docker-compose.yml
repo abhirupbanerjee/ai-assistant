@@ -228,6 +228,9 @@ services:
       - BROWSER_PROFILE_SECRET=${BROWSER_PROFILE_SECRET:-}
       - BROWSER_PROFILE_KEY=${BROWSER_PROFILE_KEY:-}
       - BROWSER_ALLOWLIST=${BROWSER_ALLOWLIST}
+      # Only /site-smoke can access a direct preview host under this HTTPS base.
+      - SITE_HOSTING_ENABLED=${SITE_HOSTING_ENABLED:-false}
+      - SITE_BASE_URL=${SITE_BASE_URL:-}
       - BROWSER_SESSION_TTL_MS=${BROWSER_SESSION_TTL_MS:-900000}
       - BROWSER_SCREENSHOT_INTERVAL_MS=${BROWSER_SCREENSHOT_INTERVAL_MS:-1000}
       # Chromium needs a writable home even with the read-only root filesystem.
