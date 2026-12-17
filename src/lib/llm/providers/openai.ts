@@ -9,6 +9,7 @@
  */
 
 import OpenAI from 'openai';
+import { recordProjectUsage } from '../../projects/usage';
 import { guardFallbackAfterOutput } from '../../llm-fallback-policy';
 import { resolveProviderCredentialForRequest, sharedProviderClientFactory } from '../../provider-credential';
 import { isUnsupportedThinkingParamError } from '@/lib/llm-thinking';
@@ -240,12 +241,15 @@ export async function streamOpenAICompletion(
   const interChunkTimeoutMs = options?.interChunkTimeoutMsOverride ?? streamingConfig.TOOL_TIMEOUT_MS;
   const firstChunkTimeoutMs = options?.firstChunkTimeoutMsOverride ?? FIRST_CHUNK_TIMEOUT_MS;
 
-  if (shouldUseOpenAIResponses(model, messages, options)) {
-    return streamOpenAIResponses(client, model, messages, {
+  const runResponses = async () => {
+    const result = await streamOpenAIResponses(client, model, messages, {
       ...options, firstChunkTimeoutMsOverride: firstChunkTimeoutMs,
       interChunkTimeoutMsOverride: interChunkTimeoutMs,
     });
-  }
+    recordProjectUsage(result.usage);
+    return result;
+  };
+  if (shouldUseOpenAIResponses(model, messages, options)) return runResponses();
   const compatibility = getModelCompatibility(model);
   const reasoningEffort = openAIReasoningEffort(model, options?.reasoningEffort);
 
@@ -314,6 +318,7 @@ export async function streamOpenAICompletion(
 
         // Usage may appear in final chunk with stream_options: { include_usage: true }
         if (chunk.usage) {
+          recordProjectUsage(chunk.usage);
           streamTotalTokens = chunk.usage.total_tokens ?? 0;
         }
 
@@ -423,11 +428,7 @@ export async function streamOpenAICompletion(
       && requestParams.tools
       && message.includes('function tools') && message.includes('reasoning_effort')) {
       console.warn('[OpenAI Direct] Re-routing to /v1/responses (function tools + reasoning_effort unsupported on chat completions)', { model: cleanModel });
-      return await streamOpenAIResponses(client, model, messages, {
-        ...options,
-        firstChunkTimeoutMsOverride: options?.firstChunkTimeoutMsOverride ?? firstChunkTimeoutMs,
-        interChunkTimeoutMsOverride: options?.interChunkTimeoutMsOverride ?? interChunkTimeoutMs,
-      });
+      return await runResponses();
     }
 
     // Retry without reasoning_effort if the model rejects it with function tools.

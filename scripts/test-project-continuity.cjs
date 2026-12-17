@@ -18,6 +18,7 @@ const {
   create,
   change,
   linkChat,
+  nameProjectChat,
   saveFile,
   saveDesign,
   current,
@@ -136,6 +137,12 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
     assert.equal(before.items.length, 4);
     assert.equal((await inventory(db, a, 'b')).items.length, 0);
     await change(db, a, p.id, 1, 'link', (tx) => linkChat(tx, p, 'b'));
+    await sql`UPDATE threads SET title='Test · New chat' WHERE id='b'`.execute(db);
+    await nameProjectChat(db, 'b', 2, 'Wrong owner');
+    await nameProjectChat(db, 'b', 1, 'Delivery  planning');
+    await nameProjectChat(db, 'b', 1, 'Must not overwrite');
+    assert.equal((await sql`SELECT title FROM threads WHERE id='b'`.execute(db)).rows[0].title,
+      'Test · Delivery planning');
     await assert.rejects(change(db, a, p.id, 1, 'stale', async () => {}));
     const snapshot = await inventory(db, a, 'b');
     assert.equal(snapshot.items.length, 4);
@@ -292,7 +299,12 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
     for (let i = 0; i < 6; i++)
       await saveFile(db, p, 'new' + i + '.txt', Buffer.from('Unrelated content'), 'upload');
     await drain();
-    const found = await collect(db, a, 'b', 'K052', resolve);
+    const question = 'Using only this private project, identify K052 and calculate it for each bank and the sector in Q3 2026';
+    const readFacts = (dev) => collect(db, a, 'b', question, resolve, undefined, {dev, sites: true});
+    assert.equal((await readFacts(false)).workbookFacts, undefined);
+    const found = await readFacts(true);
+    assert.equal(found.workbookFacts?.documentId, 'project:' + file.id);
+    assert.equal(found.workbookFacts.checks[0].expected, 4.8);
     assert.ok(found.evidence.some((e) => e.quote?.includes('K052')));
     const { recordOutput } = require('../src/lib/projects/provenance');
     await sql`INSERT INTO thread_outputs VALUES(800,'b','Executive.txt',10,now(),null)`.execute(db);
@@ -305,6 +317,8 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
     const record = (await sql`SELECT manifest FROM project_output_sources WHERE output_id=800`.execute(db))
       .rows[0].manifest;
     assert.ok(record.files.some((r) => r.id === 'project:' + file.id && r.digest === file.digest));
+    assert.deepEqual(record.files.find(r=>r.id==='project:'+file.id).ranges,
+      ['Metrics!A4:E4','Rows!A16:D16','Rows!A17:D17','Tests!A5:D5']);
     assert.doesNotMatch(JSON.stringify(record), /K052|quote/);
     assert.ok((await inventory(db, a, 'b')).items.some((i) => i.documentId === 'output:800'));
     const revised = await saveFile(
@@ -315,7 +329,8 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
       'new version',
     );
     await drain();
-    const fresh = await collect(db, a, 'b', 'K052', resolve);
+    const fresh = await readFacts(true);
+    assert.equal(fresh.workbookFacts, undefined);
     assert.ok(!fresh.evidence.some((e) => e.quote?.includes('K052')));
     assert.equal((await current(db, p)).stale, true);
     assert.ok(!fresh.files.some((f) => f.documentId === 'output:800'));

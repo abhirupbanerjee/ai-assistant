@@ -1,4 +1,5 @@
 'use client';
+import { interactivePreview, previewSandbox } from '@/lib/site-hosting/interactive-preview';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -581,8 +582,8 @@ export default function Projects() {
                         title="Private solution preview"
                         width={width}
                         height={800}
-                        sandbox="allow-scripts"
-                        srcDoc={html}
+                        sandbox={previewSandbox}
+                        srcDoc={interactivePreview(html)}
                       />
                     </div>
                   )}

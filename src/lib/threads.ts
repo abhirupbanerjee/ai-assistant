@@ -436,6 +436,10 @@ export async function addMessage(
     if (thread && thread.title === 'New Thread') {
       const newTitle = message.content.substring(0, 50) + (message.content.length > 50 ? '...' : '');
       await dbUpdateThreadTitle(threadId, newTitle);
+    } else if (thread?.title?.endsWith(' · New chat')) {
+      const { nameProjectChat } = await import('./projects/store');
+      const { getReadyDb } = await import('./db/kysely');
+      await nameProjectChat(await getReadyDb(), threadId, numericUserId, message.content);
     }
   }
 }

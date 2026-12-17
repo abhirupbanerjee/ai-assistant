@@ -251,6 +251,12 @@ export async function POST(request: NextRequest) {
         // Resolve effective model for this thread (thread override or global default)
         // Note: may be AUTO_MODEL_SENTINEL — resolved to concrete id below after context is available
         let effectiveModel = await getEffectiveModelForThread(threadId);
+        if (!effectiveModel) {
+          send({ type: 'error', code: 'NO_MODELS_AVAILABLE', message: 'Choose a model on an enabled route.', recoverable: false });
+          cleanup();
+          safeClose();
+          return;
+        }
         const requestStart = Date.now();
 
         send({ type: 'status', phase: 'init', content: getPhaseMessage('init') });
@@ -715,8 +721,8 @@ export async function POST(request: NextRequest) {
           } catch (err) {
             // Auto selection failed — fall back to global default
             console.error('[Auto] Model selection failed, falling back to default:', err);
-            const { getDefaultModel } = await import('@/lib/db/compat/enabled-models');
-            const defaultModel = await getDefaultModel();
+            const { getChatModels } = await import('@/lib/chat-models');
+            const defaultModel = (await getChatModels()).find(m => m.isDefault);
             effectiveModel = defaultModel?.id || null;
             if (!effectiveModel) {
               send({ type: 'error', code: 'NO_MODELS_AVAILABLE', message: 'No models available for Auto selection.', recoverable: false });

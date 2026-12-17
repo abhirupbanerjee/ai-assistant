@@ -6,7 +6,7 @@
  * the prompt context, tool routing, and skill matches to pick the best
  * available enabled model for that message.
  *
- * Core principle: Auto-selection runs ONLY when the user explicitly selects
+ * Core principle: When no active default is configured, unpinned chats also use
  * "Auto". A user who picks a specific model always gets that model.
  *
  * Ranking signals (in priority order):
@@ -17,11 +17,11 @@
  *   5. Weighted scoring — capability × wc + contextFit × wf + cost × wo + latency × wl
  */
 
-import { getActiveModels } from './db/compat/enabled-models';
-import { getRoutesSettings, getAutoToolModelMap, getModelScoringWeights } from './db/compat/config';
+import { getChatModels } from './chat-models';
+import { getAutoToolModelMap, getModelScoringWeights } from './db/compat/config';
 import { getAllModelP50Latencies } from './db/compat/model-latency';
 import { resolveToolRouting } from './tool-routing';
-import { isRoute2Model, isRoute3Model, isRoute5Model, isModelHealthy } from './llm-fallback';
+import { isModelHealthy } from './llm-fallback';
 import { AUTO_MODEL_SENTINEL } from './constants';
 import { deriveScores } from './auto-model-scores';
 import { DEPRECATED_MODELS } from './services/model-discovery';
@@ -157,17 +157,7 @@ function buildScoredModel(
  * @throws Error if no models are available at all
  */
 export async function selectBestModelDetailed(input: AutoSelectionInput): Promise<DetailedSelectionResult> {
-  const routesSettings = await getRoutesSettings();
-
-  // ── Step 1: Candidate pool ──
-  // Only active enabled models on enabled routes that are currently healthy
-  let candidates = (await getActiveModels()).filter(m => {
-    // Filter by route availability
-    // NOTE: Route 5 MUST be checked first — models may match multiple route prefixes
-    if (isRoute5Model(m.id)) return routesSettings.route5Enabled;
-    if (isRoute3Model(m.id)) return routesSettings.route3Enabled;
-    return routesSettings.route2Enabled;
-  }).filter(m => isModelHealthy(m.id));
+  let candidates = (await getChatModels()).filter(m => isModelHealthy(m.id));
 
   // Filter deprecated models — still in DB but shouldn't win Auto selection
   candidates = candidates.filter(m => !DEPRECATED_MODELS.has(m.id));

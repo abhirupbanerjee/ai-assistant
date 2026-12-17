@@ -1,4 +1,5 @@
 'use client';
+import { interactivePreview, previewSandbox } from '@/lib/site-hosting/interactive-preview';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import hljs from 'highlight.js';
@@ -232,8 +233,8 @@ export default function HtmlViewer({ artifact, containerRef }: HtmlViewerProps) 
             <iframe
               ref={previewFrameRef}
               title={`${artifact.title} — preview`}
-              sandbox="allow-scripts"
-              srcDoc={srcDoc}
+              sandbox={previewSandbox}
+              srcDoc={interactivePreview(srcDoc)}
               className="w-full h-full border-0 bg-white"
             />
           </div>
@@ -256,8 +257,8 @@ export default function HtmlViewer({ artifact, containerRef }: HtmlViewerProps) 
             <iframe
               ref={previewFrameRef}
               title={artifact.title}
-            sandbox="allow-scripts"
-            srcDoc={srcDoc}
+            sandbox={previewSandbox}
+            srcDoc={interactivePreview(srcDoc)}
             className="w-full h-full border-0 bg-white"
           />
         </div>

@@ -6,12 +6,23 @@ import type { Store, Project } from './context';
 export function sourceManifest(ctx: RequestContext) {
   const ref = ctx.projectEvidence;
   if (!ref?.project || !ctx.projectOwner || !ctx.threadId) return;
+  const facts = ref.workbookFacts;
+  const ranges = facts && [
+    ...facts.metrics.map((m) => m.range),
+    ...facts.rows.map((r) => r[0]),
+    ...facts.checks.map((t) => t.range),
+  ];
   return {
     version: ref.project.version,
     files: [
       ...ref.evidence
         .filter((x) => x.sourceVersion)
-        .map((x) => ({ id: x.documentId, digest: x.sourceVersion, page: x.page })),
+        .map((x) => ({
+          id: x.documentId,
+          digest: x.sourceVersion,
+          page: x.page,
+          ranges: facts?.documentId === x.documentId ? ranges : undefined,
+        })),
       ...(ctx.projectReads ?? []),
     ],
     chats: ref.prior.map((x) => ({ thread: x.chat, id: x.id, role: x.role, at: x.created })),
@@ -52,7 +63,14 @@ export async function linkedWork(db: Store, p: Project, access?: WorkAccess) {
   // Surface metadata only. The source systems still authorize inspection,
   // editing, preview, verification and release.
   const { rows: designs } = access.dev
-    ? await sql`SELECT d.revision,d.digest,d.approved IS NOT NULL AS approved,
+    ? await sql<{
+        revision: number;
+        digest: string;
+        approved: boolean;
+        name: string;
+        workbook_version: number;
+        stale: boolean;
+      }>`SELECT d.revision,d.digest,d.approved IS NOT NULL AS approved,
  f.name,f.revision AS workbook_version,NOT EXISTS(SELECT 1 FROM current_project_files c WHERE c.id=d.workbook) AS stale
  FROM project_designs d JOIN project_files f ON f.project=d.project AND f.id=d.workbook WHERE d.project=${p.id} ORDER BY d.revision DESC LIMIT 1`.execute(
         db,

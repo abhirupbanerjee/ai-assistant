@@ -1,4 +1,5 @@
 'use client';
+import { interactivePreview, previewSandbox } from '@/lib/site-hosting/interactive-preview';
 import {useEffect,useState} from 'react';
 import WebsiteBuilder from '../dev/WebsiteBuilder';
 import {SavedWebsite,type Saved} from './BuildReview';
@@ -61,7 +62,7 @@ export default function Prototypes(){
         <a className="underline" href={link(brief.id)}>Return to Dev</a></div>}
       {open && <>
         <p>Compare providers, switch roles and resolve the disputed case as Steward. This fixed example resets on reload. Design notes stay outside the generated site.</p>
-        <iframe className="h-[610px] w-full rounded-xl border" sandbox="allow-scripts" title="Synthetic dashboard" srcDoc={dashboard}/>
+        <iframe className="h-[610px] w-full rounded-xl border" sandbox={previewSandbox} title="Synthetic dashboard" srcDoc={interactivePreview(dashboard)}/>
         {saved?<><SavedWebsite saved={saved}/>
           {brief && <button className={button} disabled={busy||linked} onClick={()=>void attach()}>{linked?'Linked to Dev':'Link this revision to the design'}</button>}</>:
           <button className={primary} disabled={busy} onClick={()=>void save()}>Save private prototype</button>}

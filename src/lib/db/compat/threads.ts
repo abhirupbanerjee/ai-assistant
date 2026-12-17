@@ -265,14 +265,10 @@ export async function getEffectiveModelForThread(threadId: string): Promise<stri
     .where('id', '=', threadId)
     .executeTakeFirst();
 
-  if (thread?.selected_model) {
-    return thread.selected_model as string;
-  }
-
-  // No override — get default model from enabled_models
-  const { getDefaultModel } = await import('./enabled-models');
-  const defaultModel = await getDefaultModel();
-  return defaultModel?.id || null;
+  if (!thread) return null;
+  const { getChatModels, threadSelection } = await import('../../chat-models');
+  const choice = threadSelection(thread.selected_model, await getChatModels());
+  return choice.effectiveModelValid ? choice.effectiveModel : null;
 }
 
 export async function deleteThread(threadId: string): Promise<{ messageCount: number; uploadCount: number }> {

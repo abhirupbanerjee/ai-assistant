@@ -242,7 +242,7 @@ export default function ModelSelector({
     if (availableModels.length === 0) return 'No models';
 
     // Auto sentinel — show "Auto" label
-    if (selectedModel === AUTO_MODEL_SENTINEL) return 'Auto';
+    if (effectiveModel === AUTO_MODEL_SENTINEL) return 'Auto';
 
     if (!effectiveModel) {
       // No thread yet — show the default model name if available
@@ -270,7 +270,7 @@ export default function ModelSelector({
 
   // Check if using non-default model (Auto counts as non-default for styling)
   const isNonDefault = selectedModel !== null;
-  const isAutoSelected = selectedModel === AUTO_MODEL_SENTINEL;
+  const isAutoSelected = effectiveModel === AUTO_MODEL_SENTINEL;
   const strictError = strictSourceModelError(requireStrictSourceModel, effectiveModel,
     availableModels.some(model => model.id === effectiveModel && model.strictSourceCompatible === true));
 

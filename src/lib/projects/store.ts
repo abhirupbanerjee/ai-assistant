@@ -8,6 +8,18 @@ import { validateSolution, impact, type Solution } from './model';
 import { importWorkbook, workbook } from './workbook';
 
 export const stale = () => new SiteError('Project changed. Reload and check the current revision.', 409);
+// Only rename the project placeholder, including when a user renames the
+// thread concurrently with the first send.
+export async function nameProjectChat(db: Store, thread: string, owner: number, message: string) {
+  const words = message.replace(/\s+/g, ' ').trim();
+  if (!words) return;
+  const title = Array.from(words).slice(0, 50).join('');
+  await sql`UPDATE threads t SET title=p.name || ' · ' || ${title}
+    FROM project_chats c JOIN private_projects p ON p.id=c.project
+    WHERE c.thread=t.id AND t.id=${thread} AND t.user_id=${owner} AND p.owner=t.user_id
+      AND t.organization_id IS NOT DISTINCT FROM p.org AND t.title=p.name || ' · New chat'`.execute(db);
+}
+
 export async function linkChat(db: Store, p: Project, thread: string) {
   const r =
     await sql`INSERT INTO project_chats(thread,project) SELECT id,${p.id}::uuid FROM threads WHERE id=${thread} AND user_id=${p.owner}

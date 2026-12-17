@@ -165,16 +165,20 @@ export async function POST(request: NextRequest) {
       } catch (err) {
         // Auto selection failed — fall back to global default
         console.error('[Chat API] Auto model selection failed, falling back to default:', err);
-        const { getDefaultModel } = await import('@/lib/db/compat/enabled-models');
-        const defaultModel = await getDefaultModel();
+        const { getChatModels } = await import('@/lib/chat-models');
+        const defaultModel = (await getChatModels()).find(m => m.isDefault);
         effectiveModel = defaultModel?.id || null;
       }
+    }
+
+    if (!effectiveModel) {
+      return NextResponse.json({ error: 'Choose a model on an enabled route.' }, { status: 503 });
     }
 
     // Build models to try based on capabilities
     // Non-streaming route doesn't handle images, so no vision requirement
     const { models: modelsToTry } = await buildModelsToTry(
-      effectiveModel,  // Resolved model (or null if Auto failed with no default)
+      effectiveModel,  // Resolved model
       false,           // No vision requirement (images handled by streaming route)
       true             // Tools are enabled
     );

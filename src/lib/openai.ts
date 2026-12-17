@@ -40,6 +40,8 @@ import {
   type RequestBudget,
 } from './request-budget';
 import { directPdfRequest, validDocumentReceipt } from './docgen/delivery';
+import { projectTrace, recordProjectUsage } from './projects/usage';
+import { projectLookupOnly, lookupTools } from './projects/grounding';
 import { getToolDefinitions, TAVILY_TOOL_NAMES, executeTool, REQUEST_CLARIFICATION_TOOL } from './tools';
 import { resolveToolRouting } from './tool-routing';
 import { resolveSkills, determineToolChoice } from './skills/resolver';
@@ -298,6 +300,15 @@ function enforceRequestBudgetBeforeCall(opts: {
   useAnthropicDirect: boolean;
   callSite: string;
 }): void {
+  const trace = projectTrace();
+  if (trace) {
+    console.info('[Projects] model input estimates', {
+      trace, stage: opts.callSite,
+      schemaTokens: estimateToolSchemaTokens(opts.tools),
+      messageTokens: estimateMessagesTokens(opts.messages as Array<{ content: unknown; tool_calls?: unknown }>),
+      toolResultTokens: estimateMessagesTokens(opts.messages.filter(m => m.role === 'tool')),
+    });
+  }
   if (opts.useAnthropicDirect) {
     // Claude replays native signed thinking/tool blocks that do not exist in
     // the OpenAI-shaped mirror. Budget the actual transport history, plus the
@@ -1172,6 +1183,7 @@ async function streamOneCompletion(
 
       // Capture usage from final chunk (sent when include_usage is true)
       if (chunk.usage) {
+        recordProjectUsage(chunk.usage);
         streamTotalTokens = chunk.usage.total_tokens;
       }
 
@@ -1940,6 +1952,158 @@ export async function generateResponseWithTools(
     });
   }
 
+  // Apply tool routing to determine tool_choice
+  // Check both legacy tool-routing and skills-based tool routing
+  let toolChoice: 'auto' | 'required' | { type: 'function'; function: { name: string } } | undefined;
+  let toolChoiceAppliedByRouting = false;
+  // Map of tool name -> config override from skill-level tool_config_override
+  const toolConfigOverrides = new Map<string, Record<string, unknown>>();
+
+  if (effectiveEnableTools && tools && tools.length > 0) {
+    // Phase 6 optimization: short-circuit skills resolution when all
+    // skill-mappable tools are excluded (common for sub-agents with narrow
+    // allowlists, e.g., doc-executor only has doc_gen).
+    const allSkillToolsExcluded = excludeTools &&
+      excludeTools.length > 0 &&
+      [...SKILL_MAPPABLE_TOOLS].every(t => excludeTools.includes(t));
+
+    if (!allSkillToolsExcluded) {
+    // First, check skills-based tool routing (new unified system)
+    const skillsResult = await resolveSkills(categoryIds || [], userMessage);
+    if (skillsResult.toolRouting && skillsResult.toolRouting.matches.length > 0) {
+      // Filter out matches for excluded tools (e.g., web_search disabled via chat preferences)
+      const validMatches = skillsResult.toolRouting.matches.filter(
+        match => !excludeTools?.includes(match.toolName)
+      );
+
+      if (validMatches.length > 0) {
+        // Recalculate tool choice based on valid matches only
+        toolChoice = determineToolChoice(validMatches);
+        toolChoiceAppliedByRouting = true;
+
+        // Collect config overrides from valid matches only
+        for (const match of validMatches) {
+          if (match.configOverride) {
+            toolConfigOverrides.set(match.toolName, match.configOverride);
+          }
+        }
+
+        logger.info('Skills-based tool routing applied', {
+          matches: validMatches.map((m) => `${m.toolName}:${m.forceMode}`),
+          toolChoice:
+            typeof toolChoice === 'object' ? toolChoice.function.name : toolChoice,
+          hasConfigOverrides: toolConfigOverrides.size > 0,
+          excludedMatches: skillsResult.toolRouting.matches.length - validMatches.length,
+        });
+      } else if (skillsResult.toolRouting.matches.length > 0) {
+        // All matches were excluded - log for debugging
+        logger.info('Skills-based tool routing skipped - all matched tools excluded', {
+          originalMatches: skillsResult.toolRouting.matches.map((m) => `${m.toolName}:${m.forceMode}`),
+          excludeTools,
+        });
+      }
+    }
+
+    } // end if (!allSkillToolsExcluded)
+
+    // Fall back to legacy tool-routing rules if no skills-based routing matched
+    if (!toolChoiceAppliedByRouting) {
+      const routing = await resolveToolRouting(userMessage, categoryIds || []);
+
+      // Filter out matches for excluded tools
+      const validMatches = routing.matches.filter(
+        match => !excludeTools?.includes(match.toolName)
+      );
+
+      if (validMatches.length > 0) {
+        // Recalculate tool choice based on valid matches
+        // Use same logic as skills-based routing for consistency
+        const toolMatchesForChoice = validMatches.map(m => ({
+          skillId: 0, // Legacy routing doesn't have skill IDs
+          skillName: m.matchedPattern,
+          toolName: m.toolName,
+          forceMode: m.forceMode,
+        }));
+        toolChoice = determineToolChoice(toolMatchesForChoice);
+        toolChoiceAppliedByRouting = true;
+        logger.info('Legacy tool routing applied', {
+          matches: validMatches.map((m) => `${m.toolName}:${m.matchedPattern}`),
+          toolChoice:
+            typeof toolChoice === 'object' ? toolChoice.function.name : toolChoice,
+          excludedMatches: routing.matches.length - validMatches.length,
+        });
+      } else if (routing.matches.length > 0) {
+        // All matches were excluded - log for debugging
+        logger.info('Legacy tool routing skipped - all matched tools excluded', {
+          originalMatches: routing.matches.map((m) => `${m.toolName}:${m.matchedPattern}`),
+          excludeTools,
+        });
+      }
+    }
+  }
+
+  // Ollama small models can't reliably handle most tools and the tool definitions
+  // consume thousands of tokens. Keep only local-generation tools that don't need external APIs.
+  const isOllama = isOllamaModel(effectiveModel);
+  if (browserContext.browserMode && tools && (!toolChoiceAppliedByRouting || desktopOnly || cloudOnly || continuing)) {
+    const preferred = preferredBrowserTool(userMessage,browserContext.browserMode,!!browserContext.desktopGrant,
+      tools.map(tool => tool.function.name),activeBrowser);
+    if (preferred) {
+      toolChoice = { type:'function', function:{name:preferred} };
+      toolChoiceAppliedByRouting = true;
+    }
+  }
+  const directPdf = !continuing && !desktopOnly && !cloudOnly && directPdfRequest(userMessage) &&
+    tools?.some(tool => tool.function.name === 'doc_gen');
+  if (directPdf) {
+    toolChoice = {type:'function',function:{name:'doc_gen'}};
+    toolChoiceAppliedByRouting = true;
+  }
+  if (tools && !continuing && !toolChoiceAppliedByRouting && !activeBrowser && !desktopOnly && !cloudOnly &&
+      browserContext.projectEvidence?.project && browserContext.userMessage === userMessage &&
+      projectLookupOnly(userMessage)) {
+    tools = lookupTools(tools);
+  }
+  let effectiveToolChoice = toolChoice;
+  if (isOllama) {
+    if (tools?.length) {
+      const allowedTools = tools.filter(t => t.function?.name && OLLAMA_ALLOWED_TOOLS.has(t.function.name));
+      const strippedCount = tools.length - allowedTools.length;
+      tools = allowedTools.length > 0 ? allowedTools : undefined;
+      logger.info('Filtered tools for Ollama model', {
+        model: effectiveModel,
+        kept: allowedTools.length,
+        stripped: strippedCount,
+        allowed: Array.from(OLLAMA_ALLOWED_TOOLS),
+      });
+    }
+    logger.info('Ollama context configured', {
+      model: effectiveModel,
+      num_ctx: OLLAMA_NUM_CTX,
+      max_tokens: effectiveMaxTokens,
+    });
+  }
+
+  // Downgrade forced tool_choice for models that don't support it
+  const modelSupportsForcedTool = getModelCompatibility(effectiveModel)?.supportsForcedToolChoice
+    ?? await isModelForcedToolCapable(effectiveModel);
+  if (!modelSupportsForcedTool && (typeof effectiveToolChoice === 'object' || effectiveToolChoice === 'required')) {
+    const originalToolChoice = typeof effectiveToolChoice === 'object' ? effectiveToolChoice.function.name : effectiveToolChoice;
+    effectiveToolChoice = 'auto' as const;
+    logger.info('Downgraded tool_choice for model without forced-tool support', { model: effectiveModel, original: originalToolChoice });
+  }
+
+  // Inject request_clarification meta-tool when preflight skill is active OR
+  // when any kb_* tool is present (kb_read AMBIGUOUS confidence relies on it to
+  // ask the user which document they meant). Skipped for Ollama: small models
+  // struggle with meta-tools and context is already tight — kb_read degrades
+  // gracefully by returning candidates + a plain-text ask hint instead.
+  const hasKbTool = Boolean(tools?.some(t => t.function?.name?.startsWith('kb_')));
+  if ((enableClarification || hasKbTool) && modelSupportsTools && !isOllama) {
+    tools = [...(tools || []), REQUEST_CLARIFICATION_TOOL];
+  }
+
+  // Budget the schemas actually sent, preserving room for history and retrieved sources.
   const toolSchemaTokens = estimateToolSchemaTokens(tools ?? []);
   const truncationResult = truncateContextToBudget(
     context,
@@ -2059,152 +2223,6 @@ export async function generateResponseWithTools(
 
   // Tools were fetched (awaited) and exclude-filtered above, before context
   // truncation, so the schema estimate matches what the provider receives.
-
-  // Apply tool routing to determine tool_choice
-  // Check both legacy tool-routing and skills-based tool routing
-  let toolChoice: 'auto' | 'required' | { type: 'function'; function: { name: string } } | undefined;
-  let toolChoiceAppliedByRouting = false;
-  // Map of tool name -> config override from skill-level tool_config_override
-  const toolConfigOverrides = new Map<string, Record<string, unknown>>();
-
-  if (effectiveEnableTools && tools && tools.length > 0) {
-    // Phase 6 optimization: short-circuit skills resolution when all
-    // skill-mappable tools are excluded (common for sub-agents with narrow
-    // allowlists, e.g., doc-executor only has doc_gen).
-    const allSkillToolsExcluded = excludeTools &&
-      excludeTools.length > 0 &&
-      [...SKILL_MAPPABLE_TOOLS].every(t => excludeTools.includes(t));
-
-    if (!allSkillToolsExcluded) {
-    // First, check skills-based tool routing (new unified system)
-    const skillsResult = await resolveSkills(categoryIds || [], userMessage);
-    if (skillsResult.toolRouting && skillsResult.toolRouting.matches.length > 0) {
-      // Filter out matches for excluded tools (e.g., web_search disabled via chat preferences)
-      const validMatches = skillsResult.toolRouting.matches.filter(
-        match => !excludeTools?.includes(match.toolName)
-      );
-
-      if (validMatches.length > 0) {
-        // Recalculate tool choice based on valid matches only
-        toolChoice = determineToolChoice(validMatches);
-        toolChoiceAppliedByRouting = true;
-
-        // Collect config overrides from valid matches only
-        for (const match of validMatches) {
-          if (match.configOverride) {
-            toolConfigOverrides.set(match.toolName, match.configOverride);
-          }
-        }
-
-        logger.info('Skills-based tool routing applied', {
-          matches: validMatches.map((m) => `${m.toolName}:${m.forceMode}`),
-          toolChoice:
-            typeof toolChoice === 'object' ? toolChoice.function.name : toolChoice,
-          hasConfigOverrides: toolConfigOverrides.size > 0,
-          excludedMatches: skillsResult.toolRouting.matches.length - validMatches.length,
-        });
-      } else if (skillsResult.toolRouting.matches.length > 0) {
-        // All matches were excluded - log for debugging
-        logger.info('Skills-based tool routing skipped - all matched tools excluded', {
-          originalMatches: skillsResult.toolRouting.matches.map((m) => `${m.toolName}:${m.forceMode}`),
-          excludeTools,
-        });
-      }
-    }
-
-    } // end if (!allSkillToolsExcluded)
-
-    // Fall back to legacy tool-routing rules if no skills-based routing matched
-    if (!toolChoiceAppliedByRouting) {
-      const routing = await resolveToolRouting(userMessage, categoryIds || []);
-
-      // Filter out matches for excluded tools
-      const validMatches = routing.matches.filter(
-        match => !excludeTools?.includes(match.toolName)
-      );
-
-      if (validMatches.length > 0) {
-        // Recalculate tool choice based on valid matches
-        // Use same logic as skills-based routing for consistency
-        const toolMatchesForChoice = validMatches.map(m => ({
-          skillId: 0, // Legacy routing doesn't have skill IDs
-          skillName: m.matchedPattern,
-          toolName: m.toolName,
-          forceMode: m.forceMode,
-        }));
-        toolChoice = determineToolChoice(toolMatchesForChoice);
-        toolChoiceAppliedByRouting = true;
-        logger.info('Legacy tool routing applied', {
-          matches: validMatches.map((m) => `${m.toolName}:${m.matchedPattern}`),
-          toolChoice:
-            typeof toolChoice === 'object' ? toolChoice.function.name : toolChoice,
-          excludedMatches: routing.matches.length - validMatches.length,
-        });
-      } else if (routing.matches.length > 0) {
-        // All matches were excluded - log for debugging
-        logger.info('Legacy tool routing skipped - all matched tools excluded', {
-          originalMatches: routing.matches.map((m) => `${m.toolName}:${m.matchedPattern}`),
-          excludeTools,
-        });
-      }
-    }
-  }
-
-  // Ollama small models can't reliably handle most tools and the tool definitions
-  // consume thousands of tokens. Keep only local-generation tools that don't need external APIs.
-  const isOllama = isOllamaModel(effectiveModel);
-  if (browserContext.browserMode && tools && (!toolChoiceAppliedByRouting || desktopOnly || cloudOnly || continuing)) {
-    const preferred = preferredBrowserTool(userMessage,browserContext.browserMode,!!browserContext.desktopGrant,
-      tools.map(tool => tool.function.name),activeBrowser);
-    if (preferred) {
-      toolChoice = { type:'function', function:{name:preferred} };
-      toolChoiceAppliedByRouting = true;
-    }
-  }
-  const directPdf = !continuing && !desktopOnly && !cloudOnly && directPdfRequest(userMessage) &&
-    tools?.some(tool => tool.function.name === 'doc_gen');
-  if (directPdf) {
-    toolChoice = {type:'function',function:{name:'doc_gen'}};
-    toolChoiceAppliedByRouting = true;
-  }
-  let effectiveToolChoice = toolChoice;
-  if (isOllama) {
-    if (tools?.length) {
-      const allowedTools = tools.filter(t => t.function?.name && OLLAMA_ALLOWED_TOOLS.has(t.function.name));
-      const strippedCount = tools.length - allowedTools.length;
-      tools = allowedTools.length > 0 ? allowedTools : undefined;
-      logger.info('Filtered tools for Ollama model', {
-        model: effectiveModel,
-        kept: allowedTools.length,
-        stripped: strippedCount,
-        allowed: Array.from(OLLAMA_ALLOWED_TOOLS),
-      });
-    }
-    logger.info('Ollama context configured', {
-      model: effectiveModel,
-      num_ctx: OLLAMA_NUM_CTX,
-      max_tokens: effectiveMaxTokens,
-    });
-  }
-
-  // Downgrade forced tool_choice for models that don't support it
-  const modelSupportsForcedTool = getModelCompatibility(effectiveModel)?.supportsForcedToolChoice
-    ?? await isModelForcedToolCapable(effectiveModel);
-  if (!modelSupportsForcedTool && (typeof effectiveToolChoice === 'object' || effectiveToolChoice === 'required')) {
-    const originalToolChoice = typeof effectiveToolChoice === 'object' ? effectiveToolChoice.function.name : effectiveToolChoice;
-    effectiveToolChoice = 'auto' as const;
-    logger.info('Downgraded tool_choice for model without forced-tool support', { model: effectiveModel, original: originalToolChoice });
-  }
-
-  // Inject request_clarification meta-tool when preflight skill is active OR
-  // when any kb_* tool is present (kb_read AMBIGUOUS confidence relies on it to
-  // ask the user which document they meant). Skipped for Ollama: small models
-  // struggle with meta-tools and context is already tight — kb_read degrades
-  // gracefully by returning candidates + a plain-text ask hint instead.
-  const hasKbTool = Boolean(tools?.some(t => t.function?.name?.startsWith('kb_')));
-  if ((enableClarification || hasKbTool) && modelSupportsTools && !isOllama) {
-    tools = [...(tools || []), REQUEST_CLARIFICATION_TOOL];
-  }
 
   const modelThinkingCapable = await isModelThinkingCapable(effectiveModel);
   const thinkingProfile = buildThinkingRequestProfile({
