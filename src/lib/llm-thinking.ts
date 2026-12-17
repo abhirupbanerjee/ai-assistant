@@ -1,3 +1,4 @@
+import { resolveEffort, type EffortRequest } from './effort';
 import { getModelCompatibility, normalizeModelId } from './model-compatibility';
 
 export type ThinkingStreamField = 'reasoning_content' | 'thinking' | 'think_tags';
@@ -55,6 +56,7 @@ export function isClaudeAdaptiveThinkingModel(modelId: string): boolean {
   if (getModelCompatibility(modelId)?.reasoningMode === 'adaptive') return true;
   const id = normalizeModelId(modelId);
   return (
+    /^claude-(opus-5|haiku-5-5|mythos-5(?:-[12])?)$/.test(id) ||
     id.startsWith('claude-opus-4-7') ||
     id.startsWith('claude-opus-4-8') ||
     id.startsWith('claude-fable-5') ||
@@ -174,8 +176,19 @@ export function buildThinkingRequestProfile(options: {
   maxTokens?: number;
   toolsEnabled?: boolean;
   forcePlain?: boolean;
+  effort?: EffortRequest;
 }): ThinkingRequestProfile {
   const compatibility = getModelCompatibility(options.modelId);
+  if (options.effort) {
+    const resolved = resolveEffort(options.modelId, options.forcePlain ? { mode:'off' } : options.effort, options.maxTokens);
+    const native = resolved.params;
+    const replay = /^(kimi-|deepseek-|claude-)/.test(normalizeModelId(options.modelId)) || options.modelId.startsWith('fireworks/');
+    return {
+      capable: resolved.supported, enabled: resolved.enabled, defaultEnabled: !!compatibility?.alwaysThinking,
+      requestParams: native, streamFields: resolved.enabled ? ['thinking','reasoning_content','think_tags'] : [],
+      requiresThinkingStatePreservation: resolved.enabled && replay,
+    };
+  }
   // Explicit capabilities supersede stale discovery flags. Legacy models keep their old gates.
   const capable = Boolean(compatibility) || (Boolean(options.thinkingCapable) && isLikelyThinkingCapableModel(options.modelId) && !isOpenAIOFamilyModel(options.modelId));
   const defaultEnabled = capable && isDefaultThinkingEnabledModel(options.modelId);

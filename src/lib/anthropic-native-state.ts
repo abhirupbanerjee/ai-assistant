@@ -58,7 +58,17 @@ export function applyAnthropicRequestPolicy<T extends {
   output_config?: Anthropic.OutputConfig; tool_choice?: Anthropic.ToolChoice;
 }>(params: T): T {
   const policy = getModelCompatibility(params.model);
-  if (policy?.reasoningMode !== 'adaptive') return params;
+  if (policy?.reasoningMode !== 'adaptive') {
+    if (!params.thinking || params.thinking.type === 'disabled') return params;
+    const enabled = { ...params };
+    delete enabled.temperature;
+    delete enabled.top_p;
+    delete enabled.top_k;
+    if (enabled.tool_choice?.type === 'any' || enabled.tool_choice?.type === 'tool') {
+      enabled.tool_choice = { type: 'auto' };
+    }
+    return enabled;
+  }
   const result = { ...params };
   if (!policy.supportsPrefill && result.messages.at(-1)?.role === 'assistant') {
     throw new Error('This Claude model does not support assistant prefills; end the request with a user/tool-result turn');

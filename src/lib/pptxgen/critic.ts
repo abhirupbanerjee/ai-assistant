@@ -1,0 +1,237 @@
+import { posix } from 'node:path';
+import { DOMParser } from '@xmldom/xmldom';
+import { extractPdfPages, inspect } from '../artifact-preview/validation';
+import { openPackage } from '../projects/office';
+import type { PresentationReview } from '@/types/pptx-gen';
+import { styled } from './composition';
+import type { Frame } from './storyboard';
+
+const compact = (v: string) =>
+  v
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s\u00ad\u200b]/gu, '');
+const all = (e: Document | Element, key: string) => Array.from(e.getElementsByTagName(key));
+const content = (node: Element) =>
+  all(node, 'a:t')
+    .map((t) => t.textContent ?? '')
+    .join('');
+export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Promise<PresentationReview> {
+  const issues: string[] = [],
+    warnings: string[] = [];
+  const zip = openPackage(bytes);
+  const xml = (path: string) => new DOMParser().parseFromString(zip.readAsText(path), 'application/xml');
+  const size = all(xml('ppt/presentation.xml'), 'p:sldSz')[0];
+  const pt = (e: Element, key: string) => Number(e.getAttribute(key)) / 12700;
+  const width = pt(size, 'cx'),
+    height = pt(size, 'cy');
+  const pages = pdf ? await extractPdfPages(pdf, true) : [];
+  const count = all(xml('ppt/presentation.xml'), 'p:sldId').length;
+  if (count !== frames.length || (pdf && pages.length !== count)) issues.push('Slide count changed.');
+  for (const [i, frame] of frames.entries()) {
+    const prefix = 'Slide ' + (i + 1) + ' · ';
+    const doc = xml('ppt/slides/slide' + (i + 1) + '.xml');
+    const page = pages[i],
+      layout = page?.layout;
+    const parts = all(doc, 'a:t').map((v) => v.textContent || '');
+    const body = compact(parts.join(''));
+    const visible = compact(page?.text ?? '');
+    const expect = (v: string) => {
+      const token = compact(v);
+      if (token && (!body.includes(token) || (pdf && !visible.includes(token))))
+        issues.push(prefix + 'Missing or clipped content: ' + v.slice(0, 60));
+    };
+    if (frame.type !== 'image') expect(frame.title);
+    if (styled.has(frame.type)) {
+      if (frame.description) expect(frame.description);
+      if (frame.content && ['content', 'title', 'closing'].includes(frame.type)) expect(frame.content);
+      if (frame.hero) {
+        expect(frame.hero.value);
+        expect(frame.hero.label);
+      }
+      for (const item of frame.stats ?? []) {
+        expect(item.value);
+        expect(item.label);
+        if (item.caption) expect(item.caption);
+      }
+      for (const step of frame.processData?.steps ?? []) {
+        expect(step.title);
+        if (step.description) expect(step.description);
+      }
+      for (const item of frame.iconGridData?.items ?? []) {
+        expect(item.title);
+        expect(item.desc);
+      }
+    }
+    if (/https?:\/\/preview--|image prompt|lorem ipsum|\[Chart:|data missing/i.test(parts.join(' ')))
+      issues.push(prefix + 'Unresolved placeholder or preview address.');
+    if (frame.type === 'table') {
+      const rows = all(doc, 'a:tr');
+      const expected = [frame.tableData!.headers, ...frame.tableData!.rows];
+      if (expected.length !== rows.length) issues.push(prefix + 'Missing table rows.');
+      expected.forEach((r, j) => {
+        const cells = rows[j] ? all(rows[j], 'a:tc') : [];
+        if (cells.length !== r.length || r.some((v, k) => compact(String(v)) !== compact(content(cells[k]))))
+          issues.push(prefix + 'Table cells changed.');
+      });
+    }
+    if (frame.type === 'chart') {
+      const rels = all(xml('ppt/slides/_rels/slide' + (i + 1) + '.xml.rels'), 'Relationship');
+      const id = all(doc, 'c:chart')[0]?.getAttribute('r:id');
+      const target = rels.find((r) => r.getAttribute('Id') === id)?.getAttribute('Target');
+      const path = target ? posix.resolve('/ppt/slides', target).slice(1) : '';
+      if (!path || !zip.getEntry(path)) issues.push(prefix + 'Editable chart missing.');
+      else {
+        const chart = xml(path),
+          series = all(chart, 'c:ser'),
+          expected = frame.chartData!;
+        const chartRel = xml(posix.join(posix.dirname(path), '_rels', posix.basename(path) + '.rels'));
+        const sheet = all(chartRel, 'Relationship')
+          .find((r) => r.getAttribute('Target')?.endsWith('.xlsx'))
+          ?.getAttribute('Target');
+        if (!sheet || !zip.getEntry(posix.resolve('/', posix.dirname(path), sheet).slice(1)))
+          issues.push(prefix + 'Editable workbook missing.');
+        const labels = (e: Element, tag: string) =>
+          all(e, tag).flatMap((a) => all(a, 'c:v').map((v) => v.textContent ?? ''));
+        if (
+          series.length !== expected.series.length ||
+          series.some((s, k) => {
+            const values = labels(s, 'c:val'),
+              categories = labels(s, 'c:cat');
+            return (
+              labels(s, 'c:tx')[0] !== expected.series[k].name ||
+              values.length !== expected.categories.length ||
+              categories.length !== expected.categories.length ||
+              values.some(
+                (v, j) =>
+                  Number(v) !== expected.series[k].values[j] || categories[j] !== expected.categories[j],
+              )
+            );
+          })
+        )
+          issues.push(prefix + 'Chart data differs from the plan.');
+      }
+    }
+    if (
+      frame.type === 'process' &&
+      (all(doc, 'p:grpSp').length !== frame.processData!.steps.length ||
+        all(doc, 'a:endCxn').length !== frame.processData!.steps.length - 1)
+    )
+      issues.push(prefix + 'Missing diagram connection.');
+    const destination =
+      frame.jump?.slide ?? (styled.has(frame.type) && count > 1 ? (i + 1 === count ? 1 : i + 2) : undefined);
+    if (destination) {
+      const rel = xml('ppt/slides/_rels/slide' + (i + 1) + '.xml.rels');
+      const links = all(doc, 'a:hlinkClick').map((e) => e.getAttribute('r:id'));
+      if (
+        !all(rel, 'Relationship').some(
+          (r) =>
+            links.includes(r.getAttribute('Id')) &&
+            r.getAttribute('Target') === 'slide' + destination + '.xml',
+        )
+      )
+        issues.push(prefix + 'Broken navigation.');
+    }
+    if (
+      frame.capture &&
+      (!all(doc, 'p:pic').some(
+        (pic) => all(pic, 'p:cNvPr')[0]?.getAttribute('name') === 'Evidence capture',
+      ) ||
+        (pdf && !layout?.images))
+    )
+      issues.push(prefix + 'Missing dashboard capture.');
+    for (const shape of [...all(doc, 'p:sp'), ...all(doc, 'p:graphicFrame'), ...all(doc, 'p:pic')]) {
+      const off = all(shape, 'a:off')[0],
+        ext = all(shape, 'a:ext').find((e) => e.hasAttribute('cx'));
+      if (!off || !ext) continue;
+      const x = pt(off, 'x'),
+        y = pt(off, 'y'),
+        w = pt(ext, 'cx'),
+        h = pt(ext, 'cy');
+      if (x < -1 || y < -1 || x + w > width + 1 || y + h > height + 1)
+        issues.push(prefix + 'Object outside the canvas.');
+      if (shape.tagName === 'p:sp' && layout) {
+        const raw = compact(content(shape));
+        for (const box of layout.boxes) {
+          const label = compact(box.text);
+          if (label.length < 5 || label !== raw) continue;
+          const top = height - box.y - box.height;
+          if (
+            Math.abs(box.x - x) < 6 &&
+            Math.abs(top - y) < h &&
+            (box.x + box.width > x + w + 3 || height - box.y > y + h + 4)
+          )
+            issues.push(prefix + 'Text extends beyond its shape.');
+        }
+      }
+    }
+    if (!pdf) continue;
+    // Compare every paragraph, including actions and the page marker, rather
+    // than matching a handful of numbers anywhere in a rendered document.
+    const remaining = new Map<string, number>();
+    for (const node of all(doc, 'a:p')) {
+      const v = compact(content(node));
+      if (v.length > 0) remaining.set(v, (remaining.get(v) ?? 0) + 1);
+    }
+    for (const [v, repeats] of remaining) {
+      if (visible.split(v).length - 1 < repeats)
+        issues.push(prefix + 'Missing rendered text: ' + v.slice(0, 55));
+    }
+    if (!layout?.boxes.length || Math.abs(layout.width / layout.height - width / height) > 0.02) {
+      issues.push(prefix + 'Missing or distorted page.');
+      continue;
+    }
+    for (const [j, b] of layout.boxes.entries()) {
+      if (b.x < -1 || b.y < -1 || b.x + b.width > layout.width + 1 || b.y + b.height > layout.height + 2)
+        issues.push(prefix + 'Text crosses the page boundary.');
+      if (b.height < 8.5) warnings.push(prefix + 'Review small labels.');
+      for (let k = 0; k < j; k++) {
+        const a = layout.boxes[k];
+        if (
+          Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 4 &&
+          Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 0.55 * Math.min(a.height, b.height)
+        ) {
+          issues.push(prefix + 'Overlapping text.');
+          break;
+        }
+      }
+    }
+  }
+  return {
+    passed: !issues.length,
+    issues: [...new Set(issues)].slice(0, 20),
+    warnings: [...new Set(warnings)],
+    repairs: [],
+    pages: pdf ? pages.length : count,
+    verified: issues.length ? 'draft' : pdf ? 'render' : 'structure',
+  };
+}
+export async function reviewExport(
+  bytes: Buffer,
+  frames: Frame[],
+  signal: AbortSignal,
+  converter?: (b: Buffer) => Promise<Buffer>,
+) {
+  const review = await critique(bytes, frames);
+  if (!review.passed) return { review };
+  if (!converter && process.env.ARTIFACT_PREVIEW_ENABLED !== 'true') {
+    review.passed = false;
+    review.verified = 'draft';
+    review.issues.push('Render service disabled. Check this draft before sharing.');
+    return { review };
+  }
+  try {
+    await inspect(bytes, 'pptx', signal);
+    const pdf = converter
+      ? await converter(bytes)
+      : await (await import('../artifact-preview/provider')).convert(bytes, 'pptx', signal);
+    return { review: await critique(bytes, frames, pdf), pdf };
+  } catch (error) {
+    signal.throwIfAborted();
+    if (converter) throw error;
+    review.passed = false;
+    review.verified = 'draft';
+    review.issues.push('Render service could not verify this draft.');
+    return { review };
+  }
+}

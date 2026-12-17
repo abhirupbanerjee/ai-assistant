@@ -458,14 +458,8 @@ export async function getMessages(
     return [];
   }
 
-  const dbMessages = await dbGetMessagesForThread(threadId);
-  const messages = dbMessages.map(toMessage);
-
-  if (limit && limit > 0) {
-    return messages.slice(-limit);
-  }
-
-  return messages;
+  const dbMessages = await dbGetMessagesForThread(threadId, limit);
+  return dbMessages.map(toMessage);
 }
 
 /**

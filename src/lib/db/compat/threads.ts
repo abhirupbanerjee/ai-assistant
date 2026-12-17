@@ -4,6 +4,7 @@
  * Uses Kysely query builder for PostgreSQL.
  */
 
+import { getRequestContext } from '../../request-context';
 import { activeOrganization } from '../../active-membership';
 import { getDb, transaction } from '../kysely';
 import { v4 as uuidv4 } from 'uuid';
@@ -481,9 +482,10 @@ export async function getMessageById(messageId: string): Promise<ParsedMessage |
   return parseMessage(msg as DbMessage);
 }
 
-export async function getMessagesForThread(threadId: string): Promise<ParsedMessage[]> {
+export async function getMessagesForThread(threadId: string, limit?: number): Promise<ParsedMessage[]> {
   const db = await getDb();
-  const messages = await db
+  const recent = limit !== undefined && Number.isSafeInteger(limit) && limit > 0;
+  const query = db
     .selectFrom('messages')
     .select([
       'id',
@@ -504,11 +506,11 @@ export async function getMessagesForThread(threadId: string): Promise<ParsedMess
       'created_at',
     ])
     .where('thread_id', '=', threadId)
-    .orderBy('created_at', 'asc')
+    .orderBy('created_at', recent ? 'desc' : 'asc')
     // Tie-break identical timestamps (second-precision on imported rows) so
     // the loaded order matches deleteMessagesFromPoint's anchor positioning.
-    .orderBy('id', 'asc')
-    .execute();
+    .orderBy('id', recent ? 'desc' : 'asc');
+  const messages = recent ? (await query.limit(limit).execute()).reverse() : await query.execute();
 
   return messages.map((msg) => parseMessage(msg as DbMessage));
 }
@@ -638,7 +640,8 @@ export async function addThreadOutput(
   expiresAt?: string | null
 ): Promise<DbThreadOutput> {
   const db = await getDb();
-  const result = await db
+  const ctx = getRequestContext();
+  const insert = (tx: typeof db) => tx
     .insertInto('thread_outputs')
     .values({
       thread_id: threadId,
@@ -653,7 +656,15 @@ export async function addThreadOutput(
     .returning(['id', 'thread_id', 'message_id', 'filename', 'filepath', 'file_type', 'file_size', 'created_at'])
     .executeTakeFirstOrThrow();
 
-  return result as DbThreadOutput;
+  if (ctx.projectEvidence?.project && ctx.threadId === threadId) {
+    const { recordOutput } = await import('../../projects/provenance');
+    return db.transaction().execute(async tx => {
+      const result = await insert(tx);
+      await recordOutput(tx, ctx, result.id, threadId);
+      return result as DbThreadOutput;
+    });
+  }
+  return await insert(db) as DbThreadOutput;
 }
 
 export async function getThreadOutputById(outputId: number): Promise<DbThreadOutput | undefined> {

@@ -9,6 +9,7 @@
 
 import type { AgentTask, AgentModelConfig, PlannerResponse } from '@/types/agent';
 import type { SubagentConfig } from '../db/compat/agent-config';
+import { getRequestContext } from '../request-context';
 import { generateWithModelFallback, getModelForRole } from './llm-router';
 import { resolveModelForRole } from './auto-role';
 import { parsePlannerResponse } from './json-parser';
@@ -76,6 +77,7 @@ export async function createPlan(
     // Generate plan
     const response = await generateWithModelFallback(plannerModel, prompt, {
       systemPrompt,
+      effort: { mode: getRequestContext().effort?.mode ?? 'auto', stage: 'plan' },
       temperature: 0.3, // Moderate creativity for planning
       thinkingEnabled: plannerModel.thinking_enabled === true,
     });
@@ -233,6 +235,7 @@ If ALL checks PASS, respond with: {"reflection": "pass"}`;
   try {
     const response = await generateWithModelFallback(plannerModel, prompt, {
       systemPrompt: 'You are a plan quality reviewer. Check the plan against the checklist and either confirm it passes or provide a corrected plan.',
+      effort: { mode: getRequestContext().effort?.mode ?? 'auto', stage: 'critic' },
       temperature: 0.2,
       thinkingEnabled: plannerModel.thinking_enabled === true,
     });

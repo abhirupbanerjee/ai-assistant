@@ -26,7 +26,8 @@ import { tavilyWebSearch } from '../tools/tavily';
 import { xlsxGenTool } from '../tools/xlsx-gen';
 import { pptxGenTool } from '../tools/pptx-gen';
 import { diagramGenTool } from '../tools/diagram-gen';
-import { runWithContextAsync } from '../request-context';
+import { runWithContextAsync, getRequestContext } from '../request-context';
+import { storyInstructions } from '../pptxgen/editorial';
 import { resolveSkills } from '../skills/resolver';
 import { getCategoryBySlug } from '../db/compat/categories';
 import { AVAILABLE_TOOLS, isToolEnabled } from '../tools';
@@ -1254,7 +1255,7 @@ async function executePptxGenTool(
   const depContext = buildDependencyContext(task, plan);
   const prompt = `Generate a professional presentation for: ${task.description}
 
-${depContext}
+${depContext}\n\n${storyInstructions}
 
 SLIDE-TYPE SELECTION PRIORITY — prefer visual/structured slides over plain text.
 Plain "content" slides are a LAST-RESORT fallback, never the default.
@@ -1309,10 +1310,10 @@ Available slide types and required fields:
 
 All slide types support optional "description" and "speakerNotes".
 
-For content fallback slides, pick an icon emoji matching the topic (e.g. 💡, 📊, 🎯, ⚙️, 🛡️, 👥).
+Supply evidence, takeaway and optional jump {label,slide} per slide.
 
-Respond with JSON: { "title": "...", "slides": [ { "type": "...", "title": "...", ...per-type fields... } ] }`;
-  const response = await generateWithModelFallback(executorModel, prompt, { temperature: 0.4 });
+Respond with JSON: { "brief":{"audience":"...","purpose":"pitch","decision":"..."}, "title": "...", "slides": [ { "type": "...", "title": "...", ...per-type fields... } ] }`;
+  const response = await generateWithModelFallback(executorModel, prompt, { temperature: 0.4,effort:{mode:getRequestContext().effort?.mode??'auto',stage:'plan'} });
 
   try {
     const extracted = extractJSON(response.content);
@@ -1329,7 +1330,7 @@ Respond with JSON: { "title": "...", "slides": [ { "type": "...", "title": "..."
     const userId = (plan as any).user_id || (plan as any).userId;
 
     const result = await runWithContextAsync(
-      { threadId, userId },
+      { threadId, userId,browserModel: response.provider === executorModel.provider && executorModel.model.endsWith(response.model) ? executorModel.model : undefined },
       () => pptxGenTool.execute(data)
     );
 
@@ -1337,9 +1338,9 @@ Respond with JSON: { "title": "...", "slides": [ { "type": "...", "title": "..."
     if (parsed.success && parsed.document) {
       callbacks?.onArtifact?.({ type: 'artifact', subtype: 'document', data: parsed.document });
       return {
-        content: `Presentation generated: ${parsed.document.filename} (${parsed.document.fileSizeFormatted})`,
-        tokens_used: response.tokens_used,
-        llm_calls: 1,
+        content: JSON.stringify({document:parsed.document,review:parsed.review}),
+        tokens_used: response.tokens_used + (parsed.review?.critic?.tokens ?? 0),
+        llm_calls: parsed.review?.critic ? 2 : 1,
         model_used: response.model || executorModel.model,
       };
     }

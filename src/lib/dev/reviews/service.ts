@@ -42,8 +42,11 @@ async function participant(db:Store,org:number|null,email?:string){
 async function currentMembers(db:Store,org:number|null,e:Entry){
   if(org===null)return true;
   const actors=[e.owner,e.reviewer,e.risk].filter((x):x is number=>x!==null);
-  const {rows}=await sql`SELECT user_id FROM organization_memberships WHERE organization_id=${org}
-    AND status='active' AND user_id IN (${sql.join(actors)})`.execute(db);
+  // Match devAccess for owners. Assigned reviewers and risk owners still need active membership.
+  const {rows}=await sql`SELECT u.id FROM users u WHERE u.id IN (${sql.join(actors)})
+    AND ((u.id=${e.owner} AND u.role='super_admin') OR EXISTS (
+      SELECT 1 FROM organization_memberships m
+      WHERE m.user_id=u.id AND m.organization_id=${org} AND m.status='active'))`.execute(db);
   return rows.length===actors.length;
 }
 async function sourceProject(db:Store,user:number,s:Scope,target:Target){

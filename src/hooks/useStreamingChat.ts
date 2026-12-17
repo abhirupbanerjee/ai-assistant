@@ -1135,6 +1135,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
           customToneName: preferences?.responseTone === 'custom' ? preferences?.customToneName || undefined : undefined,
           customToneInstruction: preferences?.responseTone === 'custom' ? preferences?.customToneInstruction || undefined : undefined,
           showCitationTrajectory: preferences?.showCitationTrajectory,
+          effortMode: preferences?.effortMode,
           thinkingEnabled: preferences?.thinkingEnabled,
           toolHints: preferences?.toolHints,
           agentMention: preferences?.agentMention,

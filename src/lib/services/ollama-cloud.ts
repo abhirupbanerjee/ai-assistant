@@ -242,7 +242,7 @@ export async function callOllamaCloud(
     temperature?: number;
     maxTokens?: number;
     stream?: boolean;
-    think?: boolean;
+    think?: boolean | string;
   }
 ): Promise<Response> {
   const apiKey = await getOllamaCloudApiKey();

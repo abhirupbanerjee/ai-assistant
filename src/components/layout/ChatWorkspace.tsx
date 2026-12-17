@@ -262,6 +262,22 @@ function HomeContent({scope, visible, onThreadChange}: Props) {
     onThreadChange?.(activeThread?.id);
   }, [activeThread?.id, onThreadChange]);
 
+  const requestedThread = searchParams.get('thread');
+  useEffect(() => {
+    if (!visible || !requestedThread) return;
+    const controller = new AbortController();
+    fetch('/api/threads/'+encodeURIComponent(requestedThread), { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) throw new Error();
+        const next = await response.json();
+        if (controller.signal.aborted || next.id !== requestedThread) return;
+        setActiveThread(next);
+        window.history.replaceState(null, '', '/chat');
+      })
+      .catch(() => { if (!controller.signal.aborted) window.alert('This conversation is unavailable.'); });
+    return () => controller.abort();
+  }, [visible, requestedThread]);
+
   const filesRequested = searchParams.get('files') === '1';
   const openThreads = mobileMenu?.openThreadsMenu;
   useEffect(() => {

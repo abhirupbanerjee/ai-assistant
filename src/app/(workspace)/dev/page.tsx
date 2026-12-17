@@ -211,7 +211,7 @@ export default function DevPage() {
     <div className="mx-auto max-w-6xl space-y-6">
       <nav className="flex flex-wrap items-center justify-between gap-3 text-slate-600">
         {selected ? <button className="inline-flex items-center gap-2" onClick={()=>{if (canLeave(dirty)) void reset();}}>
-          <ArrowLeft size={16}/>All projects</button> : <span>Dev</span>}
+          <ArrowLeft size={16}/>All projects</button> : <a href="/projects" className="text-blue-700 hover:underline">Private projects and solution design</a>}
         {catalog && <span className="inline-flex items-center gap-2 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 font-medium text-violet-900"><LockKeyhole size={14}/>{catalog.changes?"Supervised changes":catalog.reviews?"Read-only source":"Read-only"}</span>}
       </nav>
       {!selected && !catalog?.reviews && <header><h1 className="text-4xl font-semibold tracking-tight">Projects</h1>

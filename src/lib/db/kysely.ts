@@ -1,3 +1,5 @@
+import { migrateProjectSearch } from './project-search-migration';
+import { migrateProjects } from './projects-migration';
 import {migrateDevReviews} from './dev-review-migration';
 import { migrateChatRetention, runRetention } from '../chat-retention';
 import { migrateTaskRuns } from './task-run-migration';
@@ -39,6 +41,7 @@ pgTypes.setTypeParser(1114, (val: string) => val); // timestamp
 pgTypes.setTypeParser(1184, (val: string) => val); // timestamptz
 
 // Singleton instance
+let stopProjectIndex: (() => void) | undefined;
 let browserCleanup: ReturnType<typeof setInterval> | undefined;
 let db: Kysely<DB> | null = null;
 let initialization: Promise<void> | null = null;
@@ -91,6 +94,10 @@ export async function getDb(): Promise<Kysely<DB>> {
     void cleanup();
     browserCleanup = setInterval(cleanup, 3600000);
     browserCleanup.unref();
+    if (process.env.PRIVATE_PROJECTS_ENABLED !== 'false' && process.env.PROJECT_INDEX_WORKER !== 'false') {
+      const { startProjectIndex } = await import('../projects/indexer');
+      stopProjectIndex = startProjectIndex(candidate);
+    }
   } catch (error) {
     db = null;
     await candidate.destroy();
@@ -2638,6 +2645,8 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await runMigration(database, '2026-12-14-site-release-coordination', migrateSiteReleaseCoordination);
   await runMigration(database, '2026-12-14-site-storage-checkpoint', migrateSiteStorageCheckpoint);
   await runMigration(database, '2026-12-14-site-revision-inventory', migrateSiteRevisionInventory);
+  await runMigration(database, '2026-12-17-private-projects-v1', migrateProjects);
+  await runMigration(database, '2026-12-17-project-search-v2', migrateProjectSearch);
 
   // ── Phase B: durable extracted-source storage for chat uploads ──────
   // Originals live on disk (thread_uploads.filepath); these tables persist
@@ -2758,6 +2767,7 @@ export async function closeDb(): Promise<void> {
   if (initialization) await initialization;
   if (db) {
     clearInterval(browserCleanup);
+    stopProjectIndex?.();
     await db.destroy();
     db = null;
     console.log('[Kysely] Database connection closed');

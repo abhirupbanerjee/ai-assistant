@@ -20,9 +20,8 @@ export async function getSiteBySubdomain(subdomain: string) {
   return (await getReadyDb()).selectFrom('site_projects').selectAll().where('subdomain', '=', subdomain).where('deleting', '=', false).executeTakeFirst();
 }
 export async function createSiteProject(ownerId: number, name: string, brief: string, subdomain?: string,
-  initial?: (project:SiteProject)=>Promise<SitePatch>) {
-  const db = await getReadyDb();
-  return db.transaction().execute(async trx => {
+  initial?: (project:SiteProject)=>Promise<SitePatch>, transaction?: Kysely<DB>) {
+  const create = async (trx: Kysely<DB>) => {
     // Serialize reservations/quotas per owner, including concurrent chat requests.
     await sql`SELECT pg_advisory_xact_lock(72821, ${ownerId})`.execute(trx);
     const count = await trx.selectFrom('site_projects').select(({ fn }) => fn.countAll().as('n')).where('owner_id', '=', ownerId).executeTakeFirstOrThrow();
@@ -35,7 +34,8 @@ export async function createSiteProject(ownerId: number, name: string, brief: st
     // Dev can attach a validated first preview under the same owner quota lock.
     if (initial) return updateOn(trx,row,await initial(row),'build');
     return row;
-  });
+  };
+  return transaction ? create(transaction) : (await getReadyDb()).transaction().execute(create);
 }
 export type SitePatch = Partial<Pick<SiteProject, 'stage' | 'plan' | 'design' | 'draft_revision' | 'live_revision' | 'approved_revision' | 'paused' | 'seed_epoch' | 'deleting' | 'storage_checkpoint' | 'revision_inventory'>>;
 /** Compare-and-swap: approval always refers to the exact draft that was previewed. */

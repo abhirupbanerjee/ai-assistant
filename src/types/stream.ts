@@ -432,6 +432,7 @@ export interface ChatPreferences {
   customToneInstruction?: string;
   showSources: boolean;
   showCitationTrajectory: boolean;
+  effortMode?: import('../lib/effort').EffortMode;
   thinkingEnabled: boolean;
   toolHints?: string[]; // Transient slash command hints for this message only
   agentMention?: string; // Transient @ agent mention for this message only (agent id)
@@ -453,6 +454,7 @@ export const DEFAULT_CHAT_PREFERENCES: ChatPreferences = {
   verbosity: 'balanced',
   showSources: true,
   showCitationTrajectory: true,
+  effortMode: 'auto',
   thinkingEnabled: false,
 };
 
@@ -495,6 +497,7 @@ export interface StreamChatRequest {
   /** Transient custom persona instruction for `responseTone: 'custom'` (never persisted). */
   customToneInstruction?: string;
   showCitationTrajectory?: boolean; // default: true
+  effortMode?: import('../lib/effort').EffortMode;
   thinkingEnabled?: boolean; // default: false unless model-specific UI default enables it
   toolHints?: string[]; // Transient slash command hints for this message only
   agentMention?: string; // Transient @ agent mention for this message only (agent id)

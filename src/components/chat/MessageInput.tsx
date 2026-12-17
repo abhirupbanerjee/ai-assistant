@@ -27,7 +27,7 @@ import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useDraftPersistence } from '@/hooks/useDraftPersistence';
 import { useInputState } from '@/hooks/useInputState';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
-import { isDefaultThinkingEnabledModel } from '@/lib/llm-thinking';
+import { readEffort, effortModes, resolveEffort } from '@/lib/effort';
 
 interface UrlSourceInfo {
   filename: string;
@@ -154,7 +154,6 @@ const MessageInput = memo(function MessageInput({
   const [knownCommandKeys, setKnownCommandKeys] = useState<Set<string>>(new Set());
   const [pipelineModeState, setPipelineModeState] = useState<PipelineMode>('strict');
   const triggerSpanRef = useRef<TriggerSpan | null>(null);
-  const lastModelIdRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -238,8 +237,8 @@ const MessageInput = memo(function MessageInput({
     if (preferences.webSearchEnabled) {
       features.push({ icon: <Globe size={12} />, label: 'Web Search' });
     }
-    if (currentModelInfo?.thinkingCapable && preferences.thinkingEnabled) {
-      features.push({ icon: <Brain size={12} />, label: 'Thinking' });
+    if (preferences.effortMode && preferences.effortMode !== 'auto') {
+      features.push({ icon: <Brain size={12} />, label: 'Effort · ' + (preferences.effortMode === 'off' ? 'minimum' : preferences.effortMode) });
     }
     if (preferences.targetLanguage !== 'en') {
       features.push({
@@ -263,7 +262,7 @@ const MessageInput = memo(function MessageInput({
       });
     }
     return features;
-  }, [mode, preferences.webSearchEnabled, preferences.thinkingEnabled, preferences.targetLanguage, preferences.showSources, currentUploads.length, currentModelInfo?.thinkingCapable, artifactComments.length]);
+  }, [mode, preferences.webSearchEnabled, preferences.effortMode, preferences.targetLanguage, preferences.showSources, currentUploads.length, currentModelInfo?.thinkingCapable, artifactComments.length]);
 
 
   // aria-live state announcements — announce input state transitions to screen readers
@@ -333,28 +332,13 @@ const MessageInput = memo(function MessageInput({
     onPreferencesChange({ ...preferences, showSources: enabled });
   }, [preferences, onPreferencesChange]);
 
-  const handleThinkingToggle = useCallback(() => {
-    if (!currentModelInfo?.thinkingCapable) return;
-    onPreferencesChange({ ...preferences, thinkingEnabled: !preferences.thinkingEnabled });
-  }, [currentModelInfo?.thinkingCapable, onPreferencesChange, preferences]);
-
   const handleModelInfoChange = useCallback((model: { id: string; thinkingCapable?: boolean } | null, ready: boolean) => {
-    const nextModel = model && ready
-      ? { id: model.id, thinkingCapable: Boolean(model.thinkingCapable) }
-      : null;
-    setCurrentModelInfo(nextModel);
-
-    const nextModelId = nextModel?.id ?? null;
-    if (lastModelIdRef.current === nextModelId) return;
-    lastModelIdRef.current = nextModelId;
-
-    const nextThinkingEnabled = nextModel?.thinkingCapable
-      ? isDefaultThinkingEnabledModel(nextModel.id)
-      : false;
-    if (preferences.thinkingEnabled !== nextThinkingEnabled) {
-      onPreferencesChange({ ...preferences, thinkingEnabled: nextThinkingEnabled });
-    }
-  }, [onPreferencesChange, preferences]);
+    setCurrentModelInfo(model && ready ? {id:model.id, thinkingCapable:Boolean(model.thinkingCapable)} : null);
+  }, []);
+  const effort = resolveEffort(currentModelInfo?.id ?? '', {mode: preferences.effortMode ?? 'auto', task:message});
+  const effortHint = effort.supported
+    ? 'Reasoning effort • ' + effort.tier + ' → ' + String(effort.value) + '. Minimum turns thinking off where supported.'
+    : 'Reasoning effort depends on the selected model. Unknown models keep provider defaults.';
 
   const handleSubmit = useCallback(() => {
     if (!message.trim() || isSubmitDisabled || startingThread.current) return;
@@ -770,22 +754,15 @@ const MessageInput = memo(function MessageInput({
             }}/>
           {inputState!=='focused-write' && categoryChipSlot}
           <div className="contents">
-            {currentModelInfo?.thinkingCapable && (
-              <button
-                type="button"
-                onClick={handleThinkingToggle}
-                disabled={disabled || !modelReady}
-                className={`p-2 rounded-lg transition-colors ${
-                  preferences.thinkingEnabled
-                    ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
-                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'
-                } ${disabled || !modelReady ? 'opacity-50 cursor-not-allowed' : ''}`}
-                title={preferences.thinkingEnabled ? 'Thinking mode on' : 'Thinking mode off'}
-                aria-label={preferences.thinkingEnabled ? 'Disable thinking mode' : 'Enable thinking mode'}
-                aria-pressed={preferences.thinkingEnabled}
-              >
-                <Brain size={18} />
-              </button>
+            {currentModelInfo && (
+              <label className="inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300" title={effortHint}>
+                <Brain size={16} />
+                <select aria-label="Reasoning effort" className="max-w-24 bg-transparent py-1"
+                  disabled={disabled || !modelReady} value={preferences.effortMode ?? 'auto'}
+                  onChange={e => onPreferencesChange({ ...preferences, effortMode: readEffort(e.target.value), thinkingEnabled: e.target.value !== 'off' })}>
+                  {effortModes.map(mode => <option key={mode} value={mode}>{mode === 'off' ? 'Minimum' : mode[0].toUpperCase()+mode.slice(1)}</option>)}
+                </select>
+              </label>
             )}
             {/* Phase 5: pipeline mode toggle — visible only when a pipeline is detected */}
             {knownAgentIds.size > 0 && message.includes('@') && (() => {

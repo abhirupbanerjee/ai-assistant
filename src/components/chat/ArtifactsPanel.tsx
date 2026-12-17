@@ -1,5 +1,6 @@
 'use client';
 
+import ProjectFiles from './ProjectFiles';
 import { useState, useCallback, useMemo } from 'react';
 import {
   ChevronRight,
@@ -314,6 +315,7 @@ export default function ArtifactsPanel({
         </button>
       </div>
 
+      <ProjectFiles key={threadId} thread={threadId}/>
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
         {totalCount === 0 ? (

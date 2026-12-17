@@ -25,6 +25,7 @@ import { resolveSkillsForTask, resolveExecutorModelForTask } from './executor';
 import { createSubagentApprovalResolver } from '@/lib/streaming/subagent-approval-resolver';
 import { generateToolCompletionWithFallback } from '@/lib/openai';
 import { copyToolCompletionState } from '@/lib/tool-completion-state';
+import { runWithContextAsync } from '@/lib/request-context';
 import { getAnthropicNativeContent } from '@/lib/anthropic-native-state';
 import { getOpenAIResponsesOutput } from '@/lib/llm/providers/openai-responses';
 import { getModelCompatibility } from '@/lib/model-compatibility';
@@ -570,7 +571,9 @@ export async function runSubagentTaskLoop(
       let result: string;
       const startTime = Date.now();
       try {
-        result = await tool.execute(approvedArgs);
+        result = toolName === 'pptx_gen'
+          ? await runWithContextAsync({browserModel: actualModelUsed}, () => tool.execute(approvedArgs))
+          : await tool.execute(approvedArgs);
         callbacks?.onToolEnd?.(toolName, true, Date.now() - startTime, undefined, task.id);
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);

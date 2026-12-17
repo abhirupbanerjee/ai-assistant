@@ -29,7 +29,7 @@ for (const [model, mandatory, effort, mode] of MODELS) {
       alwaysThinking: mandatory,
       defaultEffort: effort,
       allowedEfforts: model === 'claude-opus-5-5' ? ['low', 'medium', 'high', 'xhigh', 'max']
-        : adaptive ? ['low', 'medium', 'high', 'max']
+        : adaptive ? ['low', 'medium', 'high', 'xhigh', 'max']
         : mandatory ? ['low', 'medium', 'high', 'xhigh', 'max']
           : ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
       reasoningMode: mode,

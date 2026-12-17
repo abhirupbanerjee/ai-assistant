@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Files, HelpCircle, LogOut, Menu, Settings, User, X } from 'lucide-react';
+import { Files, FolderOpen, HelpCircle, LogOut, Menu, Settings, User, X } from 'lucide-react';
 import BotIcon from '@/components/ui/BotIcon';
 import TaskCenter from '@/components/chat/TaskCenter';
 import WorkspaceNav from './WorkspaceNav';
@@ -63,6 +63,7 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
         <WorkspaceNav pathname={pathname} thread={thread}/>
         <div id="workspace-actions" className={(menu?'flex':'hidden')+' absolute inset-x-0 top-[calc(7.25rem+env(safe-area-inset-top))] max-h-[65dvh] flex-1 flex-col overflow-y-auto border-b bg-slate-50 px-4 pb-3 shadow-md md:static md:flex md:max-h-none md:overflow-visible md:border-0 md:p-0 md:shadow-none'}>
           <p className="mb-1 mt-5 px-2 text-xs font-medium uppercase tracking-widest text-slate-500 md:mt-8">Shared workspace</p>
+          <Link className={item} onClick={()=>setMenu(false)} href={thread && chat ? '/projects?thread='+encodeURIComponent(thread) : '/projects'}><FolderOpen size={17}/>Private projects</Link>
           <TaskCenter/>
           <Link className={item} onClick={()=>setMenu(false)} href="/chat?files=1"><Files size={17}/>Files & outputs</Link>
           <div className="mt-auto pt-6">

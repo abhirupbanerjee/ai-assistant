@@ -342,6 +342,23 @@ for (const capped of [false, true]) {
   });
 }
 
+test('Auto applies the planned effort through optional Claude native tool replay', async () => {
+  const mock = claudeMock([claudeMessage(1), claudeMessage(2, 'end_turn')]);
+  const api = harness({ getAnthropicClient: async () => mock.client,
+    getRequestContext: () => ({effort: {mode:'auto', task:'prepare a presentation'}}),
+    resolveToolRouting: async () => ({matches:[{toolName:'inspect',forceMode:'required'}]}) });
+  await api.generateResponseWithTools('system', [], '', 'prepare a presentation', true, [], undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, 'claude-sonnet-4-6');
+  assert.equal(mock.requests.length,2);
+  for (const request of mock.requests) {
+    assert.equal(request.thinking?.type,'adaptive');
+    assert.equal(request.output_config?.effort,'high');
+    assert.ok(!('temperature' in request));
+  }
+  assert.deepEqual(mock.requests[0].tool_choice,{type:'auto'});
+  assert.deepEqual(mock.requests[1].messages[1].content,claudeMessage(1).content);
+});
+
 test('legacy Claude main tool turns still disable thinking', async () => {
   const mock = claudeMock([claudeMessage(1, 'end_turn')]);
   const api = harness({ getAnthropicClient: async () => mock.client, isModelThinkingCapable: async () => true });

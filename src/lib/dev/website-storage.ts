@@ -28,7 +28,7 @@ export async function preview(project:SiteProject,source:unknown,first:boolean):
   }
 }
 
-export async function createWebsite(user:number,name:string,brief:string,html:string,slug?:string) {
+export async function createWebsite(user:number,name:string,brief:string,html:string,slug?:string,transaction?:import('kysely').Kysely<import('../db/db-types').DB>) {
   hostingConfig();
   if (!name.trim() || name.length>100 || !brief.trim() || brief.length>4000 || !html.trim() ||
       Buffer.byteLength(html)>131072 || html.includes('\0') || Buffer.from(html).toString()!==html ||
@@ -36,7 +36,7 @@ export async function createWebsite(user:number,name:string,brief:string,html:st
     throw new SiteError('Check the site name, brief, HTML size and possible credentials.');
   const build=prepareHostedBuild(name,{files:{'index.html':html}});
   validateBuild(build);
-  return receipt(await createSiteProject(user,name.trim(),brief.trim(),slug,p=>preview(p,build,true)));
+  return receipt(await createSiteProject(user,name.trim(),brief.trim(),slug,p=>preview(p,build,true),transaction));
 }
 
 export async function reviseWebsite(user:number,site:string,version:number,head:string,path:string,draft:string) {

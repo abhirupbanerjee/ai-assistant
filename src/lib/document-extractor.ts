@@ -17,7 +17,7 @@ import { extractTextWithMistral } from './mistral-ocr';
 import { extractTextWithAzureDI } from './azure-document-intelligence';
 import pdf from 'pdf-parse';
 import mammoth from 'mammoth';
-import ExcelJS from 'exceljs';
+import { readWorkbook, readSlides } from './projects/office';
 import { OfficeParser } from 'officeparser';
 import { getOcrSettings } from './db/compat/config';
 import type { OcrProvider } from './db/compat/config';
@@ -315,10 +315,8 @@ export async function extractText(
   // TIER 0.5c: PPTX files (structured slides, no OCR needed)
   if (isPptx(mimeType)) {
     try {
-      console.log(`[Tier 0.5] Attempting officeparser extraction for ${filename}...`);
-      const result = await extractWithOfficeParser(buffer);
-      console.log(`[Tier 0.5] officeparser succeeded: ${result.text.length} chars`);
-      return result;
+      const pages = readSlides(buffer);
+      return { pages, numPages: pages.length, text: pages.map(p => p.text).join('\n\n'), provider: 'officeparser' };
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Unknown error';
       console.warn(`[Tier 0.5] officeparser failed for ${filename}: ${msg}`);
@@ -483,31 +481,8 @@ async function extractWithMammoth(buffer: Buffer): Promise<ExtractionResult> {
 // ============================================
 
 async function extractWithExcelJS(buffer: Buffer): Promise<ExtractionResult> {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer as unknown as ExcelJS.Buffer);
-
-  const pages: ExtractedPage[] = [];
-  const allText: string[] = [];
-
-  workbook.eachSheet((sheet, sheetId) => {
-    const rows: string[] = [];
-    sheet.eachRow((row) => {
-      const cells = row.values as (string | number | null | undefined)[];
-      const rowText = cells
-        .slice(1) // exceljs row.values is 1-indexed (index 0 is empty)
-        .filter(v => v != null)
-        .map(v => String(v).trim())
-        .filter(v => v.length > 0)
-        .join('\t');
-      if (rowText) rows.push(rowText);
-    });
-    const sheetText = rows.join('\n');
-    if (sheetText.trim()) {
-      pages.push({ pageNumber: sheetId, text: `[Sheet: ${sheet.name}]\n${sheetText}` });
-      allText.push(`[Sheet: ${sheet.name}]\n${sheetText}`);
-    }
-  });
-
+  const pages = await readWorkbook(buffer);
+  const allText = pages.map(page => page.text);
   const text = allText.join('\n\n');
   if (!text.trim()) throw new Error('exceljs extracted empty text from XLSX');
 

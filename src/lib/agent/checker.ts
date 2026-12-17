@@ -203,12 +203,12 @@ function verifyToolOutput(
     }
 
     case 'pptx_gen': {
-      const hasFile = resultLC.includes('presentation generated') || resultLC.includes('.pptx');
-      const hasFailed = resultLC.includes('failed') || resultLC.includes('error');
-      if (hasFile && !hasFailed) {
-        return { status: 'approved', confidence_score: 100, notes: 'Presentation generated successfully', tokens_used: 0 };
-      }
-      return { status: 'needs_review', confidence_score: 0, notes: hasFailed ? 'Presentation generation failed' : 'No presentation output detected', tokens_used: 0 };
+      try {
+        const {document,review}=JSON.parse(result);
+        if(document?.id && review?.verified==='render' && review.passed===true && review.pages===document.slideCount && review.issues?.length===0 && review.warnings?.length===0)
+          return {status:'approved',confidence_score:100,notes:'Presentation passed rendered review',tokens_used:0};
+      } catch { /* A filename alone cannot establish quality. */ }
+      return {status:'needs_review',confidence_score:0,notes:'Inspect the presentation and its design review.',tokens_used:0};
     }
 
     case 'podcast_gen': {

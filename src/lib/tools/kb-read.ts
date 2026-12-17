@@ -51,6 +51,9 @@ interface KbReadArgs {
   page_start?: number;
   page_end?: number;
   from_char?: number;
+  sheet?: string;
+  cells?: string;
+  source_version?: string;
   cursor?: string;
 }
 
@@ -92,6 +95,7 @@ async function executeKbRead(args: KbReadArgs): Promise<string> {
   // upload: executeUploadRead returns null (fall through to the KB path)
   // when the filename matches no upload, so KB reads still work unchanged.
   const ctx = getRequestContext();
+  if (/^(output|project|linked):/.test(documentId)) return (await import('../projects/context')).readLinked(ctx, documentId, args);
   if (isUploadOnDemandEnabled() && ctx.threadId) {
     const uploadOnly = Boolean(documentId || cursor);
     const rangeOnly = !filename && (args?.page_start !== undefined || args?.from_char !== undefined);
@@ -404,12 +408,12 @@ export const kbReadTool: ToolDefinition = {
     function: {
       name: 'kb_read',
       description:
-        'Read the content of a specific document from the knowledge base (by filename) or of a file uploaded to this thread (by document_id). ' +
+        'Read the content of a specific document from the knowledge base (by filename) or of a thread upload, generated output or project file (by document_id). ' +
         'Use this AFTER kb_summary to retrieve the actual text of a document you have identified. ' +
         'Returns the document content with page numbers for citation. ' +
         'Always prefer this over web_search for documents that exist in the knowledge base or were uploaded in this thread. ' +
         "Pass the filename or a recognizable part of it (e.g. 'CMS RFP' matches 'FINAL-1-CMS-RFP-September-2024.pdf'), " +
-        "or pass document_id of an upload with optional page_start/page_end/from_char for exact ranges. " +
+        "or pass document_id with optional page_start/page_end/from_char for exact ranges. For project:, output: and linked: IDs, use next_from_char and source_version to continue. " +
         'For uploads, results include an availability field (okPages/failedPages/unavailablePages) and, when content remains, ' +
         'a next.cursor — pass it verbatim in a follow-up kb_read call to continue reading. ' +
         'For KB documents the result includes a confidence field: "high" (content returned), "ambiguous" (multiple candidates — ' +
@@ -422,21 +426,24 @@ export const kbReadTool: ToolDefinition = {
             type: 'string',
             description: "The filename or a recognizable part of it (e.g. 'CMS RFP', 'Q3 report'). Fuzzy-matched against KB documents and this thread's uploads.",
           },
+          sheet: {type:'string',description:'Exact Excel worksheet name for a project, linked or output document ID.'},
+          cells: {type:'string',description:'Excel A1 range of up to 300 cells. Use with sheet.'},
+          source_version: {type:'string',description:'Set to the previous sourceVersion when continuing an artifact read.'},
           document_id: {
             type: 'string',
-            description: "Stable documentId of an uploaded file (from kb_summary scope='uploads'). Reads the durable extraction store with page/char range support.",
+            description: "Exact documentId from the project context or the uploads and artifacts arrays returned by kb_summary.",
           },
           page_start: {
             type: 'number',
-            description: 'First page to read (uploads only, 1-based). Combine with page_end.',
+            description: 'First page to read (1-based). Combine with page_end.',
           },
           page_end: {
             type: 'number',
-            description: 'Last page to read (uploads only, inclusive).',
+            description: 'Last page to read (inclusive).',
           },
           from_char: {
             type: 'number',
-            description: 'Character offset into the extracted text to start reading from (uploads only).',
+            description: 'Character offset into the extracted text to start reading from.',
           },
           cursor: {
             type: 'string',

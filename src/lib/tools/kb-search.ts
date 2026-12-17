@@ -46,7 +46,7 @@ const PASSAGE_CHAR_BUDGET = 1200;
 interface KbSearchArgs {
   query?: string;
   top_k?: number;
-  scope?: 'kb' | 'uploads' | 'all';
+  scope?: 'kb' | 'uploads' | 'all' | 'project';
   document_id?: string;
 }
 
@@ -105,6 +105,13 @@ async function executeKbSearch(args: KbSearchArgs): Promise<string> {
   const topK = Math.max(1, Math.min(Math.trunc(requestedTopK), MAX_TOP_K));
 
   const ctx = getRequestContext();
+  if (args.scope !== 'kb' && /^(output|project|linked):/.test(args.document_id || '')) return (await import('../projects/context')).readLinked(ctx, args.document_id!, { query });
+  if (args.scope === 'project') {
+    if (!ctx.threadId || !ctx.projectOwner) return JSON.stringify({success:false,error:'Project context unavailable.'});
+    const {projectPrompt} = await import('../projects/context');
+    const references = await projectPrompt(ctx.projectOwner,ctx.organizationId,ctx.threadId,query,ctx);
+    return JSON.stringify({success:true,scope:'project',references});
+  }
   const categoryIds = ctx.categoryIds || [];
   const scope = args?.scope === 'kb' || args?.scope === 'uploads' ? args.scope : 'all';
 
@@ -375,12 +382,12 @@ export const kbSearchTool: ToolDefinition = {
           },
           scope: {
             type: 'string',
-            enum: ['kb', 'uploads', 'all'],
-            description: "'kb' → knowledge base collections only; 'uploads' → files uploaded to this thread only; 'all' → both (default).",
+            enum: ['kb', 'uploads', 'all', 'project'],
+            description: "'project' → earlier decisions and project file excerpts; 'kb' → knowledge base collections only; 'uploads' → files uploaded to this thread only; 'all' → both (default).",
           },
           document_id: {
             type: 'string',
-            description: "Restrict the search to a single uploaded document (from kb_summary scope='uploads'). Only used for upload scopes.",
+            description: "Search one private document by documentId from kb_summary scope='uploads'.",
           },
         },
         required: ['query'],

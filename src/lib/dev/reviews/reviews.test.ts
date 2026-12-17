@@ -95,6 +95,38 @@ test('review lifecycle in an isolated tenant with a synthetic PR and dated evide
     VALUES('gh','GitHub Connector','http://github-connector:8091','bearer','mock',$1,'{}','fixture')`,
     [JSON.stringify(['list_repos','list_commits','get_file','list_dir','list_prs','get_pr'].map(op=>({function:{name:'github_'+op}})))]);
   await pool.query("INSERT INTO function_api_categories(api_id,category_id) VALUES ('gh',9)");
+  await t.test('a super admin can own a Default review without a second membership, with independent assignments',async()=>{
+    await pool.query(`
+      INSERT INTO organizations(id,name,type,is_default) VALUES(9,'Default','DEFAULT',true);
+      INSERT INTO users(id,email,role,active_organization_id) VALUES
+        (5,'root@test','super_admin',9),(6,'reviewer@test','user',9);
+      INSERT INTO organization_memberships(user_id,organization_id,role) VALUES
+        (5,8,'org_admin'),(6,9,'member');`);
+    const id=randomUUID();
+    const act=async(user:number,action:string,version:number,extra:object={})=>reviews(db,user,{
+      id,action,version,request:randomUUID(),context:(await catalog(db,user)).context,...extra});
+    const draft=blank('design','Dashboard');
+    draft.scope='Totals';draft.design.target='Dashboard';draft.design.decision='Aggregate by month';
+    draft.design.components.push({id:randomUUID(),name:'Report',owner:'QA',location:'Test',responsibility:'Display totals'});
+    await act(5,'create',1,{track:'design'});
+    await act(5,'save',1,{draft});
+    assert.equal((await act(5,'open',2) as Opened).membersActive,true);
+    await act(5,'submit',2);
+    await assert.rejects(act(5,'approve',3,{track:'design',reason:'Owner cannot approve'}));
+    await act(5,'revise',3,{reason:'Independent review'});
+    await assert.rejects(act(5,'assign',4,{reviewer:'d@test'}));
+    await act(5,'assign',4,{reviewer:'reviewer@test'});
+    await pool.query("UPDATE organization_memberships SET status='disabled' WHERE user_id=6");
+    await assert.rejects(act(5,'submit',5),/Update inactive assignments/);
+    await pool.query("UPDATE organization_memberships SET status='active' WHERE user_id=6");
+    await act(5,'submit',5);
+    await pool.query("UPDATE users SET active_organization_id=8 WHERE id=5");
+    await assert.rejects(act(5,'open',6));
+    await pool.query("UPDATE users SET active_organization_id=9 WHERE id=5");
+    await act(5,'purge',6);
+    assert.deepEqual((await pool.query('SELECT organization_id,role FROM organization_memberships WHERE user_id=5')).rows,
+      [{organization_id:8,role:'org_admin'}]);
+  });
   const id=randomUUID(),path='calc.ts',target={repo:7,pr:11,page:1};
   const pin={head:'a'.repeat(40),base:'b'.repeat(40),targetTip:'c'.repeat(40)};
   let closed=false,revoked=false,renamed=false,content='const example = true;';

@@ -1,3 +1,4 @@
+import { readEffort } from '@/lib/effort';
 import { NextRequest, NextResponse } from 'next/server';
 import { strictChatGate } from '@/lib/connectors/strict-chat';
 import { v4 as uuidv4 } from 'uuid';
@@ -206,8 +207,10 @@ export async function POST(request: NextRequest) {
             {
               threadId,
               messageId: assistantMessageId,
+              effort: { mode: readEffort('effortMode' in body ? body.effortMode : undefined, 'thinkingEnabled' in body ? body.thinkingEnabled : undefined), task: message },
               browserMode: selectedBrowser,
               browserSessionId,
+              projectOwner: dbUser?.id,
               browserUserId: dbUser?.id,
               browserEvidence: new Map(),
               userMessage: message,

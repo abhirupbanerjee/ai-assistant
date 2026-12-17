@@ -29,7 +29,7 @@ function loadFunctions(file: string, names: string[], dependencies: Record<strin
 }
 
 const noop = () => {};
-const base = { ...native, ...thinking, ...responses, getModelCompatibility, copyToolCompletionState,
+const base = { getRequestContext: () => ({}), ...native, ...thinking, ...responses, getModelCompatibility, copyToolCompletionState,
   guardFallbackAfterOutput,
   console: { log: noop, warn: noop, error: noop } };
 const tools = [{ type: 'function', function: { name: 'inspect', parameters: { type: 'object', properties: {} } } }];
@@ -418,7 +418,7 @@ test('legacy direct OpenAI refusal and output-started failures never run tools o
   assert.equal(result.content, 'Cannot comply.');
   const failure = Object.assign(new Error('503 reasoning_effort unsupported'), { status: 503 });
   const failed = directOpenAI([[chatToolChunk(), failure]]);
-  await assert.rejects(failed.streamOpenAICompletion('gpt-5.4', [], { tools, reasoningEffort: 'high' }), error => {
+  await assert.rejects(failed.streamOpenAICompletion('gpt-5.1', [], { tools, reasoningEffort: 'high' }), error => {
     assert.equal(classifyFallbackError(error), null);
     return true;
   });

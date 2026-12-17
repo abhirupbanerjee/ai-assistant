@@ -1,3 +1,4 @@
+import { readEffort } from '@/lib/effort';
 import { chatBrowser } from '@/lib/browser/policy';
 import { browserInstructions, privateIntent } from '@/lib/browser/routing';
 import { resolveChatComments } from '@/lib/artifact-preview/chat';
@@ -326,7 +327,15 @@ export async function POST(request: NextRequest) {
         // mention path. When 2+ @agent tokens are detected inline, the app
         // executes steps sequentially and injects all artifacts into the
         // main LLM's context.
+        const effort = { mode: readEffort('effortMode' in body ? body.effortMode : undefined, 'thinkingEnabled' in body ? body.thinkingEnabled : undefined), task: message };
+        const invokeWithEffort = (...args: Parameters<typeof executeAgentTool>) =>
+          runWithContextAsync({ threadId, organizationId: organizationId ?? undefined, effort },
+            () => executeAgentTool(...args));
         let agentResultContext = '';
+        // Resolve against the signed-in owner for each handoff. A preceding
+        // step may have created a file or lost access to a linked source.
+        const referencesFor = async (query: string) =>
+          (await import('@/lib/projects/context')).projectPrompt(dbUser?.id, organizationId, threadId, query, getRequestContext());
 
         // ---- Trust boundary: re-validate the client-supplied pipeline ----
         // The client sends `pipeline` directly; re-check agent ids and slash
@@ -425,9 +434,9 @@ export async function POST(request: NextRequest) {
               }
 
               try {
-                const resultJson = await executeAgentTool(
+                const resultJson = await invokeWithEffort(
                   `agent__${step.agentId}`,
-                  JSON.stringify({ task: step.task, context: stepContext }),
+                  JSON.stringify({ task: step.task, context: [stepContext, await referencesFor(step.task)].filter(Boolean).join('\n\n') }),
                   step.toolHints.length > 0 ? step.toolHints : undefined,
                   threadId,
                 );
@@ -514,10 +523,10 @@ export async function POST(request: NextRequest) {
             const agentToolName = `agent__${agentMention}`;
             const agentArgs = JSON.stringify({
               task: message,
-              context: '', // context will be enriched by RAG later
+              context: await referencesFor(message),
             });
             send({ type: 'status', phase: 'init', content: `Invoking @${agentMention} agent…` });
-            const resultJson = await executeAgentTool(
+            const resultJson = await invokeWithEffort(
               agentToolName,
               agentArgs,
               toolHints && toolHints.length > 0 ? toolHints : undefined,
@@ -569,8 +578,6 @@ export async function POST(request: NextRequest) {
             summaryContext = formatSummaryForContext(existingSummary.summary);
           }
 
-          // Prepare RAG context (simplified - no document extraction in autonomous mode for now)
-          const ragContext = memoryContext || summaryContext ? `${memoryContext}\n\n${summaryContext}`.trim() : '';
 
           const assistantMessageId = uuidv4();
 
@@ -578,6 +585,8 @@ export async function POST(request: NextRequest) {
             {
               threadId,
               messageId: assistantMessageId,
+              effort,
+              projectOwner: dbUser?.id,
               categoryIds: categoryIds,
               userId: user.id,
               userMessage: message,
@@ -589,7 +598,7 @@ export async function POST(request: NextRequest) {
                 const result = await executeAutonomousWithStreaming(
                   message,
                   {
-                    ragContext,
+                    ragContext: [memoryContext,summaryContext,await referencesFor(message)].filter(Boolean).join('\n\n'),
                     // Only include user messages to prevent task type leakage from previous assistant responses
                     conversationHistory: conversationHistory
                       .slice(-10)
@@ -821,8 +830,10 @@ export async function POST(request: NextRequest) {
           {
             threadId,
             messageId: assistantMessageId,
+            effort,
             browserMode: selectedBrowser,
             browserSessionId,
+            projectOwner: dbUser?.id,
             browserUserId: dbUser?.id,
             desktopGrant,
             browserEvidence: new Map(),
@@ -938,6 +949,7 @@ export async function POST(request: NextRequest) {
             // the grounding sections below so it can never override RAG/agent/category
             // guidance (see §6.3).
             let effectiveSystemPrompt = ragResult.systemPrompt;
+            const privateReferences = await referencesFor(message);
 
             // Phase 6 (Fix 6): Inject agent usage rules into the system prompt.
             // These teach the main LLM how to use agent__* tools correctly —
@@ -1235,7 +1247,7 @@ export async function POST(request: NextRequest) {
                 execute: (model) => generateResponseWithTools(
                   effectiveSystemPrompt,
                   conversationHistory.slice(0, -1), // Full history, context manager optimizes
-                  ragResult.context,
+                  privateReferences + ragResult.context,
                   message,
                   true, // Enable tools
                   ragResult.categoryIds,

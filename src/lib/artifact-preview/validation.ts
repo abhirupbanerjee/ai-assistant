@@ -95,6 +95,14 @@ const { inflateRawSync } = require('node:zlib');
         if (/\.(xml|rels)$/i.test(name)) {
           const xml = new TextDecoder('utf-8', {fatal:true}).decode(data);
           if (xml.includes('\u0000')) throw Error();
+          // Reject an over-budget part before walking hundreds of thousands
+          // of remaining SAX events. Skip comments, CDATA and processing
+          // instructions. The SAX count below remains authoritative.
+          if (xml.length > 1024*1024 && !xml.includes('<!') && !/<\?(?!xml\s)/i.test(xml)) {
+            let remaining = 1000000 - budget.nodes;
+            const starts = /<[A-Za-z_]/g;
+            while (starts.test(xml)) if (--remaining < 0) throw Error();
+          }
           const parser = new SaxesParser({xmlns:true});
           const stack = [];
           let formula = '';
@@ -255,7 +263,8 @@ const { inflateRawSync } = require('node:zlib');
   const doc = await task.promise;
   try {
     if (!doc.numPages || doc.numPages > 200 || await doc.getJSActions() || await doc.getAttachments()) throw Error();
-    let totalOps = 0;
+    let totalOps = 0, characters = 0;
+    const text = [];
     for(let n=1;n<=doc.numPages;n++) {
       const page = await doc.getPage(n);
       const view = page.getViewport({scale:1});
@@ -270,30 +279,52 @@ const { inflateRawSync } = require('node:zlib');
       }
       const annotations = await page.getAnnotations();
       if (annotations.length>1000 || annotations.some(a=>a.actions || a.file)) throw Error();
+      if (workerData.extractText) {
+        const items = (await page.getTextContent()).items;
+        const value = items.map(item => item.str || '').join(' ');
+        characters += value.length;
+        if (characters > 2000000) throw Error();
+        const layout = workerData.layout ? {
+          width:view.width,height:view.height,
+          images:ops.fnArray.filter(op=>op===pdfjs.OPS.paintImageXObject||op===pdfjs.OPS.paintInlineImageXObject).length,
+          boxes:items.filter(i=>i.str && i.str.trim()).slice(0,1000).map(i=>({
+            text:i.str,x:i.transform[4],y:i.transform[5],width:i.width,height:i.height
+          }))
+        } : undefined;
+        text.push({ pageNumber: n, text: value, layout });
+      }
       page.cleanup();
     }
-    parentPort.postMessage({pages:doc.numPages});
+    parentPort.postMessage({pages:doc.numPages, text});
   } finally { await task.destroy(); }
 })().catch(()=>parentPort.postMessage({error:true}));
 `;
 
+type Layout={width:number;height:number;images:number;boxes:{text:string;x:number;y:number;width:number;height:number}[]}
+type Inspection = { pages: number; text?: {pageNumber: number; text: string;layout?:Layout}[] };
 export async function inspect(bytes: Buffer, format: string, signal?: AbortSignal): Promise<number> {
+  return (await inspectDocument(bytes, format, false, signal)).pages;
+}
+export async function extractPdfPages(bytes: Buffer, layout=false) {
+  return (await inspectDocument(bytes, 'pdf', true, undefined, layout)).text ?? [];
+}
+async function inspectDocument(bytes: Buffer, format: string, extractText: boolean, signal?: AbortSignal, layout=false) {
   if (bytes.length > (format === 'pdf' ? OUTPUT_LIMIT : INPUT_LIMIT)) throw new PreviewError('INPUT_TOO_LARGE', 413);
   if (bytes.length < 5 || (format === 'pdf' ? !bytes.subarray(0, 5).equals(Buffer.from('%PDF-')) : !['pptx', 'xlsx'].includes(format) || bytes.readUInt32LE(0) !== 0x04034b50)) throw new PreviewError('UNSUPPORTED_FORMAT', 415);
   if (signal?.aborted) throw new PreviewError('REQUEST_CANCELLED', 499);
-  return await new Promise<number>((resolve, reject) => {
+  return await new Promise<Inspection>((resolve, reject) => {
     const worker = new Worker(inspectionWorker, { eval: true,
-      workerData: { bytes, format, moduleBase: `${process.cwd()}/package.json` },
+      workerData: { bytes, format, extractText, layout, moduleBase: `${process.cwd()}/package.json` },
       resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 } });
-    const end = (error?: PreviewError, pages = 0) => {
+    const end = (error?: PreviewError, result: Inspection = {pages: 0}) => {
       clearTimeout(timer); signal?.removeEventListener('abort', abort);
       void worker.terminate();
-      if (error) reject(error); else resolve(pages);
+      if (error) reject(error); else resolve(result);
     };
     const abort = () => end(new PreviewError('REQUEST_CANCELLED', 499));
     const timer = setTimeout(() => end(new PreviewError('VALIDATION_LIMIT', 422)), 10_000);
     signal?.addEventListener('abort', abort, { once: true });
-    worker.once('message', result => end(result.error ? new PreviewError('UNSAFE_OR_INVALID_DOCUMENT', 422) : undefined, result.pages));
+    worker.once('message', result => end(result.error ? new PreviewError('UNSAFE_OR_INVALID_DOCUMENT', 422) : undefined, result));
     worker.once('error', () => end(new PreviewError('UNSAFE_OR_INVALID_DOCUMENT', 422)));
     worker.once('exit', code => { if (code !== 0) end(new PreviewError('VALIDATION_LIMIT', 422)); });
   });

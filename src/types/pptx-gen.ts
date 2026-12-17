@@ -6,7 +6,26 @@
 
 // ============ Tool Arguments ============
 
+export interface PresentationBrief {
+  audience: string;
+  purpose: 'pitch' | 'review' | 'walkthrough' | 'training';
+  decision: string;
+}
+export interface PresentationReview {
+  digest?: string;
+  brief?: PresentationBrief;
+  outline?: {title:string;type:string;sourceSlide:number}[];
+  critic?: {model:string;setting:string;tokens:number};
+  passed: boolean;
+  pages: number;
+  issues: string[];
+  warnings: string[];
+  repairs: string[];
+  verified: 'structure' | 'render' | 'draft';
+}
 export interface PptxGenToolArgs {
+  brief?: PresentationBrief;
+  font?: string;
   /** Presentation title */
   title: string;
   /** Array of slide definitions */
@@ -50,6 +69,9 @@ export type SlideType =
   | 'geo';
 
 export interface SlideDefinition {
+  takeaway?: string;
+  evidence?: string;
+  jump?: {label:string; slide:number};
   /** Slide layout type */
   type: SlideType;
   /** Slide title */
@@ -416,6 +438,7 @@ export interface PptxGenConfig {
 // ============ Generation Result ============
 
 export interface PptxResult {
+  review?: PresentationReview;
   /** Generated file buffer */
   buffer: Buffer;
   /** Number of slides */
@@ -431,6 +454,7 @@ export interface PptxResult {
 // ============ Tool Response ============
 
 export interface PptxGenResponse {
+  review?: PresentationReview;
   success: boolean;
   document?: {
     /** thread_outputs/workspace_outputs row id (needed for private preview identity) */

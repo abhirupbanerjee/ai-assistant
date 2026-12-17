@@ -8,7 +8,7 @@ import { getModelCompatibility } from './model-compatibility';
 import {
   applyAnthropicRequestPolicy, anthropicCompletionFromFinalMessage,
   convertOpenAIMessagesToAnthropic, convertToolChoiceToAnthropic,
-  getAnthropicNativeContent, handleAnthropicStreamEvent, isMandatoryClaudeThinking,
+  getAnthropicNativeContent, handleAnthropicStreamEvent,
 } from './anthropic-native-state';
 import { copyToolCompletionState, type ToolCompletionStateCarrier } from './tool-completion-state';
 import { guardFallbackAfterOutput } from './llm-fallback-policy';
@@ -1370,6 +1370,7 @@ export async function generateToolCompletion(
     modelId: effectiveModel,
     thinkingCapable: modelThinkingCapable,
     thinkingEnabled: modelSpec.thinking_enabled ?? false,
+    effort: getRequestContext().effort,
     maxTokens: effectiveMaxTokens,
     toolsEnabled: Boolean(tools?.length),
   });
@@ -1388,7 +1389,7 @@ export async function generateToolCompletion(
         temperature: effectiveTemperature,
         tools: convertToolsToAnthropic(tools),
         tool_choice: tools?.length ? convertToolChoiceToAnthropic(toolChoice) : undefined,
-        thinking: thinkingProfile.enabled ? (thinkingProfile.requestParams.thinking as Anthropic.ThinkingConfigParam) : undefined,
+        thinking: thinkingProfile.requestParams.thinking as Anthropic.ThinkingConfigParam | undefined,
         output_config: thinkingProfile.requestParams.output_config as Anthropic.OutputConfig | undefined,
       },
       undefined, // onChunk
@@ -1417,6 +1418,7 @@ export async function generateToolCompletion(
       {
         temperature: effectiveTemperature,
         maxTokens: effectiveMaxTokens,
+        think: thinkingProfile.requestParams.think as boolean | string | undefined,
       },
       undefined,
       undefined,
@@ -1432,6 +1434,15 @@ export async function generateToolCompletion(
     });
   }
 
+  if (isMistralModel(effectiveModel)) {
+    const result = await streamMistralCompletion(effectiveModel, messages, {
+      temperature:effectiveTemperature, maxTokens:effectiveMaxTokens, tools, toolChoice,
+      thinkingParams: thinkingProfile.requestParams, firstChunkTimeoutMsOverride,
+      interChunkTimeoutMsOverride:SUBAGENT_INTER_CHUNK_TIMEOUT_MS,
+    });
+    return {content:result.content,tool_calls:result.tool_calls,tokens_used:result.totalTokens};
+  }
+
   if (useGeminiDirect) {
     const geminiMessages = messages.map(m => ({
       role: m.role as string,
@@ -1445,9 +1456,8 @@ export async function generateToolCompletion(
         maxTokens: effectiveMaxTokens,
         tools: tools as any,
         toolChoice: toolChoice as any,
-        thinkingConfig: thinkingProfile.enabled
-          ? { thinkingBudget: -1 }
-          : undefined,
+        thinkingConfig: (thinkingProfile.requestParams.thinkingConfig as {thinkingBudget?:number; thinkingLevel?:string} | undefined)
+            ?? (thinkingProfile.enabled ? { thinkingBudget: -1 } : undefined),
       },
     );
     return {
@@ -1618,7 +1628,7 @@ async function streamOllamaCloudCompletion(
   options?: {
     temperature?: number;
     maxTokens?: number;
-    think?: boolean;
+    think?: boolean | string;
   },
   onChunk?: (text: string) => void,
   onThinkingChunk?: (text: string) => void,
@@ -1845,7 +1855,7 @@ export async function generateResponseWithTools(
     summaryContext,
     memoryContext,
     categorySlugs,
-    styleContext,
+    styleContext: browserContext.effort ? (styleContext ?? '') + '|effort=' + browserContext.effort.mode : styleContext,
     userId,
     threadId,
   });
@@ -2197,30 +2207,16 @@ export async function generateResponseWithTools(
   }
 
   const modelThinkingCapable = await isModelThinkingCapable(effectiveModel);
-  const baseThinkingProfile = buildThinkingRequestProfile({
+  const thinkingProfile = buildThinkingRequestProfile({
     modelId: effectiveModel,
     thinkingCapable: modelThinkingCapable,
     thinkingEnabled,
+    effort: browserContext.effort,
+    // Preserve the old boolean-only tool contract during preference migration.
+    forcePlain: useAnthropicDirect && !browserContext.effort && Boolean(tools?.length),
     maxTokens: effectiveMaxTokens,
     toolsEnabled: Boolean(tools?.length),
   });
-  const disableClaudeThinkingForTools = useAnthropicDirect && !isMandatoryClaudeThinking(effectiveModel)
-    && baseThinkingProfile.enabled && Boolean(tools?.length);
-  if (disableClaudeThinkingForTools) {
-    logger.warn('Claude thinking disabled for tool turn because thinking block preservation is not complete', {
-      model: effectiveModel,
-    });
-  }
-  const thinkingProfile = disableClaudeThinkingForTools
-    ? buildThinkingRequestProfile({
-        modelId: effectiveModel,
-        thinkingCapable: modelThinkingCapable,
-        thinkingEnabled,
-        maxTokens: effectiveMaxTokens,
-        toolsEnabled: Boolean(tools?.length),
-        forcePlain: true,
-      })
-    : baseThinkingProfile;
 
   // Gemini does not accept reasoning_effort — rewrite to native thinkingConfig
   const geminiModel = /^gemini[-/]/.test(effectiveModel);
@@ -2281,7 +2277,7 @@ export async function generateResponseWithTools(
         temperature: effectiveTemperature,
         tools: convertToolsToAnthropic(tools),
         tool_choice: tools?.length ? convertToolChoiceToAnthropic(effectiveToolChoice) : undefined,
-        thinking: thinkingProfile.enabled ? thinkingProfile.requestParams.thinking as Anthropic.ThinkingConfigParam : undefined,
+        thinking: thinkingProfile.requestParams.thinking as Anthropic.ThinkingConfigParam | undefined,
         output_config: thinkingProfile.requestParams.output_config as Anthropic.OutputConfig | undefined,
       },
       callbacks?.onChunk,
@@ -2301,7 +2297,7 @@ export async function generateResponseWithTools(
       {
         temperature: effectiveTemperature,
         maxTokens: effectiveMaxTokens,
-        think: thinkingProfile.enabled ? Boolean(thinkingProfile.requestParams.think) : undefined,
+        think: thinkingProfile.requestParams.think as boolean | string | undefined,
       },
       callbacks?.onChunk,
       callbacks?.onThinkingChunk,
@@ -2313,6 +2309,7 @@ export async function generateResponseWithTools(
       effectiveModel,
       messages,
       {
+        thinkingParams: thinkingProfile.requestParams,
         temperature: effectiveTemperature,
         maxTokens: effectiveMaxTokens,
         tools: tools as any,
@@ -2343,9 +2340,8 @@ export async function generateResponseWithTools(
         tools: tools as any,
         toolChoice: effectiveToolChoice as any,
         systemPrompt,
-        thinkingConfig: thinkingProfile.enabled
-          ? { thinkingBudget: -1 }
-          : undefined,
+        thinkingConfig: (thinkingProfile.requestParams.thinkingConfig as {thinkingBudget?:number; thinkingLevel?:string} | undefined)
+            ?? (thinkingProfile.enabled ? { thinkingBudget: -1 } : undefined),
         onChunk: callbacks?.onChunk,
         onThinkingChunk: callbacks?.onThinkingChunk,
       },
@@ -2991,7 +2987,7 @@ export async function generateResponseWithTools(
           tool_choice: toolChoiceAppliedByRouting
             ? convertToolChoiceToAnthropic('auto')
             : convertToolChoiceToAnthropic(effectiveToolChoice),
-          thinking: thinkingProfile.enabled ? thinkingProfile.requestParams.thinking as Anthropic.ThinkingConfigParam : undefined,
+          thinking: thinkingProfile.requestParams.thinking as Anthropic.ThinkingConfigParam | undefined,
           output_config: thinkingProfile.requestParams.output_config as Anthropic.OutputConfig | undefined,
         },
         callbacks?.onChunk,
@@ -3003,7 +2999,8 @@ export async function generateResponseWithTools(
         effectiveModel,
         messages,
         {
-          temperature: effectiveTemperature,
+          thinkingParams: thinkingProfile.requestParams,
+        temperature: effectiveTemperature,
           maxTokens: effectiveMaxTokens,
           tools: tools as any,
           toolChoice: toolChoiceAppliedByRouting ? 'auto' : (effectiveToolChoice as any),
@@ -3032,9 +3029,8 @@ export async function generateResponseWithTools(
           tools: tools as any,
           toolChoice: toolChoiceAppliedByRouting ? 'auto' : (effectiveToolChoice as any),
           systemPrompt,
-          thinkingConfig: thinkingProfile.enabled
-            ? { thinkingBudget: -1 }
-            : undefined,
+          thinkingConfig: (thinkingProfile.requestParams.thinkingConfig as {thinkingBudget?:number; thinkingLevel?:string} | undefined)
+            ?? (thinkingProfile.enabled ? { thinkingBudget: -1 } : undefined),
           onChunk: callbacks?.onChunk,
           onThinkingChunk: callbacks?.onThinkingChunk,
         },
@@ -3110,7 +3106,7 @@ export async function generateResponseWithTools(
           max_tokens: effectiveMaxTokens,
           temperature: effectiveTemperature,
           // No tools — force text-only response
-          thinking: thinkingProfile.enabled ? thinkingProfile.requestParams.thinking as Anthropic.ThinkingConfigParam : undefined,
+          thinking: thinkingProfile.requestParams.thinking as Anthropic.ThinkingConfigParam | undefined,
           output_config: thinkingProfile.requestParams.output_config as Anthropic.OutputConfig | undefined,
         },
         callbacks?.onChunk,
@@ -3124,7 +3120,8 @@ export async function generateResponseWithTools(
           effectiveModel,
           messages,
           {
-            temperature: effectiveTemperature,
+            thinkingParams: thinkingProfile.requestParams,
+        temperature: effectiveTemperature,
             maxTokens: effectiveMaxTokens,
             onChunk: callbacks?.onChunk,
             onThinkingChunk: callbacks?.onThinkingChunk,
@@ -3145,9 +3142,8 @@ export async function generateResponseWithTools(
             temperature: effectiveTemperature,
             maxTokens: effectiveMaxTokens,
             systemPrompt,
-            thinkingConfig: thinkingProfile.enabled
-              ? { thinkingBudget: -1 }
-              : undefined,
+            thinkingConfig: (thinkingProfile.requestParams.thinkingConfig as {thinkingBudget?:number; thinkingLevel?:string} | undefined)
+            ?? (thinkingProfile.enabled ? { thinkingBudget: -1 } : undefined),
             onChunk: callbacks?.onChunk,
             onThinkingChunk: callbacks?.onThinkingChunk,
           },

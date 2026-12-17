@@ -527,6 +527,11 @@ export default function UserManagement() {
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex flex-wrap gap-1">
+                        {user.role === 'super_admin' && (
+                          <span className="px-2 py-0.5 text-xs rounded-full bg-blue-100 text-blue-800">
+                            All organizations (including {organizations.find((org) => org.isDefault)?.name || 'Default'})
+                          </span>
+                        )}
                         {user.organizations && user.organizations.length > 0 ? (
                           user.organizations.map((org) => (
                             <span
@@ -536,10 +541,11 @@ export default function UserManagement() {
                               }`}
                               title={org.role === 'org_admin' ? 'Organization admin' : 'Member'}
                             >
+                              {user.role === 'super_admin' && (org.role === 'org_admin' ? 'Org admin · ' : 'Member · ')}
                               {org.organizationName}
                             </span>
                           ))
-                        ) : (
+                        ) : user.role === 'super_admin' ? null : (
                           <span className="text-gray-400 text-xs italic">Platform default</span>
                         )}
                       </div>

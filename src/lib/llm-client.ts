@@ -53,6 +53,7 @@ export interface InternalCompletionOptions {
   responseFormat?: { type: 'json_object' | 'text' } | { type: 'json_schema'; json_schema: { name: string; schema: object; strict?: boolean } };
   /** Use explicit no-thinking mode for short/background work. */
   reasoningMode?: 'enabled' | 'disabled';
+  effort?: import('./effort').EffortRequest;
 }
 
 // ============ Usage helper ============
@@ -124,9 +125,11 @@ async function getThinkingCompletionParams(
   model: string,
   requestedMax: number,
   reasoningMode: InternalCompletionOptions['reasoningMode'] = 'enabled',
+  effort?: InternalCompletionOptions['effort'],
 ): Promise<ThinkingCompletionParams> {
   const profile = buildThinkingRequestProfile({
     modelId: model,
+    effort: reasoningMode === 'disabled' && effort ? {mode:'off'} : effort,
     thinkingCapable: true,
     thinkingEnabled: reasoningMode === 'enabled',
     maxTokens: requestedMax,
@@ -173,7 +176,7 @@ async function getThinkingCompletionParams(
       // Gemini: thinkingBudget = -1 (auto) lets the model decide, up to its
       // documented max (32K for 2.5 Pro). The thinking budget is separate from
       // maxOutputTokens, so no headroom is added.
-      requestParams.thinkingConfig = { thinkingBudget: -1 };
+      requestParams.thinkingConfig ??= { thinkingBudget: -1 };
     } else {
       // Anthropic legacy (Opus 4.8 and earlier thinking models): budget_tokens
       // is capped at min(maxTokens - 1024, 40960). max_tokens is visible-only.
@@ -181,7 +184,7 @@ async function getThinkingCompletionParams(
         Math.max(1024, maxTokens - 1024),
         MAX_THINKING_BUDGET_ANTHROPIC_LEGACY,
       );
-      requestParams.thinking = { type: 'enabled', budget_tokens: budget };
+      requestParams.thinking ??= { type: 'enabled', budget_tokens: budget };
     }
     return { requestParams, maxTokens, enabled: true };
   }
@@ -321,7 +324,7 @@ async function callFireworks(model: string, opts: InternalCompletionOptions): Pr
   // Thinking models (DeepSeek/Kimi hosted on Fireworks) need reasoning headroom.
   // getThinkingCompletionParams now uses the model's DB-driven output ceiling
   // (not the 4096 non-streaming cap) so retry escalation has positive headroom.
-  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode);
+  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode, opts.effort);
   const baseTemp = opts.temperature ?? 0.3;
 
   // Fireworks requires stream=true for max_tokens > 4096 (non-streaming
@@ -384,7 +387,7 @@ async function callAnthropic(model: string, opts: InternalCompletionOptions): Pr
     .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content }));
 
   // Thinking models (Claude Sonnet 5, Opus 4.7+, Fable 5) need reasoning headroom.
-  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode);
+  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode, opts.effort);
   const baseTemp = opts.temperature ?? 0.3;
   // Note: spreading thinking params makes the SDK infer a Stream|Message union,
   // so we type the response explicitly as a non-streaming Message.
@@ -424,7 +427,7 @@ async function callOllama(model: string, opts: InternalCompletionOptions): Promi
     : model.startsWith('ollama-') ? model.slice('ollama-'.length)
     : model;
   // Thinking models (Qwen3, QwQ, GPT-OSS) need reasoning headroom and the think param.
-  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode);
+  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode, opts.effort);
   const baseTemp = opts.temperature ?? 0.3;
   const response = await client.chat.completions.create({
     model: ollamaModel,
@@ -450,7 +453,7 @@ async function callMoonshot(model: string, opts: InternalCompletionOptions): Pro
   const client = await getMoonshotClient();
   const moonshotModel = model.startsWith('moonshot/') ? model.slice('moonshot/'.length) : model;
   // Thinking models (Kimi K2) need reasoning headroom. Non-thinking keep the 4096 cap.
-  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode);
+  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode, opts.effort);
   const baseTemp = opts.temperature ?? 0.3;
   const response = await client.chat.completions.create({
     model: moonshotModel,
@@ -484,7 +487,7 @@ async function callDeepSeek(model: string, opts: InternalCompletionOptions): Pro
   // Thinking models (DeepSeek V4 Pro, DeepSeek Reasoner) need reasoning headroom
   // and thinking request params. Without these, reasoning exhausts the token
   // budget and content comes back empty (the diagram_gen "Empty response" bug).
-  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode);
+  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode, opts.effort);
   const baseTemp = opts.temperature ?? 0.3;
   const response = await client.chat.completions.create({
     model: deepseekModel,
@@ -513,11 +516,11 @@ async function callDeepSeek(model: string, opts: InternalCompletionOptions): Pro
 async function callOllamaCloudDirect(model: string, opts: InternalCompletionOptions): Promise<string> {
   const baseTemp = opts.temperature ?? 0.3;
   // Thinking models (Qwen3, QwQ, GPT-OSS) need reasoning headroom and the think param.
-  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode);
+  const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode, opts.effort);
   const response = await callOllamaCloud(model, opts.messages, {
     temperature: getTemperatureForModel(model, baseTemp),
     maxTokens,
-    ...(enabled && requestParams.think !== undefined ? { think: requestParams.think as boolean } : {}),
+    think: requestParams.think as boolean | string | undefined,
   });
 
   if (!response.ok) {
@@ -545,7 +548,7 @@ function isFireworksModel(model: string): boolean {
 }
 
 function isOllamaModel(model: string): boolean {
-  return model.startsWith('ollama-') || model.startsWith('ollama/');
+  return !isOllamaCloudModel(model) && (model.startsWith('ollama-') || model.startsWith('ollama/'));
 }
 
 function isOllamaCloudModelFn(model: string): boolean {
@@ -575,6 +578,7 @@ export function supportsInternalCompletionModel(model: string): boolean {
 
 export async function createInternalCompletion(opts: InternalCompletionOptions): Promise<string> {
   const model = opts.model || (await getLlmSettings()).model;
+  if (!opts.effort && !opts.reasoningMode) opts = {...opts, effort:{mode:'auto',stage:'utility'}};
   // Internal utilities append an assistant prefix to steer JSON generation.
   // Remove only that trailing prefix for incompatible models, never historical
   // assistant turns followed by a user message. Do not mutate caller history.
@@ -592,27 +596,27 @@ export async function createInternalCompletion(opts: InternalCompletionOptions):
   if (isMoonshotModel(model)) return callMoonshot(model, opts);
   if (isDeepSeekModel(model)) return callDeepSeek(model, opts);
   if (isMistralModel(model)) {
-    const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode);
+    const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode, opts.effort);
     const result = await callMistralChat(model, opts.messages as Array<{ role: string; content: string }>, {
       temperature: opts.temperature,
       maxTokens,
-      ...(enabled && Object.keys(requestParams).length > 0 ? { thinkingParams: requestParams } : {}),
+      thinkingParams: requestParams,
     });
     return result.content;
   }
   if (isGeminiModel(model)) {
-    const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode);
+    const { requestParams, maxTokens, enabled } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode, opts.effort);
     const result = await callGeminiChat(model, opts.messages, {
       temperature: opts.temperature,
       maxTokens,
       ...(opts.responseSchema && { responseSchema: opts.responseSchema }),
       // Gemini 2.5 uses thinkingConfig with thinkingBudget: -1 (auto) for thinking.
-      ...(enabled ? { thinkingConfig: { thinkingBudget: -1 } } : {}),
+      thinkingConfig: requestParams.thinkingConfig as {thinkingBudget?:number;thinkingLevel?:string} | undefined,
     });
     return result.content;
   }
   if (isOpenAIModel(model)) {
-    const { requestParams, maxTokens } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode);
+    const { requestParams, maxTokens } = await getThinkingCompletionParams(model, opts.maxTokens ?? 2000, opts.reasoningMode, opts.effort);
     const result = await callOpenAIChat(model, opts.messages, {
       temperature: opts.temperature,
       maxTokens,

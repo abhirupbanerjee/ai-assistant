@@ -1,3 +1,4 @@
+import {produce} from './produce';
 /**
  * PPTX Builder - Generate PowerPoint presentations using PptxGenJS
  *
@@ -24,6 +25,11 @@ import { type DisclaimerConfig } from '../disclaimer';
 // ============ Builder Options ============
 
 export interface PptxOptions {
+  brief?:import('@/types/pptx-gen').PresentationBrief;
+  font?:string;
+  maxSlides?:number;
+  logo?:Buffer;
+  convert?:(b:Buffer)=>Promise<Buffer>;
   title: string;
   slides: SlideDefinition[];
   theme?: ThemeName;
@@ -82,18 +88,17 @@ export class PptxBuilder {
   }
 
   async generate(): Promise<PptxResult> {
-    // Check image_gen availability once at start
-    this.imageGenAvailable = await isImageGenEnabled();
-
-    for (const slide of this.options.slides) {
-      await this.addSlide(slide);
-    }
-
-    const buffer = (await this.pptx.write({ outputType: 'nodebuffer' })) as Buffer;
-
+    this.imageGenAvailable = this.options.slides.some(s=>s.type==='image') && await isImageGenEnabled();
+    const {buffer,review,plan}=await produce({...this.options,theme:this.themeName,accentColor:this.theme.accentColor,
+      footer:this.options.disclaimerConfig?.enabled?this.options.disclaimerConfig.fullText:undefined,
+    },{
+      convert:this.options.convert,
+      specialist:async (deck,slide)=>{this.pptx=deck;await this.addSlide(slide);},
+    });
+    if(review.issues.some(issue=>issue.startsWith('Slide ')||issue.includes('count changed'))) throw Error(review.issues.join(' '));
     return {
-      buffer,
-      slideCount: this.options.slides.length,
+      buffer,review,
+      slideCount: plan.pages.length,
       fileSize: buffer.length,
       imageSlides: this.imageSlideCount,
       failedImages: this.failedImageCount,
@@ -104,32 +109,14 @@ export class PptxBuilder {
     const pptxSlide = this.pptx.addSlide();
 
     switch (slide.type) {
-      case 'title':
-        this.buildTitleSlide(pptxSlide, slide);
-        break;
-      case 'content':
-        this.buildContentSlide(pptxSlide, slide);
-        break;
       case 'two-column':
         this.buildTwoColumnSlide(pptxSlide, slide);
         break;
       case 'comparison':
         this.buildComparisonSlide(pptxSlide, slide);
         break;
-      case 'stats':
-        this.buildStatsSlide(pptxSlide, slide);
-        break;
       case 'image':
         await this.buildImageSlide(pptxSlide, slide);
-        break;
-      case 'closing':
-        this.buildClosingSlide(pptxSlide, slide);
-        break;
-      case 'chart':
-        this.buildChartSlide(pptxSlide, slide);
-        break;
-      case 'table':
-        this.buildTableSlide(pptxSlide, slide);
         break;
       case 'timeline':
         this.buildTimelineSlide(pptxSlide, slide);
@@ -146,9 +133,6 @@ export class PptxBuilder {
       case 'before-after':
         this.buildBeforeAfterSlide(pptxSlide, slide);
         break;
-      case 'process':
-        this.buildProcessSlide(pptxSlide, slide);
-        break;
       case 'kanban':
         this.buildKanbanSlide(pptxSlide, slide);
         break;
@@ -157,12 +141,6 @@ export class PptxBuilder {
         break;
       case 'radial-progress':
         this.buildRadialProgressSlide(pptxSlide, slide);
-        break;
-      case 'icon-grid':
-        this.buildIconGridSlide(pptxSlide, slide);
-        break;
-      case 'comparison-matrix':
-        this.buildComparisonMatrixSlide(pptxSlide, slide);
         break;
       case 'quote':
         this.buildQuoteSlide(pptxSlide, slide);
@@ -177,9 +155,7 @@ export class PptxBuilder {
         this.buildGeoSlide(pptxSlide, slide);
         break;
       default:
-        // Unknown slide type → Tier 3 text fallback; ensure an icon so it is
-        // not a bare text wall.
-        this.buildContentSlide(pptxSlide, { ...slide, icon: slide.icon || '📌' });
+        throw new Error('Unsupported slide type: '+slide.type);
     }
 
     // Add AI disclaimer footer if enabled
@@ -187,7 +163,7 @@ export class PptxBuilder {
       pptxSlide.addText(this.options.disclaimerConfig.fullText, {
         x: 0.5,
         y: 5.1,
-        w: '90%',
+        w: slide.jump ? 6 : '90%',
         h: 0.3,
         fontSize: this.options.disclaimerConfig.fontSize,
         fontFace: this.theme.bodyFont,
@@ -197,9 +173,11 @@ export class PptxBuilder {
       });
     }
 
-    if (slide.speakerNotes) {
-      pptxSlide.addNotes(slide.speakerNotes);
+    if (slide.jump) {
+      pptxSlide.addText(slide.jump.label, {x:6.6,y:5.15,w:3,h:.32,margin:0,fontSize:11,
+        color:this.theme.accentColor, hyperlink:{slide:slide.jump.slide}});
     }
+    pptxSlide.addNotes([slide.speakerNotes,slide.takeaway,slide.evidence].filter(Boolean).join('\n')||slide.title);
   }
 
   // ============ Description Renderer ============
@@ -273,63 +251,6 @@ export class PptxBuilder {
   }
 
   // ============ Slide Builders ============
-
-  private buildTitleSlide(pptxSlide: PptxGenJS.Slide, slide: SlideDefinition): void {
-    const { background, textColor, bodyTextColor, accentColor, headerFont, bodyFont } = this.theme;
-
-    // Dark theme: full dark background; Light theme: white background with accent strip
-    pptxSlide.background = { color: background };
-
-    // Accent bar at top for light theme
-    if (this.themeName === 'light') {
-      pptxSlide.addShape('rect', {
-        x: 0,
-        y: 0,
-        w: '100%',
-        h: 0.08,
-        fill: { color: accentColor },
-      });
-    }
-
-    const titleY = this.themeName === 'dark' ? 2.2 : 2.5;
-
-    pptxSlide.addText(slide.title, {
-      x: 0.5,
-      y: titleY,
-      w: '90%',
-      h: 1.5,
-      fontSize: 44,
-      fontFace: headerFont,
-      color: textColor,
-      bold: true,
-      align: 'center',
-    });
-
-    if (slide.description) {
-      pptxSlide.addText(slide.description, {
-        x: 0.5,
-        y: titleY + 1.5 + 0.2,
-        w: '90%',
-        h: 0.6,
-        fontSize: 18,
-        fontFace: bodyFont,
-        color: bodyTextColor,
-        align: 'center',
-        italic: true,
-      });
-    } else if (slide.content) {
-      pptxSlide.addText(slide.content, {
-        x: 0.5,
-        y: titleY + 1.5 + 0.2,
-        w: '90%',
-        h: 0.8,
-        fontSize: 20,
-        fontFace: bodyFont,
-        color: bodyTextColor,
-        align: 'center',
-      });
-    }
-  }
 
   private buildContentSlide(pptxSlide: PptxGenJS.Slide, slide: SlideDefinition): void {
     const { background, textColor, accentColor, headerFont, bodyFont, bodyTextColor } = this.theme;
@@ -610,121 +531,6 @@ export class PptxBuilder {
     }
   }
 
-  private buildStatsSlide(pptxSlide: PptxGenJS.Slide, slide: SlideDefinition): void {
-    const { background, textColor, accentColor, borderColor, headerFont, bodyFont, bodyTextColor } = this.theme;
-
-    pptxSlide.background = { color: background };
-
-    // Title
-    pptxSlide.addText(slide.title, {
-      x: 0.5,
-      y: 0.3,
-      w: '90%',
-      h: 0.8,
-      fontSize: 36,
-      fontFace: headerFont,
-      color: textColor,
-      bold: true,
-    });
-
-    // Accent underline
-    pptxSlide.addShape('rect', {
-      x: 0.5,
-      y: 1.05,
-      w: 1.5,
-      h: 0.04,
-      fill: { color: accentColor },
-    });
-
-    // Description (rendered below title only in full mode; split mode renders it in the text region)
-    const isSplitLayout = slide.layout && slide.layout !== 'full';
-    const descOffset = isSplitLayout ? 0 : this.renderDescription(pptxSlide, slide.description, 0.3, 0.8);
-    const contentY = 1.2 + descOffset;
-    const contentH = 5.0 - contentY;
-
-    // Layout regions for split mode
-    const regions = this.getLayoutRegions(slide.layout, contentY, contentH);
-    const hasSplit = regions.text.w > 0;
-
-    const stats = slide.stats || [];
-    const columns = Math.min(stats.length, 4);
-    const cardW = hasSplit ? regions.visual.w / columns - 0.2 : 9.5 / columns - 0.3;
-
-    stats.forEach((stat, index) => {
-      const x = hasSplit
-        ? regions.visual.x + index * (cardW + 0.2)
-        : 0.5 + index * (cardW + 0.3);
-
-      const cardH = hasSplit ? contentH : 2.5;
-      const cardY = hasSplit ? contentY : contentY + 0.5;
-
-      // Card background
-      const cardBg = this.themeName === 'dark' ? '1A1A1A' : 'F5F5F5';
-      pptxSlide.addShape('rect', {
-        x,
-        y: cardY,
-        w: cardW,
-        h: cardH,
-        fill: { color: cardBg },
-        line: { color: borderColor, width: 1 },
-      });
-
-      // Large value
-      pptxSlide.addText(stat.value, {
-        x,
-        y: cardY + 0.15,
-        w: cardW,
-        h: cardH * 0.5,
-        fontSize: hasSplit ? 36 : 48,
-        fontFace: headerFont,
-        color: accentColor,
-        bold: true,
-        align: 'center',
-      });
-
-      // Label
-      pptxSlide.addText(stat.label, {
-        x,
-        y: cardY + cardH * 0.5,
-        w: cardW,
-        h: cardH * 0.3,
-        fontSize: hasSplit ? 12 : 14,
-        fontFace: bodyFont,
-        color: bodyTextColor,
-        align: 'center',
-      });
-
-      // Caption (small italic below label)
-      if (stat.caption) {
-        pptxSlide.addText(stat.caption, {
-          x,
-          y: cardY + cardH * 0.75,
-          w: cardW,
-          h: cardH * 0.2,
-          fontSize: 10,
-          fontFace: bodyFont,
-          color: bodyTextColor,
-          align: 'center',
-          italic: true,
-        });
-      }
-    });
-
-    // Description text in split text region
-    if (hasSplit && slide.description) {
-      pptxSlide.addText(slide.description, {
-        x: regions.text.x,
-        y: regions.text.y,
-        w: regions.text.w,
-        h: regions.text.h,
-        fontSize: 14,
-        fontFace: bodyFont,
-        color: bodyTextColor,
-        valign: 'top',
-      });
-    }
-  }
-
   /**
    * Build an image slide
    * If image_gen is unavailable, falls back to content slide with narrative
@@ -745,7 +551,7 @@ export class PptxBuilder {
       const fallbackSlide: SlideDefinition = {
         ...slide,
         type: 'content',
-        content: slide.imagePrompt || slide.content || 'Visual content placeholder',
+        content: slide.content || slide.description || slide.title,
       };
       this.buildContentSlide(pptxSlide, fallbackSlide);
       this.failedImageCount++;
@@ -858,242 +664,9 @@ export class PptxBuilder {
       const fallbackSlide: SlideDefinition = {
         ...slide,
         type: 'content',
-        content: `Visual: ${slide.imagePrompt}`,
+        content: slide.content || slide.description || slide.title,
       };
       this.buildContentSlide(pptxSlide, fallbackSlide);
-    }
-  }
-
-  private buildClosingSlide(pptxSlide: PptxGenJS.Slide, slide: SlideDefinition): void {
-    const { background, textColor, accentColor, headerFont, bodyFont, bodyTextColor } = this.theme;
-
-    pptxSlide.background = { color: background };
-
-    // Accent bar at top for light theme
-    if (this.themeName === 'light') {
-      pptxSlide.addShape('rect', {
-        x: 0,
-        y: 0,
-        w: '100%',
-        h: 0.08,
-        fill: { color: accentColor },
-      });
-    }
-
-    const titleY = this.themeName === 'dark' ? 2.0 : 2.2;
-
-    pptxSlide.addText(slide.title, {
-      x: 0.5,
-      y: titleY,
-      w: '90%',
-      h: 1.2,
-      fontSize: 40,
-      fontFace: headerFont,
-      color: textColor,
-      bold: true,
-      align: 'center',
-    });
-
-    if (slide.description) {
-      pptxSlide.addText(slide.description, {
-        x: 0.5,
-        y: titleY + 1.2 + 0.2,
-        w: '90%',
-        h: 0.8,
-        fontSize: 16,
-        fontFace: bodyFont,
-        color: bodyTextColor,
-        align: 'center',
-        italic: true,
-      });
-    } else if (slide.content) {
-      pptxSlide.addText(slide.content, {
-        x: 0.5,
-        y: titleY + 1.2 + 0.2,
-        w: '90%',
-        h: 1.0,
-        fontSize: 18,
-        fontFace: bodyFont,
-        color: bodyTextColor,
-        align: 'center',
-      });
-    }
-  }
-
-  // ============ Phase 1: New Slide Builders ============
-
-  private buildChartSlide(pptxSlide: PptxGenJS.Slide, slide: SlideDefinition): void {
-    const { background, textColor, accentColor, borderColor, headerFont, bodyFont, bodyTextColor } = this.theme;
-    const data = slide.chartData;
-    if (!data) {
-      this.buildContentSlide(pptxSlide, { ...slide, type: 'content', content: 'Chart data missing' });
-      return;
-    }
-
-    pptxSlide.background = { color: background };
-
-    // Title
-    pptxSlide.addText(slide.title, {
-      x: 0.5, y: 0.3, w: '90%', h: 0.8,
-      fontSize: 36, fontFace: headerFont, color: textColor, bold: true,
-    });
-    pptxSlide.addShape('rect', {
-      x: 0.5, y: 1.05, w: 1.5, h: 0.04, fill: { color: accentColor },
-    });
-
-    // Description (rendered below title only in full mode; split mode renders it in the text region)
-    const isSplitLayout = slide.layout && slide.layout !== 'full';
-    const descOffset = isSplitLayout ? 0 : this.renderDescription(pptxSlide, slide.description, 0.3, 0.8);
-    const contentY = 1.2 + descOffset;
-    const contentH = 5.0 - contentY;
-
-    const regions = this.getLayoutRegions(slide.layout, contentY, contentH);
-    const hasSplit = regions.text.w > 0;
-
-    // Build chart data in PptxGenJS format
-    const chartData = data.series.map((s) => ({
-      name: s.name,
-      labels: data.categories,
-      values: s.values,
-    }));
-
-    // Generate palette from accent color for multi-series charts
-    const palette = this.generateColorPalette(accentColor, data.series.length);
-
-    const chartOpts: Record<string, unknown> = {
-      x: regions.visual.x,
-      y: regions.visual.y,
-      w: regions.visual.w,
-      h: regions.visual.h,
-      showLegend: data.showLegend !== false && data.series.length > 1,
-      showValue: data.showValues || false,
-      showTitle: false,
-      chartColors: palette,
-      catAxisLabelColor: bodyTextColor,
-      valAxisLabelColor: bodyTextColor,
-      lineSize: 2,
-      dataBorder: { color: borderColor },
-    };
-
-    if (data.yAxisLabel) {
-      chartOpts.valAxisTitle = data.yAxisLabel;
-      chartOpts.valAxisTitleColor = bodyTextColor;
-    }
-
-    // Map our chartType to PptxGenJS chart enum via the pptx instance
-    const chartEnumMap: Record<string, string> = {
-      bar: 'BAR', line: 'LINE', pie: 'PIE', doughnut: 'DOUGHNUT', area: 'AREA',
-    };
-    const chartEnum = chartEnumMap[data.chartType] || 'BAR';
-
-    try {
-      pptxSlide.addChart((this.pptx as any).charts[chartEnum] || (this.pptx as any).ChartType?.[chartEnum], chartData, chartOpts);
-    } catch {
-      // Fallback: render as text if chart fails
-      pptxSlide.addText(`[Chart: ${data.chartType}] ${data.series.map(s => s.name).join(', ')}`, {
-        x: regions.visual.x, y: regions.visual.y, w: regions.visual.w, h: 1,
-        fontSize: 14, color: bodyTextColor, align: 'center',
-      });
-    }
-
-    // Description in split text region
-    if (hasSplit && slide.description) {
-      pptxSlide.addText(slide.description, {
-        x: regions.text.x, y: regions.text.y, w: regions.text.w, h: regions.text.h,
-        fontSize: 14, fontFace: bodyFont, color: bodyTextColor, valign: 'top',
-      });
-    }
-  }
-
-  private buildTableSlide(pptxSlide: PptxGenJS.Slide, slide: SlideDefinition): void {
-    const { background, textColor, accentColor, borderColor, headerFont, bodyFont, bodyTextColor } = this.theme;
-    const data = slide.tableData;
-    if (!data || !data.headers.length) {
-      this.buildContentSlide(pptxSlide, { ...slide, type: 'content', content: 'Table data missing' });
-      return;
-    }
-
-    pptxSlide.background = { color: background };
-
-    // Title
-    pptxSlide.addText(slide.title, {
-      x: 0.5, y: 0.3, w: '90%', h: 0.8,
-      fontSize: 36, fontFace: headerFont, color: textColor, bold: true,
-    });
-    pptxSlide.addShape('rect', {
-      x: 0.5, y: 1.05, w: 1.5, h: 0.04, fill: { color: accentColor },
-    });
-
-    // Description (rendered below title only in full mode; split mode renders it in the text region)
-    const isSplitLayout = slide.layout && slide.layout !== 'full';
-    const descOffset = isSplitLayout ? 0 : this.renderDescription(pptxSlide, slide.description, 0.3, 0.8);
-    const contentY = 1.2 + descOffset;
-    const contentH = 5.0 - contentY;
-
-    const regions = this.getLayoutRegions(slide.layout, contentY, contentH);
-    const hasSplit = regions.text.w > 0;
-
-    // Build rows with header formatting
-    const headerColor = data.headerColor || accentColor;
-    const headerBg = this.themeName === 'dark' ? '1A1A1A' : headerColor;
-    const altRowBg = this.themeName === 'dark' ? '1A1A1A' : 'F5F5F5';
-    const striped = data.striped !== false;
-
-    const allRows: any[] = [];
-
-    // Header row
-    const headerCells = data.headers.map((h) => ({
-      text: h,
-      options: {
-        bold: true,
-        color: 'FFFFFF',
-        fill: { color: headerBg },
-        align: 'center' as const,
-        fontSize: 13,
-      },
-    }));
-    allRows.push(headerCells);
-
-    // Data rows
-    data.rows.forEach((row, rowIdx) => {
-      const cells = row.map((cell) => ({
-        text: cell,
-        options: {
-          fontSize: 12,
-          color: bodyTextColor,
-          fill: striped && rowIdx % 2 === 1 ? { color: altRowBg } : undefined,
-        },
-      }));
-      allRows.push(cells);
-    });
-
-    const tableW = regions.visual.w;
-    const colCount = data.headers.length;
-    let colW: number[];
-    if (data.columnWidths && data.columnWidths.length === colCount) {
-      // Treat provided values as relative weights; normalize to absolute inches summing to tableW
-      const totalWeight = data.columnWidths.reduce((sum, w) => sum + (w > 0 ? w : 1), 0);
-      colW = data.columnWidths.map((w) => (tableW * (w > 0 ? w : 1)) / totalWeight);
-    } else {
-      colW = data.headers.map(() => tableW / colCount);
-    }
-
-    pptxSlide.addTable(allRows, {
-      x: regions.visual.x,
-      y: regions.visual.y,
-      w: regions.visual.w,
-      colW,
-      border: { type: 'solid' as const, color: borderColor, pt: 0.5 },
-      rowH: 0.4,
-      autoPage: false,
-    });
-
-    // Description in split text region
-    if (hasSplit && slide.description) {
-      pptxSlide.addText(slide.description, {
-        x: regions.text.x, y: regions.text.y, w: regions.text.w, h: regions.text.h,
-        fontSize: 14, fontFace: bodyFont, color: bodyTextColor, valign: 'top',
-      });
     }
   }
 
@@ -1533,106 +1106,6 @@ export class PptxBuilder {
     });
   }
 
-  private buildProcessSlide(pptxSlide: PptxGenJS.Slide, slide: SlideDefinition): void {
-    const { background, textColor, accentColor, headerFont, bodyFont, bodyTextColor } = this.theme;
-    const data = slide.processData;
-    if (!data || !data.steps.length) {
-      this.buildContentSlide(pptxSlide, { ...slide, type: 'content', content: 'Process data missing' });
-      return;
-    }
-
-    pptxSlide.background = { color: background };
-
-    pptxSlide.addText(slide.title, {
-      x: 0.5, y: 0.3, w: '90%', h: 0.8,
-      fontSize: 36, fontFace: headerFont, color: textColor, bold: true,
-    });
-    pptxSlide.addShape('rect', {
-      x: 0.5, y: 1.05, w: 1.5, h: 0.04, fill: { color: accentColor },
-    });
-
-    const descOffset = this.renderDescription(pptxSlide, slide.description, 0.3, 0.8);
-    const contentY = 1.3 + descOffset;
-    const steps = data.steps;
-    const orientation = data.orientation || 'horizontal';
-    const showNumbers = data.showNumbers !== false;
-    const showArrows = data.showArrows !== false;
-
-    if (orientation === 'vertical' || steps.length > 5) {
-      const lineX = 1.2;
-      const spacing = 3.6 / Math.max(steps.length, 1);
-
-      pptxSlide.addShape('rect', {
-        x: lineX, y: contentY, w: 0.03, h: spacing * (steps.length - 1) + 0.3,
-        fill: { color: accentColor },
-      });
-
-      steps.forEach((step, i) => {
-        const sy = contentY + i * spacing;
-        pptxSlide.addShape('ellipse', {
-          x: lineX - 0.12, y: sy + 0.05, w: 0.27, h: 0.27, fill: { color: accentColor },
-        });
-        if (showNumbers) {
-          pptxSlide.addText(String(step.number), {
-            x: lineX - 0.12, y: sy + 0.05, w: 0.27, h: 0.27,
-            fontSize: 11, fontFace: headerFont, color: 'FFFFFF', bold: true, align: 'center', valign: 'middle',
-          });
-        }
-        pptxSlide.addText(step.title, {
-          x: lineX + 0.35, y: sy - 0.05, w: 7.5, h: 0.3,
-          fontSize: 14, fontFace: bodyFont, color: textColor, bold: true,
-        });
-        if (step.description) {
-          pptxSlide.addText(step.description, {
-            x: lineX + 0.35, y: sy + 0.25, w: 7.5, h: 0.35,
-            fontSize: 11, fontFace: bodyFont, color: bodyTextColor,
-          });
-        }
-      });
-    } else {
-      const cardW = 8.5 / steps.length - 0.25;
-      const cardH = 3.5;
-      const arrowW = 0.25;
-
-      steps.forEach((step, i) => {
-        const cx = 0.75 + i * (cardW + arrowW);
-        pptxSlide.addShape('roundRect', {
-          x: cx, y: contentY + 0.4, w: cardW, h: cardH,
-          fill: { color: this.themeName === 'dark' ? '1A1A1A' : 'FFFFFF' },
-          line: { color: accentColor, width: 1.5 }, rectRadius: 0.1,
-          shadow: { type: 'outer', blur: 4, offset: 2, angle: 90, color: '000000', opacity: 0.1 },
-        });
-        if (showNumbers) {
-          pptxSlide.addShape('ellipse', {
-            x: cx + cardW / 2 - 0.2, y: contentY + 0.15, w: 0.4, h: 0.4, fill: { color: accentColor },
-          });
-          pptxSlide.addText(String(step.number), {
-            x: cx + cardW / 2 - 0.2, y: contentY + 0.15, w: 0.4, h: 0.4,
-            fontSize: 14, fontFace: headerFont, color: 'FFFFFF', bold: true, align: 'center', valign: 'middle',
-          });
-        }
-        pptxSlide.addText(step.title, {
-          x: cx + 0.15, y: contentY + 0.7, w: cardW - 0.3, h: 0.5,
-          fontSize: 14, fontFace: bodyFont, color: textColor, bold: true, align: 'center',
-        });
-        if (step.description) {
-          pptxSlide.addText(step.description, {
-            x: cx + 0.15, y: contentY + 1.3, w: cardW - 0.3, h: cardH - 1.4,
-            fontSize: 11, fontFace: bodyFont, color: bodyTextColor, align: 'center',
-          });
-        }
-        if (showArrows && i < steps.length - 1) {
-          pptxSlide.addText('→', {
-            x: cx + cardW, y: contentY + 1.8, w: arrowW, h: 0.5,
-            fontSize: 18, fontFace: bodyFont, color: accentColor, bold: true, align: 'center', valign: 'middle',
-          });
-        }
-      });
-    }
-  }
-
-  // ============ Phase 3: Specialized Slide Builders ============
-
   private buildKanbanSlide(pptxSlide: PptxGenJS.Slide, slide: SlideDefinition): void {
     const { background, textColor, accentColor, borderColor, headerFont, bodyFont, bodyTextColor } = this.theme;
     const data = slide.kanbanData;
@@ -1758,75 +1231,6 @@ export class PptxBuilder {
       // Label below
       pptxSlide.addText(item.label, { x: cx - spacing / 2 + 0.3, y: cy + ringD + 0.15, w: spacing - 0.6, h: 0.5, fontSize: 12, fontFace: bodyFont, color: bodyTextColor, align: 'center' });
     });
-  }
-
-  private buildIconGridSlide(pptxSlide: PptxGenJS.Slide, slide: SlideDefinition): void {
-    const { background, textColor, accentColor, headerFont, bodyFont, bodyTextColor, borderColor } = this.theme;
-    const data = slide.iconGridData;
-    if (!data || !data.items.length) {
-      this.buildContentSlide(pptxSlide, { ...slide, type: 'content', content: 'Icon grid data missing' });
-      return;
-    }
-    pptxSlide.background = { color: background };
-    pptxSlide.addText(slide.title, { x: 0.5, y: 0.3, w: '90%', h: 0.8, fontSize: 36, fontFace: headerFont, color: textColor, bold: true });
-    pptxSlide.addShape('rect', { x: 0.5, y: 1.05, w: 1.5, h: 0.04, fill: { color: accentColor } });
-    const descOffset = this.renderDescription(pptxSlide, slide.description, 0.3, 0.8);
-    const contentY = 1.2 + descOffset;
-    const layout = data.layout || '3x2';
-    const cols = parseInt(layout.split('x')[0]) || 3;
-    const rows = parseInt(layout.split('x')[1]) || 2;
-    const cardW = 9.0 / cols - 0.25;
-    const cardH = 3.6 / rows - 0.2;
-    data.items.forEach((item, i) => {
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-      const cx = 0.5 + col * (cardW + 0.25);
-      const cy = contentY + row * (cardH + 0.2);
-      pptxSlide.addShape('roundRect', { x: cx, y: cy, w: cardW, h: cardH, fill: { color: this.themeName === 'dark' ? '1A1A1A' : 'FFFFFF' }, line: { color: borderColor, width: 1 }, rectRadius: 0.08 });
-      pptxSlide.addText(item.icon, { x: cx, y: cy + 0.15, w: cardW, h: cardH * 0.3, fontSize: 24, align: 'center' });
-      pptxSlide.addText(item.title, { x: cx + 0.1, y: cy + cardH * 0.4, w: cardW - 0.2, h: cardH * 0.25, fontSize: 14, fontFace: bodyFont, color: textColor, bold: true, align: 'center' });
-      pptxSlide.addText(item.desc, { x: cx + 0.15, y: cy + cardH * 0.65, w: cardW - 0.3, h: cardH * 0.3, fontSize: 11, fontFace: bodyFont, color: bodyTextColor, align: 'center' });
-    });
-  }
-
-  private buildComparisonMatrixSlide(pptxSlide: PptxGenJS.Slide, slide: SlideDefinition): void {
-    const { background, textColor, accentColor, headerFont, bodyFont, bodyTextColor } = this.theme;
-    const data = slide.comparisonMatrixData;
-    if (!data || !data.headers.length) {
-      this.buildContentSlide(pptxSlide, { ...slide, type: 'content', content: 'Comparison matrix data missing' });
-      return;
-    }
-    pptxSlide.background = { color: background };
-    pptxSlide.addText(slide.title, { x: 0.5, y: 0.3, w: '90%', h: 0.8, fontSize: 36, fontFace: headerFont, color: textColor, bold: true });
-    pptxSlide.addShape('rect', { x: 0.5, y: 1.05, w: 1.5, h: 0.04, fill: { color: accentColor } });
-    const descOffset = this.renderDescription(pptxSlide, slide.description, 0.3, 0.8);
-    const contentY = 1.2 + descOffset;
-    const headers = data.headers;
-    const colW = 9.0 / headers.length;
-    const allRows: any[] = [];
-    // Theme-aware winner styling
-    const winnerFg = '10B981'; // emerald green (readable on both themes)
-    const winnerBg = this.themeName === 'dark' ? '0F2E1F' : 'F0FDF4'; // dark green tint on dark theme, light green on light
-    // Header row
-    allRows.push(headers.map((h) => ({ text: h, options: { bold: true, color: 'FFFFFF', fill: { color: accentColor }, align: 'center' as const, fontSize: 12 } })));
-    // Data rows
-    data.rows.forEach((row) => {
-      const cells = headers.map((h, hi) => {
-        const val = hi === 0 ? row.criteria : (row[headers[hi]] || '');
-        const isWinner = data.showWinner && row.winner === headers[hi];
-        return {
-          text: val,
-          options: {
-            fontSize: 11,
-            color: isWinner ? winnerFg : bodyTextColor,
-            bold: isWinner,
-            fill: isWinner ? { color: winnerBg } : undefined,
-          },
-        };
-      });
-      allRows.push(cells);
-    });
-    pptxSlide.addTable(allRows, { x: 0.5, y: contentY, w: 9.0, colW: headers.map(() => colW), rowH: 0.38, border: { type: 'solid' as const, color: 'CCCCCC', pt: 0.5 }, autoPage: false });
   }
 
   private buildQuoteSlide(pptxSlide: PptxGenJS.Slide, slide: SlideDefinition): void {
@@ -1957,66 +1361,6 @@ export class PptxBuilder {
 
   // ============ Helper Methods ============
 
-  /**
-   * Generate a harmonious color palette from a base accent color.
-   * Creates different hues by shifting HSL values for multi-series charts.
-   */
-  private generateColorPalette(baseHex: string, count: number): string[] {
-    const hex = baseHex.replace('#', '');
-    const r = parseInt(hex.slice(0, 2), 16);
-    const g = parseInt(hex.slice(2, 4), 16);
-    const b = parseInt(hex.slice(4, 6), 16);
-
-    // If single series, just return the accent color
-    if (count <= 1) return [hex];
-
-    const palette: string[] = [];
-    for (let i = 0; i < count; i++) {
-      // Vary hue by 30 degrees per series, keep saturation/value
-      const hueShift = i * (360 / count);
-      const [h, s, l] = this.rgbToHsl(r, g, b);
-      const newHue = (h + hueShift) % 360;
-      const [nr, ng, nb] = this.hslToRgb(newHue, s, l);
-      palette.push(
-        Math.round(nr).toString(16).padStart(2, '0') +
-        Math.round(ng).toString(16).padStart(2, '0') +
-        Math.round(nb).toString(16).padStart(2, '0')
-      );
-    }
-    return palette;
-  }
-
-  private rgbToHsl(r: number, g: number, b: number): [number, number, number] {
-    const nr = r / 255, ng = g / 255, nb = b / 255;
-    const max = Math.max(nr, ng, nb), min = Math.min(nr, ng, nb);
-    const l = (max + min) / 2;
-    if (max === min) return [0, 0, l];
-    const d = max - min;
-    const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    let h = 0;
-    if (max === nr) h = ((ng - nb) / d + (ng < nb ? 6 : 0)) * 60;
-    else if (max === ng) h = ((nb - nr) / d + 2) * 60;
-    else h = ((nr - ng) / d + 4) * 60;
-    return [h, s, l];
-  }
-
-  private hslToRgb(h: number, s: number, l: number): [number, number, number] {
-    const c = (1 - Math.abs(2 * l - 1)) * s;
-    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-    const m = l - c / 2;
-    let r = 0, g = 0, b = 0;
-    if (h < 60) { r = c; g = x; }
-    else if (h < 120) { r = x; g = c; }
-    else if (h < 180) { g = c; b = x; }
-    else if (h < 240) { g = x; b = c; }
-    else if (h < 300) { r = x; b = c; }
-    else { r = c; b = x; }
-    return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
-  }
-
-  /**
-   * Parse markdown-style content to bullet points
-   */
   private parseMarkdownToBullets(content: string): TextProps[] {
     const lines = content.split('\n').filter((l) => l.trim());
     return lines.map((line) => {

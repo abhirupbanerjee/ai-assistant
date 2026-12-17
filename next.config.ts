@@ -104,6 +104,7 @@ const nextConfig: NextConfig = {
     ];
   },
   serverExternalPackages: [
+    '@napi-rs/canvas',
     'better-sqlite3',
     // SDK uses runtime schema compilation; preserve its Node package boundaries.
     '@modelcontextprotocol/sdk',

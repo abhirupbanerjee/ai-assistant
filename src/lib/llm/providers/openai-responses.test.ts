@@ -179,7 +179,7 @@ test('exact routing, sampling omission, explicit effort, and structured format t
     assert.equal(params.reasoning?.effort, 'max');
   }
   assert.equal(shouldUseOpenAIResponses('gpt-6-astra-preview', [], { tools }), false);
-  assert.equal(shouldUseOpenAIResponses('gpt-5.4', [], { tools }), false);
+  assert.equal(shouldUseOpenAIResponses('gpt-5.4', [], { tools }), true);
   assert.equal(buildOpenAIResponsesRequest('gpt-6-sol', [], { reasoningEffort: 'none' }).reasoning?.effort, 'none');
   assert.equal(buildOpenAIResponsesRequest('gpt-6-astra', [], { reasoningEffort: 'invalid' }).reasoning?.effort, 'medium');
   const params = buildOpenAIResponsesRequest('gpt-6-astra', [], { responseSchema: { ignored: true },

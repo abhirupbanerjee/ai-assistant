@@ -399,6 +399,9 @@ export default function AiApiSetup() {
             <span className="px-2 py-1 rounded bg-gray-100">Mode: {org.credentialMode}</span>
             <span className="px-2 py-1 rounded bg-gray-100">Status: {org.status}</span>
             <span className="px-2 py-1 rounded bg-gray-100">BYOK credentials: {org.activeCredentialCount}</span>
+            {overview.viewer.isSuperAdmin && (
+              <span className="px-2 py-1 rounded bg-blue-50 text-blue-800">Super admin · All organizations</span>
+            )}
             {overview.viewer.membershipRole && org.id === overview.viewer.organizationId && (
               <span className="px-2 py-1 rounded bg-indigo-50 text-indigo-700">
                 Your role: {overview.viewer.membershipRole}

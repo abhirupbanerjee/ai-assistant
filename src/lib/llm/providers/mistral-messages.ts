@@ -1,3 +1,4 @@
+import { HTTPClient } from '@mistralai/mistralai/lib/http';
 import type OpenAI from 'openai';
 import type { Messages } from '@mistralai/mistralai/models/components/chatcompletionrequest';
 
@@ -34,4 +35,27 @@ export function mistralMessages(history: OpenAI.Chat.ChatCompletionMessageParam[
     }
   }
   return result;
+}
+
+// The pinned SDK strips unknown fields during serialization. Apply the
+// validated setting after serialization, only on this request's HTTP client.
+export function mistralHttp(effort: unknown, fetcher?: typeof fetch) {
+  const client = new HTTPClient({fetcher});
+  if (typeof effort === 'string' && ['none','low','medium','high','max'].includes(effort)) {
+    client.addHook('beforeRequest',async req=>{
+      const body = await req.clone().json();
+      return new Request(req,{body:JSON.stringify({...body, reasoning_effort:effort})});
+    });
+  }
+  return client;
+}
+
+export function mistralText(content:unknown) {
+  let text = '', thinking = '';
+  if (typeof content === 'string') text = content;
+  if (Array.isArray(content)) for (const part of content) {
+    if (part?.type === 'text' && typeof part.text === 'string') text += part.text;
+    if (part?.type === 'thinking' && Array.isArray(part.thinking)) thinking += mistralText(part.thinking).text;
+  }
+  return {text,thinking};
 }

@@ -1,0 +1,291 @@
+import Pptx from 'pptxgenjs';
+import sharp from 'sharp';
+import { icons } from './icons';
+import { fit, widths, type Story, type Frame } from './storyboard';
+import { normalizeAccent } from './palette';
+
+export const styled = new Set([
+  'title',
+  'closing',
+  'process',
+  'icon-grid',
+  'chart',
+  'table',
+  'stats',
+  'content',
+]);
+export type Asset = { name: string; svg: string };
+export function renderFrame(
+  deck: Pptx,
+  story: Story,
+  s: Frame,
+  font: string,
+  n: number,
+  count: number,
+  assets: Asset[],
+  compact: boolean,
+) {
+  const page = deck.addSlide();
+  const cover = s.type === 'title' || s.type === 'closing';
+  const dark = story.theme === 'dark' || cover;
+  const { background, ink, accent, muted, tint } = normalizeAccent(story.accentColor, dark);
+  page.background = { color: background };
+  function text(
+    str: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    pt: number,
+    min: number,
+    color = ink,
+    bold = false,
+    name?: string,
+    target?: number,
+  ) {
+    if (!str) return;
+    const result = fit(str, font, w, h, pt - (compact && pt > min ? 1 : 0), min, bold);
+    if (!result)
+      throw Error(
+        'Slide ' +
+          n +
+          ' needs more room for ' +
+          (name || 'text') +
+          '. Shorten the copy or add a continuation slide.',
+      );
+    page.addText(result.text, {
+      x,
+      y,
+      w,
+      h,
+      objectName: name,
+      margin: 0,
+      fontFace: font,
+      fontSize: result.size,
+      bold,
+      color,
+      valign: 'middle',
+      paraSpaceAfter: 0,
+      paraSpaceBefore: 0,
+      wrap: false,
+      ...(target ? { hyperlink: { slide: target, tooltip: str } } : {}),
+    });
+  }
+  async function icon(kind: string, x: number, y: number, size: number, objectName: string) {
+    const key = Object.hasOwn(icons, kind) ? (kind as keyof typeof icons) : 'idea';
+    const svg = icons[key].replace('currentColor', '#' + accent);
+    const png = await sharp(Buffer.from(svg)).png().toBuffer();
+    assets.push({ name: objectName, svg });
+    page.addImage({
+      data: 'data:image/png;base64,' + png.toString('base64'),
+      x,
+      y,
+      w: size,
+      h: size,
+      objectName,
+      altText: key,
+    });
+  }
+  function rule(x: number, y: number, w: number, color: string) {
+    page.addShape(deck.ShapeType.rect, { x, y, w, h: 0.018, fill: { color }, line: { transparency: 100 } });
+  }
+  return (async () => {
+    let start = 0.5;
+    if (story.logo) {
+      const data = await sharp(story.logo, { limitInputPixels: 8_000_000 })
+        .resize(260, 60, { fit: 'contain', background: '#00000000' })
+        .png()
+        .toBuffer();
+      page.addImage({
+        data: 'data:image/png;base64,' + data.toString('base64'),
+        x: 0.5,
+        y: 0.13,
+        w: 1.3,
+        h: 0.3,
+        altText: 'Organization logo',
+      });
+      start = 2;
+    }
+    text(story.organizationName || story.title, start, 0.15, 9.05 - start, 0.3, 11, 9, accent, true, 'Brand');
+    text(
+      String(n).padStart(2, '0') + ' / ' + String(count).padStart(2, '0'),
+      8.86,
+      0.16,
+      0.85,
+      0.26,
+      10,
+      9,
+      muted,
+      false,
+      'Page',
+    );
+    rule(0.5, 0.56, 9, tint);
+    const headline = s.type === 'title';
+    text(
+      s.title,
+      0.49,
+      headline ? 0.84 : 0.65,
+      9,
+      headline ? 1.36 : 0.86,
+      headline ? 34 : 26,
+      headline ? 23 : 19,
+      ink,
+      true,
+      'Headline',
+    );
+    const top = s.description ? 2.03 : 1.56;
+    if (s.description && !headline)
+      text(s.description, 0.51, 1.51, 8.95, 0.47, 14, 12, muted, false, 'Context');
+    const available = 5 - top;
+    if (headline) {
+      if (s.hero) {
+        text(s.hero.value, 0.48, 2.38, 4.35, 1.38, 62, 32, accent, true, 'Main figure');
+        text(s.hero.label, 4.98, 2.36, 4.47, 1.4, 20, 14, ink, true, 'Main figure label');
+      }
+      const body = [s.description, s.content].filter(Boolean).join('\n');
+      text(body, 0.51, s.hero ? 4 : 2.47, 8.9, s.hero ? 0.95 : 2.3, 19, 14, muted, false, 'Opening argument');
+    } else if (s.capture) {
+      const data = await sharp(s.capture, { limitInputPixels: 16_000_000 })
+        .resize(1280, 720, { fit: 'contain', background: '#ffffff' })
+        .png()
+        .toBuffer();
+      const w = (available * 16) / 9;
+      page.addImage({
+        data: 'data:image/png;base64,' + data.toString('base64'),
+        x: 0.5,
+        y: top,
+        w,
+        h: available,
+        altText: 'Approved dashboard view',
+        objectName: 'Evidence capture',
+      });
+      text(s.content || '', w + 0.85, top, 8.6 - w, available, 17, 13, ink, true, 'Walkthrough');
+    } else if (s.type === 'table') {
+      const t = s.tableData!;
+      const rows = [t.headers, ...t.rows].map((cells, i) =>
+        cells.map((value, j) => ({
+          text: String(value),
+          options: {
+            bold: i === 0 || j === 0,
+            fill: { color: i === 0 ? accent : i % 2 ? tint : background },
+            color: i === 0 ? background : ink,
+            fontSize: i === 0 ? 12 : 11,
+            align: j === 0 ? ('left' as const) : ('center' as const),
+          },
+        })),
+      );
+      page.addTable(rows, {
+        x: 0.5,
+        y: top,
+        w: 9,
+        colW: widths(s),
+        rowH: s.rowHeights,
+        fontFace: font,
+        margin: [0.02, 0.075, 0.02, 0.075],
+        border: { type: 'none' },
+        autoPage: false,
+        valign: 'middle',
+        objectName: 'Evidence table',
+      });
+    } else if (s.type === 'chart') {
+      const c = s.chartData!;
+      const data = c.series.map((v) => ({ name: v.name, values: v.values, labels: c.categories }));
+      page.addChart(deck.ChartType[c.chartType], data, {
+        x: 0.47,
+        y: top,
+        w: 9.04,
+        h: available,
+        showLegend: c.showLegend ?? (data.length > 1 || ['pie', 'doughnut'].includes(c.chartType)),
+        legendPos: 'b',
+        legendFontFace: font,
+        legendFontSize: 11,
+        legendColor: ink,
+        catAxisLabelFontFace: font,
+        valAxisLabelFontFace: font,
+        valAxisLabelFontSize: 11,
+        catAxisLabelFontSize: 10,
+        catAxisLabelColor: muted,
+        valAxisLabelColor: muted,
+        showValue: c.showValues ?? false,
+        dataLabelPosition: 't',
+        dataLabelColor: ink,
+        dataLabelFormatCode: '0.##',
+        dataLabelFontBold: true,
+        dataLabelFontSize: 11,
+        lineSize: 2.6,
+        lineDataSymbolSize: 6,
+        lineDataSymbol: 'circle',
+        valGridLine: { color: tint, size: 1 },
+        chartColors: [accent, dark ? 'FFC96F' : 'AB4C12', '6576BB', '58955D', '986D96', '8C8370'],
+        ...(c.yAxisLabel
+          ? { showValAxisTitle: true, valAxisTitle: c.yAxisLabel, valAxisTitleColor: ink }
+          : {}),
+      });
+    } else if (s.type === 'process') {
+      const steps = s.processData!.steps,
+        gap = 0.42,
+        w = (9 - gap * (steps.length - 1)) / steps.length;
+      for (const [i, v] of steps.entries()) {
+        const x = 0.5 + (w + gap) * i,
+          name = 'Node ' + i;
+        await icon(['source', 'measure', 'owner', 'verify'][i], x, top + 0.14, 0.45, name + ' symbol');
+        text(v.title, x, top + 0.72, w, 0.85, 17, 13, ink, true, name + ' title');
+        text(v.description || '', x, top + 1.62, w, available - 1.62, 14, 11, muted, false, name + ' detail');
+        if (i)
+          page.addShape(deck.ShapeType.line, {
+            x: x - gap + 0.02,
+            y: top + available / 2,
+            w: gap - 0.04,
+            h: 0,
+            line: { color: accent, width: 2, endArrowType: 'triangle' },
+            objectName: 'Edge ' + i,
+          });
+      }
+    } else if (s.type === 'stats') {
+      const stats = s.stats!,
+        w = 9 / stats.length;
+      stats.forEach((v, i) => {
+        const x = 0.5 + i * w;
+        text(v.label, x, top + 0.08, w - 0.12, 0.75, 16, 12, muted, true, 'Measure');
+        text(v.value, x, top + 0.85, w - 0.12, 1.05, 35, 20, accent, true, 'Value');
+        text(v.caption || '', x, top + 1.97, w - 0.12, available - 1.97, 14, 11, ink, false, 'Caption');
+      });
+    } else if (s.type === 'icon-grid') {
+      const items = s.iconGridData!.items;
+      const h = available / Math.ceil(items.length / 2);
+      for (const [i, v] of items.entries()) {
+        const x = 0.5 + (i % 2) * 4.6,
+          y = top + Math.floor(i / 2) * h;
+        await icon(v.icon, x, y + 0.15, 0.36, 'Symbol ' + i);
+        text(v.title, x + 0.52, y, 3.82, 0.59, 16, 12, ink, true, 'Item');
+        text(v.desc, x + 0.52, y + 0.61, 3.8, Math.min(1.14, h - 0.64), 13, 11, muted, false, 'Detail');
+      }
+    } else if (s.type === 'closing') {
+      const entries = (s.content || story.brief?.decision || '').split('\n').filter(Boolean);
+      for (const [i, v] of entries.entries()) {
+        const h = available / entries.length;
+        await icon(
+          ['decision', 'owner', 'verify', 'next'][i] || 'action',
+          0.52,
+          top + i * h + (h - 0.35) / 2,
+          0.35,
+          'Action ' + i,
+        );
+        text(v, 1.1, top + i * h, 8.38, h, 18, 13, ink, true, 'Decision');
+      }
+    } else if (s.content) {
+      await icon(s.icon || 'idea', 0.5, top + 0.14, 0.4, 'Topic');
+      text(s.content, 1.12, top, 8.38, available, 16, 14, ink, false, 'Body');
+    }
+    if (story.footer) text(story.footer, 0.5, 5.16, 6, 0.32, 10, 9, muted, false, 'Footer');
+    const nav =
+      s.jump ??
+      (count > 1
+        ? { slide: n === count ? 1 : n + 1, label: n === count ? 'Back to start' : 'Next' }
+        : undefined);
+    if (nav) text(nav.label, 6.82, 5.14, 2.8, 0.34, 11, 9, accent, true, 'Navigation', nav.slide);
+    page.addNotes(
+      [s.speakerNotes, s.takeaway, s.evidence, story.brief?.audience].filter(Boolean).join('\n') || s.title,
+    );
+  })();
+}

@@ -1,3 +1,4 @@
+import { editorialReview,storyInstructions } from '../pptxgen/editorial';
 /**
  * PPTX Generation Tool
  *
@@ -165,42 +166,14 @@ function formatFileSize(bytes: number): string {
  */
 const TEXT_FALLBACK_TYPES = new Set<SlideType>(['content', 'closing', 'title']);
 
-/**
- * Keyword → emoji icon map for Tier 3 fallback slides. When the LLM does not
- * provide an explicit `icon`, this heuristic assigns one so the fallback is
- * never a bare text wall.
- */
-const ICON_HINTS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/finance|revenue|cost|budget|money|profit/i, '💰'],
-  [/growth|increase|trend|up|rise/i, '📈'],
-  [/decline|decrease|drop|down|fall|loss/i, '📉'],
-  [/risk|security|threat|vulnerab|compliance/i, '🛡️'],
-  [/team|people|staff|workforce|talent/i, '👥'],
-  [/goal|target|objective|aim|kpi/i, '🎯'],
-  [/idea|innovation|concept|creative|invent/i, '💡'],
-  [/process|workflow|step|procedure|pipeline/i, '⚙️'],
-  [/data|analytic|metric|insight|report/i, '📊'],
-  [/customer|client|user|consumer|audience/i, '🤝'],
-  [/time|schedule|deadline|timeline|duration/i, '⏰'],
-  [/roadmap|plan|strategy|future|vision/i, '🗺️'],
-  [/checklist|todo|task|action|deliverable/i, '✅'],
-  [/warning|alert|caution|issue|problem/i, '⚠️'],
-  [/location|region|global|geography|map/i, '🌍'],
-  [/technology|software|system|infrastructure|cloud/i, '💻'],
-  [/question|faq|ask|inquiry/i, '❓'],
-  [/summary|conclusion|wrap|recap|overview/i, '📝'],
-];
-
-/**
- * Returns a context-appropriate emoji icon for a Tier 3 fallback slide when
- * the LLM did not specify one. Falls back to a generic pushpin.
- */
-function autoIcon(title: string, content: string): string {
-  const text = `${title} ${content}`;
-  for (const [re, icon] of ICON_HINTS) {
-    if (re.test(text)) return icon;
-  }
-  return '📌';
+function autoIcon(title:string, content:string) {
+  const text=title+' '+content;
+  if(/risk|overdue|issue|alert/i.test(text))return 'alert';
+  if(/team|owner|people/i.test(text))return 'owner';
+  if(/growth|trend|data|metric/i.test(text))return 'measure';
+  if(/action|objective|goal/i.test(text))return 'action';
+  if(/time|date|schedule/i.test(text))return 'deadline';
+  return 'idea';
 }
 
 // ============ Tool Definition ============
@@ -216,7 +189,7 @@ export const pptxGenTool: ToolDefinition = {
     type: 'function' as const,
     function: {
       name: 'pptx_gen',
-      description: `Generate a PowerPoint presentation (.pptx) with professional styling.
+      description: `Generate a PowerPoint presentation (.pptx) with professional styling. ${storyInstructions}
 
 Slide and image limits are configured by the administrator. If the request exceeds limits, you will receive an error with the current configured limits.
 
@@ -226,8 +199,8 @@ SLIDE-TYPE SELECTION PRIORITY — always prefer visual/structured slides over pl
 Plain "content" text slides are a LAST-RESORT fallback, never the default choice.
 
 Tier 1 — Structured visual slides (PREFER THESE for any data, comparisons, steps, frameworks):
-- chart: Data visualization (bar, line, pie, doughnut, area). Provide chartData with categories, series, chartType. Supports layout for split mode.
-- table: Structured data with headers and rows. Provide tableData. Supports striped rows and layout for split mode.
+- chart: Data visualization (bar, line, pie, doughnut, area). Provide chartData with categories, series, chartType. Use the full width for readable labels.
+- table: Structured data with headers and rows. Provide tableData. Long tables continue with repeated headers.
 - timeline: Roadmap or milestone events. Provide timelineData with events array (date, title, description). Supports horizontal or vertical orientation.
 - metric-cards: KPI dashboard cards with trend indicators. Provide metricCardsData with cards array (label, value, trend, trendValue). Auto-colored trend arrows.
 - swot: Strategic SWOT analysis in a 2x2 grid. Provide swotData with strengths, weaknesses, opportunities, threats arrays.
@@ -237,9 +210,9 @@ Tier 1 — Structured visual slides (PREFER THESE for any data, comparisons, ste
 - kanban: Sprint board or project status. Provide kanbanData with columns array (header, color, cards). Trello-style layout.
 - pyramid: Hierarchy or framework diagram. Provide pyramidData with levels array (label, color, description). Top-down or bottom-up.
 - radial-progress: Goal tracking with donut rings. Provide radialProgressData with items array (label, value 0-100, color).
-- icon-grid: Feature highlights or capabilities grid (4-6 discrete points). Provide iconGridData with items array (icon emoji, title, desc). 2x2 or 3x2 layout.
+- icon-grid: Feature highlights or capabilities grid (4-6 discrete points). Provide iconGridData with items array (icon name, title, desc). 2x2 or 3x2 layout.
 - comparison-matrix: Vendor/option evaluation table. Provide comparisonMatrixData with headers and rows. Optional winner highlighting.
-- stats: Large numbers with labels and optional per-stat captions. Supports layout for split mode.
+- stats: Large numbers with labels and optional per-stat captions. Use the full width for readable labels.
 - comparison: Two boxes for pros/cons or before/after with description
 - two-column: Side-by-side text columns with description
 - quote: Testimonial or key statement. Provide quoteData with quote text, attribution, and optional role.
@@ -251,11 +224,11 @@ Tier 2 — AI-generated image slide (use when no Tier 1 type fits but a generate
 - image: Visual slide with AI-generated imagery. Use imagePrompt. The image is rendered full-bleed 16:9; do NOT provide a description or content for image slides because text overlays are intentionally omitted to keep the visual unobstructed.
 
 Tier 3 — Last-resort text fallback (use ONLY when no Tier 1 or Tier 2 type fits; narrative/transition slides with no visualisable data):
-- content: Title + description + bullet points + optional "icon" emoji. Supports layout: "split-left", "split-right", "split-top"
+- content: Title + description + bullet points + optional "icon" name. Supports layout: "split-left", "split-right", "split-top"
 
 Special:
 - title: Opening slide with title and optional description/subtitle (first slide only)
-- closing: Thank you or contact slide with description (final slide only)
+- closing: Decision and next actions in content, one action per line (final slide only)
 
 SELECTION RULES (enforce strictly):
 - Numeric data → use stats, metric-cards, or chart — NEVER content.
@@ -264,7 +237,7 @@ SELECTION RULES (enforce strictly):
 - 4-6 discrete feature points → use icon-grid — NEVER content.
 - Hierarchy, levels, framework → use pyramid — NEVER content.
 - Do NOT produce consecutive "content" slides. If two slides in a row would both be content, restructure one into a Tier 1 visual type.
-- When you DO use a "content" slide, include an "icon" emoji (e.g. 💡, 📊, 🎯, ⚙️, 🛡️) so it is not a bare text wall.
+- Use a semantic icon name from the approved set for each content slide.
 
 All slide types support an optional "description" field — a 1-2 sentence explanatory paragraph below the title.
 All slide types support optional "speakerNotes" for presenter notes.
@@ -273,6 +246,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       parameters: {
         type: 'object',
         properties: {
+          brief:{type:'object',properties:{audience:{type:'string'},purpose:{type:'string',enum:['pitch','review','walkthrough','training']},decision:{type:'string'}},required:['audience','purpose','decision']},
+          font:{type:'string',description:'Requested brand font. Use only when supplied.'},
           title: {
             type: 'string',
             description: 'Presentation title',
@@ -288,6 +263,9 @@ For image slides, provide an imagePrompt describing the visual.`,
                   enum: ['title', 'content', 'two-column', 'comparison', 'stats', 'image', 'closing', 'chart', 'table', 'timeline', 'metric-cards', 'swot', 'funnel', 'before-after', 'process', 'kanban', 'pyramid', 'radial-progress', 'icon-grid', 'comparison-matrix', 'quote', 'agenda', 'team', 'geo'],
                   description: 'Slide layout type. Prefer Tier 1 visual types (chart, table, timeline, metric-cards, swot, funnel, before-after, process, kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats, comparison, two-column, quote, agenda, team, geo). Use "image" (Tier 2) only when no visual type fits. Use "content" (Tier 3) only as a last-resort narrative fallback.',
                 },
+                takeaway:{type:'string',description:'One supported finding.'},
+                evidence:{type:'string',description:'Source and scope for notes.'},
+                jump:{type:'object',properties:{label:{type:'string'},slide:{type:'integer',minimum:1}},required:['label','slide']},
                 title: {
                   type: 'string',
                   description: 'Slide title',
@@ -308,7 +286,7 @@ For image slides, provide an imagePrompt describing the visual.`,
                 },
                 icon: {
                   type: 'string',
-                  description: 'Optional emoji icon shown next to the title for content/closing fallback slides (e.g. "💡", "📊", "🎯", "⚙️", "🛡️"). Required when using the "content" fallback type to avoid a bare text wall.',
+                  description: 'Approved semantic icon name such as source, action, alert, owner or verify.',
                 },
                 leftContent: {
                   type: 'string',
@@ -659,31 +637,9 @@ For image slides, provide an imagePrompt describing the visual.`,
         } as PptxGenResponse);
       }
 
-      // Truncation guard (mirrors diagram-gen/generator.ts): streaming
-      // truncation or structural JSON repair can leave a partially-emitted
-      // final slide (missing type/title). Drop malformed slides instead of
-      // failing the whole generation, and tell the LLM what was dropped so a
-      // follow-up turn can re-add them.
-      const malformedSlides: string[] = [];
-      args.slides = args.slides.filter((s) => {
-        if (!s || typeof s !== 'object' || !s.type || !s.title) {
-          malformedSlides.push(typeof s?.title === 'string' ? s.title : String(s?.type ?? 'unnamed'));
-          return false;
-        }
-        return true;
-      });
-      if (malformedSlides.length > 0) {
-        console.warn(
-          `[PptxGen] dropped ${malformedSlides.length} malformed/truncated slide(s): ${malformedSlides.join('; ').substring(0, 200)}`
-        );
-      }
-      if (args.slides.length === 0) {
-        return JSON.stringify({
-          success: false,
-          error: 'All slides were malformed (likely truncated output). Re-generate with fewer slides or a higher token budget.',
-          errorCode: 'INVALID_INPUT',
-          suggestion: 'Emit valid, complete JSON for each slide object with "type" and "title" fields.',
-        } as PptxGenResponse);
+      // Reject partial tool calls. Dropping a page invalidates both the narrative and slide links.
+      if (!Array.isArray(args.slides) || args.slides.some(s=>!s?.title || !s.type || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'sourceIndex' in s)) {
+        return JSON.stringify({success:false,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
       // Validate slide limit
@@ -733,7 +689,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         slidesToProcess = slidesToProcess.map((slide) => {
           if (slide.type === 'image') {
             imagesFallbackToText++;
-            const fallbackContent = slide.imagePrompt || slide.content || 'Visual content placeholder';
+            const fallbackContent = slide.content || slide.description || slide.title;
             return {
               ...slide,
               type: 'content' as const,
@@ -747,7 +703,7 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       // Tier 3 enhancement: ensure plain "content" fallback slides carry an
       // icon so they are not bare text walls. If the LLM omitted an icon we
-      // auto-assign one via the keyword→emoji heuristic.
+      // auto-assign one via the keyword-to-icon heuristic.
       slidesToProcess = slidesToProcess.map((slide) => {
         if (TEXT_FALLBACK_TYPES.has(slide.type) && !slide.icon) {
           const inferred = autoIcon(slide.title, slide.content || slide.description || '');
@@ -783,17 +739,28 @@ For image slides, provide an imagePrompt describing the visual.`,
         `[PptxGen] Generating presentation: "${args.title}" with ${slidesToProcess.length} slide(s)`
       );
 
+      const editorial = await editorialReview({...args,slides:slidesToProcess},context);
+      const logo=config.branding?.enabled && config.branding.logoUrl;
+      const localLogo=logo && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo) && logo.length<1400000
+        ? Buffer.from(logo.split(',')[1],'base64') : undefined;
+      if(logo && !localLogo) editorial.warnings.push('Use a local PNG or JPEG data URL for the brand logo.');
       const result = await generatePptx({
+        logo:localLogo,brief:args.brief,font:args.font,maxSlides,
         title: args.title,
         slides: slidesToProcess as SlideDefinition[],
-        theme: args.theme,
+        theme: args.theme??config.defaultTheme,
         accentColor: args.accentColor,
         organizationName,
       });
 
+      if(result.review){
+        if('critic' in editorial) result.review.critic=editorial.critic;
+        result.review.warnings.push(...editorial.warnings);
+        result.review.repairs.push(...editorial.repairs);
+      }
       // Step 5: Save file
       const outputDir = getOutputDirectory();
-      const filename = generateDocumentFilename(args.title, 'pptx', threadId);
+      const filename = generateDocumentFilename((result.review?.passed?'':'Draft - ')+args.title, 'pptx', threadId);
       const filepath = path.join(outputDir, filename);
 
       fs.writeFileSync(filepath, result.buffer);
@@ -805,6 +772,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         console.error('[PptxGen] Thread not found in database:', threadId);
         return JSON.stringify({
           success: true,
+          review: result.review,
           document: {
             filename,
             fileSize: result.fileSize,
@@ -849,6 +817,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       // Build response
       const response: PptxGenResponse = {
         success: true,
+        review: result.review,
         document: {
           id: docId,
           filename,

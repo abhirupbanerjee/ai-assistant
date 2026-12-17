@@ -12,7 +12,12 @@ import { AsyncLocalStorage } from 'async_hooks';
  * Context available during request processing
  */
 export interface RequestContext {
+  effort?: import('./effort').EffortRequest;
   browserSessionId?: string;
+  /** Only set on authenticated interactive chat requests. */
+  projectOwner?: number;
+  projectReads?: {id:string;digest:string;page:number;end?:number;sheet?:string;cells?:string}[];
+  projectEvidence?: import('./projects/context').References;
   browserUserId?: number;
   browserModel?: string;
   browserMode?: import('@/types/browser').BrowserMode;

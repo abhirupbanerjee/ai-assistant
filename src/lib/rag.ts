@@ -1065,7 +1065,7 @@ export async function ragQuery(
 
   // Check cache (only for queries without user documents and if caching is enabled)
   const browser = getRequestContext();
-  if (cacheEnabled && userDocPaths.length === 0 && !browser.desktopGrant && !browser.browserSessionId &&
+  if (cacheEnabled && !browser.effort && !browser.projectOwner && userDocPaths.length === 0 && !browser.desktopGrant && !browser.browserSessionId &&
       !priorBrowserSources(conversationHistory, userMessage).length &&
       (!browser.browserMode || browser.browserMode === 'auto')) {
     const queryHash = hashQuery(cacheKeyBase);
@@ -1330,7 +1330,9 @@ export async function ragQuery(
   const { content: answer, fullHistory, cacheKey, cacheable } = await generateResponseWithTools(
     browser.browserMode ? systemPrompt + '\n' + browserInstructions(browser.browserMode, !!browser.desktopGrant) : systemPrompt,
     conversationHistory,
-    context,
+    (browser.projectOwner && browser.threadId
+      ? await (await import('./projects/context')).projectPrompt(browser.projectOwner, browser.organizationId, browser.threadId, userMessage, browser)
+      : '') + context,
     userMessage,
     true, // Enable tools
     categoryIds, // Pass category IDs for dynamic Function API tools
@@ -1385,7 +1387,7 @@ export async function ragQuery(
   // Cache response using context-aware cache key
   // Only cache if: caching enabled, no user documents, and response is cacheable
   // (cacheable=false for follow-ups and conversations with summaries)
-  if (cacheEnabled && userDocPaths.length === 0 && cacheable) {
+  if (cacheEnabled && !browser.effort && !browser.projectOwner && userDocPaths.length === 0 && cacheable) {
     await cacheQuery(cacheKey, JSON.stringify(response), cacheTTLSeconds);
   }
 

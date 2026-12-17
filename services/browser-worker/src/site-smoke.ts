@@ -1,7 +1,8 @@
 import { chromium, type Browser, type Page, type Response } from 'playwright';
 import { isAllowed } from './egress';
 
-type Job = { reviewPage?: string; id: string; revision: string; run: string; origin: string; pages: string[];
+type Case = {scope:string;question:string};
+type Job = { checks?: Case[]; reviewPage?: string; id: string; revision: string; run: string; origin: string; pages: string[];
   collections: string[]; preview: string; session?: string; prefix: '' | '__Host-' };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 function requireCheck(ok: unknown): asserts ok { if (!ok) throw new Error('Smoke check failed'); }
@@ -16,6 +17,8 @@ function validate(input: Record<string, unknown>): Job {
     Array.isArray(job.pages) && job.pages.length <= 20 && job.pages.includes('index.html') && job.pages.every(s => /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.html$/.test(s)) &&
     Array.isArray(job.collections) && job.collections.length <= 20 && job.collections.every(s => /^[a-z][a-z0-9_]{0,39}$/.test(s)));
   if (job.reviewPage !== undefined) requireCheck(job.pages.includes(job.reviewPage));
+  if (job.checks !== undefined) requireCheck(!job.reviewPage && Array.isArray(job.checks) && job.checks.length>0 && job.checks.length<=50 &&
+    job.checks.every(c=>typeof c.scope==='string' && c.scope.length<=100 && typeof c.question==='string' && c.question.length<=300));
   return job;
 }
 
@@ -143,8 +146,43 @@ export async function siteSmoke(input: Record<string, unknown>, allowlist: strin
       return { ...result, status: 'reviewed', views, resourceErrors: broken };
     }
     await checkPages(page, job);
+    if(job.checks){
+      const observations=await checkSolution(page,job.checks);
+      return {...result,status:broken?'failed':'observed',...observations};
+    }
     if (!broken) result.status = 'passed';
   } catch { /* no URL, exception, page text or browser diagnostics in reports */ }
   finally { clearTimeout(timer); try { await browser?.close(); } finally { active = false; } }
   return result.status === 'not_run' ? { ...result, reason: 'launch' } : result;
+}
+
+// Only a bounded list of questions, never owner-supplied selectors, scripts or URLs.
+export async function checkSolution(page:Page,checks:Case[]){
+ const initial=page.url()
+ const views=[]
+ for(const [width,height] of [[360,800],[768,1024],[1280,720],[1440,900]]){
+ await page.setViewportSize({width,height})
+ const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1)
+ const image=await page.screenshot({type:'jpeg',quality:75,animations:'disabled',mask:[page.locator('input,textarea,iframe,[contenteditable]')]})
+ requireCheck(image.length<=750000&&initial===page.url())
+ views.push({width,height,overflow,jpeg:image.toString('base64')})
+ }
+ const period=page.locator('#period'),choices=await period.locator('option').count()
+ requireCheck(choices>0)
+ await period.selectOption({index:0})
+ const first=await period.inputValue()
+ requireCheck((await page.locator('#content h2').innerText()).includes(first))
+ await period.selectOption({index:choices-1})
+ const tiles=page.locator('#content [data-metric]')
+ await tiles.first().click()
+ requireCheck(await page.locator('#content table').count()>0)
+ const answers=[]
+ for(const c of checks){
+ await page.locator('#entity').selectOption({value:c.scope})
+ await page.locator('#question').fill(c.question)
+ await page.locator('#ask button').click()
+ requireCheck(page.url()===initial)
+ answers.push((await page.locator('#answer').innerText()).slice(0,1600))
+ }
+ return {views,answers}
 }

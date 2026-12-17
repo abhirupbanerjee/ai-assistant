@@ -1,3 +1,5 @@
+import type { SiteContext } from '../projects/site-context';
+import type { Store } from '../projects/context';
 import { getSiteProject, createSiteProject, listSiteProjects, updateSiteProject, finishSiteDeletion, withSiteStorageLock, prepareLiveSeeds, siteHistory, initializeSiteDatabase, provisionSiteUser, readSiteHits } from '../db/compat';
 import { assertStage, hostingConfig, SiteError, siteOrigin } from './policy';
 import { saveSiteBuild, readSiteManifest, removeSiteFiles, removeSiteRevision, siteDiskUsage, listRevisionFiles, witnessSiteCleanupBatch } from './store';
@@ -20,11 +22,21 @@ function text(value: unknown, max = 20000): string {
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw new SiteError('TEXT_REQUIRED_OR_TOO_LONG');
   return value.trim();
 }
-export async function manageSiteProject(ownerId: number, input: ProjectInput, ownerAction = false) {
+export async function manageSiteProject(ownerId: number, input: ProjectInput, ownerAction = false, context?: SiteContext) {
   hostingConfig();
   const action = input.action;
-  if (action === 'list') return { projects: await listSiteProjects(ownerId) };
-  if (action === 'create') return { project: await createSiteProject(ownerId, text(input.name, 100), text(input.brief), input.subdomain === undefined ? undefined : text(input.subdomain, 40)) };
+  if (context && ownerId !== context.owner) throw new SiteError('SITE_NOT_FOUND', 404);
+  if (action === 'create') {
+    const create = (tx?: Store) => createSiteProject(ownerId, text(input.name, 100), text(input.brief),
+      input.subdomain === undefined ? undefined : text(input.subdomain, 40), undefined, tx);
+    const project = context?.project
+      ? await (await import('../projects/site-context')).createLinkedSite(context, create)
+      : await create();
+    return { project };
+  }
+  const allowed = context ? await (await import('../projects/site-context')).allowedSites(context) : undefined;
+  if (action === 'list') return { projects: (await listSiteProjects(ownerId)).filter(s => !allowed || allowed.has(s.id)) };
+  if (allowed && !allowed.has(text(input.id, 40))) throw new SiteError('SITE_NOT_FOUND', 404);
   const project = await getSiteProject(text(input.id, 40), ownerId);
   if (action === 'inspect') return { project, liveUrl: !project.deleting && project.live_revision ? siteOrigin(project.subdomain) : null };
   if (!Number.isInteger(input.version) || input.version !== project.version) throw new SiteError('SITE_CHANGED_RELOAD', 409);

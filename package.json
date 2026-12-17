@@ -45,6 +45,9 @@
     "vector-index:report": "npx tsx src/scripts/vector-index-generation.ts report"
   },
   "dependencies": {
+    "@napi-rs/canvas": "0.1.97",
+    "@xmldom/xmldom": "0.8.11",
+    "zod": "3.25.76",
     "@anthropic-ai/sdk": "^0.80.0",
     "@azure/ai-form-recognizer": "^5.1.0",
     "@azure/ai-projects": "^2.2.0",

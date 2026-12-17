@@ -33,7 +33,7 @@ export async function reviewPreview(id: string, revision: string, subdomain: str
   return reviewReport(result);
 }
 
-async function runPreview(id: string, revision: string, subdomain: string, reviewPage?: string) {
+export async function runPreview(id: string, revision: string, subdomain: string, reviewPage?: string, checks?:{question:string;scope:string}[]) {
   const worker = process.env.BROWSER_WORKER_URL;
   const key = process.env.BROWSER_WORKER_SHARED_SECRET;
   const origin = siteOrigin(subdomain, true);
@@ -45,7 +45,7 @@ async function runPreview(id: string, revision: string, subdomain: string, revie
     const response = await fetch(new URL('/site-smoke', worker), {
       method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(45_000),
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ id, revision, run, origin, reviewPage, preview: makePreviewToken(id, revision), session,
+      body: JSON.stringify({ id, revision, run, origin, reviewPage, checks, preview: makePreviewToken(id, revision), session,
         pages: manifest.files.filter(f => f.endsWith('.html')), collections: manifest.collections.map(c => c.name),
         prefix: process.env.NODE_ENV === 'production' ? '__Host-' : '' }),
     });

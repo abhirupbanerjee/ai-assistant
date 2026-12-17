@@ -116,7 +116,8 @@ export function shouldUseOpenAIResponses(
   messages: readonly OpenAIResponsesMessage[],
   options?: Pick<OpenAIResponsesOptions, 'tools' | 'toolChoice'>,
 ): boolean {
-  return getModelCompatibility(model)?.toolEndpoint === 'responses'
+  return (getModelCompatibility(model)?.toolEndpoint === 'responses'
+    || /^gpt-5\.(?:4(?:-mini|-nano)?|5|6(?:-sol|-luna|-terra)?)$/.test(normalizeModelId(model)))
     && (!!options?.tools?.length || options?.toolChoice !== undefined
       || messages.some(message => message.role === 'tool' || message.role === 'function'
         || !!message.tool_calls || !!message[RESPONSES_STATE]));

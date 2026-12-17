@@ -236,6 +236,7 @@ export async function listOrganizationsForActor(db: Kysely<DB>, actor: AiSetupAc
     updatedAt: r.updated_at,
     activeCredentialCount: counts.get(r.id) ?? 0,
     hasOrgAdmin: adminMap.get(r.id) ?? false,
+    platformAdmin: actor.isSuperAdmin,
     membershipRole:
       actor.organizationId === r.id ? actor.membershipRole : null,
   }));

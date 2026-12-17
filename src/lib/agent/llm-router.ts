@@ -1,3 +1,4 @@
+import { getRequestContext } from '../request-context';
 /**
  * LLM Router
  *
@@ -142,6 +143,7 @@ type GenerateOptions = {
   temperature?: number;
   maxTokens?: number;
   thinkingEnabled?: boolean;
+  effort?: import('../effort').EffortRequest;
   forcePlain?: boolean;
 };
 
@@ -173,11 +175,13 @@ async function prepareGenerationOptions(
   const thinkingEnabled = options.thinkingEnabled ?? modelSpec.thinking_enabled ?? false;
 
   let requestParams: Record<string, unknown> = {};
-  if (getModelCompatibility(modelSpec.model) || (!options.forcePlain && thinkingEnabled)) {
+  const effort = options.effort ?? getRequestContext().effort;
+  if (effort || getModelCompatibility(modelSpec.model) || (!options.forcePlain && thinkingEnabled)) {
     const thinkingCapable = Boolean(getModelCompatibility(modelSpec.model)) || await isModelThinkingCapable(modelSpec.model);
     const profile = buildThinkingRequestProfile({
       modelId: modelSpec.model,
       thinkingCapable,
+      effort,
       thinkingEnabled,
       forcePlain: options.forcePlain,
       maxTokens,
@@ -421,38 +425,10 @@ async function generateMistral(
   maxTokens: number,
   requestParams: Record<string, unknown> = {}
 ): Promise<LLMResponse> {
-  const { Mistral } = await import('@mistralai/mistralai');
-
-  const { apiKey } = await resolveProviderCredentialForRequest('mistral');
-  if (!apiKey) {
-    throw new Error('Mistral API key not configured');
-  }
-
-  const client = new Mistral({ apiKey });
-
-  const messages = [];
-  if (systemPrompt) {
-    messages.push({ role: 'system' as const, content: systemPrompt });
-  }
-  messages.push({ role: 'user' as const, content: prompt });
-
-  const response = await client.chat.complete({
-    model,
-    messages,
-    temperature,
-    maxTokens,
-    ...requestParams,
-  } as Parameters<typeof client.chat.complete>[0]);
-
-  const messageContent = response.choices?.[0]?.message?.content;
-  const content = typeof messageContent === 'string' ? messageContent : '';
-
-  return {
-    content,
-    tokens_used: response.usage?.totalTokens || 0,
-    model,
-    provider: 'mistral',
-  };
+  const {callMistralChat} = await import('../llm/providers/mistral');
+  const messages = [...(systemPrompt ? [{role:'system',content:systemPrompt}] : []),{role:'user',content:prompt}];
+  const result = await callMistralChat(model,messages,{temperature,maxTokens,thinkingParams:requestParams});
+  return {content:result.content,tokens_used:result.totalTokens,model,provider:'mistral'};
 }
 
 /**
@@ -617,7 +593,7 @@ async function generateOllamaCloud(
   const response = await callOllamaCloud(model, messages, {
     ...(temperature !== undefined && { temperature }),
     maxTokens,
-    think: typeof requestParams.think === 'boolean' ? requestParams.think : undefined,
+    think: requestParams.think as boolean | string | undefined,
   });
 
   if (!response.ok) {
@@ -773,14 +749,14 @@ export function resetLlmClients(): void {
  * Detect the correct provider for a model ID based on its prefix.
  * Used to assign the right provider for fallback models.
  */
-function detectProvider(modelId: string): ModelSpec['provider'] {
+export function detectProvider(modelId: string): ModelSpec['provider'] {
   if (modelId.startsWith('anthropic/') || modelId.startsWith('claude-')) return 'anthropic';
   if (modelId.startsWith('fireworks/') || modelId.startsWith('accounts/fireworks')) return 'fireworks';
   if (modelId.startsWith('deepseek-') || modelId.startsWith('deepseek/')) return 'deepseek';
-  if (modelId.startsWith('moonshot/')) return 'moonshot';
+  if (modelId.startsWith('moonshot/') || modelId.startsWith('kimi-')) return 'moonshot';
   if (modelId.startsWith('ollama-cloud/') || modelId.endsWith('-cloud') || modelId.includes(':cloud')) return 'ollama-cloud';
   if (modelId.startsWith('ollama-') || modelId.startsWith('ollama/')) return 'ollama';
-  if (modelId.startsWith('gemini')) return 'gemini';
+  if (modelId.startsWith('gemini') || modelId.startsWith('google/gemini')) return 'gemini';
   if (modelId.startsWith('mistral') || modelId.startsWith('codestral') || modelId.startsWith('pixtral')) return 'mistral';
   return 'openai';
 }

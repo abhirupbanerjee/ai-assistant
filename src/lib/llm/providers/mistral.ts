@@ -9,7 +9,7 @@
  */
 
 import { Mistral } from '@mistralai/mistralai';
-import { mistralMessages } from './mistral-messages';
+import { mistralMessages, mistralHttp, mistralText } from './mistral-messages';
 import { resolveProviderCredentialForRequest } from '../../provider-credential';
 
 // ============ Client (per-call; Mistral SDK is not in the factory union) ============
@@ -19,12 +19,12 @@ export function resetMistralClient(): void {
   // key), so there is no module-scope client to reset. Retained for API compat.
 }
 
-async function getMistralClient(): Promise<Mistral> {
+async function getMistralClient(effort?: unknown): Promise<Mistral> {
   const cred = await resolveProviderCredentialForRequest('mistral');
   if (!cred.apiKey) {
     throw new Error('Mistral API key not configured. Set MISTRAL_API_KEY or configure in Admin > LLM > Providers.');
   }
-  return new Mistral({ apiKey: cred.apiKey });
+  return new Mistral({ apiKey: cred.apiKey, httpClient:mistralHttp(effort) });
 }
 
 // ============ Model Detection ============
@@ -72,7 +72,7 @@ export async function callMistralChat(
     thinkingParams?: Record<string, unknown>;
   }
 ): Promise<{ content: string; totalTokens: number }> {
-  const client = await getMistralClient();
+  const client = await getMistralClient(options?.thinkingParams?.reasoning_effort);
   const cleanModel = stripMistralPrefix(model);
 
   const response = await client.chat.complete({
@@ -80,11 +80,11 @@ export async function callMistralChat(
     messages: messages.filter(message => message.role !== 'assistant' || message.content?.trim()),
     temperature: options?.temperature,
     maxTokens: options?.maxTokens,
-    ...(options?.thinkingParams ?? {}),
+
   } as any);
 
   const messageContent = response.choices?.[0]?.message?.content;
-  const content = typeof messageContent === 'string' ? messageContent : '';
+  const content = mistralText(messageContent).text;
 
   return {
     content,
@@ -114,6 +114,7 @@ export async function streamMistralCompletion(
   options?: {
     temperature?: number;
     maxTokens?: number;
+    thinkingParams?: Record<string,unknown>;
     tools?: any[];
     toolChoice?: any;
     onChunk?: (text: string) => void;
@@ -122,7 +123,7 @@ export async function streamMistralCompletion(
     firstChunkTimeoutMsOverride?: number;
   }
 ): Promise<MistralStreamResult> {
-  const client = await getMistralClient();
+  const client = await getMistralClient(options?.thinkingParams?.reasoning_effort);
   const cleanModel = stripMistralPrefix(model);
 
   const controller = new AbortController();
@@ -180,7 +181,8 @@ export async function streamMistralCompletion(
 
       // Content delta
       if (delta.content) {
-        const text = typeof delta.content === 'string' ? delta.content : '';
+        const {text,thinking} = mistralText(delta.content);
+        if (thinking) { thinkingContent += thinking; options?.onThinkingChunk?.(thinking); }
         if (text) {
           content += text;
           options?.onChunk?.(text);

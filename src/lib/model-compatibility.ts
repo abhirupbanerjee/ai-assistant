@@ -43,7 +43,7 @@ const CLAUDE: ModelCompatibility = Object.freeze({
   omitSampling: true,
   alwaysThinking: true,
   defaultEffort: 'high',
-  allowedEfforts: Object.freeze(['low', 'medium', 'high', 'max'] as const),
+  allowedEfforts: Object.freeze(['low', 'medium', 'high', 'xhigh', 'max'] as const),
   reasoningMode: 'adaptive',
   toolEndpoint: 'messages',
   supportsPrefill: false,
@@ -66,6 +66,14 @@ const MODEL_COMPATIBILITY: Readonly<Record<string, ModelCompatibility>> = Object
     alwaysThinking: true,
     allowedEfforts: Object.freeze(['low', 'medium', 'high', 'xhigh', 'max'] as const),
   }),
+  'gpt-6.2-sol': Object.freeze({
+    ...GPT6, alwaysThinking: true,
+    allowedEfforts: Object.freeze(['low','medium','high','xhigh','max'] as const),
+  }),
+  'gpt-6.1-terra': GPT6,
+  'claude-fable-5-2': CLAUDE,
+  'claude-mythos-5-2': CLAUDE,
+  'claude-mythos-5-1': CLAUDE,
   'gpt-6-luna': GPT6,
   'claude-fable-5-1': CLAUDE,
   'claude-opus-5-5': Object.freeze({

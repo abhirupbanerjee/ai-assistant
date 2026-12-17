@@ -92,6 +92,9 @@ async function executeKbSummary(args?: KbSummaryArgs): Promise<string> {
   }
 
   try {
+    const candidates = scope === 'kb' || !ctx.projectOwner ? [] : (await (await import('../projects/context')).chatFiles(ctx)).items;
+    const artifacts = candidates.slice(0, 60);
+    const artifactCount = candidates.length;
     // ---- Upload inventory (server-context identity only, plan §C4) ----
     let uploads: Awaited<ReturnType<typeof buildUploadInventory>> = [];
     let uploadsError: string | null = null;
@@ -110,10 +113,10 @@ async function executeKbSummary(args?: KbSummaryArgs): Promise<string> {
           scope,
           uploads,
           ...(uploadsError ? { warning: uploadsError } : {}),
-          uploadCount: uploads.length,
-          summary: uploads.length === 0
+          artifacts, artifactCount, moreArtifacts: artifactCount > artifacts.length, uploadCount: uploads.length,
+          summary: uploads.length + artifacts.length === 0
             ? 'No files have been uploaded to this thread.'
-            : 'Raw inventory of files uploaded to this thread. Use documentId with kb_read (page_start/page_end/from_char) or kb_search (document_id) for on-demand access.',
+            : 'Inspect both uploads and artifacts for private files. Use documentId with kb_read (page_start/page_end/from_char) or kb_search (document_id) for on-demand access.',
         });
       }
     }
@@ -133,7 +136,7 @@ async function executeKbSummary(args?: KbSummaryArgs): Promise<string> {
         ...(scope === 'all'
           ? {
               uploads,
-              uploadCount: uploads.length,
+              artifacts, artifactCount, moreArtifacts: artifactCount > artifacts.length, uploadCount: uploads.length,
               ...(uploadsError ? { warning: uploadsError } : {}),
             }
           : {}),
@@ -170,7 +173,7 @@ async function executeKbSummary(args?: KbSummaryArgs): Promise<string> {
       ...(includeUploads
         ? {
             uploads,
-            uploadCount: uploads.length,
+            artifacts, artifactCount, moreArtifacts: artifactCount > artifacts.length, uploadCount: uploads.length,
             ...(uploadsError ? { warning: uploadsError } : {}),
           }
         : {}),
@@ -200,7 +203,7 @@ export const kbSummaryTool: ToolDefinition = {
       name: 'kb_summary',
       description:
         'Get a summary overview of all documents in the knowledge base for the current categories, ' +
-        "and/or the raw inventory of files uploaded to this thread. scope: 'kb' (KB only), 'uploads' (thread uploads only), or 'all' (default). " +
+        "and/or the inventory of uploads, generated files and project artifacts. scope: 'kb' (KB only), 'uploads' (private files), or 'all' (default). " +
         'IMPORTANT: Call this when the user asks what documents are available, wants a summary or overview, ' +
         'asks about KB contents, or wants to know what information is in the system — including uploaded files. ' +
         'This tool uses pre-computed document summaries stored separately from the search index — ' +
@@ -213,7 +216,7 @@ export const kbSummaryTool: ToolDefinition = {
           scope: {
             type: 'string',
             enum: ['kb', 'uploads', 'all'],
-            description: "'kb' → knowledge base documents only; 'uploads' → files uploaded to this thread only; 'all' → both (default). Upload inventory is raw (no synthesis): use documentId with kb_read/kb_search.",
+            description: "'kb' → knowledge base documents only; 'uploads' → thread uploads, outputs and linked project files; 'all' → both (default). Upload inventory is raw (no synthesis): use documentId with kb_read/kb_search.",
           },
         },
         required: [],

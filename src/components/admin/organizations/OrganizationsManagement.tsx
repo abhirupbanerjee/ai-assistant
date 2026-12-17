@@ -28,6 +28,7 @@ interface Organization {
   credentialMode: string;
   status: string;
   activeCredentialCount: number;
+  platformAdmin: boolean;
   membershipRole: string | null;
 }
 
@@ -298,7 +299,10 @@ export default function OrganizationsManagement() {
                     </td>
                     <td className="px-6 py-3 text-sm">{org.status}</td>
                     <td className="px-6 py-3 text-sm">{org.activeCredentialCount}</td>
-                    <td className="px-6 py-3 text-sm">{org.membershipRole ?? '—'}</td>
+                    <td className="px-6 py-3 text-sm">
+                      {org.platformAdmin && <div className="font-medium text-blue-800">Super admin</div>}
+                      {org.membershipRole ?? (org.platformAdmin ? null : '—')}
+                    </td>
                     <td className="px-6 py-3">
                       <div className="flex items-center justify-end gap-1">
                         <button
