@@ -1261,7 +1261,7 @@ SLIDE-TYPE SELECTION PRIORITY — prefer visual/structured slides over plain tex
 Plain "content" slides are a LAST-RESORT fallback, never the default.
 
 Tier 1 — Structured visual slides (PREFER THESE):
-  chart, table, timeline, metric-cards, swot, funnel, before-after, process,
+  chart, table, timeline, metric-cards, swot, funnel, before-after, process, swimlane,
   kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats,
   comparison, two-column, quote, agenda, team, geo
 
@@ -1294,7 +1294,8 @@ Available slide types and required fields:
 - two-column: { title, leftContent, rightContent }
 - swot: { title, swotData: { strengths:[...], weaknesses:[...], opportunities:[...], threats:[...] } }
 - funnel: { title, funnelData: { stages:[{label,value}] } }
-- process: { title, processData: { steps:[{number,title,description}] } }
+- process: { title, processData: { steps:[{number,title,description,kind}], edges:[{from,to,label}], orientation, showNumbers, showArrows } }
+- swimlane: { title, swimlaneData: { lanes:["Requester","Reviewer"], steps:[{number,title,lane,kind}], edges:[{from,to,label}], orientation } }
 - before-after: { title, beforeAfterData: { left:{label,content}, right:{label,content} } }
 - icon-grid: { title, iconGridData: { items:[{icon,title,desc}] } }
 - radial-progress: { title, radialProgressData: { items:[{label,value,color}] } }

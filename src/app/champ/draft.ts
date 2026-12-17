@@ -1,3 +1,4 @@
+import { unwrapMarkdown } from '@/lib/task-runs/champ-urls';
 import { slots } from '@/lib/task-runs/calendar';
 
 export function nextLocal(zone:string,time:string,weekdays:boolean) {
@@ -13,12 +14,13 @@ export function nextLocal(zone:string,time:string,weekdays:boolean) {
 
 // Suggestions only. Import no tool settings, saved sign-ins or connector grants.
 export function draft(text:string,defaultZone:string) {
-  const urls=Array.from(new Set((text.match(/https:\/\/[^\s<>"']+/gi) ?? []).map(url=>url.replace(/[.,;)]+$/,''))));
+  text=unwrapMarkdown(text);
+  const urls=Array.from(new Set((text.match(/https:\/\/[^\s<>"'”]+/gi) ?? []).map(url=>url.replace(/[.,;)]+$/,''))));
   const cadence=/weekdays?/i.test(text)?'weekdays':/weekly|every week\b/i.test(text)?'weekly':
     /daily|every day/i.test(text)?'daily':'once';
   const output=/podcast|audio/i.test(text)?'podcast':/spreadsheet|xlsx/i.test(text)?'xlsx':/slides|presentation/i.test(text)?'slides':'report';
   const mode=/health|availability|uptime/i.test(text)?'health':'research';
-  const term=text.match(/["“]([^"”\n]{1,80})["”]/)?.[1] ?? '';
+  const term=text.replace(/https:\/\/[^\s<>"'”]+/gi,'').match(/["“]([^"”\n]{1,80})["”]/)?.[1] ?? '';
   const clock=text.match(/\b(?:at\s+)?([01]?\d|2[0-3])(?::([0-5]\d))?\s*([ap])\.?m\.?\b/i) ??
     text.match(/\bat\s+([01]?\d|2[0-3]):([0-5]\d)\b/i);
   const hour=clock?.[3] ? Number(clock[1])%12+(/p/i.test(clock[3])?12:0) : Number(clock?.[1] ?? 7);

@@ -6,6 +6,23 @@
 * In Projects approve a design, link the Site and run browser verification. Choose **Create leadership pitch** or **Create operational review**. The plan uses measured results, action deadlines, ownership and workbook evidence. The refresh keeps the purpose and requires a current Site revision. This path does not call an LLM. **Prepare private demo** requests a fresh owner-authorized Site preview. The presentation contains a still image, walkthrough instructions and internal links. It works offline. Live filters and drill-downs run in the separate dashboard.
 * Enable the existing preview service using `ARTIFACT_PREVIEW_ENABLED=true` and the configured `ARTIFACT_GOTENBERG_URL` for verified output. With no converter the result stays a draft. Set `PRESENTATION_MODEL_CRITIC=false` to skip the extra outline call. Quick, Minimum and decks under three slides skip it too.
 
+## Editable diagrams
+
+Use `timelineData.events` for roadmaps. Each milestone groups its marker, date, title and optional detail. Set `orientation` to `horizontal` or `vertical`. Roadmaps and linear processes use up to four items per page, fewer when measured text needs more space. Internal slide destinations follow the new page numbers.
+
+Use `processData` for workflows or `swimlaneData` for a swimlane. Give steps unique positive numbers in reading order. For a swimlane, list owner names in `lanes` and assign each step a matching `lane`. Horizontal swimlanes have one row per owner. Vertical swimlanes have one column per owner.
+
+For a branching process, supply every edge with `from` and `to` step numbers. Mark a choice as `kind: "decision"` and give each outgoing edge a distinct label. Use `fork` and `join` for parallel work. A return edge targets an earlier step. Explicit graphs must fit on one page. The generator requests a smaller graph when routing or text placement fails. Connectors attach to step groups. Labels remain separate text objects and may need moving after manual rearrangement.
+
+The critic compares exported objects against the plan, including owner assignments, connector endpoints, branch labels, group transforms and text size. Render checks examine visible text, overlap and page bounds. Request matching can flag common omissions in prose. List required outcomes explicitly for deterministic verification.
+
+Run the structural checks and the editor round trip from the repository root. The second command needs LibreOffice and Python with UNO bindings. Set `UNO_PYTHON` if the interpreter differs from `/usr/bin/python3`. The runner prints its temporary output directory.
+
+```sh
+node -r tsx/cjs --test src/lib/pptxgen/diagram.test.ts
+node -r tsx/cjs scripts/test-editable-diagrams.cjs
+```
+
 ## Effort mapping
 
 The [resolver](../src/lib/effort.ts) maps each request by endpoint, model, stage, task and available output allowance. Auto chooses Quick for simple transformations and utilities, Standard for regular drafting, and Deep for planning, presentations and critique. Manual modes take precedence. The former enabled and disabled settings migrate to Standard and Minimum. Minimum selects off where supported and the least available reasoning otherwise. Unknown IDs use provider defaults. Routing and fallback policy remain separate.

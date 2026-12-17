@@ -1,10 +1,13 @@
-import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
+import { fit, fontFor, lines } from './measure';
+export { fit, fontFor, lines } from './measure';
+import { diagramPages, type Diagram } from './diagram';
 import type { PresentationBrief, SlideDefinition } from '@/types/pptx-gen';
 
 export type Frame = SlideDefinition & {
   // Only the trusted project path can attach verified captures. Never deserialize binary data from a tool call.
   capture?: Buffer;
   hero?: { value: string; label: string };
+  diagram?: Diagram;
   rowHeights?: number[];
   sourceIndex?: number;
 };
@@ -20,48 +23,6 @@ export interface Story {
   footer?: string;
   logo?: Buffer;
 }
-export function fontFor(font?: string) {
-  return (
-    [font, 'Liberation Sans', 'Arial', 'DejaVu Sans'].find(
-      (f) => f && /^[a-zA-Z0-9 -]{1,60}$/.test(f) && GlobalFonts.has(f),
-    ) || 'Arial'
-  );
-}
-const ctx = createCanvas(1, 1).getContext('2d');
-export function lines(text: string, font: string, size: number, width: number, bold = false) {
-  ctx.font = (bold ? 'bold ' : '') + size + 'px "' + font + '"';
-  const max = width * 72 * 0.94;
-  const output: string[] = [];
-  for (const paragraph of text.split(/\r?\n/)) {
-    let line = '';
-    for (const word of paragraph.trim().split(/\s+/)) {
-      const candidate = line ? line + ' ' + word : word;
-      if (ctx.measureText(candidate).width > max) {
-        if (line) output.push(line);
-        if (ctx.measureText(word).width > max) return null;
-        line = word;
-      } else line = candidate;
-    }
-    output.push(line);
-  }
-  return output;
-}
-export function fit(
-  text: string,
-  font: string,
-  width: number,
-  height: number,
-  size: number,
-  min: number,
-  bold = false,
-) {
-  for (let pt = size; pt >= min; pt--) {
-    const wrapped = lines(text, font, pt, width, bold);
-    if (wrapped && wrapped.length * pt * 1.24 <= height * 72) return { size: pt, text: wrapped.join('\n') };
-  }
-  return null;
-}
-
 function splitBody(text: string, font: string, capacity: number) {
   const wrapped = lines(text, font, 15, 8.38);
   if (!wrapped) throw Error('Break long words or move URLs to the notes.');
@@ -177,24 +138,14 @@ function paginate(s: Frame, font: string, compact: boolean): Frame[] {
       content,
     }));
   }
-  const items =
-    s.type === 'process'
-      ? s.processData?.steps
-      : s.type === 'icon-grid'
-        ? s.iconGridData?.items
-        : s.type === 'stats'
-          ? s.stats
-          : null;
+  if (s.type === 'timeline' || s.type === 'process' || s.type === 'swimlane')
+    return diagramPages(s, font, compact);
+  const items = s.type === 'icon-grid' ? s.iconGridData?.items : s.type === 'stats' ? s.stats : null;
   if (items?.length) {
     const result: Frame[] = [];
     const n = s.type === 'stats' ? 3 : s.type === 'icon-grid' ? (compact ? 2 : 4) : compact ? 3 : 4;
     for (let i = 0; i < items.length; i += n) {
       if (s.type === 'stats') result.push({ ...s, stats: s.stats!.slice(i, i + n) });
-      else if (s.type === 'process')
-        result.push({
-          ...s,
-          processData: { ...s.processData!, steps: s.processData!.steps.slice(i, i + n) },
-        });
       else
         result.push({
           ...s,
@@ -221,7 +172,12 @@ export function storyboard(story: Story, compact = false) {
     seen = new Set<string>();
   story.slides.forEach((raw, i) => {
     if (!raw?.title?.trim() || !raw.type) throw Error('Incomplete slide ' + (i + 1));
-    const s = { ...raw, sourceIndex: i };
+    if (
+      ((raw.swimlaneData || raw.processData) && !['process', 'swimlane'].includes(raw.type)) ||
+      (raw.timelineData && raw.type !== 'timeline')
+    )
+      throw Error('Diagram data does not match the slide layout.');
+    const s = { ...raw, diagram: undefined, sourceIndex: i };
     if (
       /__preview=|https?:\/\/preview--/i.test(
         [s.speakerNotes, s.title, s.content, s.description, s.evidence, s.takeaway].join(' '),

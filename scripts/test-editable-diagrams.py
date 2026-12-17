@@ -1,0 +1,145 @@
+"""Impress save/reopen checks for the synthetic files from test-editable-diagrams.cjs."""
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import uno
+from com.sun.star.beans import PropertyValue
+from com.sun.star.awt import Point
+
+
+def props(**kw):
+    return tuple(PropertyValue(k, 0, v, 0) for k, v in kw.items())
+
+
+def items(container):
+    return [container.getByIndex(i) for i in range(container.Count)]
+
+
+def groups(page):
+    return [g for g in items(page) if g.ShapeType.endswith('.GroupShape')]
+
+
+def text(obj):
+    return getattr(obj, 'String', '').replace('\n', ' ')
+
+
+def label(page, value):
+    return next(x for x in items(page) + [x for g in groups(page) for x in items(g)]
+                if text(x) == value)
+
+
+def rename(page, value, replacement):
+    cursor = label(page, value).createTextCursor()
+    cursor.gotoStart(False)
+    cursor.gotoEnd(True)
+    cursor.String = replacement
+
+
+def connections(page):
+    wires = [o for o in items(page) if o.ShapeType.endswith('.ConnectorShape')]
+    result = {(w.StartShape.Name, w.EndShape.Name): (w.StartPosition.Y, w.EndPosition.Y)
+              for w in wires}
+    assert len(result) == len(wires), 'Duplicate connections'
+    return result
+
+
+def verify(desktop, root, name):
+    def load(file):
+        return desktop.loadComponentFromURL(
+            (root / file).as_uri(), '_blank', 0,
+            props(Hidden=True, ReadOnly=False, MacroExecutionMode=0, UpdateDocMode=0))
+
+    sample = name == 'sample'
+    delta = 520 if sample else 240  # UNO units are hundredths of a millimetre.
+    expected = {('Step 1', 'Step 2'), ('Step 2', 'Step 3'), ('Step 3', 'Step 4')}
+    if not sample:
+        expected.add(('Step 2', 'Step 1'))
+    output = name + '-edit'
+    doc = load(name + '.pptx')
+    page = doc.DrawPages.getByIndex(1 if sample else 0)
+    if sample:
+        first = doc.DrawPages.getByIndex(0)
+        assert len(groups(first)) == 4
+        rename(first, 'Feb 2027', '15 Feb 2027')
+        rename(first, 'Run a pilot', 'Pilot launch')
+        rename(page, 'Triage', 'Prioritize')
+    else:
+        rename(page, 'Review request', 'Check\nform')
+        rename(page, 'Manager', 'Team lead')
+        rename(page, 'Revise', 'Redo')
+    assert len(groups(page)) == 4
+    before = connections(page)
+    assert before.keys() == expected
+    step = next(g for g in groups(page) if g.Name == 'Step 2')
+    old = step.Position
+    step.Position = Point(old.X, old.Y + delta)
+    doc.storeToURL((root / (output + '.pptx')).as_uri(),
+                   props(FilterName='Impress MS PowerPoint 2007 XML', Overwrite=True))
+    # Release UNO shape proxies before closing the document.
+    first = page = step = None
+    time.sleep(0.35)  # Give the asynchronous UNO bridge time to drop references.
+    doc.close(True)
+    doc = load(output + '.pptx')
+    page = doc.DrawPages.getByIndex(1 if sample else 0)
+    if sample:
+        first = doc.DrawPages.getByIndex(0)
+        assert len(groups(first)) == 4
+        label(first, '15 Feb 2027')
+        label(first, 'Pilot launch')
+        label(page, 'Prioritize')
+    else:
+        for value in ('Check form', 'Team lead', 'Redo', 'Approved'):
+            label(page, value)
+    assert len(groups(page)) == 4
+    step = next(g for g in groups(page) if g.Name == 'Step 2')
+    assert abs(step.Position.Y - old.Y - delta) < 20
+    after = connections(page)
+    assert after.keys() == expected
+    for pair, positions in after.items():
+        for i, owner in enumerate(pair):
+            if owner == 'Step 2':
+                assert abs(positions[i] - before[pair][i] - delta) < 20, (pair, before, after)
+    doc.storeToURL((root / (output + '.pdf')).as_uri(),
+                   props(FilterName='impress_pdf_Export', Overwrite=True))
+    first = page = step = None
+    time.sleep(0.35)  # Give the asynchronous UNO bridge time to drop references.
+    doc.close(True)
+    print(name, 'verified edits after reopen', len(after), 'attached connectors', flush=True)
+
+
+def run(root):
+    pipe = 'edit' + uuid.uuid4().hex
+    process = subprocess.Popen([
+        'libreoffice', '-env:UserInstallation=' + (root / pipe).as_uri(), '--headless',
+        '--norestore', '--nodefault', '--nofirststartwizard',
+        '--accept=pipe,name=' + pipe + ';urp;StarOffice.ComponentContext'])
+    desktop = None
+    try:
+        local = uno.getComponentContext()
+        resolver = local.ServiceManager.createInstanceWithContext(
+            'com.sun.star.bridge.UnoUrlResolver', local)
+        for _ in range(100):
+            try:
+                ctx = resolver.resolve('uno:pipe,name=' + pipe + ';urp;StarOffice.ComponentContext')
+                break
+            except Exception:
+                time.sleep(.15)
+        else:
+            raise RuntimeError('Impress failed to open')
+        desktop = ctx.ServiceManager.createInstanceWithContext('com.sun.star.frame.Desktop', ctx)
+        for name in ('sample', 'swimlane', 'graph'):
+            verify(desktop, root, name)
+    finally:
+        if desktop:
+            desktop.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+
+
+if __name__ == '__main__':
+    run(Path(sys.argv[1]).resolve())

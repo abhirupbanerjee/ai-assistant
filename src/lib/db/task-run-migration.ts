@@ -157,6 +157,11 @@ export async function migrateTaskRuns(db: Kysely<DB>) {
       decided_at timestamptz,
       PRIMARY KEY(run_id,generation)
     );
+    CREATE TABLE IF NOT EXISTS champ_url_tests (
+      user_id integer PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      organization_id integer REFERENCES organizations(id) ON DELETE CASCADE,
+      id uuid NOT NULL, lease_until timestamptz NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS task_user_usage (
       user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       day date NOT NULL, starts integer NOT NULL, cents bigint NOT NULL,
@@ -178,5 +183,6 @@ export async function purgeTaskRuns(db: Kysely<DB>, days: number) {
     AND NOT EXISTS (SELECT 1 FROM task_runs WHERE schedule_id=task_schedules.id)`.execute(db);
   await sql`DELETE FROM task_alerts WHERE created_at < now() - ${days} * interval '1 day'`.execute(db);
   await sql`DELETE FROM task_operations WHERE created_at < now() - ${days} * interval '1 day'`.execute(db);
+  await sql`DELETE FROM champ_url_tests WHERE lease_until<=now()`.execute(db);
   await sql`DELETE FROM task_user_usage WHERE day < (now() AT TIME ZONE 'UTC')::date`.execute(db);
 }

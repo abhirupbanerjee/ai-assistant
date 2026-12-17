@@ -3,21 +3,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import { Pool } from 'pg';
 import type { DB } from '../db/db-types';
-import { expire, runOne, type ReadPage } from './engine';
+import { expire, runOne } from './engine';
 import { dispatchAudio } from './champ-audio';
 import { dispatchEvent, dispatchDue } from './scheduler';
-import { parseOutcome } from './definition';
-
-const read: ReadPage = async (url,term,signal,discover,checkFragments) => {
-  const nonce = randomUUID();
-  const response = await fetch(new URL('/public-read',process.env.BROWSER_WORKER_URL),{
-    method:'POST',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(25000)]),
-    headers:{authorization:'Bearer '+process.env.BROWSER_WORKER_SHARED_SECRET,'content-type':'application/json'},
-    body:JSON.stringify({url,term,nonce,discover,checkFragments}),
-  });
-  if (!response.ok) return {status:response.status >= 500 ? 'retry':'failed'};
-  return parseOutcome(await response.json(),nonce);
-};
+import { readPage as read } from './read-page';
 
 // The application owns all migrations. This process needs no chat session,
 // Redis access, signing secret, model credentials or filesystem persistence.

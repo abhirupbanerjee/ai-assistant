@@ -1,3 +1,5 @@
+import { bonfireFeed, bonfireListings, isBonfirePortal } from './bonfire';
+import { renderAllowed, renderPublic } from './champ-render';
 import { lookup } from 'node:dns/promises';
 import { get } from 'node:https';
 import { BlockList, isIPv4 } from 'node:net';
@@ -18,16 +20,24 @@ export function publicAddress(ip:string) {
 }
 
 // Pin the validated address while retaining normal TLS hostname verification.
-// One anonymous document GET, no redirect following, cookies or subrequests.
-async function download(url: URL, signal:AbortSignal) {
+// One anonymous GET per call. Never forward cookies or follow redirects.
+const formats={
+  html:/^text\/html\b/i,
+  data:/^application\/json\b/i,
+  script:/^(?:application|text)\/(?:java|ecma)script\b/i,
+  stylesheet:/^text\/css\b/i,
+};
+async function download(url: URL, signal:AbortSignal,kind:keyof typeof formats='html') {
   const {address} = await lookup(url.hostname,{family:4});
   if (!publicAddress(address)) return {status:'failed'} as const;
-  return new Promise<{status:'html';html:string}|{status:'waiting';reason:'login'|'redirect'}|{status:'retry'|'failed'}>((resolve,reject) => {
+  return new Promise<{status:'html';html:string;contentType:string}|{status:'waiting';reason:'login'|'redirect'}|{status:'retry'|'failed'}>((resolve,reject) => {
     const request = get(url,{signal,agent:false,family:4,lookup:(_host,_options,done)=>done(null,address,4),
-      headers:{Accept:'text/html','Accept-Encoding':'identity'}},response=>{
+      headers:{Accept:kind==='html'?'text/html':kind==='data'?'application/json':'*/*','Accept-Encoding':'identity',
+        ...(kind==='data'?{'X-Requested-With':'XMLHttpRequest'}:{})}},response=>{
       const status = response.statusCode ?? 0;
       response.on('error',reject);
-      if (status !== 200 || !/^text\/html\b/i.test(response.headers['content-type'] ?? '')) {
+      const contentType=(response.headers['content-type'] ?? '').split(';')[0].trim();
+      if (status !== 200 || !formats[kind].test(contentType)) {
         response.destroy();
         if (status === 401 || status === 403) return resolve({status:'waiting',reason:'login'});
         if (status >= 300 && status < 400) return resolve({status:'waiting',reason:'redirect'});
@@ -40,7 +50,7 @@ async function download(url: URL, signal:AbortSignal) {
         if (bytes>2_000_000) { resolve({status:'failed'}); response.destroy(); }
         else chunks.push(chunk);
       });
-      response.on('end',()=>resolve({status:'html',html:Buffer.concat(chunks).toString('utf8')}));
+      response.on('end',()=>resolve({status:'html',contentType,html:Buffer.concat(chunks).toString('utf8')}));
     });
     request.on('error',reject);
   });
@@ -55,7 +65,7 @@ export async function extract(browser:Browser, html:string, term:string, base?:s
     const page=await context.newPage();
     await page.setContent(html,{waitUntil:'domcontentloaded',timeout:5000});
     if (await page.locator('input[type=password],input[autocomplete=one-time-code]').count()) {
-      return {status:'waiting',reason:'login'};
+      return {status:'waiting',reason:'login'} as const;
     }
     return await page.evaluate(({phrase,base,checkFragments})=>{
       const clean=(s:string,n:number)=>s.replace(/\s+/g,' ').trim().slice(0,n);
@@ -89,7 +99,9 @@ export async function extract(browser:Browser, html:string, term:string, base?:s
           if (links.size===30) break;
         }
       }
-      return !text ? {status:'failed' as const} : {status:'ok' as const,title,heading,excerpt,...(missingFragments===undefined?{}:{missingFragments}),...(base?{links:[...links]}:{})};
+      const needsScript=/\b(?:enable javascript|javascript (?:is required|has been disabled)|requires javascript|javascript, which has been disabled)\b/i.test(text) ||
+        /^(loading|working|please wait)[.…\s]*$/i.test(text) || (!text && !!document.scripts.length);
+      return !text && !needsScript ? {status:'failed' as const} : {status:'ok' as const,title,heading,excerpt,...(needsScript?{needsScript:true}:{}),...(missingFragments===undefined?{}:{missingFragments}),...(base?{links:[...links]}:{})};
     },{phrase:term,base,checkFragments});
   } finally { await context.close(); }
 }
@@ -103,24 +115,51 @@ export function publicHostAllowed(host: string, allowlist: string[]) {
   } catch { return false; }
 }
 
+// Same policy as src/lib/task-runs/champ-urls.ts in the app build.
+export function navigationQuery(search:string) {
+  const keys=new Set<string>();
+  return !search || search.slice(1).split('&').every(part=>{
+    const match=/^(tab|category|lang|page)=([a-zA-Z0-9_-]{1,64})$/.exec(part);
+    if(!match || keys.has(match[1])) return false;
+    keys.add(match[1]);
+    return match[1]!=='page'||/^\d{1,6}$/.test(match[2]);
+  });
+}
+
 export async function publicRead(body:Record<string,unknown>, allowlist:string[], disconnected:AbortSignal) {
   const {nonce,term,url:target}=body;
   if (typeof nonce!=='string' || !/^[\da-f-]{36}$/.test(nonce) || typeof target!=='string' ||
-      typeof term!=='string' || term.length>80 || target.length>1024 || /[?#@\\\s]/.test(target)) throw Error();
+      typeof term!=='string' || term.length>80 || target.length>1024 || /[#@\\\s]/.test(target)) throw Error();
   const url=new URL(target);
+  const champ=body.reader==='static'||body.reader==='bonfire'||body.reader==='rendered';
+  if(target.includes('?') && (!champ || !url.search || !navigationQuery(url.search))) throw Error();
   if (url.protocol!=='https:' || url.port || url.href!==target ||
-      !publicHostAllowed(url.hostname,allowlist) || process.env.DEBUG || process.env.PWDEBUG) return {nonce,status:'failed'};
+      process.env.DEBUG || process.env.PWDEBUG) return {nonce,status:'failed'};
+  if(!publicHostAllowed(url.hostname,allowlist)) return {nonce,status:'failed',...(champ?{reason:'host'}:{})};
+  if(body.reader==='rendered' && !renderAllowed(url)) return {nonce,status:'failed',reason:'render'};
   const signal=AbortSignal.any([disconnected,AbortSignal.timeout(20000)]);
   let browser:Browser|undefined;
   const close=()=>{ void browser?.close().catch(()=>{}); };
   try {
+    if(body.reader==='bonfire') {
+      if(!isBonfirePortal(url)) return {nonce,status:'failed'};
+      const feed=await download(new URL(bonfireFeed,url),signal,'data');
+      if(feed.status!=='html') return {nonce,...feed};
+      return {nonce,...bonfireListings(feed.html,term)};
+    }
     const response=await download(url,signal);
     if (response.status!=='html') return {nonce,...response};
     signal.throwIfAborted();
     browser=await chromium.launch({headless:true,chromiumSandbox:true,timeout:8000,env:{HOME:'/tmp'}});
     signal.addEventListener('abort',close,{once:true});
-    signal.throwIfAborted();
-    return {nonce,...await extract(browser,response.html,term,body.discover===true ? target : undefined,body.checkFragments===true)};
+    if (signal.aborted) { close(); signal.throwIfAborted(); }
+    if(body.reader==='rendered') return {nonce,...await renderPublic(browser,url,response.html,term,async(resource,kind)=>{
+      const result=await download(resource,signal,kind);
+      return result.status==='html'?{body:result.html,contentType:result.contentType}:undefined;
+    })};
+    const result=await extract(browser,response.html,term,body.discover===true ? target : undefined,body.checkFragments===true);
+    if(!champ && result.status==='ok' && result.needsScript && !result.excerpt && !term) return {nonce,status:'failed'};
+    return {nonce,...result};
   } catch { return {nonce,status:'retry'}; }
   finally {
     signal.removeEventListener('abort',close);

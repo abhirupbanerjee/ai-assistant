@@ -1,3 +1,4 @@
+import { testChampUrl } from '@/lib/task-runs/test-champ-url';
 import { myDay, responsibility, chatRequest, getReport } from '@/lib/task-runs/champ';
 import { download } from '@/lib/task-runs/champ-files';
 import { rejected } from '@/lib/task-runs/operations';
@@ -32,6 +33,7 @@ async function handle(request: Request) {
     }
     const input=await readBoundedJson(request,16384);
     try {
+      if (input.action==='testUrl') return json(await testChampUrl(db,user,input,request.signal));
       if (input.action==='draft') return json(await chatRequest(db,user,input.threadId));
       return json(await responsibility(db,user,input));
     } catch (error) {

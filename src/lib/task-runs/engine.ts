@@ -1,8 +1,11 @@
 import { sql } from 'kysely';
 import {verificationAccess} from './handoff-worker';
-import { reserveStart } from '../browser/admission';
+import { admitPage, lockPageBudget } from './page-admission';
+import { readerFor } from './champ-urls';
+import type { ReadPage } from './read-page';
+export type { ReadPage } from './read-page';
 import { BrowserPolicyError } from '../browser/routing';
-import { pages, authorize, checkBudget, event, type Run, type Store } from './store';
+import { pages, authorize, event, type Run, type Store } from './store';
 import { LEASE_SECONDS, MAX_ATTEMPTS, publicUrl, revision, type Outcome } from './definition';
 
 // Each claim covers one page. Work outside PostgreSQL may be repeated for a
@@ -51,31 +54,18 @@ export async function claim(db: Store, worker: string): Promise<(Run & {checkFra
         (state='running' AND lease_until<=clock_timestamp()))
       ORDER BY ready_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED`.execute(tx);
     if (!run) return;
-    const {user_id:user,organization_id:org,definition:plan} = run;
+    const {definition:plan} = run;
     if ((run.handoff_parent && run.attempts>0) || run.attempts >= MAX_ATTEMPTS || run.cents + plan.rate > plan.maxCents) {
       await release(tx,run,'failed','attempt_limit');
       return;
     }
-    // Lock per user across organization switches, then per browser budget.
-    await sql`SELECT pg_advisory_xact_lock(72825,${user})`.execute(tx);
-    await sql`SELECT pg_advisory_xact_lock(72822,${org ?? -user})`.execute(tx);
+    await lockPageBudget(tx,run);
     let checkFragments=false;
     await sql`SAVEPOINT admission`.execute(tx);
     try {
       const {config,revision:policyRevision} = await eligible(tx,run);
       checkFragments=plan.champ?.mode==='health' && config.handoffsEnabled && config.devEnabled;
-      const {rows:[busy]} = await sql<{full:boolean}>`SELECT count(*) FILTER (WHERE user_id=${user})>=1 OR
-        count(*) FILTER (WHERE (coalesce(organization_id,-user_id))=${org ?? -user})>=${config.backgroundConcurrency}
-        AS full FROM task_runs WHERE state='running' AND lease_until>clock_timestamp()`.execute(tx);
-      if (busy.full) {
-        await release(tx,run,'queued','capacity',5);
-        return;
-      }
-      await checkBudget(tx,run,config,1);
-      await reserveStart(tx,user,org,'background',policyRevision);
-      await sql`INSERT INTO task_user_usage(user_id,day,starts,cents)
-        VALUES (${user},(now() AT TIME ZONE 'UTC')::date,1,${plan.rate})
-        ON CONFLICT (user_id,day) DO UPDATE SET starts=task_user_usage.starts+1,cents=task_user_usage.cents+excluded.cents`.execute(tx);
+      await admitPage(tx,run,config,policyRevision);
     } catch (e) {
       if (!(e instanceof BrowserPolicyError)) throw e;
       await sql`ROLLBACK TO SAVEPOINT admission`.execute(tx);
@@ -128,6 +118,8 @@ export async function checkpoint(db: Store, claim: Run, result: Outcome) {
       return false;
     }
     const brief=run.definition.champ;
+    if (brief?.mode==='research' && result.status==='ok' && result.needsScript)
+      result={status:'failed',reason:'content'};
     if (run.handoff_parent || result.status === 'ok' || (brief && (result.status==='failed' || run.attempts>=MAX_ATTEMPTS ||
         (result.status==='waiting' && !brief.ask)))) {
       const queue=pages(run);
@@ -145,8 +137,10 @@ export async function checkpoint(db: Store, claim: Run, result: Outcome) {
       const fragments=checkFragments && result.status==='ok' && result.missingFragments!==undefined
         ? {missingFragments:result.missingFragments}:{};
       const evidence=run.handoff_parent ? {status:result.status==='ok'?'ok':'missing',...fragments}
-        : result.status==='ok' ? {status:'ok',title:result.title,heading:result.heading,excerpt:result.excerpt,...fragments}
-        : {status:'missing',reason:result.status==='waiting'?result.reason:'unavailable'};
+        : result.status==='ok' ? {status:'ok',title:result.title,heading:result.heading,excerpt:result.excerpt,...fragments,
+          ...(brief && result.opportunities?{opportunities:result.opportunities}:{}),
+          ...(brief && result.renderedDigest?{renderedDigest:result.renderedDigest}:{})}
+        : {status:'missing',reason:result.status==='waiting'?result.reason:result.status==='failed' && result.reason?result.reason:'unavailable'};
       const {rows:[updated]} = await sql<Run>`UPDATE task_runs SET
         state=CASE WHEN next_step+1=${queue.length} THEN 'completed' ELSE 'queued' END,
         next_step=next_step+1,attempts=0,generation=generation+1,lease_owner=NULL,lease_until=NULL,
@@ -170,8 +164,6 @@ export async function checkpoint(db: Store, claim: Run, result: Outcome) {
   });
 }
 
-export type ReadPage = (url:string, term:string, signal:AbortSignal, discover?:boolean, checkFragments?:boolean) => Promise<Outcome>;
-
 export async function runOne(db: Store, worker: string, read: ReadPage, stop: AbortSignal) {
   const run = await claim(db,worker);
   if (!run) return false;
@@ -188,7 +180,10 @@ export async function runOne(db: Store, worker: string, read: ReadPage, stop: Ab
   }, 3000);
   try {
     if (stop.aborted || !await renew(db,run) || controller.signal.aborted) return true;
-    const result = await read(pages(run)[run.next_step].url,run.definition.term,controller.signal,!!run.definition.champ?.depth,run.checkFragments)
+    const page=pages(run)[run.next_step];
+    const brief=run.definition.champ;
+    const reader=brief && !page.depth && !run.handoff_parent ? readerFor(page.url,brief.mode,brief.render,!!brief.bonfire) : undefined;
+    const result = await read(page.url,run.definition.term,controller.signal,!!brief?.depth,run.checkFragments,reader)
       .catch(():Outcome => ({status:'retry'}));
     if (!controller.signal.aborted) await checkpoint(db,run,result);
     return true;

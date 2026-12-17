@@ -36,6 +36,11 @@ async function smoke() {
       if (path.pathname!=='/api/champ') return route.fulfill({body:'<body></body>',contentType:'text/html'});
       if (path.searchParams.has('report')) return respond({id:'two',brief:{objective:'Delivered'},coverage:'partial',expires:now,
         audioState:'failed',sources:[{at:now,evidence:{url:'https://example.test/',status:'missing',reason:'login',depth:0}}]});
+      if (body.action==='testUrl') {
+        assert.equal(body.url,'https://bahamas.bonfirehub.com/portal/?tab=openOpportunities');
+        return respond({reader:'bonfire',result:{status:'ok',title:'Bonfire',heading:'1 open opportunity',
+          opportunities:[{id:'123',reference:'RFQ-123',name:'Repair works',closes:'2090-01-01T14:00:00Z'}]}});
+      }
       if (body.action==='draft') return respond({content:'Check https://example.test/news weekdays at 7 am America/Nassau for a podcast'});
       const plan={urls:body.urls,champ:body,maxCents:12,rate:4,term:''};
       if (body.action==='preview') return respond({plan,next:now});
@@ -49,6 +54,25 @@ async function smoke() {
     await page.addScriptTag({content:script});
     const click=name=>page.getByRole('button',{name,exact:typeof name==='string'}).click();
     await click('New responsibility');
+    const urlField=page.getByLabel('Approved public HTTPS pages');
+    const portal='https://bahamas.bonfirehub.com/portal/?tab=openOpportunities';
+    await urlField.fill('[Bonfire]('+portal+'&utm_source=copy)\n'+portal);
+    assert.equal(await page.getByRole('button',{name:'Test URL'}).count(),1);
+    await click('Test URL');
+    const row=page.getByRole('link',{name:'Repair works'});
+    await row.waitFor();
+    assert.equal(await row.getAttribute('href'),'https://bahamas.bonfirehub.com/opportunities/123');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await urlField.fill('example.test/news#updates');
+    assert.equal(await row.count(),0);
+    await click('Remove fragments and check base pages');
+    await page.getByText('https://example.test/news',{exact:true}).waitFor();
+    await page.getByLabel(/Render JavaScript/).check();
+    assert.ok(await page.getByLabel('Follow links').isDisabled());
+    await page.getByLabel(/Render JavaScript/).uncheck();
+    await urlField.fill('https://example.test/?token=secret');
+    await page.getByText(/Only tab, category/).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Test URL'}).count(),0);
     await click('Use last chat request');
     await click('Preview brief');
     await page.getByText(/including retries/).waitFor();
@@ -67,7 +91,7 @@ async function smoke() {
     await page.getByText(/Audio unavailable/).waitFor();
     await click('Draft maintenance request');
     assert.match(await page.getByLabel(/Dev request/).inputValue(),/example\.test/);
-    assert.deepEqual(actions,['draft','preview','preview','save','suspend','delete','retry']);
+    assert.deepEqual(actions,['testUrl','draft','preview','preview','save','suspend','delete','retry']);
     assert.deepEqual(errors,[]);
     console.log('Champ My Day editor, lifecycle, approvals and delivery smoke passed');
   } finally {await browser.close();}

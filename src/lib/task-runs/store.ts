@@ -1,3 +1,4 @@
+import { champUrl } from './champ-urls';
 import { createHash, randomUUID } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import type { DB } from '../db/db-types';
@@ -62,7 +63,14 @@ export async function authorize(db: Store, scope: Owner, plan?: Definition, sche
           AND b.revision=${brief.bindingRevision} AND c.generation=${brief.connectionGeneration}
           AND c.status='connected'`.execute(db)).rows.length) throw denied();
     }
-    for (const url of plan.urls) permittedOrigin(publicUrl(url),domains);
+    for (const [index,url] of plan.urls.entries()) {
+      if (plan.surface !== 'champ') permittedOrigin(publicUrl(url),domains);
+      else {
+        const target=champUrl(url);
+        try { permittedOrigin(target,domains); }
+        catch { throw new BrowserPolicyError('Link '+(index+1)+' — '+new URL(target).hostname+' is not approved in Browser settings.'); }
+      }
+    }
   }
   return { config, revision:current.revision };
 }

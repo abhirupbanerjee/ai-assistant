@@ -1,3 +1,5 @@
+import type { Frame } from './storyboard';
+import { connectorGeometry } from './routing';
 import AdmZip from 'adm-zip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import type { Asset } from './composition';
@@ -15,8 +17,8 @@ const write = (zip: AdmZip, path: string, doc: Document) =>
 const children = (node: Element | Document, tag: string) => Array.from(node.getElementsByTagName(tag));
 const attr = (e: Element, name: string) => Number(e.getAttribute(name));
 
-export function finishNative(buffer: Buffer, assets: Asset[][]) {
-  if (!assets.some((a) => a.length)) return buffer;
+export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[]) {
+  if (!assets.some((a) => a.length) && !frames.some((f) => f.diagram)) return buffer;
   const zip = new AdmZip(buffer);
   const types = parse(zip, '[Content_Types].xml');
   const svgType = types.createElementNS(types.documentElement.namespaceURI, 'Default');
@@ -26,7 +28,8 @@ export function finishNative(buffer: Buffer, assets: Asset[][]) {
     types.documentElement.appendChild(svgType);
   write(zip, '[Content_Types].xml', types);
   assets.forEach((list, index) => {
-    if (!list.length) return;
+    const diagram = frames[index].diagram;
+    if (!list.length && !diagram) return;
     const path = 'ppt/slides/slide' + (index + 1) + '.xml',
       relPath = 'ppt/slides/_rels/slide' + (index + 1) + '.xml.rels';
     const doc = parse(zip, path),
@@ -41,7 +44,7 @@ export function finishNative(buffer: Buffer, assets: Asset[][]) {
     const named = (name: string) =>
       originals.find((el) => el.getAttribute('name') === name)?.parentNode?.parentNode as Element | undefined;
     let serial = Math.max(...originals.map((el) => attr(el, 'id'))) + 1;
-    const nodes: number[] = [];
+
     list.forEach(({ name, svg }, i) => {
       const image = named(name);
       if (!image) throw Error('Missing diagram icon ' + name);
@@ -58,48 +61,56 @@ export function finishNative(buffer: Buffer, assets: Asset[][]) {
       vector.setAttributeNS(R, 'r:embed', tag);
       ext.appendChild(vector);
       blip.appendChild(make(A, 'a:extLst')).appendChild(ext);
-      if (!name.startsWith('Node ')) return;
-      const parts = [image, named('Node ' + i + ' title'), named('Node ' + i + ' detail')].filter(
-        (e): e is Element => !!e,
-      );
-      const bounds = parts.map((p) => {
-        const off = children(p, 'a:off')[0],
-          size = children(p, 'a:ext').find((el) => el.hasAttribute('cx'))!;
-        return { x: attr(off, 'x'), y: attr(off, 'y'), w: attr(size, 'cx'), h: attr(size, 'cy') };
-      });
-      const x = Math.min(...bounds.map((b) => b.x)),
-        y = Math.min(...bounds.map((b) => b.y));
-      const cx = Math.max(...bounds.map((b) => b.x + b.w)) - x,
-        cy = Math.max(...bounds.map((b) => b.y + b.h)) - y;
+    });
+    const ids = new Map<string, number>();
+    const emu = (n: number) => Math.round(n * 914400);
+    for (const [name, b] of diagram?.groups ?? []) {
+      const parts = diagram!.parts.filter((p) => p.group === name).map((p) => named(p.name)!);
       const group = make(P, 'p:grpSp'),
         nv = make(P, 'p:nvGrpSpPr');
-      nodes.push(serial);
-      nv.appendChild(make(P, 'p:cNvPr', { id: serial++, name: 'Step ' + (i + 1) }));
+      ids.set(name, serial);
+      nv.appendChild(make(P, 'p:cNvPr', { id: serial++, name }));
       nv.appendChild(make(P, 'p:cNvGrpSpPr'));
       nv.appendChild(make(P, 'p:nvPr'));
       group.appendChild(nv);
       const tr = make(A, 'a:xfrm');
       for (const key of ['off', 'ext', 'chOff', 'chExt'])
-        tr.appendChild(make(A, 'a:' + key, key.toLowerCase().endsWith('off') ? { x, y } : { cx, cy }));
+        tr.appendChild(
+          make(
+            A,
+            'a:' + key,
+            key.toLowerCase().endsWith('off') ? { x: emu(b.x), y: emu(b.y) } : { cx: emu(b.w), cy: emu(b.h) },
+          ),
+        );
       group.appendChild(make(P, 'p:grpSpPr')).appendChild(tr);
-      tree.insertBefore(group, image);
+      tree.insertBefore(group, parts[0]);
       parts.forEach((p) => group.appendChild(p));
-      if (!i) return;
-      const edge = named('Edge ' + i)!;
+    }
+    for (const w of diagram?.wires ?? []) {
+      const edge = named(w.name)!;
       const conn = make(P, 'p:cxnSp'),
         props = make(P, 'p:nvCxnSpPr');
       props.appendChild(children(edge, 'p:cNvPr')[0]);
       const connections = make(P, 'p:cNvCxnSpPr');
-      connections.appendChild(make(A, 'a:stCxn', { id: nodes[i - 1], idx: 3 }));
-      connections.appendChild(make(A, 'a:endCxn', { id: nodes[i], idx: 1 }));
+      connections.appendChild(make(A, 'a:stCxn', { id: ids.get('Step ' + w.from)!, idx: w.start }));
+      connections.appendChild(make(A, 'a:endCxn', { id: ids.get('Step ' + w.to)!, idx: w.end }));
       props.appendChild(connections);
       props.appendChild(make(P, 'p:nvPr'));
       conn.appendChild(props);
-      const style = children(edge, 'p:spPr')[0];
-      children(style, 'a:prstGeom')[0]?.setAttribute('prst', 'straightConnector1');
+      const style = children(edge, 'p:spPr')[0],
+        geo = connectorGeometry(w);
+      const tr = make(A, 'a:xfrm', { rot: geo.rotate, flipH: +geo.flipH, flipV: +geo.flipV });
+      tr.appendChild(make(A, 'a:off', { x: emu(geo.x), y: emu(geo.y) }));
+      tr.appendChild(make(A, 'a:ext', { cx: emu(geo.w), cy: emu(geo.h) }));
+      style.replaceChild(tr, children(style, 'a:xfrm')[0]);
+      const geom = make(A, 'a:prstGeom', { prst: geo.preset }),
+        av = make(A, 'a:avLst');
+      geo.adj.forEach((v, k) => av.appendChild(make(A, 'a:gd', { name: 'adj' + (k + 1), fmla: 'val ' + v })));
+      geom.appendChild(av);
+      style.replaceChild(geom, children(style, 'a:prstGeom')[0]);
       conn.appendChild(style);
       tree.replaceChild(conn, edge);
-    });
+    }
     write(zip, path, doc);
     write(zip, relPath, rel);
   });

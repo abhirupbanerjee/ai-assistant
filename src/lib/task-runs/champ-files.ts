@@ -43,6 +43,15 @@ async function workbook(report:Report) {
     row.alignment={wrapText:true,vertical:'top'};
     row.height=100;
   }
+  const opportunities=report.sources.flatMap(s=>s.evidence.opportunities??[]);
+  if(opportunities.length) {
+    const items=book.addWorksheet('Open opportunities');
+    items.columns=['Reference','Opportunity','Closes (UTC)','Source'].map((header,i)=>({header,width:[32,80,26,54][i]}));
+    for(const item of opportunities) {
+      const url='https://bahamas.bonfirehub.com/opportunities/'+item.id;
+      items.addRow([item.reference,item.name,item.closes,{text:url,hyperlink:url}]);
+    }
+  }
   return Buffer.from(await book.xlsx.writeBuffer());
 }
 

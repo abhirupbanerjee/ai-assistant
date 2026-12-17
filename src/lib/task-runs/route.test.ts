@@ -78,6 +78,14 @@ test('task endpoints authenticate the owner and reject cross-site, embedded and 
     chatRequest(_:unknown,user:number) {actors.push(user);return {};},
     responsibility(_:unknown,user:number) {actors.push(user);return {};},
   };
+  modules['@/lib/task-runs/test-champ-url']={
+    testChampUrl(_:unknown,user:number,input:Record<string,unknown>,signal:AbortSignal) {
+      assert.equal(input.action,'testUrl');
+      assert.ok(signal instanceof AbortSignal);
+      actors.push(user);
+      return {reader:'static',result:{status:'failed'}};
+    },
+  };
   const champ=load('champ/route') as typeof import('../../app/api/champ/route');
   function call(headers:Record<string,string>,body?:object,query='') {
     const method=body?'POST':'GET';
@@ -95,11 +103,14 @@ test('task endpoints authenticate the owner and reject cross-site, embedded and 
   assert.equal(actors.length,0);
   assert.match((await call({})).headers.get('cache-control') || '',/private, no-store/);
   assert.equal((await call({},undefined,'?report=private')).status,200);
-  for (const action of ['draft','preview','save','delete','suspend']) {
+  for (const action of ['draft','testUrl','preview','save','delete','suspend']) {
     assert.equal((await call({}, {...payload,action})).status,403);
-    assert.equal((await call(same, {...payload,action})).status,200);
+    const reply=await call(same, {...payload,action});
+    assert.equal(reply.status,200);
+    assert.equal(reply.headers.get('cache-control'),'private, no-store');
+    if (action==='testUrl') assert.equal((await reply.json()).reader,'static');
   }
-  assert.deepEqual(actors,Array(7).fill(42));
+  assert.deepEqual(actors,Array(8).fill(42));
   actors.length=0;
   modules['../../browser-sessions/_helpers']=modules['../browser-sessions/_helpers'];
   modules['@/lib/dev/handoff']={handoff(_:unknown,user:number){actors.push(user);return {state:'review'};}};

@@ -34,6 +34,7 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
     const buffer = finishNative(
       Buffer.from((await deck.write({ outputType: 'nodebuffer' })) as ArrayBuffer),
       assets,
+      plan.pages,
     );
     const { review, pdf } = await reviewExport(buffer, plan.pages, signal, options.convert);
     review.digest = createHash('sha256').update(buffer).digest('hex');

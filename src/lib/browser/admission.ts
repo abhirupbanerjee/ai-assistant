@@ -22,8 +22,10 @@ export async function reserveStart(db: Kysely<DB>, userId: number, org: number |
       .where(eb => eb.or([eb('expires_at','is',null), eb('expires_at','>',new Date().toISOString())]))
       .where(eb => org === null ? eb.and([eb('organization_id','is',null), eb('user_id','=',userId)]) : eb('organization_id','=',org))
       .select(({fn}) => fn.countAll().as('n')).executeTakeFirstOrThrow();
-    const { rows: [jobs] } = await sql<{n:string}>`SELECT count(*) AS n FROM task_runs
-      WHERE state='running' AND lease_until>clock_timestamp() AND
+    const { rows: [jobs] } = await sql<{n:string}>`SELECT count(*) AS n FROM (
+      SELECT organization_id,user_id FROM task_runs WHERE state='running' AND lease_until>clock_timestamp()
+      UNION ALL SELECT organization_id,user_id FROM champ_url_tests WHERE lease_until>clock_timestamp()
+    ) active WHERE
         (CASE WHEN organization_id IS NULL THEN -user_id ELSE organization_id END)=${bucket}`.execute(db);
     if (Number(count.n) + Number(jobs.n) >= config.concurrentSessions) throw new BrowserPolicyError('Browser concurrency limit reached.');
   }

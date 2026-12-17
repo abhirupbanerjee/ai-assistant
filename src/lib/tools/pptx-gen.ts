@@ -1,4 +1,4 @@
-import { editorialReview,storyInstructions } from '../pptxgen/editorial';
+import { diagramConcerns, editorialReview, storyInstructions } from '../pptxgen/editorial';
 /**
  * PPTX Generation Tool
  *
@@ -178,6 +178,36 @@ function autoIcon(title:string, content:string) {
 
 // ============ Tool Definition ============
 
+const workflowSchema = {
+  type: 'object',
+  description: 'Use numbered steps in reading order. Supply every directed edge when the workflow branches or loops.',
+  properties: {
+    lanes: {type:'array',items:{type:'string'},description:'Owner names in display order. Every step needs a lane when supplied.'},
+    edges: {type:'array',items:{type:'object',properties:{
+      from:{type:'integer'},to:{type:'integer'},label:{type:'string'}
+    },required:['from','to']},description:'Complete directed edges by step number. Label all decision outcomes.'},
+    steps: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          lane:{type:'string',description:'Exact owner name from lanes'},
+          kind:{type:'string',enum:['task','decision','fork','join']},
+          number: { type: 'integer', description: 'Step number (1-based)' },
+          title: { type: 'string', description: 'Step title' },
+          description: { type: 'string', description: 'Step detail' },
+        },
+        required: ['number', 'title'],
+      },
+      description: 'Process steps in order',
+    },
+    orientation: { type: 'string', enum: ['horizontal', 'vertical'], description: 'Layout orientation (default: horizontal)' },
+    showNumbers: { type: 'boolean', description: 'Show step numbers (default: true)' },
+    showArrows: { type: 'boolean', description: 'Show connector arrows (default: true)' },
+  },
+  required: ['steps'],
+};
+
 export const pptxGenTool: ToolDefinition = {
   name: 'pptx_gen',
   displayName: 'Presentation Generator',
@@ -206,6 +236,7 @@ Tier 1 — Structured visual slides (PREFER THESE for any data, comparisons, ste
 - swot: Strategic SWOT analysis in a 2x2 grid. Provide swotData with strengths, weaknesses, opportunities, threats arrays.
 - funnel: Sales pipeline or conversion funnel. Provide funnelData with stages array (label, value, color). Optional showPercentages.
 - before-after: Transformation comparison with side-by-side panels. Provide beforeAfterData with left/right panels (label, content, color).
+- swimlane: Cross-team workflow. Use swimlaneData with lanes, numbered steps, lane on each step and edges for all branches.
 - process: Workflow or step-by-step guide. Provide processData with steps array (number, title, description). Horizontal or vertical orientation.
 - kanban: Sprint board or project status. Provide kanbanData with columns array (header, color, cards). Trello-style layout.
 - pyramid: Hierarchy or framework diagram. Provide pyramidData with levels array (label, color, description). Top-down or bottom-up.
@@ -260,8 +291,8 @@ For image slides, provide an imagePrompt describing the visual.`,
               properties: {
                 type: {
                   type: 'string',
-                  enum: ['title', 'content', 'two-column', 'comparison', 'stats', 'image', 'closing', 'chart', 'table', 'timeline', 'metric-cards', 'swot', 'funnel', 'before-after', 'process', 'kanban', 'pyramid', 'radial-progress', 'icon-grid', 'comparison-matrix', 'quote', 'agenda', 'team', 'geo'],
-                  description: 'Slide layout type. Prefer Tier 1 visual types (chart, table, timeline, metric-cards, swot, funnel, before-after, process, kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats, comparison, two-column, quote, agenda, team, geo). Use "image" (Tier 2) only when no visual type fits. Use "content" (Tier 3) only as a last-resort narrative fallback.',
+                  enum: ['title', 'content', 'two-column', 'comparison', 'stats', 'image', 'closing', 'chart', 'table', 'timeline', 'metric-cards', 'swot', 'funnel', 'before-after', 'process', 'swimlane', 'kanban', 'pyramid', 'radial-progress', 'icon-grid', 'comparison-matrix', 'quote', 'agenda', 'team', 'geo'],
+                  description: 'Slide layout type. Prefer Tier 1 visual types (chart, table, timeline, metric-cards, swot, funnel, before-after, process, swimlane, kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats, comparison, two-column, quote, agenda, team, geo). Use "image" (Tier 2) only when no visual type fits. Use "content" (Tier 3) only as a last-resort narrative fallback.',
                 },
                 takeaway:{type:'string',description:'One supported finding.'},
                 evidence:{type:'string',description:'Source and scope for notes.'},
@@ -462,29 +493,8 @@ For image slides, provide an imagePrompt describing the visual.`,
                   },
                   required: ['left', 'right'],
                 },
-                processData: {
-                  type: 'object',
-                  description: 'Process data (required for process slides)',
-                  properties: {
-                    steps: {
-                      type: 'array',
-                      items: {
-                        type: 'object',
-                        properties: {
-                          number: { type: 'number', description: 'Step number (1-based)' },
-                          title: { type: 'string', description: 'Step title' },
-                          description: { type: 'string', description: 'Step detail' },
-                        },
-                        required: ['number', 'title'],
-                      },
-                      description: 'Process steps in order',
-                    },
-                    orientation: { type: 'string', enum: ['horizontal', 'vertical'], description: 'Layout orientation (default: horizontal)' },
-                    showNumbers: { type: 'boolean', description: 'Show step numbers (default: true)' },
-                    showArrows: { type: 'boolean', description: 'Show connector arrows (default: true)' },
-                  },
-                  required: ['steps'],
-                },
+                processData: workflowSchema,
+                swimlaneData: {...workflowSchema,required:['lanes','steps']},
                 kanbanData: {
                   type: 'object', description: 'Kanban board data (required for kanban slides)',
                   properties: {
@@ -638,7 +648,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       }
 
       // Reject partial tool calls. Dropping a page invalidates both the narrative and slide links.
-      if (!Array.isArray(args.slides) || args.slides.some(s=>!s?.title || !s.type || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'sourceIndex' in s)) {
+      if (!Array.isArray(args.slides) || args.slides.some(s=>!s?.title || !s.type || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
         return JSON.stringify({success:false,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
@@ -739,6 +749,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         `[PptxGen] Generating presentation: "${args.title}" with ${slidesToProcess.length} slide(s)`
       );
 
+      const diagramIssues = diagramConcerns(slidesToProcess, context.userMessage ?? context.effort?.task);
       const editorial = await editorialReview({...args,slides:slidesToProcess},context);
       const logo=config.branding?.enabled && config.branding.logoUrl;
       const localLogo=logo && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo) && logo.length<1400000
@@ -756,6 +767,11 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(result.review){
         if('critic' in editorial) result.review.critic=editorial.critic;
         result.review.warnings.push(...editorial.warnings);
+        if (diagramIssues.length) {
+          result.review.issues.push(...diagramIssues);
+          result.review.passed = false;
+          result.review.verified = 'draft';
+        }
         result.review.repairs.push(...editorial.repairs);
       }
       // Step 5: Save file

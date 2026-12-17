@@ -7,6 +7,8 @@ import type { Definition } from '@/lib/task-runs/definition';
 import BackgroundComparison from '@/components/chat/BackgroundComparison';
 import { firstInstant, slots } from '@/lib/task-runs/calendar';
 import {WebsiteHandoff} from '@/app/champ/WebsiteHandoff';
+import { Opportunities, UrlPreview, type UrlTest } from '@/app/champ/UrlPreview';
+import { bonfirePortal, pastedPages, unwrapMarkdown } from '@/lib/task-runs/champ-urls';
 import { draft } from '@/app/champ/draft';
 
 const panel='rounded-2xl border border-slate-200 bg-white p-5';
@@ -17,7 +19,7 @@ const date=(value:string,zone?:string)=>new Date(value).toLocaleString(undefined
 const outputs:Record<string,string>={report:'Written brief',xlsx:'Spreadsheet',slides:'Slides',podcast:'Podcast'};
 type Item=MyDay['responsibilities'][number];
 type Activity=MyDay['activity'][number];
-type Form=ReturnType<typeof draft> & {context:string;forget:boolean;threadId:string;ask:boolean;quietStart:string;quietEnd:string;flex:number;binding:string;
+type Form=ReturnType<typeof draft> & {render?:boolean;context:string;forget:boolean;threadId:string;ask:boolean;quietStart:string;quietEnd:string;flex:number;binding:string;
   ceiling:string;requestId:string;id?:string;generation?:number};
 type Preview={plan:Definition;next:string|null};
 async function request<T>(body?:object,query=''):Promise<T> {
@@ -34,21 +36,37 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
   const [preview,review]=useState<Preview>();
   const [busy,lock]=useState(false);
   const [error,warn]=useState('');
-  const change=(patch:Partial<Form>)=>{set({...form,...patch}); review(undefined); warn('');};
-  const urls=form.urls.split('\n').map(s=>s.trim()).filter(Boolean);
+  const [tests,setTests]=useState<Record<string,UrlTest>>({});
+  const [testing,setTesting]=useState('');
+  const change=(patch:Partial<Form>)=>{setTests({});set({...form,...patch}); review(undefined); warn('');};
+  const {urls,errors,notes,fragment}=pastedPages(form.urls);
+  const invalid=!!errors.length || !urls.length;
+  const hasPortal=urls.some(bonfirePortal);
+  const canRender=urls.some(url=>!bonfirePortal(url));
   const research=form.mode==='research';
   const recurring=['weekly','daily','weekdays'].includes(form.cadence);
-  const limit=research && form.depth ? form.pages : urls.length;
+  const limit=research && canRender && form.depth ? form.pages : urls.length;
   const cost=limit*day.rate*3;
+  const render=research && canRender && !!form.render;
+  async function testUrl(url:string) {
+    lock(true);setTesting(url);warn('');
+    setTests(current=>Object.fromEntries(Object.entries(current).filter(([key])=>key!==url)));
+    try {
+      const result=await request<UrlTest>({action:'testUrl',url,threadId:form.threadId,context:day.context,
+        rate:day.rate,term:form.term,mode:form.mode,render});
+      setTests(current=>({...current,[url]:result}));
+    } catch(e) { warn(e instanceof Error?e.message:'URL test unavailable.'); }
+    finally {lock(false);setTesting('');}
+  }
   async function submit(action:'save'|'preview'|'draft') {
     lock(true); warn('');
     try {
       if (action==='draft') {
         const {content}=await request<{content:string}>({action,threadId:form.threadId});
-        change(draft(content,Intl.DateTimeFormat().resolvedOptions().timeZone));
+        change({...draft(content,Intl.DateTimeFormat().resolvedOptions().timeZone),render:false});
       } else {
         const source=day.bindings.find(b=>b.id===form.binding);
-        const body={...form,action,rate:preview?.plan.rate ?? day.rate,urls,ceiling:form.ceiling===''?cost:Number(form.ceiling),
+        const body={...form,depth:canRender?form.depth:0,render,action,rate:preview?.plan.rate ?? day.rate,urls,ceiling:form.ceiling===''?cost:Number(form.ceiling),
           bindingRevision:preview?.plan.champ?.bindingRevision ?? source?.revision,connectionGeneration:preview?.plan.champ?.connectionGeneration ?? source?.generation};
         if (action==='preview') review(await request<Preview>(body));
         else { await request(body); onSaved(); }
@@ -66,17 +84,34 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
       <button className={button+' self-end'} onClick={()=>void submit('draft')}>Use last chat request</button>
       <label className="sm:col-span-2">Objective<textarea className={field} value={form.objective} maxLength={300}
         placeholder="Review new public announcements and prepare a daily brief" onChange={e=>change({objective:e.target.value})}/></label>
-      <label className="sm:col-span-2">Approved public HTTPS pages · one per line<textarea rows={3} className={field} value={form.urls}
-        placeholder="https://example.org/news" onChange={e=>change({urls:e.target.value})}/></label>
+      <div className="sm:col-span-2">
+        <label>Approved public HTTPS pages<textarea rows={3} maxLength={12500} className={field} value={form.urls}
+          aria-invalid={!!errors.length} aria-describedby="champ-url-hint"
+          placeholder="Paste one or more links" onChange={e=>change({urls:e.target.value})}/></label>
+        <p id="champ-url-hint" className="text-sm font-normal text-slate-600">Paste links or Markdown. Supports tab, page, category and lang. Each test uses one browser start ({day.rate}¢) and creates no schedule.</p>
+        {notes.length>0 && <p className="text-sm text-teal-800">{notes.join(' ')}</p>}
+        {errors.length>0 && <div role="alert" className="text-sm text-rose-800">{errors.slice(0,10).map(error=><p key={error}>{error}</p>)}</div>}
+        {fragment && <button type="button" className={button} onClick={()=>change({urls:unwrapMarkdown(form.urls).replace(/#[^\s"'<>]*/g,'')})}>Remove fragments and check base pages</button>}
+        {research && hasPortal && <p className="mt-2 text-sm text-teal-800">Bonfire uses the public Open Opportunities feed. The phrase filters titles and reference numbers.</p>}
+        {research && canRender && <label className="mt-2 block text-sm"><input type="checkbox" checked={render}
+          onChange={e=>change({render:e.target.checked,depth:0})}/> Render JavaScript on approved hosts · listed pages only</label>}
+        {urls.slice(0,10).map(url=><div className="mt-2 break-all rounded-lg border p-3" key={url}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="min-w-0 flex-1">{url}</span>
+            <button className={button} type="button" onClick={()=>void testUrl(url)}>{testing===url?'Testing…':'Test URL'}</button>
+          </div>
+          {tests[url] && <UrlPreview test={tests[url]}/>}
+        </div>)}
+      </div>
       <label>Check<select className={field} value={form.mode} onChange={e=>change({mode:e.target.value})}>
         <option value="research">Search public page text</option><option value="health">Website health · readable HTML</option></select></label>
       <label>Private output<select className={field} value={form.output} onChange={e=>change({output:e.target.value})}>
         {Object.entries(outputs).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
       {research && <>
         <label>Exact phrase (optional)<input className={field} value={form.term} maxLength={80} onChange={e=>change({term:e.target.value})}/></label>
-        <label>Follow links<select className={field} value={form.depth} onChange={e=>change({depth:Number(e.target.value)})}>
+        <label>Follow links<select disabled={render || !canRender} className={field} value={canRender?form.depth:0} onChange={e=>change({depth:Number(e.target.value)})}>
           <option value={0}>Listed pages only</option><option value={1}>Same site · one level</option><option value={2}>Same site · two levels</option></select></label>
-        {form.depth>0 && <label>Total page limit<input type="number" min={urls.length} max={10} className={field} value={form.pages} onChange={e=>change({pages:Number(e.target.value)})}/></label>}
+        {canRender && form.depth>0 && <label>Total page limit<input type="number" min={urls.length} max={10} className={field} value={form.pages} onChange={e=>change({pages:Number(e.target.value)})}/></label>}
       </>}
       <label>Frequency<select className={field} value={form.cadence} onChange={e=>change({cadence:e.target.value})}>
         <option value="once">Once</option><option value="weekdays">Weekdays</option><option value="daily">Daily</option>
@@ -93,17 +128,19 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
       <label>Estimated cost ceiling per run (cents)<input type="number" min={0} className={field} placeholder={String(cost)} value={form.ceiling}
         onChange={e=>change({ceiling:e.target.value})}/></label>
       <label className="self-center"><input type="checkbox" checked={form.ask} onChange={e=>change({ask:e.target.checked})}/> Ask before retrying a login or redirect</label>
-      <p className="font-normal text-slate-600 sm:col-span-2">The objective labels the brief. Only these settings control the checks. Champ reads public HTML every two seconds at most, without signing in or following redirects. Unreadable pages are marked missing. Quiet hours delay report alerts only.</p>
+      <p className="font-normal text-slate-600 sm:col-span-2">The objective labels the brief. Only these settings control the checks. Champ reads approved public content without signing in or following redirects. Check the preview for the content you expect. Unreadable pages are marked missing. Quiet hours delay report alerts only.</p>
       {form.id && <label className="sm:col-span-2"><input type="checkbox" checked={form.forget} onChange={e=>change({forget:e.target.checked})}/> Forget prior guidance and delete all past reports and activity for this responsibility</label>}
       {preview && <div className="space-y-2 rounded-xl bg-teal-50 p-4 sm:col-span-2">
         <h3 className="font-bold">Review before saving</h3>
         <p>{preview.next?date(preview.next,form.zone)+' · '+form.zone:'Next successful sync for the selected binding'} · {form.cadence} · {outputs[form.output]}</p>
         <p>{limit} pages maximum · up to {preview.plan.maxCents}¢ including retries · private for 24 hours</p>
+        <p>{research?(render?'JavaScript rendering on approved hosts':'Public page research'):'Static HTML health check'}{research && hasPortal?' · Bonfire public feed':''}</p>
+        {preview.plan.term && <p>Exact phrase · {preview.plan.term}</p>}
         {preview.plan.urls.map(url=><div key={url} className="break-all font-normal">{url}</div>)}
         {form.id && <p className="text-amber-900">Replacing this brief cancels current work and activates the new schedule. {form.forget?'Previous reports and guidance will be deleted.':'Previous runs keep their original settings until expiry.'}</p>}
       </div>}
       {error && <p role="alert" className="text-red-800 sm:col-span-2">{error}</p>}
-      <div><button className={primary} disabled={!form.objective.trim() || !urls.length} onClick={()=>void submit(preview?'save':'preview')}>
+      <div><button className={primary} disabled={!form.objective.trim() || invalid} onClick={()=>void submit(preview?'save':'preview')}>
         {preview?(form.id?'Replace and activate':'Save responsibility'):'Preview brief'}</button></div>
     </fieldset>
   </section>;
@@ -134,7 +171,8 @@ function Delivery({report}:{report:Report}) {
       <p className="text-xs text-slate-500">{date(at)} · {e.comparison} · {e.depth?'Linked page · depth '+e.depth:'Approved page'}</p>
       {!!e.missingFragments && <p className="font-medium text-amber-900">{e.missingFragments} unresolved in-page link(s) in static HTML. Check navigation in Dev.</p>}
       <h3 className="font-semibold">{e.title || e.heading}</h3>
-      <p>{e.status==='missing'?'Missing coverage ('+e.reason+')':e.excerpt || 'No matching phrase.'}</p>
+      {e.opportunities?<><p>{e.heading}</p><Opportunities items={e.opportunities}/></>:
+        <p>{e.status==='missing'?'Missing coverage ('+e.reason+')':e.excerpt || 'No matching phrase.'}</p>}
     </div>)}
     <div className="flex flex-wrap gap-2"><button className={button} onClick={()=>offer('creation')}>Draft Dev website request</button>
       <button className={button} onClick={()=>offer('maintenance')}>Draft maintenance request</button></div>
@@ -265,6 +303,7 @@ export default function ChampPage() {
                 <p>{r.definition.champ?.ask?'Ask before retry':'Mark inaccessible pages missing'} · {r.zone}</p>
                 {r.definition.champ?.quietStart && <p>Quiet {r.definition.champ.quietStart} to {r.definition.champ.quietEnd}</p>}
                 {!!r.definition.champ?.flex && <p>Follow-up window {r.definition.champ.flex} minutes</p>}
+                {r.definition.champ?.render && <p>JavaScript rendering enabled</p>}
                 <p>{r.definition.term || r.definition.champ?.mode} · {r.definition.champ?.pages} pages · depth {r.definition.champ?.depth}</p>
                 {r.definition.champ?.binding && <p>Sync {r.definition.champ.binding}</p>}
                 {r.last_success && <p>Last complete check {date(r.last_success)}</p>}

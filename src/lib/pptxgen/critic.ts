@@ -1,3 +1,4 @@
+import { inspectDiagram } from './diagram-review';
 import { posix } from 'node:path';
 import { DOMParser } from '@xmldom/xmldom';
 import { extractPdfPages, inspect } from '../artifact-preview/validation';
@@ -112,12 +113,15 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
           issues.push(prefix + 'Chart data differs from the plan.');
       }
     }
-    if (
-      frame.type === 'process' &&
-      (all(doc, 'p:grpSp').length !== frame.processData!.steps.length ||
-        all(doc, 'a:endCxn').length !== frame.processData!.steps.length - 1)
-    )
-      issues.push(prefix + 'Missing diagram connection.');
+    if (['timeline', 'process', 'swimlane'].includes(frame.type)) {
+      try {
+        issues.push(...inspectDiagram(doc, frame).map((msg) => prefix + msg));
+      } catch (error) {
+        issues.push(
+          prefix + 'Cannot verify diagram layout. ' + (error instanceof Error ? error.message : ''),
+        );
+      }
+    }
     const destination =
       frame.jump?.slide ?? (styled.has(frame.type) && count > 1 ? (i + 1 === count ? 1 : i + 2) : undefined);
     if (destination) {

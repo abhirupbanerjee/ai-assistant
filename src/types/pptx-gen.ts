@@ -58,6 +58,7 @@ export type SlideType =
   | 'funnel'
   | 'before-after'
   | 'process'
+  | 'swimlane'
   | 'kanban'
   | 'pyramid'
   | 'radial-progress'
@@ -104,6 +105,7 @@ export interface SlideDefinition {
   beforeAfterData?: BeforeAfterSlideData;
   /** Process data (for process slides) */
   processData?: ProcessSlideData;
+  swimlaneData?: ProcessSlideData & { lanes: string[] };
   /** Kanban data (for kanban slides) */
   kanbanData?: KanbanSlideData;
   /** Pyramid data (for pyramid slides) */
@@ -274,7 +276,14 @@ export interface BeforeAfterSlideData {
 
 export type ProcessOrientation = 'horizontal' | 'vertical';
 
+export interface ProcessEdge {
+  from: number;
+  to: number;
+  label?: string;
+}
 export interface ProcessStep {
+  lane?: string;
+  kind?: 'task' | 'decision' | 'fork' | 'join';
   /** Step number (1-based) */
   number: number;
   /** Step title */
@@ -284,6 +293,10 @@ export interface ProcessStep {
 }
 
 export interface ProcessSlideData {
+  /** Ordered owners. When present every step must name its owner. */
+  lanes?: string[];
+  /** Complete directed graph keyed by step number. Omit only for a linear sequence. */
+  edges?: ProcessEdge[];
   /** Process steps in order */
   steps: ProcessStep[];
   /** Layout orientation (default: horizontal) */

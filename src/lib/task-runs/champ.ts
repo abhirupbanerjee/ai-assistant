@@ -1,3 +1,4 @@
+import { bonfirePortal } from './champ-urls';
 import {cancelHandoffs} from './handoff-worker';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
@@ -73,7 +74,7 @@ function short(value:unknown,max:number) {
 }
 
 export function prepare(input:Record<string,unknown>,now:number) {
-  const plan=comparison(input,integer(input.rate,0,1000000),1);
+  const plan=comparison(input,integer(input.rate,0,1000000),1,true);
   const {mode,output,cadence,ask}=input;
   const objective=short(input.objective,300);
   if (!objective || (mode!=='research' && mode!=='health') || typeof ask!=='boolean' ||
@@ -89,11 +90,14 @@ export function prepare(input:Record<string,unknown>,now:number) {
   if ((quietStart || quietEnd) && (quietStart===quietEnd || ![quietStart,quietEnd].every(t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t))))
     throw new BrowserPolicyError('Choose both quiet hours, or leave both blank.');
   const depth=mode==='health'?0:integer(input.depth,0,2);
+  if(input.render===true && mode==='research' && depth) throw new BrowserPolicyError('Rendered pages must use listed pages only.');
   const pages=depth ? integer(input.pages,plan.urls.length,10) : plan.urls.length;
   const flex=cadence==='once'||cadence==='event'?0:integer(input.flex,0,120);
   const binding=cadence==='event'?short(input.binding,200):'';
   if (cadence==='event' && !binding) throw new BrowserPolicyError('Select an active connector binding.');
-  plan.champ={objective,mode,output,ask,zone,depth,pages,quietStart,quietEnd,flex,binding,
+  plan.champ={objective,mode,output,ask,zone,depth,pages,
+    ...(mode==='research' && plan.urls.some(bonfirePortal)?{bonfire:true}:{}),
+    ...(mode==='research' && input.render===true?{render:true}:{}),quietStart,quietEnd,flex,binding,
     bindingRevision:binding?integer(input.bindingRevision,1,2147483647):0,
     connectionGeneration:binding?integer(input.connectionGeneration,1,2147483647):0};
   plan.surface='champ';

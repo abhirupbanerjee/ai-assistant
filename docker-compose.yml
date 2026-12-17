@@ -228,6 +228,7 @@ services:
       - BROWSER_PROFILE_SECRET=${BROWSER_PROFILE_SECRET:-}
       - BROWSER_PROFILE_KEY=${BROWSER_PROFILE_KEY:-}
       - BROWSER_ALLOWLIST=${BROWSER_ALLOWLIST}
+      - CHAMP_RENDER_HOSTS=${CHAMP_RENDER_HOSTS:-}
       # Only /site-smoke can access a direct preview host under this HTTPS base.
       - SITE_HOSTING_ENABLED=${SITE_HOSTING_ENABLED:-false}
       - SITE_BASE_URL=${SITE_BASE_URL:-}

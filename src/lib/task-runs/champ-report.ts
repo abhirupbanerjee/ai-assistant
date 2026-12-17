@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import { firstInstant } from './calendar';
-import type { Brief } from './definition';
+import type { Brief,ReadDetails } from './definition';
 import type { Run, Store } from './store';
 
-export type Evidence = {url:string;depth:number;missingFragments?:number;status:'ok'|'missing';comparison?:string;title?:string;heading?:string;excerpt?:string;reason?:string};
+export type Evidence = ReadDetails & {url:string;depth:number;missingFragments?:number;status:'ok'|'missing';comparison?:string;title?:string;heading?:string;excerpt?:string;reason?:string};
 export type Source = {at:string; evidence:Evidence};
 export function finding(e:Evidence) {
   if (e.status==='missing') return 'Missing coverage ('+e.reason+').';
@@ -34,7 +34,9 @@ export async function completeReport(db:Store,run:Run) {
   const brief=run.definition.champ!;
   const {rows}=await sql<{evidence:Evidence}>`SELECT evidence FROM task_run_results WHERE run_id=${run.id} ORDER BY step`.execute(db);
   const partial=rows.some(r=>r.evidence.status==='missing');
-  const data=rows.map(({evidence:e})=>brief.mode==='health'?[e.url,e.status,e.reason,...(e.missingFragments?[e.missingFragments]:[])]:[e.url,e.status,e.reason,e.title,e.heading,e.excerpt]);
+  const data=rows.map(({evidence:e})=>brief.mode==='health'?[e.url,e.status,e.reason,...(e.missingFragments?[e.missingFragments]:[])]:[e.url,e.status,e.reason,e.title,e.heading,e.excerpt,
+    ...(e.opportunities?[e.opportunities.map(o=>[o.id,o.reference,o.name,o.closes])]:[]),
+    ...(e.renderedDigest?[e.renderedDigest]:[])]);
   const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
   // Hash URLs too. A baseline contains neither page text nor discovered links.
   const snapshot=Object.fromEntries(data.map(entry=>[hash(entry[0]),hash(entry)]));

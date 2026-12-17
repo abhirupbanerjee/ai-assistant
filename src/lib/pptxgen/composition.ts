@@ -8,6 +8,8 @@ export const styled = new Set([
   'title',
   'closing',
   'process',
+  'swimlane',
+  'timeline',
   'icon-grid',
   'chart',
   'table',
@@ -221,25 +223,51 @@ export function renderFrame(
           ? { showValAxisTitle: true, valAxisTitle: c.yAxisLabel, valAxisTitleColor: ink }
           : {}),
       });
-    } else if (s.type === 'process') {
-      const steps = s.processData!.steps,
-        gap = 0.42,
-        w = (9 - gap * (steps.length - 1)) / steps.length;
-      for (const [i, v] of steps.entries()) {
-        const x = 0.5 + (w + gap) * i,
-          name = 'Node ' + i;
-        await icon(['source', 'measure', 'owner', 'verify'][i], x, top + 0.14, 0.45, name + ' symbol');
-        text(v.title, x, top + 0.72, w, 0.85, 17, 13, ink, true, name + ' title');
-        text(v.description || '', x, top + 1.62, w, available - 1.62, 14, 11, muted, false, name + ' detail');
-        if (i)
-          page.addShape(deck.ShapeType.line, {
-            x: x - gap + 0.02,
-            y: top + available / 2,
-            w: gap - 0.04,
-            h: 0,
-            line: { color: accent, width: 2, endArrowType: 'triangle' },
-            objectName: 'Edge ' + i,
+    } else if (s.diagram) {
+      const palette = { accent, ink, background, muted, tint };
+      for (const p of s.diagram.parts) {
+        const { x, y, w, h, name } = p,
+          color = palette[p.color];
+        if (p.kind === 'icon') await icon(p.text!, x, y, w, name);
+        else if (p.kind === 'text') {
+          page.addText(p.text!, {
+            x,
+            y,
+            w,
+            h,
+            objectName: name,
+            margin: 0,
+            fontFace: font,
+            fontSize: p.size,
+            bold: p.bold,
+            color,
+            align: p.center ? 'center' : 'left',
+            valign: 'middle',
+            wrap: false,
+            paraSpaceAfter: 0,
+            paraSpaceBefore: 0,
           });
+        } else
+          page.addShape(p.kind === 'ellipse' ? deck.ShapeType.ellipse : deck.ShapeType.rect, {
+            x,
+            y,
+            w,
+            h,
+            objectName: name,
+            fill: { color },
+            line: p.outline ? { color: accent, width: 1.25 } : { transparency: 100 },
+          });
+      }
+      for (const edge of s.diagram.wires) {
+        // The native pass sets the path and attaches it to both group IDs.
+        page.addShape(deck.ShapeType.line, {
+          x: 0.5,
+          y: top,
+          w: 0.1,
+          h: 0,
+          line: { color: accent, width: 1.6, endArrowType: 'triangle' },
+          objectName: edge.name,
+        });
       }
     } else if (s.type === 'stats') {
       const stats = s.stats!,
