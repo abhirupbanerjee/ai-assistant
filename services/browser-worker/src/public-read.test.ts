@@ -103,3 +103,52 @@ test('rendering supports bounded same-origin JSON and scripts in an offline isol
     assert.ok('needsScript' in warning && warning.needsScript);
     assert.equal(browser.contexts().length,0);
   });
+
+import { tciPortal } from './tci';
+
+test('TCI verifies every row before filtering and excludes surrounding navigation',
+  {skip:!existsSync(executablePath)},async t=>{
+    const browser=await chromium.launch({executablePath});
+    t.after(()=>browser.close());
+    const row=(reference:string,suffix:string,deadline='13 January 2027')=>
+      '<tr><th class="list-title"><a href="/publicservice/government-tenders/'+suffix+'">'+
+      'EXTENSION OF TIME - TENDER NOTICE: '+reference+', Road   works; Closing: '+deadline+'</a></th></tr>';
+    const html=(rows:string)=>'<nav>TENDER NOTICE TR 20/19 '+ 'x'.repeat(600) + '</nav>'+
+      '<form class="com-content-category__articles"><table class="com-content-category__table"><tbody>'+
+      rows+'</tbody></table></form>';
+    const read=(source:string,term='TENDER NOTICE')=>extract(browser,source,term,undefined,false,true);
+    const rows=Array.from({length:6},(_,i)=>row('TR 26/'+(20+i),'works-'+i)).join('');
+    const original=html(rows);
+    const added=html(rows+row('TR 26/26','added'));
+    const amended=html(rows+row('TR 26/26','amended','27 January 2027'));
+    const before=await read(original),next=await read(added),update=await read(amended);
+    assert.ok('tenders' in before && 'tenders' in next && 'tenders' in update);
+    assert.equal(before.tenders.length,6);
+    assert.equal(next.tenders.length,7);
+    assert.equal(before.excerpt.length,400);
+    assert.equal(before.excerpt,next.excerpt);
+    assert.equal(next.excerpt,update.excerpt);
+    assert.equal(next.tenders[6].reference,update.tenders[6].reference);
+    assert.match(update.tenders[6].notice,/Road works; Closing: 27 January/);
+    assert.equal(update.tenders[6].url,tciPortal+'/amended');
+    const one=await read(amended,'tr 26/26');
+    assert.ok('tenders' in one);
+    assert.deepEqual(one.tenders,[update.tenders[6]]);
+    const none=await read(original,'missing');
+    assert.ok('tenders' in none && !none.tenders.length);
+    for (const bad of [html(''),html(rows+row('TR 26/20','duplicate')),html(rows+row('unknown','unknown')),
+      html(rows+row('TR 26/99','secret?token=private')),original.replace('/publicservice/','https://elsewhere.test/publicservice/'),
+      original+'<div class="pagination"></div>',original+'<a rel="next" href="/other">next</a>',
+      html(Array.from({length:201},(_,i)=>row('TR 26/'+i,'notice-'+i)).join('')),original.replace('Road','x'.repeat(1501))])
+      assert.deepEqual(await read(bad,'missing'),{status:'failed',reason:'content'});
+    assert.deepEqual(await read(original+'<input type="password">'),{status:'waiting',reason:'login'});
+    assert.equal(browser.contexts().length,0);
+  });
+
+test('the TCI reader requires the approved hostname and exact path',async()=>{
+  const request={nonce:randomUUID(),url:tciPortal,term:'',reader:'tci'};
+  const signal=new AbortController().signal;
+  assert.deepEqual(await publicRead(request,[],signal),{nonce:request.nonce,status:'failed',reason:'host'});
+  for (const url of [tciPortal+'/other',tciPortal+'?page=2','https://other.test/'])
+    assert.equal((await publicRead({...request,url},['www.gov.tc','other.test'],signal)).status,'failed');
+});

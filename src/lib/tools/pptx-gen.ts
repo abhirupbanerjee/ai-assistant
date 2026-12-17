@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto';
+import { registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
 import { diagramConcerns, editorialReview, storyInstructions } from '../pptxgen/editorial';
 /**
  * PPTX Generation Tool
@@ -21,7 +23,7 @@ import { getRequestContext } from '../request-context';
 import { getToolConfig } from '../db/compat/tool-config';
 import { generatePptx } from '../pptxgen/pptx-builder';
 import { getOutputDirectory, generateDocumentFilename } from '../docgen/branding';
-import { addThreadOutput, addWorkspaceOutput, getThreadContext } from '../db/compat/threads';
+import { getThreadContext } from '../db/compat/threads';
 import { checkPayloadSize, checkMemoryForPptx } from '../memory-utils';
 import { isImageGenEnabled } from '../image-gen/provider-factory';
 
@@ -150,14 +152,6 @@ function validatePptxGenConfig(config: Record<string, unknown>): ValidationResul
   return { valid: errors.length === 0, errors };
 }
 
-// ============ Helper Functions ============
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 // ============ Slide-Type Priority Tiers ============
 
 /**
@@ -168,12 +162,16 @@ const TEXT_FALLBACK_TYPES = new Set<SlideType>(['content', 'closing', 'title']);
 
 function autoIcon(title:string, content:string) {
   const text=title+' '+content;
+  if(/transport|shuttle|vehicle/i.test(text)) return 'transport';
+  if(/location|route/i.test(text)) return 'location';
+  if(/survey|intent/i.test(text)) return 'survey';
+  if(/cost|budget/i.test(text)) return 'cost';
   if(/risk|overdue|issue|alert/i.test(text))return 'alert';
   if(/team|owner|people/i.test(text))return 'owner';
   if(/growth|trend|data|metric/i.test(text))return 'measure';
   if(/action|objective|goal/i.test(text))return 'action';
   if(/time|date|schedule/i.test(text))return 'deadline';
-  return 'idea';
+  return undefined;
 }
 
 // ============ Tool Definition ============
@@ -247,7 +245,7 @@ Tier 1 — Structured visual slides (PREFER THESE for any data, comparisons, ste
 - comparison: Two boxes for pros/cons or before/after with description
 - two-column: Side-by-side text columns with description
 - quote: Testimonial or key statement. Provide quoteData with quote text, attribution, and optional role.
-- agenda: Meeting outline or table of contents. Provide agendaData with items array (number, title, description). Numbered or plain.
+- agenda: Meeting outline or table of contents. Provide agendaData with items array (number, title, description, slide for the linked destination). Numbered or plain.
 - team: Leadership profiles or contact cards. Provide teamData with members array (name, role, bio). Card grid layout.
 - geo: Regional or location data. Provide geoData with markers array (label, lat, lng, size). Simplified map visualization.
 
@@ -277,6 +275,10 @@ For image slides, provide an imagePrompt describing the visual.`,
       parameters: {
         type: 'object',
         properties: {
+          decisionData:{type:'object',properties:{
+            owner:{type:'string'},approver:{type:'string'},action:{type:'string'},fundingRequested:{type:'boolean'},spendingCap:{type:'string'},
+            capacity:{type:'object',properties:{unit:{type:'string'},unitsPerRun:{type:'number'},targetPerDay:{type:'number'},loadPercent:{type:'number'},runsPerDay:{type:'integer'},minutesPerRun:{type:'number'},minutesPerDay:{type:'number'}},required:['unit','unitsPerRun','targetPerDay','loadPercent']},
+          }},
           brief:{type:'object',properties:{audience:{type:'string'},purpose:{type:'string',enum:['pitch','review','walkthrough','training']},decision:{type:'string'}},required:['audience','purpose','decision']},
           font:{type:'string',description:'Requested brand font. Use only when supplied.'},
           title: {
@@ -294,6 +296,11 @@ For image slides, provide an imagePrompt describing the visual.`,
                   enum: ['title', 'content', 'two-column', 'comparison', 'stats', 'image', 'closing', 'chart', 'table', 'timeline', 'metric-cards', 'swot', 'funnel', 'before-after', 'process', 'swimlane', 'kanban', 'pyramid', 'radial-progress', 'icon-grid', 'comparison-matrix', 'quote', 'agenda', 'team', 'geo'],
                   description: 'Slide layout type. Prefer Tier 1 visual types (chart, table, timeline, metric-cards, swot, funnel, before-after, process, swimlane, kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats, comparison, two-column, quote, agenda, team, geo). Use "image" (Tier 2) only when no visual type fits. Use "content" (Tier 3) only as a last-resort narrative fallback.',
                 },
+                claims:{type:'array',items:{type:'object',properties:{
+                  label:{type:'string'},period:{type:'string'},unit:{type:'string'},source:{type:'string'},status:{type:'string',enum:['observed','calculated','assumption','unknown']},value:{type:'number'},
+                  operation:{type:'string',enum:['sum','difference','percentChange','ratio'],description:'For differences and changes supply [old,new]. For ratios supply [numerator,denominator].'},
+                  inputs:{type:'array',items:{type:'number'}},decimals:{type:'integer'}
+                },required:['label','period','unit','status']}},
                 takeaway:{type:'string',description:'One supported finding.'},
                 evidence:{type:'string',description:'Source and scope for notes.'},
                 jump:{type:'object',properties:{label:{type:'string'},slide:{type:'integer',minimum:1}},required:['label','slide']},
@@ -549,7 +556,7 @@ For image slides, provide an imagePrompt describing the visual.`,
                 agendaData: {
                   type: 'object', description: 'Agenda data (required for agenda slides)',
                   properties: {
-                    items: { type: 'array', items: { type: 'object', properties: { number: { type: 'number' }, title: { type: 'string' }, description: { type: 'string' } }, required: ['title'] } },
+                    items: { type: 'array', items: { type: 'object', properties: { slide:{type:'integer',minimum:1},number: { type: 'number' }, title: { type: 'string' }, description: { type: 'string' } }, required: ['title'] } },
                     numbered: { type: 'boolean' },
                   }, required: ['items'],
                 },
@@ -595,6 +602,9 @@ For image slides, provide an imagePrompt describing the visual.`,
   configSchema: pptxGenConfigSchema,
 
   execute: async (args: PptxGenToolArgs): Promise<string> => {
+    const requestId=randomUUID();
+    let stage:Stage="plan";
+    let hasImages=false;
     try {
       // Get context from AsyncLocalStorage
       const context = getRequestContext();
@@ -604,17 +614,20 @@ For image slides, provide an imagePrompt describing the visual.`,
       if (!threadId) {
         console.warn('[PptxGen] No thread context available');
         return JSON.stringify({
-          success: false,
+          success: false,stage,requestId,
           error: 'Presentation generation requires an active chat thread',
           errorCode: 'NO_CONTEXT',
         } as PptxGenResponse);
       }
 
+      const threadContext = await getThreadContext(threadId);
+      if (!threadContext.exists) return JSON.stringify({success:false,errorCode:'NO_CONTEXT',error:'An active thread is required.',requestId,stage});
+
       // Step 0: Payload size check (first!)
       const payloadCheck = checkPayloadSize(args, MAX_PAYLOAD_MB);
       if (!payloadCheck.pass) {
         return JSON.stringify({
-          success: false,
+          success: false,stage,requestId,
           error: payloadCheck.reason,
           errorCode: 'PAYLOAD_TOO_LARGE',
         } as PptxGenResponse);
@@ -628,7 +641,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       // Check if tool is enabled
       if (toolConfig && !toolConfig.isEnabled) {
         return JSON.stringify({
-          success: false,
+          success: false,stage,requestId,
           error: 'Presentation generation is currently disabled',
           errorCode: 'TOOL_DISABLED',
         } as PptxGenResponse);
@@ -639,23 +652,23 @@ For image slides, provide an imagePrompt describing the visual.`,
       const maxImageSlides = config.maxImageSlides ?? PPTX_GEN_DEFAULTS.maxImageSlides;
 
       // Step 2: Validate inputs
-      if (!args.slides || args.slides.length === 0) {
+      if (!args.title?.trim() || !args.slides || args.slides.length === 0) {
         return JSON.stringify({
-          success: false,
-          error: 'At least one slide is required',
+          success: false,stage,requestId,
+          error: 'A deck title and at least one slide are required.',retryable:true,
           errorCode: 'INVALID_INPUT',
         } as PptxGenResponse);
       }
 
       // Reject partial tool calls. Dropping a page invalidates both the narrative and slide links.
-      if (!Array.isArray(args.slides) || args.slides.some(s=>!s?.title || !s.type || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
-        return JSON.stringify({success:false,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
+      if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || !s.type || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
+        return JSON.stringify({success:false,stage,requestId,retryable:true,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
       // Validate slide limit
       if (args.slides.length > maxSlides) {
         return JSON.stringify({
-          success: false,
+          success: false,stage,requestId,
           error: `Slide limit exceeded: ${args.slides.length} slides, maximum is ${maxSlides}`,
           errorCode: 'LIMIT_EXCEEDED',
           suggestion: `Reduce the number of slides to ${maxSlides} or fewer`,
@@ -666,7 +679,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       const imageSlides = args.slides.filter((s) => s.type === 'image');
       if (imageSlides.length > maxImageSlides) {
         return JSON.stringify({
-          success: false,
+          success: false,stage,requestId,
           error: `Image slide limit exceeded: ${imageSlides.length} image slides, maximum is ${maxImageSlides}`,
           errorCode: 'LIMIT_EXCEEDED',
           suggestion: `Reduce image slides to ${maxImageSlides} or fewer, or use content slides instead`,
@@ -678,7 +691,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       if (!memCheck.canProceed) {
         console.warn('[PptxGen] Memory check failed:', memCheck.reason);
         return JSON.stringify({
-          success: false,
+          success: false,stage,requestId,
           error: memCheck.reason,
           errorCode: 'MEMORY_LIMIT',
         } as PptxGenResponse);
@@ -717,7 +730,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       slidesToProcess = slidesToProcess.map((slide) => {
         if (TEXT_FALLBACK_TYPES.has(slide.type) && !slide.icon) {
           const inferred = autoIcon(slide.title, slide.content || slide.description || '');
-          if (slide.type === 'content') contentSlidesAutoIconed++;
+          if (slide.type === 'content' && inferred) contentSlidesAutoIconed++;
           return { ...slide, icon: inferred };
         }
         return slide;
@@ -739,14 +752,14 @@ For image slides, provide an imagePrompt describing the visual.`,
           visualishPattern.test(`${slide.title} ${slide.content || ''}`)
         ) {
           console.warn(
-            `[PptxGen] content slide "${slide.title}" looks data-heavy — consider a Tier 1 visual type instead`
+            `[PptxGen] content slide looks data-heavy — consider a Tier 1 visual type instead`
           );
         }
       }
 
       // Step 4: Generate presentation
       console.log(
-        `[PptxGen] Generating presentation: "${args.title}" with ${slidesToProcess.length} slide(s)`
+        `[PptxGen] Generating presentation with ${slidesToProcess.length} slide(s)`
       );
 
       const diagramIssues = diagramConcerns(slidesToProcess, context.userMessage ?? context.effort?.task);
@@ -755,8 +768,10 @@ For image slides, provide an imagePrompt describing the visual.`,
       const localLogo=logo && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo) && logo.length<1400000
         ? Buffer.from(logo.split(',')[1],'base64') : undefined;
       if(logo && !localLogo) editorial.warnings.push('Use a local PNG or JPEG data URL for the brand logo.');
+      stage='render';
+      hasImages=slidesToProcess.some(slide=>slide.type==='image');
       const result = await generatePptx({
-        logo:localLogo,brief:args.brief,font:args.font,maxSlides,
+        logo:localLogo,decisionData:args.decisionData,brief:args.brief,font:args.font,maxSlides,
         title: args.title,
         slides: slidesToProcess as SlideDefinition[],
         theme: args.theme??config.defaultTheme,
@@ -774,68 +789,23 @@ For image slides, provide an imagePrompt describing the visual.`,
         }
         result.review.repairs.push(...editorial.repairs);
       }
-      // Step 5: Save file
-      const outputDir = getOutputDirectory();
-      const filename = generateDocumentFilename((result.review?.passed?'':'Draft - ')+args.title, 'pptx', threadId);
-      const filepath = path.join(outputDir, filename);
-
-      fs.writeFileSync(filepath, result.buffer);
-
-      // Step 6: Determine context and save to database
-      const threadContext = await getThreadContext(threadId);
-
-      if (!threadContext.exists) {
-        console.error('[PptxGen] Thread not found in database:', threadId);
-        return JSON.stringify({
-          success: true,
-          review: result.review,
-          document: {
-            filename,
-            fileSize: result.fileSize,
-            slideCount: result.slideCount,
-            downloadUrl: '',
-          },
-        } as PptxGenResponse);
-      }
-
-      let docId: number;
-      let downloadUrlPrefix: string;
-
-      if (threadContext.isWorkspace) {
-        // Workspace context
-        const wsResult = await addWorkspaceOutput(
-          threadContext.workspaceId!,
-          threadContext.sessionId!,
-          threadContext.actualThreadId ?? null,
-          filename,
-          filepath,
-          'pptx',
-          result.fileSize
-        );
-        docId = wsResult.id;
-        downloadUrlPrefix = '/api/workspace-documents';
-      } else {
-        // Main chat context
-        const outputResult = await addThreadOutput(
-          threadId,
-          null, // messageId not available yet
-          filename,
-          filepath,
-          'pptx',
-          result.fileSize
-        );
-        docId = outputResult.id;
-        downloadUrlPrefix = '/api/documents';
-      }
-
-      console.log(`[PptxGen] Presentation generated: ${filename} (${formatFileSize(result.fileSize)})`);
+      stage='write';
+      const filename = generateDocumentFilename((result.review?.passed?'':'Draft - ')+args.title, 'pptx', threadId)
+        .replace(/\.pptx$/, '_'+requestId.slice(0,8)+'.pptx');
+      const filepath = path.join(getOutputDirectory(),filename);
+      fs.writeFileSync(filepath,result.buffer,{flag:'wx'});
+      stage='register';
+      const docId = await registerDeck(threadContext,threadId,requestId,filename,filepath,result.buffer);
+      const downloadUrlPrefix=threadContext.isWorkspace?'/api/workspace-documents':'/api/documents';
+      console.info('[PptxGen] verified', { requestId, bytes:result.buffer.length, status:result.review?.verified });
 
       // Build response
       const response: PptxGenResponse = {
-        success: true,
+        success: true, requestId,
         review: result.review,
         document: {
           id: docId,
+          fileType:'pptx',
           filename,
           fileSize: result.fileSize,
           slideCount: result.slideCount,
@@ -860,12 +830,9 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       return JSON.stringify(response);
     } catch (error) {
-      console.error('[PptxGen] Generation error:', error);
-      return JSON.stringify({
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error during presentation generation',
-        errorCode: 'GENERATION_ERROR',
-      } as PptxGenResponse);
+      const failure=exportFailure(error,stage,requestId,hasImages);
+      console.warn('[PptxGen] failed',failure);
+      return JSON.stringify(failure);
     }
   },
 };

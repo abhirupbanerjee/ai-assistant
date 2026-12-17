@@ -167,7 +167,10 @@ function solutionEngine(model) {
     }
     const bank = metric('K021')?.fields[0] === 'capital';
     const named = metrics.find((m) => q.includes(m.id.toLowerCase()) || q.includes(m.name.toLowerCase()));
-    const follow = /what about|how about|and |same for|what if/.test(q.slice(0, 13));
+    // A peer comparison changes the entity scope. Keep the preceding measure
+    // unless the user explicitly names another one.
+    const follow =
+      compare || mentioned.length > 1 || /what about|how about|and |same for|what if/.test(q.slice(0, 13));
     const key =
       named?.id ||
       (bank &&
@@ -181,7 +184,7 @@ function solutionEngine(model) {
                 ? 'K021'
                 : null)) ||
       (follow && previous && metric(previous)?.fields.length ? previous : null) ||
-      ((follow || compare || mentioned.length > 1) && metrics[0].id);
+      (follow && metrics[0].id);
     if (/^(open|go to|show me) /.test(q)) {
       const view = metrics
         .map((m) => m.view)

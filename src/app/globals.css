@@ -487,3 +487,20 @@ input, textarea, select {
     border: 2px solid currentColor;
   }
 }
+
+/* The reader may occupy only a small part of a large desktop window. */
+.artifact-canvas { container: artifact / inline-size; }
+.artifact-action-label { display: none; }
+.artifact-comments { max-height: 46%; }
+@container artifact (min-width: 44rem) {
+  .artifact-action-label { display: inline; }
+}
+@container artifact (min-width: 48rem) {
+  .artifact-reader { flex-direction: row; }
+  .artifact-comments {
+    width: clamp(15rem, 30%, 20rem);
+    max-height: none;
+    border-top: 0;
+    border-left: 1px solid #e2e8f0;
+  }
+}

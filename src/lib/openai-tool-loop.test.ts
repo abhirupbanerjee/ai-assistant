@@ -1,3 +1,4 @@
+import {exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 /**
  * Offline front-door contract tests. Compile the actual function declarations
  * from openai.ts into an injected scope, avoiding its DB/native import graph.
@@ -79,7 +80,7 @@ const compiled = ts.transpileModule([evictionDeclaration.getText(parsed),
 function harness(overrides: Record<string, unknown> = {}) {
   const dependencies = {
     ...native, ...thinking, getModelCompatibility, copyToolCompletionState, guardFallbackAfterOutput,
-    console: { log: noop, warn: noop }, logger: { info: noop, warn: noop, debug: noop },
+    projectTrace:noop,recordProjectUsage:noop,console: { log: noop, warn: noop }, logger: { info: noop, warn: noop, debug: noop },
     FIRST_CHUNK_TIMEOUT_MS: 1000, SUBAGENT_INTER_CHUNK_TIMEOUT_MS: 1000,
     OLLAMA_NUM_CTX: 16384, OLLAMA_ALLOWED_TOOLS: new Set(), SKILL_MAPPABLE_TOOLS: new Set(),
     isClaudeModel: (model: string) => model.includes('claude-'),
@@ -114,7 +115,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     getHistoryForAPI: (ctx: { history: { all: unknown[] } }) => ctx.history.all,
     formatUserMessage: (_ctx: unknown, _context: unknown, user: string) => user,
     countTokens: (text: string) => text.length,
-    directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen']),
+    exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
     getToolDefinitions: async () => tools,
     resolveSkills: async () => ({}), resolveToolRouting: async () => ({ matches: [] }),
     determineToolChoice: () => 'required',
@@ -500,4 +501,133 @@ test('direct PDF reports success only with a new matching receipt and emits one 
     if (scenario === 'success') assert.match(visible,/1 artifact generated/);
     else assert.match(visible,/could not verify|No PDF was attached/);
   }
+});
+
+test('PowerPoint corrects pre-write failures once and never repeats uncertain writes', async () => {
+  for (const scenario of ['fix', 'uncertain', 'invalid', 'twice', 'draft', 'duplicate']) {
+    const mock = responsesMock();
+    for (const output of mock.outputs) output[2].name = 'pptx_gen';
+    if (scenario === 'duplicate')
+      mock.outputs[0].push({
+        type: 'function_call',
+        name: 'pptx_gen',
+        arguments: '{}',
+        status: 'completed',
+        id: 'item_3',
+        call_id: 'call_3',
+      });
+    let calls = 0;
+    const api = harness({
+      getToolDefinitions: async () => [
+        { type: 'function', function: { name: 'pptx_gen', parameters: { type: 'object', properties: {} } } },
+      ],
+      streamOpenAICompletion: mock.stream,
+      isTerminalTool: async () => true,
+      isModelParallelToolCapable: async () => true,
+      executeTool: async () => {
+        calls++;
+        if (scenario === 'invalid') return 'no receipt';
+        if (scenario === 'uncertain')
+          return JSON.stringify({
+            success: false,
+            requestId: '123',
+            error: 'Check existing attachments.',
+            stage: 'register',
+            errorCode: 'WRITE_UNCONFIRMED',
+          });
+        if ((scenario === 'fix' && calls === 1) || scenario === 'twice')
+          return JSON.stringify({
+            success: false,
+            requestId: '123',
+            stage: 'render',
+            errorCode: 'SLIDE_LAYOUT',
+            retryable: true,
+            error: 'Slide 5. Shorten heading.',
+          });
+        return JSON.stringify({
+          success: true,
+          review:
+            scenario === 'draft'
+              ? { verified: 'draft', issues: ['Slide 5 overlaps'] }
+              : { passed: true, verified: 'render' },
+          document: {
+            id: 13,
+            filename: 'trial.pptx',
+            fileSize: 201,
+            downloadUrl: '/api/documents/13/download',
+          },
+        });
+      },
+    });
+    const artifacts: unknown[] = [];
+    const result = await api.generateResponseWithTools('system', [], '', 'Create a PowerPoint', true, [], {
+      onArtifact: (_, doc) => artifacts.push(doc),
+    });
+    assert.equal(calls, ['fix', 'twice'].includes(scenario) ? 2 : 1, scenario);
+    assert.equal(artifacts.length, ['fix', 'draft', 'duplicate'].includes(scenario) ? 1 : 0, scenario);
+    assert.match(
+      result.content,
+      scenario === 'twice'
+        ? /Slide 5/
+        : scenario === 'draft'
+          ? /Draft PowerPoint.*Slide 5/
+          : ['fix', 'duplicate'].includes(scenario)
+            ? /rendering checked/
+            : /existing attachments/,
+      scenario,
+    );
+  }
+});
+
+test('parallel web requests leave a presentation export slot and retain the first source', async () => {
+  const mock = responsesMock();
+  mock.outputs[0][2].name = 'web_search';
+  mock.outputs[0].push({
+    type: 'function_call',
+    name: 'web_search',
+    arguments: '{"query":"again"}',
+    status: 'completed',
+    id: 'item_3',
+    call_id: 'call_3',
+  });
+  mock.outputs[1][2].name = 'pptx_gen';
+  const executed: string[] = [];
+  const api = harness({
+    getLimitsSettings: async () => ({
+      maxTotalToolCalls: 2,
+      maxPerToolCalls: 2,
+      conversationHistoryMessages: 20,
+    }),
+    getToolDefinitions: async () =>
+      ['web_search', 'pptx_gen'].map((name) => ({
+        type: 'function',
+        function: { name, parameters: { type: 'object', properties: {} } },
+      })),
+    streamOpenAICompletion: mock.stream,
+    isTerminalTool: async (name: string) => name === 'pptx_gen',
+    isModelParallelToolCapable: async () => true,
+    executeTool: async (name: string) => {
+      executed.push(name);
+      if (name === 'web_search')
+        return JSON.stringify({ results: [{ url: 'https://example.org/report', content: '1200 orders' }] });
+      return JSON.stringify({
+        success: true,
+        review: { passed: true, verified: 'render' },
+        document: { id: 1, filename: 'trial.pptx', fileSize: 201, downloadUrl: '/api/documents/1/download' },
+      });
+    },
+  });
+  const result = await api.generateResponseWithTools(
+    'system',
+    [],
+    '',
+    'Research a PowerPoint with editable charts',
+    true,
+    [],
+  );
+  assert.deepEqual(executed, ['web_search', 'pptx_gen']);
+  assert.match(JSON.stringify(mock.requests[1].input), /1200 orders/);
+  assert.doesNotMatch(JSON.stringify(mock.requests[1].tools), /web_search/);
+  assert.equal(result.totalTokens, 18);
+  assert.match(result.content, /rendering checked/);
 });

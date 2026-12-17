@@ -19,10 +19,10 @@ Chat cannot approve its own preview or deploy a site. Only the owner-session man
 
 ## User workflow
 
-1. Open **My websites** from Profile, or ask in main chat: “Build an inspirational-quotes website called Inspire, with Home and About pages and a SQLite quotes collection.” Enable the Website Projects tool first (operator instructions below).
+1. Open **Sites** at `/sites`, or ask in main chat, “Build an inspirational-quotes website called Inspire, with Home and About pages and a SQLite quotes collection.” Enable the Website Projects tool first (operator instructions below).
 2. The assistant creates a project and records its plan and design, then authors real page content. Reuse of the existing site-generation themes gives consistent navigation, footer and responsive styling. The existing downloadable site-generator tool remains unchanged.
 3. Continue with the project ID across conversations. Ask for changes or more pages; the project remembers its brief, plan, design and feedback.
-4. Open **Websites** at the assistant's `/sites` path. Create a preview link and open it in a new tab. Preview hosts use a distinct `preview--` prefix, such as https://preview--inspire.ai.abhirup.app.
+4. Return to **Sites**. Create a preview link and open it in a new tab. Preview hosts use a distinct `preview--` prefix, such as https://preview--inspire.ai.abhirup.app.
 5. Review the pages and forms. Preview uses an independent SQLite database, never production data. For sites with login enabled, preview mirrors the live experience exactly: anonymous visitors get the login page, and a preview test account (created in Websites or via the owner `account` action with `preview: true`) exercises the real sign-in flow against the preview database. Login-disabled previews keep a synthetic signed-in visitor so owners can review private pages without an account.
 6. Choose **Run preview check**. Only after a server check passes may the owner approve the exact revision and, separately, choose **Deploy approved revision**. Opening a preview link is not evidence. Publication does not provision DNS or a TLS certificate; operators must prepare hosting first.
 

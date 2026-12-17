@@ -16,7 +16,7 @@ interface CanvasToolbarProps {
   onNext?: () => void;
   commentCount?: number;
   onOpenComments?: () => void;
-  showCommentsButton?: boolean;
+  commentsOpen?: boolean;
   onAddComment?: () => void;
   showAddCommentButton?: boolean;
   onAddImageComment?: () => void;
@@ -40,7 +40,7 @@ export default function CanvasToolbar({
   onNext,
   commentCount = 0,
   onOpenComments,
-  showCommentsButton = false,
+  commentsOpen = false,
   onAddComment,
   showAddCommentButton = false,
   onAddImageComment,
@@ -96,9 +96,9 @@ export default function CanvasToolbar({
   return (
     <div
       ref={toolbarRef}
-      className="flex items-center justify-between px-3 py-2 border-b bg-white shrink-0"
+      className="artifact-toolbar flex flex-wrap items-center justify-between gap-1 border-b bg-white p-2 shrink-0"
     >
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-1 min-w-0 flex-1 basis-28">
         <button
           onClick={onClose}
           className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors shrink-0"
@@ -137,7 +137,7 @@ export default function CanvasToolbar({
         </h3>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex flex-wrap items-center gap-1">
         {showAddCommentButton && onAddComment && (
           <button
             type="button"
@@ -147,7 +147,7 @@ export default function CanvasToolbar({
             aria-label="Add comment"
           >
             <MessageSquarePlus size={15} />
-            <span className="hidden sm:inline">Comment</span>
+            <span className="artifact-action-label">Comment</span>
           </button>
         )}
         {showImageCommentButton && onAddImageComment && (
@@ -158,26 +158,23 @@ export default function CanvasToolbar({
             aria-label="Comment on image"
           >
             <MessageSquarePlus size={15} />
-            <span className="hidden sm:inline">Comment</span>
+            <span className="artifact-action-label">Comment</span>
           </button>
         )}
 
-        {showCommentsButton && onOpenComments ? (
+        {onOpenComments && (
           <button
             type="button"
             onClick={onOpenComments}
             className="flex min-h-11 items-center gap-1.5 rounded-lg bg-blue-50 px-2.5 py-1.5 text-sm font-medium text-blue-700 transition-colors hover:bg-blue-100"
-            aria-label={`Open comments, ${commentCount} pending`}
+            title={commentsOpen ? 'Hide comments' : 'Show comments'}
+            aria-expanded={commentsOpen}
+            aria-label={`${commentsOpen ? 'Hide' : 'Open'} comments, ${commentCount}`}
           >
             <MessageSquare size={15} />
-            <span className="hidden min-[390px]:inline">Comments</span>
+            <span className="artifact-action-label">Comments</span>
             <span aria-live="polite">{commentCount}</span>
           </button>
-        ) : commentCount > 0 && (
-          <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium text-blue-700 bg-blue-50 rounded-lg">
-            <MessageSquare size={15} />
-            <span>{commentCount}</span>
-          </div>
         )}
 
         {hasRawCode && (
@@ -188,7 +185,7 @@ export default function CanvasToolbar({
             aria-label="Copy source code"
           >
             {copied ? <Check size={15} className="text-green-600" /> : <Copy size={15} />}
-            <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
+            <span className="artifact-action-label">{copied ? 'Copied' : 'Copy'}</span>
           </button>
         )}
 
@@ -198,9 +195,10 @@ export default function CanvasToolbar({
             download
             className="flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
             title="Download artifact"
+            aria-label="Download artifact"
           >
             <Download size={15} />
-            <span className="hidden sm:inline">Download</span>
+            <span className="artifact-action-label">Download</span>
           </a>
         ) : null}
 

@@ -11,7 +11,7 @@ This local pilot is off by default. In browser administration enable **Dev read-
 
 The server rechecks the requesting user, organization, policy and revision pins. A stale review must be reopened. Operation records include the actor, scope, opaque ID, action and outcome. No source is executed. HTML checks cover headings, language, image attributes, page metadata, viewport, fragment references, repeated identifiers and script loading. Source checks include byte changes, version ranges, lockfiles, Python pins, strict typing, container user declarations, empty exception handlers and test selection. Dev compares matching static checks against a readable base and reads recorded build or smoke results. A marker disappearing does not prove a fix.
 
-For rendered behavior, use [website comparison](dev-websites.md). For an independently approved code check, use [supervised changes](dev-changes.md). The source audit does not install dependencies, query vulnerability databases, run CI, measure a new Lighthouse session or establish accessibility compliance.
+For rendered behavior, use [website comparison](dev.md#private-websites). For an independently approved code check, use [supervised changes](dev.md#supervised-changes). The source audit does not install dependencies, query vulnerability databases, run CI, measure a new Lighthouse session or establish accessibility compliance.
 
 ## Configure metric access
 

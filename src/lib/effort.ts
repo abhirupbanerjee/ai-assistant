@@ -21,7 +21,7 @@ export function selectEffort({ mode, stage = 'chat', task = '' }: EffortRequest)
   if (stage === 'utility') return 'quick';
   if (stage === 'draft') return 'standard';
   if (
-    /\b(presentation|slides?|deck|pptx|storyboard|audit|reconcile|architect(?:ure)?|investigate|strategy|scenario|debug|multi-step|comprehensive)\b/i.test(
+    /\b(presentation|powerpoint|slides?|deck|pptx|storyboard|audit|reconcile|architect(?:ure)?|investigate|strategy|scenario|debug|multi-step|comprehensive)\b/i.test(
       task,
     ) ||
     task.length > 2500

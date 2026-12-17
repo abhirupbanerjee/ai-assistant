@@ -49,7 +49,17 @@ export function comparison(input: Record<string,unknown>, rate: number, minimum 
 }
 
 export type Opportunity = { id:string; reference:string; name:string; closes:string };
-export type ReadDetails = { opportunities?:Opportunity[]; renderedDigest?:string; needsScript?:boolean };
+export type Tender = { reference:string; notice:string; url:string; comparison?:'baseline'|'new'|'changed'|'unchanged' };
+export type ReadDetails = { tenders?:Tender[]; opportunities?:Opportunity[]; renderedDigest?:string; needsScript?:boolean };
+
+function validTenders(items:unknown):items is Tender[] {
+  return Array.isArray(items) && items.length<=200 && items.every(item=>
+    item && typeof item.reference==='string' && /^TR \d{2,4}\/\d{1,6}$/.test(item.reference) &&
+    typeof item.notice==='string' && !!item.notice.trim() && item.notice.length<=1500 &&
+    typeof item.url==='string' && item.url.length<=1024 &&
+    /^https:\/\/www\.gov\.tc\/publicservice\/government-tenders\/[a-zA-Z0-9_-]+\/?$/.test(item.url)) &&
+    new Set(items.map(i=>i.reference)).size===items.length;
+}
 
 function validOpportunities(items:unknown):items is Opportunity[] {
   return Array.isArray(items) && items.length<=200 && items.every(item=>
@@ -74,8 +84,11 @@ export function parseOutcome(data: unknown, nonce: string): Outcome {
   if (x.status === 'ok' && typeof x.title === 'string' && x.title.length <= 180 &&
       typeof x.heading === 'string' && x.heading.length <= 180 && typeof x.excerpt === 'string' && x.excerpt.length <= 400) {
     const items=x.opportunities;
+    const tenders=x.tenders;
+    if (tenders!==undefined && !validTenders(tenders)) return {status:'failed',reason:'content'};
     if (items!==undefined && !validOpportunities(items)) return {status:'failed'};
     return {status:'ok',
+      ...(tenders?{tenders:tenders.map(({reference,notice,url})=>({reference,notice,url}))}:{}),
       ...(items?{opportunities:items.map(({id,name,reference,closes})=>({id,name,reference,closes}))}:{}),
       ...(typeof x.renderedDigest==='string' && /^[a-f0-9]{64}$/.test(x.renderedDigest)?{renderedDigest:x.renderedDigest}:{}),
       ...(x.needsScript===true?{needsScript:true}:{}),

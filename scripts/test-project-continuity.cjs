@@ -141,8 +141,10 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
     await nameProjectChat(db, 'b', 2, 'Wrong owner');
     await nameProjectChat(db, 'b', 1, 'Delivery  planning');
     await nameProjectChat(db, 'b', 1, 'Must not overwrite');
-    assert.equal((await sql`SELECT title FROM threads WHERE id='b'`.execute(db)).rows[0].title,
-      'Test · Delivery planning');
+    assert.equal(
+      (await sql`SELECT title FROM threads WHERE id='b'`.execute(db)).rows[0].title,
+      'Test · Delivery planning',
+    );
     await assert.rejects(change(db, a, p.id, 1, 'stale', async () => {}));
     const snapshot = await inventory(db, a, 'b');
     assert.equal(snapshot.items.length, 4);
@@ -299,8 +301,9 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
     for (let i = 0; i < 6; i++)
       await saveFile(db, p, 'new' + i + '.txt', Buffer.from('Unrelated content'), 'upload');
     await drain();
-    const question = 'Using only this private project, identify K052 and calculate it for each bank and the sector in Q3 2026';
-    const readFacts = (dev) => collect(db, a, 'b', question, resolve, undefined, {dev, sites: true});
+    const question =
+      'Using only this private project, identify K052 and calculate it for each bank and the sector in Q3 2026';
+    const readFacts = (dev) => collect(db, a, 'b', question, resolve, undefined, { dev, sites: true });
     assert.equal((await readFacts(false)).workbookFacts, undefined);
     const found = await readFacts(true);
     assert.equal(found.workbookFacts?.documentId, 'project:' + file.id);
@@ -317,8 +320,12 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
     const record = (await sql`SELECT manifest FROM project_output_sources WHERE output_id=800`.execute(db))
       .rows[0].manifest;
     assert.ok(record.files.some((r) => r.id === 'project:' + file.id && r.digest === file.digest));
-    assert.deepEqual(record.files.find(r=>r.id==='project:'+file.id).ranges,
-      ['Metrics!A4:E4','Rows!A16:D16','Rows!A17:D17','Tests!A5:D5']);
+    assert.deepEqual(record.files.find((r) => r.id === 'project:' + file.id).ranges, [
+      'Metrics!A4:E4',
+      'Rows!A16:D16',
+      'Rows!A17:D17',
+      'Tests!A5:D5',
+    ]);
     assert.doesNotMatch(JSON.stringify(record), /K052|quote/);
     assert.ok((await inventory(db, a, 'b')).items.some((i) => i.documentId === 'output:800'));
     const revised = await saveFile(
@@ -443,8 +450,90 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
       const reloaded = await readSiteFile(site.site, head, 'index.html');
       assert.ok(reloaded.content.toString().includes(approved.digest));
       await assert.rejects(buildDeck(db, p, approved, site.site, head, new AbortController().signal));
+      // A linked, pre-project static Site needs an explicit conversion. The
+      // same action must also allow an engine-only upgrade on a managed draft.
+      const legacy = await db
+        .transaction()
+        .execute((tx) =>
+          createWebsite(
+            1,
+            'Legacy',
+            'Static pilot',
+            '<!doctype html><html><head><title>Test</title></head><body><nav>Overview</nav><main>Original</main></body></html>',
+            undefined,
+            tx,
+          ),
+        );
+      const target = {
+        site: legacy.site,
+        siteVersion: legacy.version,
+        draft: legacy.revision,
+        mode: 'adopt',
+      };
+      const rebuild = (args, project = p, design = approved) =>
+        db.transaction().execute((tx) => rebuildDrafts(tx, project, design, created, args));
+      await assert.rejects(rebuild(target), /Project changed/);
+      await sql`INSERT INTO project_sites(site,project) VALUES(${legacy.site},${p.id})`.execute(db);
+      await assert.rejects(rebuild(target, other), /Project changed/);
+      await assert.rejects(rebuild(target, p, { ...approved, stale: true }), /Project changed/);
+      await assert.rejects(rebuild({ ...target, siteVersion: legacy.version + 1 }), /Project changed/);
+      await assert.rejects(rebuild({ ...target, mode: 'refresh' }), /independent changes/);
+      const state = async (id) =>
+        (
+          await sql`SELECT s.*,x.required,x.report,x.head,x.revision FROM site_projects s
+        JOIN project_sites x ON x.site=s.id WHERE s.id=${id}`.execute(db)
+        ).rows[0];
+      await sql`UPDATE site_projects SET live_revision=draft_revision WHERE id=${legacy.site}`.execute(db);
+      await assert.rejects(rebuild(target), /Project changed/);
+      await sql`UPDATE site_projects SET live_revision=null WHERE id=${legacy.site}`.execute(db);
+      assert.equal(created.length, 1);
+      await rebuild(target);
+      const converted = await state(legacy.site);
+      assert.equal(converted.head, converted.draft_revision);
+      assert.equal(converted.revision, approved.revision);
+      assert.equal(converted.required, true);
+      assert.equal(converted.report, null);
+      assert.equal(converted.live_revision, null);
+      assert.ok(JSON.parse(converted.revision_inventory)[legacy.revision] === false);
+      assert.match(
+        (await readSiteFile(legacy.site, legacy.revision, 'index.html')).content.toString(),
+        /Original/,
+      );
+      assert.ok(
+        (await readSiteFile(legacy.site, converted.head, 'index.html')).content.equals(reloaded.content),
+      );
+      await assert.rejects(rebuild(target), /Project changed/);
+      await assert.rejects(
+        rebuild({ ...target, mode: 'refresh', siteVersion: converted.version, draft: converted.head }),
+        /already uses/,
+      );
+      // Simulate an older managed engine with the current design revision.
+      await sql`UPDATE project_sites SET revision=${approved.revision},report='{"passed":true}' WHERE site=${site.site}`.execute(
+        db,
+      );
+      await sql`UPDATE site_projects SET draft_revision=${site.revision}
+        WHERE id=${site.site}`.execute(db);
+      const old = await state(site.site);
+      const refresh = { site: site.site, siteVersion: old.version, draft: site.revision, mode: 'refresh' };
+      await assert.rejects(rebuild(refresh), /independent changes/);
+      await sql`UPDATE project_sites SET head=${site.revision} WHERE site=${site.site}`.execute(db);
+      await sql`UPDATE site_projects SET approved_revision=draft_revision,stage='deploy' WHERE id=${site.site}`.execute(
+        db,
+      );
+      await rebuild(refresh);
+      const updated = await state(site.site);
+      assert.notEqual(updated.head, site.revision);
+      assert.equal(updated.revision, approved.revision);
+      assert.equal(updated.approved_revision, null);
+      assert.equal(updated.report, null);
+      assert.equal(updated.stage, 'preview');
+      assert.equal((await state(legacy.site)).head, converted.head);
+      await assert.rejects(
+        sql`UPDATE site_projects SET approved_revision=draft_revision WHERE id=${site.site}`.execute(db),
+        /PROJECT_VERIFICATION_REQUIRED/,
+      );
       console.log(
-        'Actual private draft created and rebuilt. Manual edit preserved. Unverified deck blocked.',
+        'Private conversion, same-design rebuild, stale and edited draft guards, release gate and deck checks passed.',
       );
     } finally {
       rmSync(staging, { recursive: true, force: true });

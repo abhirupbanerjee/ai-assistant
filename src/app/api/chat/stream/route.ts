@@ -1,3 +1,4 @@
+import {deckTask} from '@/lib/pptxgen/turn';
 import { readEffort } from '@/lib/effort';
 import { chatBrowser } from '@/lib/browser/policy';
 import { browserInstructions, privateIntent } from '@/lib/browser/routing';
@@ -699,7 +700,8 @@ export async function POST(request: NextRequest) {
         // ── Resolve Auto model selection ──
         // Must happen after categoryIds and uploadDetails are available,
         // but before effectiveModel is used (e.g., getImageCapabilities).
-        if (isAutoSentinel(effectiveModel)) {
+        const autoDeckModel=isAutoSentinel(effectiveModel);
+        if (autoDeckModel) {
           try {
             const picked = await selectBestModel({
               userMessage: message,
@@ -733,6 +735,7 @@ export async function POST(request: NextRequest) {
           }
         }
 
+        if(deckTask(message))console.info('[Presentation] selection',{entry:'stream',auto:autoDeckModel,model:effectiveModel});
         // Get memory and summary context
         const memoryContext = [personalMemory.promptContext, categoryMemory.promptContext].filter(Boolean).join('\n\n');
 
@@ -1398,7 +1401,7 @@ export async function POST(request: NextRequest) {
             // kb_search tool passages (deduped per document+page), web results
             const observed = browserSources(getRequestContext().browserEvidence);
             const allSources = [...ragResult.sources, ...kbToolSources.values(), ...observed,
-              ...webSources.filter(s => !observed.some(o => o.url === s.url))];
+              ...(deckTask(message)?Array.from(new Map(webSources.map(s=>[s.url,s])).values()):webSources).filter(s => !observed.some(o => o.url === s.url))];
 
             // Send combined sources (including web search results)
             if (allSources.length > 0) {

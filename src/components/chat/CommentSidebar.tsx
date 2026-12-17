@@ -7,8 +7,7 @@ interface CommentSidebarProps {
   comments: ArtifactComment[];
   onRemove: (commentId: string) => void;
   onSendAll: () => void;
-  collapsed?: boolean;
-  onToggleCollapse?: () => void;
+  onClose: () => void;
 }
 
 function truncate(text: string, maxLength: number) {
@@ -20,47 +19,22 @@ export default function CommentSidebar({
   comments,
   onRemove,
   onSendAll,
-  collapsed = false,
-  onToggleCollapse,
+  onClose,
 }: CommentSidebarProps) {
-  if (collapsed) {
-    return (
-      <button
-        onClick={onToggleCollapse}
-        className="flex flex-col items-center gap-1 px-2 py-3 border-l bg-gray-50 hover:bg-gray-100 transition-colors"
-        title="Show comments"
-        aria-label="Show comments"
-      >
-        <MessageSquare size={18} className="text-gray-600" />
-        {comments.length > 0 && (
-          <span className="text-xs font-medium text-white bg-blue-600 rounded-full min-w-[18px] px-1 py-0.5 text-center">
-            {comments.length}
-          </span>
-        )}
-      </button>
-    );
-  }
-
   return (
-    <div className="w-72 sm:w-80 flex flex-col h-full border-l bg-white">
-      <div className="flex items-center justify-between px-4 py-3 border-b">
+    <section aria-label="Artifact comments" className="artifact-comments flex min-h-0 shrink-0 flex-col border-t bg-white">
+      <div className="flex items-center justify-between px-3 py-1 border-b">
         <h4 className="text-sm font-semibold text-gray-900">
           Comments {comments.length > 0 && `(${comments.length})`}
         </h4>
-        {onToggleCollapse && (
-          <button
-            onClick={onToggleCollapse}
-            className="text-gray-400 hover:text-gray-600 p-1"
-            aria-label="Collapse comments"
-          >
-            <MessageSquare size={16} />
-          </button>
-        )}
+        <button onClick={onClose} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Collapse comments">
+          <X size={16} />
+        </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
         {comments.length === 0 ? (
-          <div className="text-center py-8 text-gray-400 text-sm">
+          <div className="text-center py-2 text-gray-500 text-sm">
             Add a general comment or select text to begin.
           </div>
         ) : (
@@ -89,7 +63,7 @@ export default function CommentSidebar({
                 </div>
                 <button
                   onClick={() => onRemove(comment.commentId)}
-                  className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-600 p-0.5 rounded transition-opacity"
+                  className="text-gray-500 hover:text-red-600 p-0.5 rounded transition-opacity"
                   aria-label="Delete saved comment"
                 >
                   <X size={14} />
@@ -100,16 +74,15 @@ export default function CommentSidebar({
         )}
       </div>
 
-      <div className="p-3 border-t bg-white">
+      {comments.length > 0 && <div className="p-2 border-t bg-white">
         <button
           onClick={onSendAll}
-          disabled={comments.length === 0}
           className="w-full flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition-colors"
         >
           <Send size={15} />
-          Attach to chat {comments.length > 0 && `(${comments.length})`}
+          Attach to chat ({comments.length})
         </button>
-      </div>
-    </div>
+      </div>}
+    </section>
   );
 }

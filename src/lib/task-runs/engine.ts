@@ -138,6 +138,7 @@ export async function checkpoint(db: Store, claim: Run, result: Outcome) {
         ? {missingFragments:result.missingFragments}:{};
       const evidence=run.handoff_parent ? {status:result.status==='ok'?'ok':'missing',...fragments}
         : result.status==='ok' ? {status:'ok',title:result.title,heading:result.heading,excerpt:result.excerpt,...fragments,
+          ...(brief && result.tenders?{tenders:result.tenders}:{}),
           ...(brief && result.opportunities?{opportunities:result.opportunities}:{}),
           ...(brief && result.renderedDigest?{renderedDigest:result.renderedDigest}:{})}
         : {status:'missing',reason:result.status==='waiting'?result.reason:result.status==='failed' && result.reason?result.reason:'unavailable'};

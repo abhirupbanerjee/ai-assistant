@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { SlideDefinition, ProcessSlideData, ProcessStep, ProcessEdge } from '@/types/pptx-gen';
 import type { Frame } from './storyboard';
-import { fit } from './measure';
+import { fit, headerExtra } from './measure';
 import { route, type Wire, type Box } from './routing';
 
 const label = z
@@ -125,7 +125,7 @@ export function layoutDiagram(s: SlideDefinition, font: string): Diagram {
   const parts: Part[] = [],
     groups = new Map<string, Box>();
   const diagram: Diagram = { font, parts, groups, wires: [] };
-  const top = s.description ? 2.03 : 1.56,
+  const top = (s.description ? 2.03 : 1.56)+headerExtra(s.title,font),
     height = 5 - top;
   const add = (
     name: string,

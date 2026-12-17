@@ -1,6 +1,6 @@
 # Dev · Phase 8B environments
 
-**Local pilot, off by default.** This guide describes the syntax-only configuration. See [Phase 8C supervised changes](dev-changes.md) for additional opt-ins that permit edits or Python execution. Dev can check the syntax of one UTF-8 file up to 128 KiB. A pass means the parser found no syntax errors. It does not establish type correctness, test coverage, build success or release readiness. Project code, build scripts and shell commands never run. Neither option edits files or performs Git operations.
+**Local pilot, off by default.** This guide describes the syntax-only configuration. See [Phase 8C supervised changes](dev.md#supervised-changes) for additional opt-ins that permit edits or Python execution. Dev can check the syntax of one UTF-8 file up to 128 KiB. A pass means the parser found no syntax errors. It does not establish type correctness, test coverage, build success or release readiness. Project code, build scripts and shell commands never run. Neither option edits files or performs Git operations.
 
 | Choice | How the file is selected | What crosses the network |
 |---|---|---|
@@ -52,7 +52,7 @@ The app re-fetches the pinned file through the owner's provider access. It verif
 
 ## Verification and shutdown
 
-- Use the [disposable PostgreSQL setup](background-tasks.md#verification-and-release-gates) with `TASK_TEST_SOCKET` for `src/lib/dev/environments.test.ts`. Set `DEV_TEST_PYTHON` to the absolute virtual environment interpreter path and provide OpenSSL to exercise the actual HTTPS runner on loopback. Include `src/lib/dev/route.test.ts` and run `node scripts/test-dev.cjs` with Playwright and Chromium. Browser fixtures simulate owner responses.
+- Use the [disposable PostgreSQL setup](champ.md#verification-and-release-gates) with `TASK_TEST_SOCKET` for `src/lib/dev/environments.test.ts`. Set `DEV_TEST_PYTHON` to the absolute virtual environment interpreter path and provide OpenSSL to exercise the actual HTTPS runner on loopback. Include `src/lib/dev/route.test.ts` and run `node scripts/test-dev.cjs` with Playwright and Chromium. Browser fixtures simulate owner responses.
 - Before rollout, pair a real terminal against the test app and inspect traffic for paths and source. Test a declined request, a second account, changed organization, revoked access and expired sessions. Verify that disconnect blocks further requests. An already running parser may finish within its time limit.
 - On the dedicated runner, test a disposable project, a changed revision, a wrong signing secret and a runner restart. Verify the network boundary, resource limits and absence of source or credentials in service logs. Inspect `task_operations` for actor, organization, operation, opaque IDs and outcomes. Check that no file contents or pairing codes appear there.
 - To stop, disconnect desktops, disable the relevant switches, stop the runner and remove its app configuration. Rotate the signing secret on both sides before reuse if compromised. Disabling access cannot recall a file already sent.

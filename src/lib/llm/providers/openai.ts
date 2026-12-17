@@ -187,6 +187,7 @@ export interface OpenAIStreamResult extends OpenAIResponsesStateCarrier {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tool_calls: { id: string; type: 'function'; function: { name: string; arguments: string } }[] | undefined;
   thinkingContent: string | null;
+  usage?: unknown;
   totalTokens: number;
 }
 
@@ -295,6 +296,7 @@ export async function streamOpenAICompletion(
 
     let content = '';
     let thinkingContent = '';
+    let streamUsage: unknown;
     let streamTotalTokens = 0;
     let finishReason: string | null = null;
     let refusal = '';
@@ -319,6 +321,7 @@ export async function streamOpenAICompletion(
         // Usage may appear in final chunk with stream_options: { include_usage: true }
         if (chunk.usage) {
           recordProjectUsage(chunk.usage);
+          streamUsage = chunk.usage;
           streamTotalTokens = chunk.usage.total_tokens ?? 0;
         }
 
@@ -407,7 +410,7 @@ export async function streamOpenAICompletion(
       content: content || null,
       tool_calls,
       thinkingContent: thinkingContent || null,
-      totalTokens: streamTotalTokens,
+      usage: streamUsage, totalTokens: streamTotalTokens,
     };
   };
 

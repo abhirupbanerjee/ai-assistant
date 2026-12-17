@@ -1,3 +1,4 @@
+import {deckTask} from './pptxgen/turn';
 /**
  * Auto Model Selector
  *
@@ -247,6 +248,20 @@ export async function selectBestModelDetailed(input: AutoSelectionInput): Promis
     }
   }
 
+  // Opt-in pending matched quality and cost trials. Organization filters,
+  // explicit model and tool preferences have already taken precedence.
+  const complexDeck =
+    process.env.PRESENTATION_AUTO_ROUTING === 'true' &&
+    !input.dimensionOverride &&
+    deckTask(input.userMessage) &&
+    /research|evidence|editable|chart|diagram|swimlane|sources/i.test(input.userMessage);
+  const targetTokens = (input.estimatedTokens ?? 0) + (complexDeck ? 16384 : 0);
+  if (complexDeck) {
+    const capable = candidates.filter((m) => m.toolCapable);
+    const fits = capable.filter((m) => (m.maxInputTokens ?? 0) >= targetTokens);
+    if (capable.length) candidates = fits.length ? fits : capable;
+  }
+
   // Weight boosts from tool requirements (applied in scoreOf closure)
   const contextBoost = toolReqs.some(r => r.prefersLargeContext) ? 1.5 : 1;
   const reasoningBoost = toolReqs.some(r => r.prefersInstructionFollowing) ? 1.3 : 1;
@@ -278,8 +293,14 @@ export async function selectBestModelDetailed(input: AutoSelectionInput): Promis
     qualityMap.set(id, q.satisfaction);
   }
 
+  function scoresFor(model: EnabledModel) {
+    const caps = (model.capabilityScores ?? deriveScores(model)) as CapabilityScores;
+    if (!complexDeck || input.hasImages) return caps;
+    return { ...caps, [dimension]: 0.55 * (caps.reasoning ?? 0.5) + 0.45 * (caps.function_calling ?? 0.5) };
+  }
+
   function scoreOf(m: EnabledModel): number {
-    const caps = (m.capabilityScores ?? deriveScores(m)) as CapabilityScores;
+    const caps = scoresFor(m);
     let capability = caps[dimension] ?? (m.toolCapable ? 0.7 : 0.3);
 
     // Apply tool-specific capability boosts
@@ -290,8 +311,8 @@ export async function selectBestModelDetailed(input: AutoSelectionInput): Promis
       capability = Math.min(1, capability * codeQualityBoost);
     }
 
-    const contextFit = input.estimatedTokens
-      ? Math.min(1, (m.maxInputTokens ?? 0) / input.estimatedTokens)
+    const contextFit = targetTokens
+      ? Math.min(1, (m.maxInputTokens ?? 0) / targetTokens)
       : 1;
     const cost = m.inputCostPer1M ? 1 / (1 + m.inputCostPer1M) : 0.5;   // cheaper → higher
     const p50 = latencies[m.id];
@@ -333,9 +354,9 @@ export async function selectBestModelDetailed(input: AutoSelectionInput): Promis
 
   // Build scored model objects for all candidates
   const allCandidates: ScoredModel[] = scoredCandidates.map(({ model, score }) => {
-    const caps = (model.capabilityScores ?? deriveScores(model)) as CapabilityScores;
-    const contextFit = input.estimatedTokens
-      ? Math.min(1, (model.maxInputTokens ?? 0) / input.estimatedTokens)
+    const caps = scoresFor(model);
+    const contextFit = targetTokens
+      ? Math.min(1, (model.maxInputTokens ?? 0) / targetTokens)
       : 1;
     const costVal = model.inputCostPer1M ? 1 / (1 + model.inputCostPer1M) : 0.5;
     const p50 = latencies[model.id];
@@ -350,9 +371,9 @@ export async function selectBestModelDetailed(input: AutoSelectionInput): Promis
   });
 
   // Build the winner breakdown
-  const bestCaps = (best.capabilityScores ?? deriveScores(best)) as CapabilityScores;
-  const bestContextFit = input.estimatedTokens
-    ? Math.min(1, (best.maxInputTokens ?? 0) / input.estimatedTokens)
+  const bestCaps = scoresFor(best);
+  const bestContextFit = targetTokens
+    ? Math.min(1, (best.maxInputTokens ?? 0) / targetTokens)
     : 1;
   const bestCost = best.inputCostPer1M ? 1 / (1 + best.inputCostPer1M) : 0.5;
   const bestP50 = latencies[best.id];

@@ -30,6 +30,6 @@ Disabling profiles, Cloud or either browser tool clears affected saved and pendi
 
 ## Verification before release
 
-- Use `src/lib/browser/profiles.test.ts` with the [disposable PostgreSQL fixture](background-tasks.md#verification-and-release-gates). Cover ownership, cross-organization denial, expiry, stale saves, policy changes and attempted use in a public schedule.
+- Use `src/lib/browser/profiles.test.ts` with the [disposable PostgreSQL fixture](champ.md#verification-and-release-gates). Cover ownership, cross-organization denial, expiry, stale saves, policy changes and attempted use in a public schedule.
 - Run `src/lib/browser/profile-route.test.ts` and the worker tests including `profile.test.ts` and `server.test.ts`. Chromium tests use synthetic site state. Run both [React interaction checks](browser-operations.md#local-validation), including `scripts/test-browser-viewer.cjs`.
 - On the target stack, use a disposable account on an approved HTTPS site. Check the private sign-in, explicit save, browser-worker restart, new context, handback, site logout, expired cookies and clearing from a second session. Verify that an ordinary session, another user, another organization and a scheduled comparison receive no saved state. Test worker failure during revocation and verify that profiles remain inaccessible. Keep the feature disabled until these checks pass.

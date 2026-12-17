@@ -1,14 +1,37 @@
-# Can AI Assistant continue a project without a recap?
+# Private projects
+
+A project connects an owner’s conversations and files. Start at `/projects` or in the Chat artifact panel. [Chat model selection](LLM.md#understand-auto), [category retrieval](RAG.md) and access to a linked source still apply. A project does not grant another user access.
+
+## Continue a task
+
+1. Open **Private projects** from the workspace or the Chat artifact panel. Create a project with the current research chat, or link an existing one.
+2. Generate a workbook in the first chat. Open a new chat in the same project. Ask “Which fields support the NPL ratio, and which decision set its threshold?” Supply no workbook rows or chat recap.
+3. Use **Check what Chat can find** to inspect the additional project evidence independently of model performance. Inspect the source page, file version and chat title.
+4. Save a copy only if the file must outlive its source chat. Upload an amended version under the same filename. Ask what changed and which earlier outputs need refreshing.
+5. Check that a different project cannot retrieve the same evidence. Unlinking stops subsequent retrieval from that chat. Explicit copies and prior answers remain until separately removed.
+
+## Operate project search
+
+Check `PRIVATE_PROJECTS_ENABLED` and `PROJECT_INDEX_WORKER` in the application environment. Review pending and failed indexing before testing search. Leave `PROJECT_LOCAL_EMBEDDINGS` blank for text and synonym search or provision supported local weights. `PROJECT_SEARCH_METRICS` controls timing and count diagnostics. See [project context](../../src/lib/projects/context.ts), [grounding](../../src/lib/projects/grounding.ts) and [provenance](../../src/lib/projects/provenance.ts).
+
+Use a synthetic workbook with two periods and known totals. Test the intended period, an absent value and a replacement file. Check that linked files are no longer retrieved after access is withdrawn. Review outputs created from older versions before reuse.
+
+## Evidence from 17 December 2026
+
+The following records describe specific builds and test environments. Read the [production observations](../project-production-browser-review-2026-12-17.md) alongside the [local retest](#local-retest). Local passes do not establish deployment status.
+
+
+## Continuity tests
 
 17 December 2026 · Local review of the AI Assistant working tree against b5602e91
 
-## Decision
+### Decision
 
 Use an owner-only project as the unit of continuity. The user links a conversation once and starts subsequent chats there. Standard Chat retrieves selected passages and prior decisions on each question. Keep access to live chat files separate from retaining an independent copy. Use the CBOB workflow to test this behavior and repeat with unrelated subject matter.
 
 The local retrieval path passed the scenarios below. **End-to-end production acceptance remains open.** These tests did not measure a live model's ability to select tools, interpret a disagreement, cite a source or produce a finished presentation.
 
-## What failed and what changed
+### What failed and what changed
 
 | Observation | Effect on an iterative task | Change or remaining exposure |
 |---|---|---|
@@ -19,7 +42,7 @@ The local retrieval path passed the scenarios below. **End-to-end production acc
 | An older saved workbook could be missed behind newer unrelated files. A replacement could leave its earlier Dev export searchable. | A later answer could quote a retired KPI. | Index passages on retention and use the latest filename version. Exclude stale derived designs and briefings from current evidence. The user can download history separately. |
 | Non-streaming response lookup could occur before resolving private references. This was a source-review risk. | A reused answer might omit current evidence. | Bypass that shared answer cache for authenticated project-aware Chat requests. The extraction cache still rechecks access and hashes the bytes before reuse. Benchmark the additional cost in staging. |
 
-## Local acceptance evidence
+### Local acceptance evidence
 
 The PostgreSQL test created an isolated schema and used synthetic records. The final exercise wrote XLSX, DOCX, PDF and PPTX files to a temporary directory. It used the artifact repository to authorize each source and the application’s private file reader to open it. The test supplied the directory and database connection. Tests used the application's inventory, retrieval, parsing, saved-file, revision and approval code. No production account data was read by these tests.
 
@@ -38,7 +61,7 @@ The PostgreSQL test created an isolated schema and used synthetic records. The f
 | 11 | Create a real private Site with PostgreSQL and temporary SQLite storage, approve an updated design, then refresh. | The rebuilt HTML contained the approved workbook digest. A separately edited draft was untouched and the unverified draft could not generate a briefing. A Site linked from chat was invisible to an unrelated project. |
 | 12 | Generate two briefings from the local dashboard exercise. Convert with LibreOffice and inspect both eight-page PDFs. | Both passed the local slide checks. A deliberately incorrect Site revision failed. The dispatch example now shows 186 of 200 deliveries and the six percentage point difference between depots. |
 
-### Retrieval timing
+#### Retrieval timing
 
 Two local runs read the four documents before indexing in **2,499 and 2,415 ms**. Six indexed queries took **101–144 ms**. These were different queries. The indexed cases also searched the additional linked chats. The database, files and parser caches were local. The first read exceeded the proposed two-second budget. The worker moves this cost ahead of a question when it can finish in time.
 
@@ -53,15 +76,7 @@ These are elapsed milliseconds for the **whole batch** of concurrent lookups aga
 
 Each cell shows the range across two batches. A TypeScript check ran concurrently. These timings exclude inference, browser rendering and cloud storage. They do not establish a service percentile or measure the cost of a large collection of multi-page PDFs. Repeat in staging with realistic file sizes, user distributions and simultaneous uploads. Measure per-request p50 and p95, model tokens and time to first answer separately.
 
-### What a user can try after deployment
-
-1. Open **Private projects** from the workspace or the Chat artifact panel. Create a project with the current research chat, or link an existing one.
-2. Generate a workbook in the first chat. Open a new chat in the same project. Ask “Which fields support the NPL ratio, and which decision set its threshold?” Supply no workbook rows or chat recap.
-3. Use **Check what Chat can find** to inspect the additional project evidence independently of model performance. Inspect the source page, file version and chat title.
-4. Save a copy only if the file must outlive its source chat. Upload an amended version under the same filename. Ask what changed and which earlier outputs need refreshing.
-5. Check that a different project cannot retrieve the same evidence. Unlinking stops subsequent retrieval from that chat. Explicit copies and prior answers remain until separately removed.
-
-## What ships in the working tree
+### What ships in the working tree
 
 - **Search and reuse.** Project Chat searches linked conversations, archives and the latest summaries before selecting five excerpts. The query scores the first 64,000 characters per turn, ranks up to 64 candidates and excludes tool messages and restricted conversations. The streaming, non-streaming, autonomous and explicit agent dispatch paths can pass private evidence. The Dev and Sites metadata paths check feature access. Agent and model behavior still needs live acceptance.
 - **Source selection.** For identical names the pinned saved revision takes precedence, followed by the latest saved revision and then the newest live file. Different filenames remain separate. The evidence panel reports conflicts, retrieval time, coverage and failures. Linked sources follow the chat’s access and expiry. Saving an independent copy makes it persistent until removal. Validate the organization’s retention policy before rollout.
@@ -70,14 +85,14 @@ Each cell shows the range across two batches. A TypeScript check ran concurrentl
 - **Output dependencies.** Project-aware chat output registration stores available reference IDs, versions, page or cell coordinates and chat timestamps in the same transaction. This records evidence made available to the request. It cannot prove which facts the model used. Automatic retrieval excludes outputs with stale direct saved references or inaccessible source links. Earlier untracked outputs, indirect dependency chains and copied answers need separate review. The system does not silently rewrite arbitrary reports.
 - **Design and delivery.** The application imports a compatible replacement for the current design workbook as a new draft. It flags changes to observations, filings and actions. An incompatible spreadsheet remains available to inspect. Arbitrary legacy workbooks still require mapping. Explicit design approval can rebuild untouched generated Site drafts. Browser verification is required again. A previously generated briefing can then refresh with its new screenshot. Rendering checks cover notes, selected numeric claims, branding, version, page bounds and screenshot presence. Inspect warnings before sharing. PowerPoint fidelity and visual quality remain separate acceptance items.
 
-## Rollout and remaining acceptance
+### Rollout and remaining acceptance
 
 1. Back up the database and rehearse the private-project and project-search migrations in staging. Budget storage for extracted text and vectors. The migrations and queue triggers are installed during startup even when the feature is hidden.
 2. Keep `PRIVATE_PROJECTS_ENABLED=true` and `PROJECT_INDEX_WORKER=true` on at least one application instance with access to the original files. Set `PROJECT_INDEX_WORKER=false` on instances without file access. Enable `PROJECT_SEARCH_METRICS=true` for aggregate durations and counts. Leave `PROJECT_LOCAL_EMBEDDINGS` blank unless local weights and memory are provisioned. Setting it to `bge-m3` or `mxbai-embed-large` can trigger a model download. No remote embedding service is used by this path.
 3. Exercise authenticated chat, agent handoff, project switching, selected sources, restored and shared chats, revocation and retention against the real storage and deployed tool configuration. Check that private text never reaches unrelated projects through personal or category memory. Test the deployed browser worker and configured PDF converter. No production deployment or live model evaluation was performed.
 4. Monitor queue lag, failed/partial files and latency. Disabling the worker pauses processing while retaining jobs. Disabling private projects stops the retrieval feature. Neither flag removes stored data. Review retained copies and indexes before any separate cleanup.
 
-## Presentation evaluation after user-path acceptance
+### Presentation evaluation after user-path acceptance
 
 Use the same source snapshot, executive audience, eight-slide brief and visual reference across the baseline Assistant, revised Assistant and ChatGPT reference. Keep the workbook and evidence frozen. Repeat with the dispatch example to test generality. Record the actual model, generation settings, rendering engine, elapsed time, retries and manual edits.
 
@@ -87,13 +102,13 @@ Use the same source snapshot, executive audience, eight-slide brief and visual r
 4. **Revision test.** Change one KPI and regenerate. Verify every dependent chart, speaker note and screenshot. Ensure unchanged claims and layouts remain stable.
 5. **Release proposal.** Require zero unsupported figures, leaked prompts, stale screenshots, clipped text or broken links. Aim for a median reviewer score of at least 4/5 in each dimension and report disagreements. Limit this work to generation and rendering.
 
-## Engineering references
+### Engineering references
 
-- [Index migration](../src/lib/db/project-search-migration.ts), [worker](../src/lib/projects/indexer.ts), [evidence tracking](../src/lib/projects/provenance.ts), [draft refresh](../src/lib/projects/refresh.ts), [render checks](../src/lib/projects/render-review.ts)
+- [Index migration](../../src/lib/db/project-search-migration.ts), [worker](../../src/lib/projects/indexer.ts), [evidence tracking](../../src/lib/projects/provenance.ts), [draft refresh](../../src/lib/projects/refresh.ts), [render checks](../../src/lib/projects/render-review.ts)
 
-- [Project context and retrieval](../src/lib/projects/context.ts), [project storage](../src/lib/projects/store.ts), [migration](../src/lib/db/projects-migration.ts), [API](../src/app/api/projects/route.ts)
-- [Streaming route](../src/app/api/chat/stream/route.ts), [non-streaming retrieval](../src/lib/rag.ts), [history query](../src/lib/db/compat/threads.ts), [Office extraction](../src/lib/projects/office.ts)
-- [PostgreSQL exercise](../scripts/test-project-continuity.cjs), [structured-read tests](../src/lib/projects/continuity.test.ts), [dashboard exercise](../scripts/test-solution-dashboard.cjs)
+- [Project context and retrieval](../../src/lib/projects/context.ts), [project storage](../../src/lib/projects/store.ts), [migration](../../src/lib/db/projects-migration.ts), [API](../../src/app/api/projects/route.ts)
+- [Streaming route](../../src/app/api/chat/stream/route.ts), [non-streaming retrieval](../../src/lib/rag.ts), [history query](../../src/lib/db/compat/threads.ts), [Office extraction](../../src/lib/projects/office.ts)
+- [PostgreSQL exercise](../../scripts/test-project-continuity.cjs), [structured-read tests](../../src/lib/projects/continuity.test.ts), [dashboard exercise](../../scripts/test-solution-dashboard.cjs)
 
 Reproduce in a disposable environment with Node 20, tsx, Playwright Chromium, LibreOffice and a temporary PostgreSQL cluster. The integration script requires a local Unix socket under `/tmp/<directory>/socket` on port 55481, role `cbob` and database `postgres`. It creates and drops only its randomly named test schema. Do not point it at a production cluster.
 
@@ -105,3 +120,51 @@ SOLUTION_TEST_DIR=/tmp/cbob-tools/evidence node -r tsx/cjs scripts/test-project-
 ```
 
 The project feature is enabled unless `PRIVATE_PROJECTS_ENABLED=false`. Existing Dev permissions govern the design and hosted build actions. This review did not deploy the migration, switch models, alter the existing pilots or publish a site.
+
+## Local retest
+
+17 December 2026 · Local checkout based on `ec972ca0` · Synthetic data
+
+The [production review](../project-production-browser-review-2026-12-17.md) is the baseline. The new results come from local Chromium, a disposable PostgreSQL instance and offline tests. No production settings, model assignments, workbooks or published Sites changed.
+
+### What changed for users
+
+| Workflow | Production baseline | Local retest |
+|---|---|---|
+| Embedded form bots | Ask and Enter both left the answer blank. The same symptom was reproduced locally in an unmodified sandbox. | The shared preview dispatches local submit events. All 36 Compass questions passed plus a follow-up that retained Q2. The dispatch dashboard and an independent form bot also answered. |
+| CBOB comparison | General chat returned the correct calculation. Embedded ranking and comparisons failed. | Embedded ranking returned Bank A 8%, Bank B 4%, sector 4.8%. Peer comparison, Bank B in Q2, missing-input cases and stress checks passed. |
+| New project chats | Two chats needed manual model selection. Their labels stayed identical. | The React selector enabled Send on Auto in both chats with no active default. A valid default and a named choice were respected. Strict-source mode required a compatible named selection. An empty catalogue and a retired override blocked Send. PostgreSQL verified first-message naming preserved the project prefix and could not overwrite a renamed chat. |
+| Project context | Chat recovered a prior decision and cited the right workbook. | Source projection returned the same numerator and denominator for each bank. Database tests withheld that projection without Dev access and after replacement. Range references were recorded without copying the cell values into the source manifest. |
+| Managed drafts | The production workspace did not expose draft creation. | A local private draft was rebuilt with its manual edit intact. Unverified deck generation stayed blocked. Production permissions remain unchanged. |
+
+The [shared preview](../../src/lib/site-hosting/interactive-preview.ts) runs in Projects, Sites prototypes and HTML artifacts. It keeps the opaque origin and native submission restrictions. The independent form test checked required fields, multiline entry, a non-submit button and zero outbound requests. Existing local JavaScript must handle the submit event. This change does not provision a live AI endpoint or enable forms to post across the sandbox.
+
+### Token comparison
+
+The [benchmark](../../src/lib/projects/grounding.test.ts) uses `o200k_base` on serialized JSON and a single-period workbook question. The three measurements have different scopes and cannot be added together.
+
+| Payload | Before | After |
+|---|---:|---:|
+| Static autonomous tool definitions plus clarification, assuming all eligible tools enabled | 29 tools, 17,694 tokens | 6 tools, 1,923 tokens |
+| Three K052 worksheet reads, including all original cell values and addresses | 388 tokens | 366 tokens |
+| Selected K052 evidence in the initial context | No projection | 142 tokens for the facts, excluding the document ID and wrapper |
+
+The 89% reduction applies to tool definitions in this fixture. A live category may enable fewer tools or include custom definitions. The projection spends a small amount up front so the assistant can answer without repeated reads. It requires an authorized, current imported template and a matching metric and period. The original reader remains available for other spreadsheets and missing or disputed inputs. Tool selection stays broad for generation, forced routing and browser tasks.
+
+### Reproduction and release checks
+
+Run in a Node 20 environment with tsx, Chromium and the repository dependencies available. Use an isolated test database only for the final command.
+
+```sh
+node -r tsx/cjs scripts/test-interactive-previews.cjs
+node -r tsx/cjs scripts/test-chat-model-selection.cjs
+SOLUTION_TEST_DIR=/tmp/dashboard-evidence node -r tsx/cjs scripts/test-solution-dashboard.cjs
+node -r tsx/cjs --test src/lib/projects/*.test.ts src/lib/connectors/{source-model-policy,strict-chat}.test.ts src/lib/{conversation-context,upload-on-demand-contract,request-budget}.test.ts src/lib/llm/providers/openai-responses.test.ts
+PROJECT_TEST_SOCKET=/path/to/disposable/socket node -r tsx/cjs scripts/test-project-continuity.cjs
+```
+
+Chromium used the real generated HTML and the real model selector with simulated model API responses. A separate offline run used the production scoring function with simulated catalogue and routing inputs. It chose the only active model for two questions and refused selection after that route was disabled. The standalone suite covered 13 CBOB views and five operations views across four screen sizes. All 79 focused unit tests passed. The file suite exercised Excel, Word, PowerPoint and PDF reads, source preferences, revocation, retention and revision changes.
+
+After deployment, use two fresh chats in the private QA project. Record a new decision in one and request it with the Q3 K052 comparison in the other without pasting the decision or balances. Check the actual selected model, both Send actions, titles, workbook revision and cell references. Repeat the three previously blank questions in the signed-in embedded preview.
+
+For a controlled replay, `PROJECT_SEARCH_METRICS=true` enables request-scoped diagnostic logging. Group input estimates and available OpenAI streaming usage by the random trace. Compare aggregate input, cached input, output, number of calls and latency with the previous UI reading of 195,973 total tokens and 21.6 seconds. Cached input is a subset of input. Tool results are included in message estimates. Missing provider usage stays unknown. The local run cannot establish live savings.

@@ -49,6 +49,10 @@ async function run() {
         assert.ok((await page.locator('h2').innerText()).includes(name));
       }
       if (test === pilot) {
+        assert.equal(await page.locator('#period').inputValue(), 'Q2 2026');
+        assert.equal(await page.locator('#entity').inputValue(), 'Bank B');
+        await page.locator('#period').selectOption({ value: 'Q3 2026' });
+        await page.locator('#entity').selectOption({ value: 'Sector' });
         await page.getByRole('button', { name: 'Stress', exact: true }).click();
         assert.match(await page.locator('#scenario').innerText(), /25.75%/);
         await page.getByRole('button', { name: 'Catalogue', exact: true }).click();

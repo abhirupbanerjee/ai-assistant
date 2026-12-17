@@ -1,6 +1,7 @@
 import { preview } from '../dev/website-storage';
 import { updateOn } from '../db/compat/site-projects';
 import { prepareHostedBuild } from '../site-hosting/assemble';
+import { readSiteFile, readSiteManifest } from '../site-hosting/store';
 import { describe } from '../dev/review';
 import { sql } from 'kysely';
 import { type Store, type Project } from './context';
@@ -11,27 +12,39 @@ import { produceBriefing, type Purpose } from './deck';
 import { evaluateRender } from './render-review';
 
 type Design = NonNullable<Awaited<ReturnType<typeof current>>>;
+type DraftTarget = {
+  site: string;
+  siteVersion: number;
+  draft: string;
+  mode: 'adopt' | 'refresh';
+};
 
-// The owner explicitly approves a new design version. Only refresh untouched
-// generated drafts. Edited drafts remain under the normal Sites workflow.
+// Approval refreshes only untouched, older generated drafts. An explicit
+// single-site request can also update the engine on the same design or
+// convert an identified, linked private preview to a managed dashboard.
 export async function rebuildDrafts(
   db: Store,
   p: Project,
   d: Design,
   created: { site: string; revision: string }[],
+  target?: DraftTarget,
 ) {
-  const managed = await sql<{
+  if (!d.approved || d.stale) throw stale();
+  const filter = target ? sql`site=${target.site}` : sql`required AND revision<${d.revision}`;
+  const links = await sql<{
     site: string;
-    head: string;
-  }>`SELECT site,head FROM project_sites WHERE project=${p.id} AND required AND revision<${d.revision} ORDER BY site`.execute(
+    head: string | null;
+    required: boolean;
+    revision: number | null;
+  }>`SELECT site,head,required,revision FROM project_sites WHERE project=${p.id} AND ${filter} ORDER BY site FOR UPDATE`.execute(
     db,
   );
-  if (!managed.rows.length) return;
-  if (!d.approved || d.stale) throw stale();
+  if (target && !links.rows.length) throw stale();
+  if (!links.rows.length) return;
   const html = await dashboard(d.model, d.source);
   if (describe({ path: 'index.html', head: '', base: null, current: html, previous: null }).redacted)
     throw new SiteError('Review possible credentials in the design.');
-  for (const { site, head } of managed.rows) {
+  for (const { site, head, required, revision } of links.rows) {
     const s = await db
       .selectFrom('site_projects')
       .selectAll()
@@ -40,18 +53,46 @@ export async function rebuildDrafts(
       .where('deleting', '=', false)
       .forUpdate()
       .executeTakeFirst();
-    if (
-      !s ||
-      !['preview', 'deploy', 'maintain'].includes(s.stage) ||
+    if (target && (!s || s.version !== target.siteVersion || s.draft_revision !== target.draft))
+      throw stale();
+    if (!s) continue;
+    if (target?.mode === 'adopt') {
+      if (required || head || revision || s.stage !== 'preview' || s.live_revision || s.approved_revision)
+        throw stale();
+      const manifest = await readSiteManifest(site, target.draft);
+      if (manifest.login || manifest.collections.length) {
+        throw new SiteError(
+          'This Site uses login or stored data. Create a separate private dashboard instead.',
+          409,
+        );
+      }
+    } else if (
+      !required ||
+      !head ||
       s.draft_revision !== head ||
+      !['preview', 'deploy', 'maintain'].includes(s.stage) ||
       (s.stage === 'maintain' && s.live_revision !== head)
-    )
+    ) {
+      if (target)
+        throw new SiteError(
+          'The draft has independent changes. Review them in Sites or create a separate dashboard.',
+          409,
+        );
       continue;
+    }
+    if (
+      target?.mode === 'refresh' &&
+      revision === d.revision &&
+      (await readSiteFile(site, target.draft, 'index.html')).content.equals(Buffer.from(html))
+    ) {
+      throw new SiteError('This draft already uses the current design and dashboard code.', 409);
+    }
     const patch = await preview(s, prepareHostedBuild(s.name, { files: { 'index.html': html } }), false);
     if (!patch.draft_revision) throw stale();
     created.push({ site, revision: patch.draft_revision });
-    await updateOn(db, s, patch, 'build', 'Refreshed from approved project design ' + d.revision);
-    await sql`UPDATE project_sites SET head=${patch.draft_revision},revision=${d.revision},report=CASE WHEN report ? 'purpose' THEN jsonb_build_object('purpose',report->'purpose','passed',false,'screens','[]'::jsonb,'answers','[]'::jsonb) ELSE NULL END WHERE project=${p.id} AND site=${site}`.execute(
+    const action = required ? 'Refreshed from' : 'Converted private preview to';
+    await updateOn(db, s, patch, 'build', action + ' approved project design ' + d.revision);
+    await sql`UPDATE project_sites SET required=true,head=${patch.draft_revision},revision=${d.revision},report=CASE WHEN report ? 'purpose' THEN jsonb_build_object('purpose',report->'purpose','passed',false,'screens','[]'::jsonb,'answers','[]'::jsonb) ELSE NULL END WHERE project=${p.id} AND site=${site}`.execute(
       db,
     );
   }

@@ -49,9 +49,11 @@ export function bonfirePortal(url: string) {
   return /^https:\/\/bahamas\.bonfirehub\.com\/portal\/?(?:\?tab=openOpportunities)?$/.test(url);
 }
 
-export type Reader = 'static' | 'bonfire' | 'rendered';
+export const tciPortal = 'https://www.gov.tc/publicservice/government-tenders';
+export type Reader = 'tci' | 'static' | 'bonfire' | 'rendered';
 export function readerFor(url: string, mode: string, render?: boolean, bonfire = true): Reader {
   if (mode !== 'research') return 'static';
+  if (url === tciPortal) return 'tci';
   if (bonfire && bonfirePortal(url)) return 'bonfire';
   return render ? 'rendered' : 'static';
 }

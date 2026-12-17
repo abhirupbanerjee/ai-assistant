@@ -1,9 +1,11 @@
 # Workspace Chatbots — Standalone & Embed
 
-> **Audience:** Administrators, superusers, developers embedding AI Assistant on external sites  
+> **Audience:** Administrators, superusers, developers embedding AI Assistant on external sites
 > **Scope:** Complete guide to creating, configuring, and integrating workspace chatbots
 
 ---
+
+Use your own installation origin in place of `https://assistant.example.org`. See the [API integration guide](../API/API_SPECIFICATION.md) for authentication and error handling.
 
 ## Table of Contents
 
@@ -73,9 +75,9 @@ Workspaces solve the problem of **deploying AI Assistant capabilities outside th
 ```html
 <!-- Embedded in the footer of gov.gd -->
 <script
-  src="https://ai.abhirup.app/embed/workspace.js"
+  src="https://assistant.example.org/embed/workspace.js"
   data-workspace-id="a1b2c3d4e5f67890"
-  data-api-base="https://ai.abhirup.app"
+  data-api-base="https://assistant.example.org"
   data-position="bottom-right"
   async
 ></script>
@@ -99,7 +101,7 @@ Workspaces solve the problem of **deploying AI Assistant capabilities outside th
 | **LLM Override** | Model: `claude-sonnet-4`, Temperature: `0.3` |
 | **Features** | File upload: enabled (max 25MB), Voice: enabled |
 
-**Usage:** Staff bookmark `https://ai.abhirup.app/moh-portal-2026` and log in with their SSO credentials.
+**Usage:** Staff bookmark `https://assistant.example.org/moh-portal-2026` and log in with their SSO credentials.
 
 ---
 
@@ -116,7 +118,7 @@ Workspaces solve the problem of **deploying AI Assistant capabilities outside th
    - Verify Token
    - App Secret (encrypted at rest)
    - Access Token (encrypted at rest)
-3. Register the webhook URL with Meta: `https://ai.abhirup.app/api/w/{slug}/channels/whatsapp/webhook`
+3. Register the webhook URL with Meta: `https://assistant.example.org/api/w/{slug}/channels/whatsapp/webhook`
 4. Citizens message the official WhatsApp number
 
 **Current Limitation:** WhatsApp responses use a simplified LLM call without full RAG (see [Known Issues](#whatsapp-rag-is-minimal)). Best for simple Q&A.
@@ -496,7 +498,7 @@ For controlled placement within a page layout:
 ></iframe>
 ```
 
-**Pros:** Full control over size and position; isolated CSS.  
+**Pros:** Full control over size and position; isolated CSS.
 **Cons:** No automatic visitor ID persistence (uses session cookie instead).
 
 ---
@@ -634,7 +636,7 @@ External Website
 
 ### Embed Widget Markdown is Limited
 
-**Status:** By design — bundle size optimization  
+**Status:** By design — bundle size optimization
 **Affected:** External embed widget (`src/embed/components/EmbedMessage.tsx`)
 
 #### Problem
@@ -655,7 +657,7 @@ The embed widget uses regex-based markdown rendering (`**bold**`, `*italic*`, ``
 
 ### WhatsApp RAG is Minimal
 
-**Status:** MVP limitation  
+**Status:** MVP limitation
 **Affected:** WhatsApp channel responses
 
 #### Problem
@@ -674,7 +676,7 @@ The code comment explicitly states: *"For MVP, use a simple LLM call without ful
 
 ### No Memory / Summary Context for Workspaces
 
-**Status:** By design  
+**Status:** By design
 **Affected:** Both standalone and embed modes
 
 #### Problem
@@ -692,7 +694,7 @@ Unlike the main AI Assistant chat, workspaces explicitly pass **empty strings** 
 
 ### Sources Hard-Capped at 3
 
-**Status:** By design — UI constraint  
+**Status:** By design — UI constraint
 **Affected:** All workspace chat responses
 
 #### Problem
@@ -712,7 +714,7 @@ Users may not see all relevant document citations. The LLM still receives all re
 
 ### File Storage is Local Filesystem
 
-**Status:** Infrastructure limitation  
+**Status:** Infrastructure limitation
 **Affected:** Workspace file uploads
 
 #### Problem
@@ -733,7 +735,7 @@ Uploaded files are saved to `data/workspace-uploads/{workspaceId}/{sessionId}/`.
 
 ### Rate Limit Cleanup is Probabilistic
 
-**Status:** By design — performance optimization  
+**Status:** By design — performance optimization
 **Affected:** `workspace_rate_limits` table
 
 #### Problem
@@ -749,7 +751,7 @@ Old rate limit records are only cleaned up with a **1% chance per request** (`ma
 
 ### Standalone Anonymous Sessions Expire in 7 Days
 
-**Status:** By design  
+**Status:** By design
 **Affected:** Standalone workspaces with `auth_required = false`
 
 #### Problem
@@ -807,4 +809,7 @@ Anonymous users (no login) get a 7-day session expiry. After expiry, their threa
 
 ---
 
-*Last updated: May 2026*
+
+## Upgrade an older embed
+
+For a pre-rebrand installation, rebuild the widget with `npm run build:embed`. Regenerate the snippet from the current workspace and replace old `PolicyBotEmbed` calls with `AIAssistantEmbed`. Check the public origin, allowed embed origins, callbacks and webhook URLs. Clear cached scripts, open a new session and test a message and a file. See the [script generator](../../src/lib/workspace/script-generator.ts).

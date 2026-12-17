@@ -1,4 +1,4 @@
-import type { Opportunity, Outcome } from '@/lib/task-runs/definition';
+import type { Opportunity, Outcome, Tender } from '@/lib/task-runs/definition';
 import type { Reader } from '@/lib/task-runs/champ-urls';
 
 export function Opportunities({ items }: { items: Opportunity[] }) {
@@ -38,6 +38,31 @@ export function Opportunities({ items }: { items: Opportunity[] }) {
   );
 }
 
+export function Tenders({ items }: { items: Tender[] }) {
+  if (!items.length) return <p>No listed tenders matched this check.</p>;
+  return (
+    <ol
+      className="mt-2 max-h-80 divide-y overflow-auto rounded-lg border bg-white px-3 text-sm"
+      tabIndex={0}
+      aria-label="TCI government tenders"
+    >
+      {items.map((item) => (
+        <li className="break-words py-2" key={item.reference}>
+          {item.comparison && (
+            <p className="mb-1 font-semibold">
+              {item.reference} ·{' '}
+              {item.comparison === 'changed' ? 'Updated' : item.comparison === 'new' ? 'New' : item.comparison}
+            </p>
+          )}
+          <a className="text-teal-800 underline" target="_blank" rel="noreferrer" href={item.url}>
+            {item.notice}
+          </a>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export type UrlTest = { reader: Reader; result: Outcome };
 export function UrlPreview({ test: { reader, result } }: { test: UrlTest }) {
   if (result.status !== 'ok') {
@@ -66,11 +91,13 @@ export function UrlPreview({ test: { reader, result } }: { test: UrlTest }) {
       <p role="status" className="font-semibold">
         {result.needsScript
           ? 'JavaScript may be required'
-          : reader === 'bonfire'
-            ? 'Bonfire public feed'
-            : reader === 'rendered'
-              ? 'Rendered page'
-              : 'Static page'}{' '}
+          : reader === 'tci'
+            ? 'Full tender list'
+            : reader === 'bonfire'
+              ? 'Bonfire public feed'
+              : reader === 'rendered'
+                ? 'Rendered page'
+                : 'Static page'}{' '}
         · {result.title}
       </p>
       {result.needsScript && (
@@ -79,7 +106,9 @@ export function UrlPreview({ test: { reader, result } }: { test: UrlTest }) {
         </p>
       )}
       <p>{result.heading}</p>
-      {result.opportunities ? (
+      {result.tenders ? (
+        <Tenders items={result.tenders} />
+      ) : result.opportunities ? (
         <Opportunities items={result.opportunities} />
       ) : (
         <p className="mt-1">{result.excerpt || 'No matching text found.'}</p>

@@ -3,25 +3,19 @@ info:
   title: AI Assistant API
   version: 1.0.0
   description: |
-    RAG-based policy assistant API for Caribbean government staff.
-
-    ## Authentication
-    All endpoints except `/branding` require authentication via NextAuth session cookies.
-
-    ## User Roles
-    - **admin**: Full system access
-    - **superuser**: Manage documents/users in assigned categories
-    - **user**: Query documents in subscribed categories
-  contact:
-    name: AI Assistant Support
+    Selected application and integration operations. For the full route tree see src/app/api.
+    The application uses NextAuth sessions. Hosted Sites in production use a host-only
+    session cookie. Agent Bot operations can require a separate bearer key.
+    Application roles are super_admin, admin, superuser and user. Organization roles
+    and category permissions are checked independently.
   license:
-    name: Proprietary
+    name: PolyForm Noncommercial 1.0.0
 
 servers:
-  - url: https://ai.abhirup.app/api
-    description: Production
+  - url: /api
+    description: Current installation
   - url: http://localhost:3000/api
-    description: Local Development
+    description: Local development
 
 tags:
   - name: Chat
@@ -246,7 +240,7 @@ components:
           type: string
         role:
           type: string
-          enum: [admin, superuser, user]
+          enum: [super_admin, admin, superuser, user]
         addedAt:
           type: string
           format: date-time
@@ -802,7 +796,7 @@ components:
           example: "Answers HR policy questions"
         baseUrl:
           type: string
-          example: "https://ai.abhirup.app/api/agent-bots/hr-assistant"
+          example: "https://assistant.example.org/api/agent-bots/hr-assistant"
         version:
           type: object
           properties:
@@ -1353,8 +1347,8 @@ components:
     sessionAuth:
       type: apiKey
       in: cookie
-      name: next-auth.session-token
-      description: NextAuth session cookie
+      name: __Secure-next-auth.session-token
+      description: Default session cookie. Production with hosted Sites uses __Host-next-auth.session-token.
     apiKeyAuth:
       type: http
       scheme: bearer
@@ -1497,11 +1491,11 @@ paths:
                 customToneName:
                   type: string
                   maxLength: 60
-                  description: Transient custom persona name (only used with `responseTone: custom`)
+                  description: "Transient custom persona name (only used with `responseTone: custom`)"
                 customToneInstruction:
                   type: string
                   maxLength: 500
-                  description: Transient custom persona instruction (non-empty when `responseTone: custom`)
+                  description: "Transient custom persona instruction (non-empty when `responseTone: custom`)"
               required:
                 - message
                 - threadId
@@ -1520,6 +1514,74 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+
+  /models:
+    get:
+      tags: [Chat]
+      summary: List active chat models on enabled routes
+      operationId: listChatModels
+      responses:
+        '200':
+          description: Eligible catalog
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  models:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        strictSourceCompatible:
+                          type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /threads/{threadId}/model:
+    parameters:
+      - name: threadId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Threads]
+      summary: Read the saved choice, effective model, validity and available models
+      operationId: getThreadModel
+      responses:
+        '200':
+          description: Model selection and catalog for the owned thread
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Threads]
+      summary: Change a thread model or clear the override
+      operationId: updateThreadModel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                modelId:
+                  type: string
+                  nullable: true
+                  description: Eligible model ID, auto, or null to inherit
+      responses:
+        '200':
+          description: Saved selection and effective model
+        '400':
+          description: Invalid selection or no eligible models
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /threads:
     get:
@@ -1575,6 +1637,10 @@ paths:
                 title:
                   type: string
                   example: "HR Policy Questions"
+                selectedModel:
+                  type: string
+                  nullable: true
+                  description: Enabled model ID, auto, or null for inherited selection.
                 categoryIds:
                   type: array
                   items:
@@ -1870,7 +1936,7 @@ paths:
       tags:
         - User
       summary: Update personal memory
-      description: Update preferences or act on interests/pending candidates. With `action: update_preferences`, pass a `preferences` object containing `tone` (`default|friendly|formal|direct|professional|custom`), `customToneName` (≤60 chars), `customToneInstruction` (≤500 chars, non-empty when `tone` is `custom`), `verbosity` (`brief|balanced|detailed`), and other preference fields.
+      description: "Update preferences or act on interests/pending candidates. With `action: update_preferences`, pass a `preferences` object containing `tone` (`default|friendly|formal|direct|professional|custom`), `customToneName` (\u226460 chars), `customToneInstruction` (\u2264500 chars, non-empty when `tone` is `custom`), `verbosity` (`brief|balanced|detailed`), and other preference fields."
       operationId: updatePersonalMemory
       requestBody:
         required: true
@@ -2255,7 +2321,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
 
     get:
       tags:
@@ -2352,6 +2418,44 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+    post:
+      tags:
+        - Admin - Documents
+      summary: Reindex document
+      description: Reindex an existing document (re-extract and re-embed)
+      operationId: reindexDocument
+      parameters:
+        - name: reindex
+          in: query
+          required: true
+          schema:
+            type: boolean
+            enum: [true]
+      responses:
+        '202':
+          description: Reindex started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  size:
+                    type: integer
+                  filename:
+                    type: string
+                  status:
+                    type: string
+                    enum: [processing]
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /admin/users:
     get:
       tags:
@@ -2532,7 +2636,7 @@ paths:
         - Admin - Users
       summary: Get user subscriptions
       description: Get a user's category subscriptions (admin only)
-      operationId: getUserSubscriptions
+      operationId: getAdminUserSubscriptions
       responses:
         '200':
           description: User subscriptions
@@ -2779,44 +2883,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
-
-  /admin/documents/{docId}/reindex:
-    parameters:
-      - name: docId
-        in: path
-        required: true
-        schema:
-          type: integer
-
-    post:
-      tags:
-        - Admin - Documents
-      summary: Reindex document
-      description: Reindex an existing document (re-extract and re-embed)
-      operationId: reindexDocument
-      responses:
-        '202':
-          description: Reindex started
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  id:
-                    type: integer
-                  filename:
-                    type: string
-                  status:
-                    type: string
-                    enum: [processing]
-                  message:
-                    type: string
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
 
   /admin/settings:
     get:
@@ -3079,8 +3145,8 @@ paths:
       description: Reindex all documents and clear cache (admin only)
       operationId: refreshAll
       responses:
-        '202':
-          description: Reindex started
+        '200':
+          description: Refresh finished. Check skipped documents and errors.
           content:
             application/json:
               schema:
@@ -3088,10 +3154,16 @@ paths:
                 properties:
                   success:
                     type: boolean
-                  message:
-                    type: string
-                  documentsQueued:
+                  totalDocuments:
                     type: integer
+                  documentsReindexed:
+                    type: integer
+                  documentsSkipped:
+                    type: integer
+                  errors:
+                    type: array
+                    items:
+                      type: string
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4184,9 +4256,9 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
-  /admin/skills/{skillId}:
+  /admin/skills/{id}:
     parameters:
-      - name: skillId
+      - name: id
         in: path
         required: true
         schema:
@@ -4287,93 +4359,35 @@ paths:
           $ref: '#/components/responses/NotFound'
 
   /admin/skills/preview:
-    get:
-      tags:
-        - Admin - Skills
-      summary: Preview skill activation
-      description: Preview which skills would activate for a test message (admin only)
-      operationId: previewSkillActivation
-      parameters:
-        - name: message
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: categoryIds
-          in: query
-          schema:
-            type: string
-            description: Comma-separated category IDs
+    post:
+      tags: [Admin - Skills]
+      summary: Preview matching skills for a message
+      operationId: previewSkills
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [test_message]
+              properties:
+                test_message:
+                  type: string
+                  minLength: 1
+                category_ids:
+                  type: array
+                  items:
+                    type: integer
       responses:
         '200':
-          description: Skill activation preview
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  activatedSkills:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        id:
-                          type: integer
-                        name:
-                          type: string
-                        triggerType:
-                          type: string
-                        triggerReason:
-                          type: string
-                  totalTokens:
-                    type: integer
-                  budgetRemaining:
-                    type: integer
+          description: Skill preview result
+        '400':
+          description: Test message missing or invalid
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
 
-  /admin/skills/settings:
-    patch:
-      tags:
-        - Admin - Skills
-      summary: Update skills settings
-      description: Update skills system settings (admin only)
-      operationId: updateSkillsSettings
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                enabled:
-                  type: boolean
-                maxTotalTokens:
-                  type: integer
-                debugMode:
-                  type: boolean
-      responses:
-        '200':
-          description: Settings updated
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  settings:
-                    type: object
-                    properties:
-                      enabled:
-                        type: boolean
-                      maxTotalTokens:
-                        type: integer
-                      debugMode:
-                        type: boolean
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
 
   /categories/{id}/prompt:
     parameters:
@@ -4541,7 +4555,7 @@ paths:
         schema:
           type: string
 
-    post:
+    patch:
       tags:
         - Super User - Tools
       summary: Set category tool override

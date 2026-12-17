@@ -1,3 +1,4 @@
+import { inspectVisuals } from './visual-review';
 import { inspectDiagram } from './diagram-review';
 import { posix } from 'node:path';
 import { DOMParser } from '@xmldom/xmldom';
@@ -42,8 +43,28 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
       if (token && (!body.includes(token) || (pdf && !visible.includes(token))))
         issues.push(prefix + 'Missing or clipped content: ' + v.slice(0, 60));
     };
-    if (frame.type !== 'image') expect(frame.title);
-    if (styled.has(frame.type)) {
+
+    const fullImage = frame.type === 'image' && (!frame.layout || frame.layout === 'full');
+    if (frame.type === 'image') {
+      const name = fullImage ? 'Full image' : 'Illustration';
+      if (
+        !all(doc, 'p:pic').some((pic) => all(pic, 'p:cNvPr')[0]?.getAttribute('name') === name) ||
+        (pdf && !layout?.images)
+      )
+        issues.push(prefix + 'Missing image.');
+    }
+    if (!fullImage) expect(frame.title);
+    if (styled.has(frame.type) && !fullImage) {
+      if (['comparison', 'two-column'].includes(frame.type)) {
+        for (const col of [frame.leftContent, frame.rightContent]) {
+          if (col) for (const line of col.split(/\r?\n/)) expect(line.replace(/^[-*]\s+/, ''));
+        }
+      }
+      if (frame.type === 'agenda')
+        for (const item of frame.agendaData?.items ?? []) {
+          expect(item.title);
+          if (item.description) expect(item.description);
+        }
       if (frame.description) expect(frame.description);
       if (frame.content && ['content', 'title', 'closing'].includes(frame.type)) expect(frame.content);
       if (frame.hero) {
@@ -123,15 +144,24 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
       }
     }
     const destination =
-      frame.jump?.slide ?? (styled.has(frame.type) && count > 1 ? (i + 1 === count ? 1 : i + 2) : undefined);
-    if (destination) {
+      frame.jump?.slide ??
+      (!fullImage && styled.has(frame.type) && count > 1 ? (i + 1 === count ? 1 : i + 2) : undefined);
+    const destinations = [
+      { target: destination, name: 'Navigation' },
+      ...(frame.agendaData?.items ?? []).map((item, index) => ({
+        target: item.slide,
+        name: 'Topic ' + index,
+      })),
+    ];
+    for (const { target, name } of destinations) {
+      if (!target) continue;
       const rel = xml('ppt/slides/_rels/slide' + (i + 1) + '.xml.rels');
-      const links = all(doc, 'a:hlinkClick').map((e) => e.getAttribute('r:id'));
+      const shape = all(doc, 'p:sp').find((o) => all(o, 'p:cNvPr')[0]?.getAttribute('name') === name);
+      const links = shape ? all(shape, 'a:hlinkClick').map((e) => e.getAttribute('r:id')) : [];
       if (
         !all(rel, 'Relationship').some(
           (r) =>
-            links.includes(r.getAttribute('Id')) &&
-            r.getAttribute('Target') === 'slide' + destination + '.xml',
+            links.includes(r.getAttribute('Id')) && r.getAttribute('Target') === 'slide' + target + '.xml',
         )
       )
         issues.push(prefix + 'Broken navigation.');
@@ -144,31 +174,7 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
         (pdf && !layout?.images))
     )
       issues.push(prefix + 'Missing dashboard capture.');
-    for (const shape of [...all(doc, 'p:sp'), ...all(doc, 'p:graphicFrame'), ...all(doc, 'p:pic')]) {
-      const off = all(shape, 'a:off')[0],
-        ext = all(shape, 'a:ext').find((e) => e.hasAttribute('cx'));
-      if (!off || !ext) continue;
-      const x = pt(off, 'x'),
-        y = pt(off, 'y'),
-        w = pt(ext, 'cx'),
-        h = pt(ext, 'cy');
-      if (x < -1 || y < -1 || x + w > width + 1 || y + h > height + 1)
-        issues.push(prefix + 'Object outside the canvas.');
-      if (shape.tagName === 'p:sp' && layout) {
-        const raw = compact(content(shape));
-        for (const box of layout.boxes) {
-          const label = compact(box.text);
-          if (label.length < 5 || label !== raw) continue;
-          const top = height - box.y - box.height;
-          if (
-            Math.abs(box.x - x) < 6 &&
-            Math.abs(top - y) < h &&
-            (box.x + box.width > x + w + 3 || height - box.y > y + h + 4)
-          )
-            issues.push(prefix + 'Text extends beyond its shape.');
-        }
-      }
-    }
+    issues.push(...inspectVisuals(doc, frame, width, height, layout).map((v) => prefix + v));
     if (!pdf) continue;
     // Compare every paragraph, including actions and the page marker, rather
     // than matching a handful of numbers anywhere in a rendered document.
@@ -181,7 +187,11 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
       if (visible.split(v).length - 1 < repeats)
         issues.push(prefix + 'Missing rendered text: ' + v.slice(0, 55));
     }
-    if (!layout?.boxes.length || Math.abs(layout.width / layout.height - width / height) > 0.02) {
+    if (
+      !layout ||
+      (!fullImage && !layout.boxes.length) ||
+      Math.abs(layout.width / layout.height - width / height) > 0.02
+    ) {
       issues.push(prefix + 'Missing or distorted page.');
       continue;
     }
@@ -203,7 +213,7 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
   }
   return {
     passed: !issues.length,
-    issues: [...new Set(issues)].slice(0, 20),
+    issues: [...new Set(issues)].slice(0, 100),
     warnings: [...new Set(warnings)],
     repairs: [],
     pages: pdf ? pages.length : count,

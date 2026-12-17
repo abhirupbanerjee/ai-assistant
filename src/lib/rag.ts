@@ -1,3 +1,4 @@
+import {deckTask} from './pptxgen/turn';
 /**
  * RAG (Retrieval Augmented Generation) Module
  *
@@ -1363,7 +1364,8 @@ export async function ragQuery(
     score: chunk.score,
   }));
   const observed = browserSources(browser.browserEvidence);
-  sources.push(...observed, ...webSources.filter(s => !observed.some(o => o.url === s.url)));
+  const uniqueWeb=deckTask(userMessage)?Array.from(new Map(webSources.map(s=>[s.url,s])).values()):webSources;
+  sources.push(...observed, ...uniqueWeb.filter(s => !observed.some(o => o.url === s.url)));
 
   // Extract generated documents from tool call results
   const generatedDocuments = extractGeneratedDocumentsFromHistory(fullHistory);

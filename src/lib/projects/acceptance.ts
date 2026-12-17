@@ -63,6 +63,13 @@ export function scenarios(s: Solution) {
       s.entities.flatMap((scope) =>
         [questions[6], variants[6]].map((question) => ({ scope, question, expected: expected[6] })),
       ),
+      // Keep the metric through an unnamed peer comparison and a period change.
+      // The earlier "Compare banks" deliberately follows a capital question.
+      [
+        { scope: 'Sector', question: questions[6], expected: expected[6] },
+        { scope: 'Sector', question: questions[8], expected: ['NPL ratio', ...expected[6]] },
+        { scope: 'Sector', question: questions[11], expected: ['Bank B', 'Q2 2026', 'NPL ratio', '3.875%'] },
+      ],
     );
 }
 export function verify(s: Solution) {

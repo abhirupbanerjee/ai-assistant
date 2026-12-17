@@ -54,6 +54,13 @@ const { getChatModels, threadSelection } = require(mod('chat-models'));
     assert.equal(pick.modelId, live);
     console.log(choice.effectiveModel, pick.modelId, pick.reason);
   }
+  rows.push({...rows[2],id:'gpt-6-sol',maxInputTokens:4096,capabilityScores:{reasoning:1,function_calling:1}});
+  const brief={userMessage:'Research a PowerPoint with editable charts',categoryIds:[],estimatedTokens:2500,hasImages:false};
+  process.env.PRESENTATION_AUTO_ROUTING='false';
+  assert.equal((await selectBestModel(brief)).modelId,'gpt-6-sol');
+  process.env.PRESENTATION_AUTO_ROUTING='true';
+  assert.equal((await selectBestModel(brief)).modelId,live);
+  rows.pop();
   routes.route2Enabled = false;
   assert.equal(threadSelection(null, await getChatModels()).effectiveModelValid, false);
   await assert.rejects(

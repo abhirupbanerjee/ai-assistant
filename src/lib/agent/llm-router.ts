@@ -131,6 +131,8 @@ function extractThinkTags(content: string): { visible: string; thinking: string 
 }
 
 export interface LLMResponse extends ToolCompletionStateCarrier {
+  usage?:unknown;
+  effectiveEffort?: Record<string,unknown>;
   content: string;
   tokens_used: number;
   model: string;
@@ -211,6 +213,7 @@ export async function generateWithModel(
 
   try {
     const response = await dispatchGenerateWithModel(modelSpec, prompt, prepared);
+    if(options.effort)response.effectiveEffort=prepared.requestParams;
     recordTokenUsage({
       category: 'autonomous',
       model: response.model,
@@ -234,6 +237,7 @@ export async function generateWithModel(
         ...plainPrepared,
         requestParams: stripThinkingRequestParams(plainPrepared.requestParams),
       });
+      if(options.effort)response.effectiveEffort={};
       recordTokenUsage({
         category: 'autonomous',
         model: response.model,
@@ -313,7 +317,7 @@ async function generateOpenAI(
       reasoningEffort: requestParams.reasoning_effort as string | undefined,
     });
     return copyToolCompletionState(result, {
-      content: result.content ?? '', tokens_used: result.totalTokens, model, provider: 'openai',
+      content: result.content ?? '', usage:result.usage, tokens_used: result.totalTokens, model, provider: 'openai',
       thinkingContent: result.thinkingContent ?? undefined,
     });
   }
@@ -340,14 +344,15 @@ async function generateOpenAI(
     } as OpenAI.Chat.ChatCompletionCreateParamsStreaming);
 
     let content = '';
+    let usage:unknown;
     let totalTokens = 0;
     for await (const chunk of stream) {
       content += chunk.choices[0]?.delta?.content || '';
-      if (chunk.usage) totalTokens = chunk.usage.total_tokens;
+      if (chunk.usage) {usage=chunk.usage;totalTokens=chunk.usage.total_tokens;}
     }
 
     const { visible, thinking } = extractThinkTags(content);
-    return { content: visible, tokens_used: totalTokens, model, provider: 'openai', thinkingContent: thinking || undefined };
+    return { content: visible, usage, tokens_used: totalTokens, model, provider: 'openai', thinkingContent: thinking || undefined };
   }
 
   const response = await openaiClient.chat.completions.create({
@@ -362,6 +367,7 @@ async function generateOpenAI(
   const { visible, thinking } = extractThinkTags(rawContent);
   return {
     content: visible,
+    usage:response.usage,
     tokens_used: response.usage?.total_tokens || 0,
     model,
     provider: 'openai',
@@ -408,6 +414,7 @@ async function generateGemini(
 
   return {
     content: text,
+    usage:response.usageMetadata,
     tokens_used: tokensUsed,
     model,
     provider: 'gemini',
@@ -428,7 +435,7 @@ async function generateMistral(
   const {callMistralChat} = await import('../llm/providers/mistral');
   const messages = [...(systemPrompt ? [{role:'system',content:systemPrompt}] : []),{role:'user',content:prompt}];
   const result = await callMistralChat(model,messages,{temperature,maxTokens,thinkingParams:requestParams});
-  return {content:result.content,tokens_used:result.totalTokens,model,provider:'mistral'};
+  return {content:result.content,usage:result.usage,tokens_used:result.totalTokens,model,provider:'mistral'};
 }
 
 /**
@@ -459,7 +466,7 @@ async function generateAnthropic(
   const result = anthropicCompletionFromFinalMessage(response, model);
   return copyToolCompletionState(result, {
     content: result.content ?? '',
-    tokens_used: result.totalTokens,
+    usage:result.usage, tokens_used: result.totalTokens,
     model: modelId,
     provider: 'anthropic',
     thinkingContent: result.thinkingContent ?? undefined,
@@ -501,14 +508,15 @@ async function generateFireworks(
     } as OpenAI.Chat.ChatCompletionCreateParamsStreaming);
 
     let content = '';
+    let usage:unknown;
     let totalTokens = 0;
     for await (const chunk of stream) {
       content += chunk.choices[0]?.delta?.content || '';
-      if (chunk.usage) totalTokens = chunk.usage.total_tokens;
+      if (chunk.usage) {usage=chunk.usage;totalTokens=chunk.usage.total_tokens;}
     }
 
     const { visible, thinking } = extractThinkTags(content);
-    return { content: visible, tokens_used: totalTokens, model: fireworksModel, provider: 'fireworks', thinkingContent: thinking || undefined };
+    return { content: visible, usage, tokens_used: totalTokens, model: fireworksModel, provider: 'fireworks', thinkingContent: thinking || undefined };
   }
 
   const response = await fireworksClient.chat.completions.create({
@@ -523,6 +531,7 @@ async function generateFireworks(
   const { visible, thinking } = extractThinkTags(rawContent);
   return {
     content: visible,
+    usage:response.usage,
     tokens_used: response.usage?.total_tokens || 0,
     model: fireworksModel,
     provider: 'fireworks',
@@ -566,6 +575,7 @@ async function generateOllama(
   const { visible, thinking } = extractThinkTags(rawContent);
   return {
     content: visible,
+    usage:response.usage,
     tokens_used: response.usage?.total_tokens || 0,
     model: ollamaModel,
     provider: 'ollama',
@@ -649,14 +659,15 @@ async function generateMoonshot(
     } as OpenAI.Chat.ChatCompletionCreateParamsStreaming);
 
     let content = '';
+    let usage:unknown;
     let totalTokens = 0;
     for await (const chunk of stream) {
       content += chunk.choices[0]?.delta?.content || '';
-      if (chunk.usage) totalTokens = chunk.usage.total_tokens;
+      if (chunk.usage) {usage=chunk.usage;totalTokens=chunk.usage.total_tokens;}
     }
 
     const { visible, thinking } = extractThinkTags(content);
-    return { content: visible, tokens_used: totalTokens, model: moonshotModel, provider: 'moonshot', thinkingContent: thinking || undefined };
+    return { content: visible, usage, tokens_used: totalTokens, model: moonshotModel, provider: 'moonshot', thinkingContent: thinking || undefined };
   }
 
   const response = await moonshotClient.chat.completions.create({
@@ -671,6 +682,7 @@ async function generateMoonshot(
   const { visible, thinking } = extractThinkTags(rawContent);
   return {
     content: visible,
+    usage:response.usage,
     tokens_used: response.usage?.total_tokens || 0,
     model: moonshotModel,
     provider: 'moonshot',
@@ -711,14 +723,15 @@ async function generateDeepSeek(
     } as OpenAI.Chat.ChatCompletionCreateParamsStreaming);
 
     let content = '';
+    let usage:unknown;
     let totalTokens = 0;
     for await (const chunk of stream) {
       content += chunk.choices[0]?.delta?.content || '';
-      if (chunk.usage) totalTokens = chunk.usage.total_tokens;
+      if (chunk.usage) {usage=chunk.usage;totalTokens=chunk.usage.total_tokens;}
     }
 
     const { visible, thinking } = extractThinkTags(content);
-    return { content: visible, tokens_used: totalTokens, model: deepseekModel, provider: 'deepseek', thinkingContent: thinking || undefined };
+    return { content: visible, usage, tokens_used: totalTokens, model: deepseekModel, provider: 'deepseek', thinkingContent: thinking || undefined };
   }
 
   const response = await deepseekClient.chat.completions.create({
@@ -733,6 +746,7 @@ async function generateDeepSeek(
   const { visible, thinking } = extractThinkTags(rawContent);
   return {
     content: visible,
+    usage:response.usage,
     tokens_used: response.usage?.total_tokens || 0,
     model: deepseekModel,
     provider: 'deepseek',

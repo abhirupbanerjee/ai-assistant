@@ -43,6 +43,16 @@ async function workbook(report:Report) {
     row.alignment={wrapText:true,vertical:'top'};
     row.height=100;
   }
+  const tenders=report.sources.flatMap(s=>s.evidence.tenders??[]);
+  if (tenders.length) {
+    const items=book.addWorksheet('TCI tenders',{views:[{state:'frozen',ySplit:1}]});
+    items.columns=['Reference','Comparison','Notice and closing details','Source'].map((header,i)=>({header,width:[18,18,105,42][i]}));
+    items.getRow(1).font={bold:true};
+    for (const item of tenders) {
+      const row=items.addRow([item.reference,item.comparison,item.notice,{text:'View tender',hyperlink:item.url}]);
+      row.alignment={wrapText:true,vertical:'top'};
+    }
+  }
   const opportunities=report.sources.flatMap(s=>s.evidence.opportunities??[]);
   if(opportunities.length) {
     const items=book.addWorksheet('Open opportunities');

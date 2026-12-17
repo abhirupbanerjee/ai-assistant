@@ -79,7 +79,7 @@ export function useTextSelection(containerRef: React.RefObject<HTMLElement | nul
       selectedText,
       surroundingContext: getSurroundingContext(range, container),
       position: {
-        x: rect.left + rect.width / 2,
+        x: rect.left - containerRect.left + rect.width / 2 + container.scrollLeft,
         y: rect.top - containerRect.top - 40 + container.scrollTop,
       },
       pageNumber,

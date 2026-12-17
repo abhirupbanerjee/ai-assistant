@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { History, Plus } from 'lucide-react';
-import { Panel, PanelGroup, PanelResizeHandle, type ImperativePanelHandle, type ImperativePanelGroupHandle } from 'react-resizable-panels';
+import ChatSplitter, { clampWidth, DIVIDER, MIN_ARTIFACTS, MIN_CHAT, useLayoutWidth, usePanelPreference } from './ChatSplitter';
 import Portal from '@/components/ui/Portal';
 import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
 import ChatCleanup from '@/components/chat/ChatCleanup';
@@ -32,14 +32,13 @@ interface WelcomeConfig {
 }
 
 // Inner component that uses the mobile menu context
-type Props = { scope: string; visible: boolean; onThreadChange: (id?: string) => void };
+type Props = { defaultPanelArea?: number; scope: string; visible: boolean; onThreadChange: (id?: string) => void };
 
-function HomeContent({scope, visible, onThreadChange}: Props) {
+function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) {
   const chatWindowRef = useRef<ChatWindowRef>(null);
-  const chatMainPanelRef = useRef<ImperativePanelHandle>(null);
-  const artifactsPanelRef = useRef<ImperativePanelHandle>(null);
-  const panelGroupRef = useRef<ImperativePanelGroupHandle>(null);
-  const desktopLayoutRef = useRef<HTMLDivElement>(null);
+  const [desktopLayoutRef, layoutWidth] = useLayoutWidth();
+  const files = usePanelPreference('artifacts');
+  const viewer = usePanelPreference('viewer');
 
   // Phase 2.3: read a shared payload from the Android share sheet
   // (redirected here by /api/share-target). Memoize so the value is stable
@@ -71,10 +70,6 @@ function HomeContent({scope, visible, onThreadChange}: Props) {
   const [brandingSubtitle, setBrandingSubtitle] = useState<string>('Ask questions about policy documents');
   const [globalWelcome, setGlobalWelcome] = useState<WelcomeConfig>({});
   const [globalStarterPrompts, setGlobalStarterPrompts] = useState<StarterPrompt[]>([]);
-  // The home view has no artifact to display, so start with the artifact rail
-  // collapsed. Opening an artifact or browser session expands it as needed.
-  const [isArtifactsPanelCollapsed, setIsArtifactsPanelCollapsed] = useState(true);
-  const [collapsedPanelSize, setCollapsedPanelSize] = useState(3);
   const isMobile = useIsMobile();
   const mobileMenu = useMobileMenuOptional();
   const canvasState = useCanvasState();
@@ -92,93 +87,21 @@ function HomeContent({scope, visible, onThreadChange}: Props) {
 
   const [pendingArtifactComments, setPendingArtifactComments] = useState<ArtifactComment[]>([]);
 
-  // react-resizable-panels uses percentages. Convert the fixed icon-rail width
-  // to a responsive percentage so both collapsed panels remain about 56px.
-  useEffect(() => {
-    const layout = desktopLayoutRef.current;
-    if (!layout || isMobile) return;
+  // A preview has its own size. Closing it returns to the exact list or rail the user left.
+  const viewing = canvasState.mode === 'browser' || canvasState.mode === 'canvas';
+  const panel = viewing ? viewer : files;
+  const maxRight = Math.max(MIN_ARTIFACTS, layoutWidth - MIN_CHAT - DIVIDER);
+  // Base the default on the window, so dragging navigation only moves the left divider.
+  const fraction = canvasState.mode === 'browser' ? 0.60 : viewing ? 0.66 : 0.32;
+  const panelWidth = panel.collapsed ? COLLAPSED_PANEL_WIDTH_PX
+    : clampWidth(panel.width ?? (defaultPanelArea ?? layoutWidth) * fraction, MIN_ARTIFACTS, maxRight);
 
-    const updateCollapsedSize = () => {
-      const width = layout.getBoundingClientRect().width;
-      if (width <= 0) return;
-
-      setCollapsedPanelSize((current) => {
-        const next = (COLLAPSED_PANEL_WIDTH_PX / width) * 100;
-        return Math.abs(current - next) > 0.01 ? next : current;
-      });
-    };
-
-    updateCollapsedSize();
-    const resizeObserver = new ResizeObserver(updateCollapsedSize);
-    resizeObserver.observe(layout);
-    return () => resizeObserver.disconnect();
-  }, [isMobile]);
-
-  // Re-apply collapse when the viewport changes so the percentage continues
-  // to resolve to the fixed-width icon rail.
-  useEffect(() => {
-    if (isArtifactsPanelCollapsed) artifactsPanelRef.current?.collapse();
-  }, [collapsedPanelSize, isArtifactsPanelCollapsed]);
-
-  const logPanelCollapseResult = useCallback((
-    panel: 'threads' | 'artifacts',
-    collapsed: boolean,
-    panelRef: React.RefObject<ImperativePanelHandle | null>
-  ) => {
-    if (process.env.NODE_ENV === 'production') return;
-
-    window.requestAnimationFrame(() => {
-      console.debug('[ChatLayout] collapse result', {
-        panel,
-        collapsed,
-        targetWidthPx: COLLAPSED_PANEL_WIDTH_PX,
-        actualPanelSizePercent: panelRef.current?.getSize(),
-      });
-    });
-  }, []);
-
-  const handleArtifactsPanelCollapseChange = useCallback((collapsed: boolean) => {
-    if (collapsed) {
-      artifactsPanelRef.current?.collapse();
-    } else {
-      artifactsPanelRef.current?.expand();
-    }
-  }, []);
-
-  const handleArtifactsPanelCollapsed = useCallback(() => {
-    setIsArtifactsPanelCollapsed(true);
-    logPanelCollapseResult('artifacts', true, artifactsPanelRef);
-  }, [logPanelCollapseResult]);
-
-  const handleArtifactsPanelExpanded = useCallback(() => {
-    setIsArtifactsPanelCollapsed(false);
-    logPanelCollapseResult('artifacts', false, artifactsPanelRef);
-  }, [logPanelCollapseResult]);
-
-  // Keep the user's split through browser, document and normal view transitions.
-  const previousLayout = useRef<number[] | null>(null);
   const { closeBrowserSession } = canvasState;
   const previousThread = useRef(activeThread?.id);
   useEffect(() => {
     if (previousThread.current !== activeThread?.id && canvasState.mode === 'browser') closeBrowserSession();
     previousThread.current = activeThread?.id;
   }, [activeThread?.id, canvasState.mode, closeBrowserSession]);
-
-  // Imperatively collapse/expand panels when canvas mode changes
-  useEffect(() => {
-    if (isMobile) return;
-
-    const panels = panelGroupRef.current;
-    if (!panels) return;
-    if (canvasState.mode === 'browser' || canvasState.mode === 'canvas') {
-      const layout = panels.getLayout();
-      if (layout.length === 2) previousLayout.current ??= layout;
-      artifactsPanelRef.current?.resize(canvasState.mode === 'browser' ? 60 : 66);
-    } else if (previousLayout.current) {
-      panels.setLayout(previousLayout.current);
-      previousLayout.current = null;
-    }
-  }, [canvasState.mode, isMobile]);
 
   // Swipe gestures for mobile navigation
   useSwipeGesture({
@@ -244,7 +167,7 @@ function HomeContent({scope, visible, onThreadChange}: Props) {
     loadData();
   }, []);
 
-  const hideArtifacts = !activeThread && canvasState.mode !== 'canvas' && canvasState.mode !== 'browser';
+  const hideArtifacts = !activeThread && !viewing;
   const [chooseFiles, setChooseFiles] = useState(false);
   const [showFiles, setShowFiles] = useState(false);
   const closeThreads = mobileMenu?.closeThreadsMenu;
@@ -296,10 +219,10 @@ function HomeContent({scope, visible, onThreadChange}: Props) {
     else if (canvasState.mode === 'browser') closeBrowserSession();
     else {
       if (isMobile) mobileMenu?.openArtifactsMenu();
-      else artifactsPanelRef.current?.resize(32);
+      else files.change(files.width);
       setShowFiles(false);
     }
-  }, [showFiles, visible, activeThread, artifactsData.threadId, isMobile, mobileMenu, canvasState, closeBrowserSession]);
+  }, [showFiles, visible, activeThread, artifactsData.threadId, isMobile, mobileMenu, canvasState, closeBrowserSession, files]);
 
   const handleArtifactsChange = useCallback((data: {
     threadId: string | null;
@@ -451,105 +374,78 @@ function HomeContent({scope, visible, onThreadChange}: Props) {
       </MobileMenuDrawer></Portal>}
       {/* Content area */}
       <div ref={desktopLayoutRef} className="flex flex-1 min-h-0 overflow-hidden">
-        <PanelGroup
-          direction="horizontal"
-          autoSaveId="workspace-chat-layout"
-          ref={panelGroupRef}
-          className="flex-1"
-        >
-          <Panel
-            ref={chatMainPanelRef}
-            id="chat-main"
-            defaultSize={isMobile ? 100 : 100 - collapsedPanelSize}
-            minSize={25}
-          >
-            <main className="flex flex-col min-h-0 h-full overflow-hidden bg-white">
-              <ReviewAccess><ErrorBoundary moduleName="ChatWindow">
-                <ChatWindow
-                  ref={chatWindowRef}
-                  activeThread={activeThread}
-                  onThreadCreated={handleThreadSelect}
-                  draftScope={scope}
-                  visible={visible}
-                  userSubscriptions={userSubscriptions}
-                  brandingName={brandingName}
-                  brandingSubtitle={brandingSubtitle}
-                  globalWelcome={globalWelcome}
-                  globalStarterPrompts={globalStarterPrompts}
-                  onArtifactsChange={handleArtifactsChange}
-                  onInputFocus={handleInputFocus}
-                  onInputBlur={handleInputBlur}
-                  initialDraft={siteDraft ?? shareDraft}
-                  onOpenCanvas={handleOpenCanvas}
-                  artifactComments={pendingArtifactComments}
-                  onRemoveArtifactComment={handleRemoveArtifactComment}
-                  onClearArtifactComments={handleClearArtifactComments}
-                  browserSessionId={canvasState.browserSessionId}
-                  onBrowserSessionStarted={canvasState.openBrowserSession}
+        <main data-panel-id="chat-main" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
+          <ReviewAccess><ErrorBoundary moduleName="ChatWindow">
+            <ChatWindow
+              ref={chatWindowRef}
+              activeThread={activeThread}
+              onThreadCreated={handleThreadSelect}
+              draftScope={scope}
+              visible={visible}
+              userSubscriptions={userSubscriptions}
+              brandingName={brandingName}
+              brandingSubtitle={brandingSubtitle}
+              globalWelcome={globalWelcome}
+              globalStarterPrompts={globalStarterPrompts}
+              onArtifactsChange={handleArtifactsChange}
+              onInputFocus={handleInputFocus}
+              onInputBlur={handleInputBlur}
+              initialDraft={siteDraft ?? shareDraft}
+              onOpenCanvas={handleOpenCanvas}
+              artifactComments={pendingArtifactComments}
+              onRemoveArtifactComment={handleRemoveArtifactComment}
+              onClearArtifactComments={handleClearArtifactComments}
+              browserSessionId={canvasState.browserSessionId}
+              onBrowserSessionStarted={canvasState.openBrowserSession}
+            />
+          </ErrorBoundary></ReviewAccess>
+        </main>
+        {!isMobile && (
+          <>
+            {!hideArtifacts && (
+              <ChatSplitter side="right" label="Resize artifacts" controls="artifacts-panel"
+                width={panelWidth} min={MIN_ARTIFACTS} max={maxRight} onResize={panel.change}
+                onCollapse={viewing ? undefined : () => files.change(files.width, true)} />
+            )}
+            <div id="artifacts-panel" data-panel-id="artifacts-panel" style={{ width: panelWidth }}
+              className={hideArtifacts ? 'hidden' : 'min-w-0 shrink-0 overflow-hidden'}>
+              {canvasState.mode === 'canvas' && canvasState.artifact ? (
+                <ArtifactCanvas
+                  artifact={canvasState.artifact}
+                  onClose={canvasState.closeCanvas}
+                  threadId={artifactsData.threadId}
+                  siblings={canvasState.siblings}
+                  onNavigate={canvasState.navigateTo}
+                  onSendComments={handleSendComments}
                 />
-              </ErrorBoundary></ReviewAccess>
-            </main>
-          </Panel>
-
-          {!isMobile && (
-            <>
-              <PanelResizeHandle
-                disabled={hideArtifacts}
-                className={!hideArtifacts ? 'group relative w-1.5 bg-gray-200 hover:bg-blue-500 active:bg-blue-600 transition-colors cursor-col-resize hidden md:flex items-center justify-center z-10' : 'hidden'}
-                onDoubleClick={() => panelGroupRef.current?.setLayout([70, 30])}
-              >
-                <div className="w-0.5 h-6 bg-gray-400/60 rounded-full group-hover:bg-white/80 pointer-events-none" />
-              </PanelResizeHandle>
-              <Panel
-                className={hideArtifacts ? 'hidden' : ''}
-                ref={artifactsPanelRef}
-                id="artifacts-panel"
-                defaultSize={collapsedPanelSize}
-                minSize={15}
-                maxSize={75}
-                collapsible
-                collapsedSize={collapsedPanelSize}
-                onCollapse={handleArtifactsPanelCollapsed}
-                onExpand={handleArtifactsPanelExpanded}
-              >
-                {canvasState.mode === 'canvas' && canvasState.artifact ? (
-                  <ArtifactCanvas
-                    artifact={canvasState.artifact}
-                    onClose={canvasState.closeCanvas}
-                    threadId={artifactsData.threadId}
-                    siblings={canvasState.siblings}
-                    onNavigate={canvasState.navigateTo}
-                    onSendComments={handleSendComments}
-                  />
-                ) : canvasState.mode === 'browser' && canvasState.browserSessionId ? (
-                  <BrowserSessionViewer
-                    key={canvasState.browserSessionId}
-                    onResume={(thread, session) => chatWindowRef.current?.resumeBrowser(thread, session) ?? false}
-                    sessionId={canvasState.browserSessionId}
-                    onClose={canvasState.closeBrowserSession}
-                  />
-                ) : (
-                  <ArtifactsPanel
-                    threadId={artifactsData.threadId}
-                    uploads={artifactsData.uploads}
-                    generatedDocs={artifactsData.generatedDocs}
-                    generatedImages={artifactsData.generatedImages}
-                    generatedPodcasts={artifactsData.generatedPodcasts}
-                    generatedDiagrams={artifactsData.generatedDiagrams}
-                    urlSources={artifactsData.urlSources}
-                    onRemoveUpload={handleRemoveUpload}
-                    onRemoveUrlSource={handleRemoveUrlSource}
-                    onArtifactClick={(item: ArtifactCanvasItem, siblings: ArtifactCanvasItem[]) =>
-                      canvasState.openCanvas(item, siblings)
-                    }
-                    collapsed={isArtifactsPanelCollapsed}
-                    onCollapseChange={handleArtifactsPanelCollapseChange}
-                  />
-                )}
-              </Panel>
-            </>
-          )}
-        </PanelGroup>
+              ) : canvasState.mode === 'browser' && canvasState.browserSessionId ? (
+                <BrowserSessionViewer
+                  key={canvasState.browserSessionId}
+                  onResume={(thread, session) => chatWindowRef.current?.resumeBrowser(thread, session) ?? false}
+                  sessionId={canvasState.browserSessionId}
+                  onClose={canvasState.closeBrowserSession}
+                />
+              ) : (
+                <ArtifactsPanel
+                  threadId={artifactsData.threadId}
+                  uploads={artifactsData.uploads}
+                  generatedDocs={artifactsData.generatedDocs}
+                  generatedImages={artifactsData.generatedImages}
+                  generatedPodcasts={artifactsData.generatedPodcasts}
+                  generatedDiagrams={artifactsData.generatedDiagrams}
+                  urlSources={artifactsData.urlSources}
+                  onRemoveUpload={handleRemoveUpload}
+                  onRemoveUrlSource={handleRemoveUrlSource}
+                  onArtifactClick={(item: ArtifactCanvasItem, siblings: ArtifactCanvasItem[]) =>
+                    canvasState.openCanvas(item, siblings)
+                  }
+                  collapsed={files.collapsed}
+                  onCollapseChange={collapsed => files.change(files.width, collapsed)}
+                />
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       {/* Mobile-only: FABs and full-page menus */}

@@ -4,7 +4,9 @@
 
 **Cross-chat retrieval passed. Embedded Ask Compass failed.** Chat retrieved a decision from a different conversation and combined it with the right workbook revision. The new dashboard displayed the correct peer comparison, but submitting a question in its embedded preview gave no visible answer.
 
-[Private QA project](https://ai.abhirup.app/projects?id=9796dfe3-17e7-4af0-a8e1-875da08da585) · [Generated PowerPoint](https://ai.abhirup.app/api/documents/880/download) · [Earlier local acceptance](project-context-review.md)
+[Private QA project](https://ai.abhirup.app/projects?id=9796dfe3-17e7-4af0-a8e1-875da08da585) · [Generated PowerPoint](https://ai.abhirup.app/api/documents/880/download) · [Earlier local acceptance](features/projects.md#continuity-tests)
+
+> This is the initial production baseline. See the [local retest](features/projects.md#local-retest) and [subsequent Compass production retest](compass-production-retest-2026-12-17.md) for later results.
 
 ## What changed
 
@@ -32,7 +34,7 @@ The second prompt requested the prior code and threshold plus a Q3 2026 K052 com
 
 ## Priority fixes and retest
 
-1. **Restore embedded questions.** The [preview iframe](../src/app/(workspace)/projects/page.tsx) uses `allow-scripts` only. The [dashboard](../public/solution-dashboard.js) relies on form submission. The [standalone test](../scripts/test-solution-dashboard.cjs) uses page-level content. The sandbox is the leading explanation. Handle click and Enter without native form submission and keep the existing sandbox. Verify the same 36 questions inside the production-equivalent iframe, including ranking, unsupported data and follow-up scope.
+1. **Restore embedded questions.** The [preview iframe](../src/app/%28workspace%29/projects/page.tsx) uses `allow-scripts` only. The [dashboard](../public/solution-dashboard.js) relies on form submission. The [standalone test](../scripts/test-solution-dashboard.cjs) uses page-level content. The sandbox is the leading explanation. Handle click and Enter without native form submission and keep the existing sandbox. Verify the same 36 questions inside the production-equivalent iframe, including ranking, unsupported data and follow-up scope.
 2. **Fix new chat startup.** Both chats started on an unavailable route with Send disabled. The [creation path](../src/app/api/projects/route.ts) inserts the thread without a selected model. Check initialization against the enabled organization routes. Require two successive linked chats to send without intervention. Give them distinct titles after the first message.
 3. **Investigate usage.** Trace per-call input, cached input, output and tool payload sizes for the same request. Check repeated workbook reads, large JSON cells and duplicate context before attributing the token count to any one cause. Preserve exact cell citations in the retest.
 4. **Verify managed delivery access.** Inspect the [Dev feature checks](../src/lib/dev/service.ts) for the intended workspace. Test a new private Site, browser validation, revised workbook, retained manual edit and refreshed deck under an authorized configuration.

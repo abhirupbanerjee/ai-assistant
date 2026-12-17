@@ -10,7 +10,7 @@ The legacy REST connector flow below remains distinct from the new, **default-of
 
 - [Hosted Notion foundation](notion-mcp-foundation.md): separate per-user OAuth/PKCE, encrypted credentials, migrations, feature gates and validation limits.
 - [Selected-source main chat](authoritative-kb-readonly.md): explicit Notion pages or Google Drive/OneDrive text-file grants, per-thread source controls, buffered extractive answers and scoped citations. Source selection grants no write permission. Unsupported formats and identities fail explicitly instead of falling back to web, memory or a service account.
-- [Notion draft authoring](notion-authoring.md): separately granted, exact create/append tasks with durable execution records and readback receipts. General page editing, approval promotion and Proposal KB automation are not implemented by this initial slice.
+- [Notion draft authoring](notion-mcp-foundation.md#draft-authoring): separately granted, exact create/append tasks with durable execution records and readback receipts. General page editing, approval promotion and Proposal KB automation are not implemented by this initial slice.
 
 These paths are not yet production-accepted: live OAuth/catalog, real PostgreSQL concurrency, browser/mobile and standalone runtime checks remain pending. Use the handoffs above for current configuration and limitations; do not infer hosted guarantees from the older microservice descriptions below.
 
@@ -47,25 +47,18 @@ User connects account (OAuth) → Token stored encrypted →
     LLM calls tools → Connector fetches data with user's permissions
 ```
 
-**Key properties:**
-- Per-user OAuth — each user's access is scoped to their own account
-- Read-only by default — scopes are minimal and configurable
-- Encrypted at rest — all OAuth tokens are AES-256-GCM encrypted
-- Auto-discovered — connector tools self-register on startup
-- Category-scoped — superusers control which workspaces see which connectors
-
----
+Use the per-user flow for personal accounts. The [Drive overlay](../../services/drive-connector/docker-compose.connector.yml) also exposes service-account and app-only configuration. Check the effective identity and provider scopes before enabling tools. Selected-source reads have a separate authorization path.
 
 ## Supported Connectors
 
-| Connector | Provider | Token Expiry | Tools | Port |
-|---|---|---|---|---|
-| **Google Drive** | Google OAuth 2.0 | 1 hour (refreshable) | Sheets, Docs, Slides, Drive (35 tools) | 8090 |
-| **OneDrive / SharePoint** | Microsoft Entra ID | 1 hour (refreshable) | OneDrive, Excel, Teams, Outlook, SharePoint (35 tools) | 8090 |
-| **GitHub** | GitHub OAuth App | Never (revoke only) | Repos, Issues, PRs, Code Search (12 tools) | 8091 |
-| **Notion** | Notion OAuth | Never (revoke only) | Pages, Databases, Search, Users (7 tools) | 8092 |
+| Connector | Identity provider | Typical services | Internal port |
+| --- | --- | --- | --- |
+| Google Drive | Google OAuth | Sheets, Docs, Slides, Drive | 8090 |
+| OneDrive and SharePoint | Microsoft Entra ID | OneDrive, Excel, SharePoint | 8090 |
+| GitHub | GitHub OAuth | Repositories, issues, pull requests | 8091 |
+| Notion REST | Notion OAuth | Pages, databases, search | 8092 |
 
----
+Available tools depend on [connector registration](../../src/lib/connectors/connector-registry.ts), provider grants and category configuration.
 
 ## Architecture
 
@@ -168,34 +161,11 @@ When a user disconnects:
 
 ### At Rest
 
-All OAuth tokens are encrypted using AES-256-GCM before storage in PostgreSQL:
-
-```
-user_connected_accounts
-├── access_token   → ENCRYPTED (AES-256-GCM)
-├── refresh_token  → ENCRYPTED (AES-256-GCM)
-├── scopes         → PLAINTEXT (space-delimited)
-├── token_expiry   → PLAINTEXT (ISO 8601 timestamp or NULL)
-└── revoked        → PLAINTEXT (boolean)
-```
-
-Encryption uses `DATA_SOURCE_ENCRYPTION_KEY` from environment. Tokens are
-decrypted only when fetched by the vault endpoint for connector use.
+Set `DATA_SOURCE_ENCRYPTION_KEY` to an independent 64-character hexadecimal secret before connecting any account. Preserve this key with the protected recovery configuration. The [legacy account store](../../src/lib/db/compat/connected-accounts.ts) uses [safeEncrypt](../../src/lib/encryption.ts), which can store plaintext when the key is absent. Adding the key does not retroactively encrypt those rows. Review legacy connections and reconnect as needed. Strict Drive reads require usable encrypted credentials and explicit grants.
 
 ### In Transit
 
-- OAuth token exchange: HTTPS to provider (GitHub, Notion)
-- Vault endpoint: internal Docker network (http://app:3000 → connector container)
-- Connector ↔ Provider API: HTTPS
-
-### In Memory
-
-- Connectors cache decrypted access tokens in a `Map<string, Token>` with TTL
-- GitHub/Notion tokens (never expire): cached for 24 hours
-- Google/Microsoft tokens (1h expiry): cached until 60s before expiry
-- Negative cache (no connected account): 30 seconds
-
----
+Use HTTPS for provider exchanges. Keep the connector and [vault](../../src/app/api/connectors/vault/tokens/route.ts) on a trusted internal network. Check the shared bearer secret and signed user identity. Treat logs, configuration and in-memory token caches as sensitive. Verify revocation and expiry with the selected connector.
 
 ## Admin Setup
 
@@ -212,37 +182,20 @@ For each connector you want to enable, register an OAuth application:
 
 ### 2. Configure Environment Variables
 
-```bash
-# Required for each connector you enable:
-GITHUB_CLIENT_ID=your_github_client_id
-GITHUB_CLIENT_SECRET=your_github_client_secret
-GITHUB_CONNECTOR_BEARER_TOKEN=$(openssl rand -hex 32)
+Use [the environment template](../../.env.example). Generate each independent secret with `openssl rand -hex 32` and save the resulting value in the appropriate environment. Compose does not run command substitutions written in a dotenv file.
 
-NOTION_CLIENT_ID=your_notion_client_id
-NOTION_CLIENT_SECRET=your_notion_client_secret
-NOTION_CONNECTOR_BEARER_TOKEN=$(openssl rand -hex 32)
-
-
-# Shared across all connectors:
-CONNECTOR_HMAC_SECRET=$(openssl rand -hex 32)
-DATA_SOURCE_ENCRYPTION_KEY=$(openssl rand -hex 32)
-```
+- For per-user access configure `CONNECTOR_HMAC_SECRET`, `DATA_SOURCE_ENCRYPTION_KEY` and the internal `APP_BASE_URL`.
+- For GitHub set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `GITHUB_CONNECTOR_BEARER_TOKEN`.
+- For Notion REST set `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` and `NOTION_CONNECTOR_BEARER_TOKEN`.
+- For the Drive bridge check `CONNECTOR_BEARER_TOKEN`, the Google or Microsoft registration and the [deployment requirements](../tech/INFRASTRUCTURE.md#start-and-verify).
 
 ### 3. Enable Docker Profiles
 
-New connectors use Docker Compose profiles. Add to `COMPOSE_PROFILES`:
-
-```bash
-# Enable specific connectors:
-COMPOSE_PROFILES=postgres,qdrant,github,notion
-
-# Or enable all:
-COMPOSE_PROFILES=postgres,qdrant,github,notion
-```
+Add `github` or `notion` to the existing profiles as needed. For example, `COMPOSE_PROFILES=postgres,qdrant,github,notion` enables both alongside the bundled stores. Preserve any other active profiles. Rebuild the selected scope and check connector health.
 
 ### 4. Assign Categories
 
-After `make up`, go to **Admin → Function APIs**. Each connector auto-registers
+After deployment, go to **Admin → Tools → API**. Each connector auto-registers
 as a Function API config (e.g., "GitHub Connector"). Assign it to the categories
 (workspaces) where you want those tools available.
 
@@ -281,8 +234,8 @@ as a Function API config (e.g., "GitHub Connector"). Assign it to the categories
 
 Connector tools are automatically discovered and registered at app startup:
 
-1. `initializeTools()` in [`src/lib/tools.ts`](../src/lib/tools.ts) calls `syncConnectorTools()`
-2. For each provider in [`src/lib/connectors/provider-meta.ts`](../src/lib/connectors/provider-meta.ts):
+1. `initializeTools()` in [`src/lib/tools.ts`](../../src/lib/tools.ts) calls `syncConnectorTools()`
+2. For each provider in [`src/lib/connectors/provider-meta.ts`](../../src/lib/connectors/provider-meta.ts):
    - Pings `GET /health` on the connector container
    - If healthy, fetches `GET /tools` to get OpenAI function schemas
    - Builds `endpointMappings` automatically from tool names
@@ -298,7 +251,7 @@ Connector tools are automatically discovered and registered at app startup:
 Connector tools are scoped to workspace categories via the `function_api_categories`
 join table. A superuser can:
 
-1. Go to **Admin → Function APIs**
+1. Go to **Admin → Tools → API**
 2. Select a connector config (e.g., "GitHub Connector")
 3. Assign it to specific categories
 4. Only users in those categories see the connector's tools
@@ -395,7 +348,7 @@ The connector container isn't running. Check:
 
 1. Verify connector is healthy: `curl http://github-connector:8091/health`
 2. Check if `function_api_configs` row exists with correct tools
-3. Ensure the workspace's categories are assigned to the connector in Admin → Function APIs
+3. Ensure the workspace's categories are assigned to the connector in Admin → Tools → API
 
 ### "RECONNECT_REQUIRED" error in chat
 

@@ -136,6 +136,120 @@ async function testModels(page) {
     'React model selector: two new chats, explicit choice, strict mode, empty catalog, default and retired override passed',
   );
 }
+async function testDraftControls(page) {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import { createRoot } from 'react-dom/client';
+        import Projects from './src/app/(workspace)/projects/page';
+        createRoot(document.getElementById('root')).render(<Projects/>);
+      `,
+      resolveDir: process.cwd(),
+      loader: 'tsx',
+    },
+    bundle: true,
+    write: false,
+    jsx: 'automatic',
+    platform: 'browser',
+    plugins: [
+      {
+        name: 'test-router',
+        setup(builder) {
+          builder.onResolve({ filter: /^next\/(link|navigation)$/ }, ({ path }) => ({
+            path,
+            namespace: 'router',
+          }));
+          builder.onLoad({ filter: /.*/, namespace: 'router' }, () => ({
+            contents: 'export const useRouter=()=>({}); export default "a";',
+          }));
+        },
+      },
+    ],
+  });
+  const p = { id: 'project', name: 'Test dashboard', version: 2, instructions: '' };
+  const site = {
+    id: 'example',
+    subdomain: 'example',
+    name: 'Earlier Site',
+    stage: 'preview',
+    linked: true,
+    private_preview: true,
+    draft_revision: 'old',
+    version: 3,
+    required: false,
+  };
+  const info = {
+    p,
+    sites: [site],
+    dev: true,
+    prototypes: false,
+    draftBlock: 'Dev file changes are disabled.',
+    reviews: [],
+    chats: [],
+    available: [],
+    files: [],
+    candidates: [],
+    activity: [],
+    design: { approved: 'today', revision: 1, model: operations(), source: 'Design.xlsx v1' },
+    report: { passed: true, checks: [] },
+  };
+  const actions = [];
+  await page.route('https://projects.test/**', async (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (url.pathname === '/projects')
+      return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' });
+    if (req.method() === 'POST') {
+      actions.push(req.postDataJSON());
+      Object.assign(site, { required: true, head: 'new', draft_revision: 'new', revision: 1, version: 4 });
+      p.version++;
+      return route.fulfill({ json: { saved: true } });
+    }
+    return route.fulfill({ json: url.searchParams.has('id') ? info : { projects: [p] } });
+  });
+  const mountProject = async () => {
+    await page.goto('https://projects.test/projects?id=project');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await page.getByRole('link', { name: 'Earlier Site' }).waitFor();
+  };
+  await mountProject();
+  await page.getByText(/Dev file changes are disabled/).waitFor();
+  assert.equal(await page.getByText('Rebuild private Site from design').count(), 0);
+  info.prototypes = true;
+  info.draftBlock = undefined;
+  await mountProject();
+  await page.getByText('Rebuild private Site from design').click();
+  await page.getByText(/replaces the entire draft/).waitFor();
+  assert.equal(actions.length, 0);
+  await page.getByRole('button', { name: 'Replace draft with dashboard' }).click();
+  await page.getByRole('button', { name: 'Run browser tests' }).waitFor();
+  assert.deepEqual(actions, [
+    {
+      action: 'refreshSite',
+      id: 'project',
+      version: 2,
+      revision: 1,
+      site: 'example',
+      draft: 'old',
+      siteVersion: 3,
+      mode: 'adopt',
+    },
+  ]);
+  await page.getByText('Refresh dashboard code').click();
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes('/api/projects?id=project')),
+    page.getByRole('button', { name: 'Refresh private draft' }).click(),
+  ]);
+  assert.equal(actions[1]?.mode, 'refresh');
+  assert.equal(actions[1]?.draft, 'new');
+  site.draft_revision = 'manual';
+  await mountProject();
+  await page.getByText(/Edited in Sites/).waitFor();
+  assert.equal(await page.getByText('Refresh dashboard code').count(), 0);
+  console.log(
+    'Project controls: disabled access, opt-in conversion, refresh and manual edit protection passed',
+  );
+}
 async function run() {
   const browser = await chromium.launch();
   try {
@@ -164,7 +278,8 @@ async function run() {
         out = f.locator('#answer');
       const cases = scenarios(model);
       for (const [i, c] of cases.entries()) {
-        await f.locator('#entity').selectOption({ value: c.scope });
+        const entity = f.locator('#entity');
+        if ((await entity.inputValue()) !== c.scope) await entity.selectOption({ value: c.scope });
         await q.fill(c.question);
         if (i % 2) await q.press('Enter');
         else await f.locator('#ask button').click();
@@ -172,8 +287,7 @@ async function run() {
         for (const term of c.expected) assert.ok(answer.includes(term), c.question + ' → ' + answer);
       }
       if (make === pilot) {
-        await q.fill('What about Bank B in Q2 2026?');
-        await q.press('Enter');
+        // The final scenario leaves the dashboard on Bank B in Q2.
         await q.fill('What if both banks lose 20% of capital?');
         await f.locator('#ask button').click();
         assert.match(await out.innerText(), /Q2 2026 .*23\.12%/);
@@ -183,6 +297,7 @@ async function run() {
     await testForm(page);
     assert.deepEqual(requests, []);
     await testModels(page);
+    await testDraftControls(page);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

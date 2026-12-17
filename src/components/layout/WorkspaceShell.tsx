@@ -5,9 +5,10 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Files, FolderOpen, HelpCircle, LogOut, Menu, Settings, User, X } from 'lucide-react';
+import { Files, FolderOpen, HelpCircle, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, User, X } from 'lucide-react';
 import BotIcon from '@/components/ui/BotIcon';
 import TaskCenter from '@/components/chat/TaskCenter';
+import ChatSplitter, { clampWidth, DIVIDER, MIN_ARTIFACTS, MIN_CHAT, useLayoutWidth, usePanelPreference } from './ChatSplitter';
 import WorkspaceNav from './WorkspaceNav';
 
 const ChatWorkspace = dynamic(() => import('./ChatWorkspace'));
@@ -22,6 +23,12 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
   const [menu, setMenu] = useState(false);
   const [thread, setThread] = useState<string>();
   const chat = pathname === '/chat';
+  const [layoutRef, width] = useLayoutWidth();
+  const navigation = usePanelPreference('navigation');
+  const maxNavigation = Math.max(168, Math.min(352, width - MIN_CHAT - MIN_ARTIFACTS - 2 * DIVIDER));
+  const defaultNavigation = clampWidth(width * 0.21, 192, 272);
+  const navWidth = clampWidth(navigation.width ?? defaultNavigation, 168, maxNavigation);
+  const navHidden = chat && navigation.collapsed && width >= 768;
   const [visited, setVisited] = useState(chat);
   const role = (session?.user as {role?:string})?.role;
   const admin = role === 'admin' || role === 'super_admin';
@@ -47,6 +54,13 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
   }}>
     <header className="pt-[env(safe-area-inset-top)] sticky top-0 z-30 border-b border-slate-200 bg-white">
       <div className="flex h-[55px] items-center gap-4 px-4 md:h-[63px] md:px-6">
+        {chat && <button type="button" aria-controls="workspace-navigation" aria-expanded={!navHidden}
+          aria-label={navHidden ? 'Show navigation' : 'Hide navigation'}
+          title={navHidden ? 'Show navigation' : 'Hide navigation'}
+          className="hidden size-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 md:grid"
+          onClick={() => navigation.change(navigation.width, !navHidden)}>
+          {navHidden ? <PanelLeftOpen size={19}/> : <PanelLeftClose size={19}/>}
+        </button>}
         <Link href="/chat" className="flex min-w-0 items-center gap-2 text-lg font-bold tracking-tight">
           <BotIcon iconKey={icon} size={24} className="shrink-0 text-blue-600"/>
           <span className="truncate">{brand}</span>
@@ -58,8 +72,9 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
         </button>
       </div>
     </header>
-    <div className="flex min-w-0 flex-col md:flex-row">
-      <aside className="z-20 flex shrink-0 flex-col border-slate-200 bg-slate-50 md:sticky md:top-[calc(4rem+env(safe-area-inset-top))] md:h-[calc(100dvh-4rem-env(safe-area-inset-top))] md:w-[clamp(12rem,21vw,17rem)] md:overflow-y-auto md:border-r md:p-4">
+    <div ref={layoutRef} className="flex min-w-0 flex-col md:flex-row">
+      <aside id="workspace-navigation" style={chat && width >= 768 ? {width:navWidth, display:navHidden ? 'none' : undefined} : undefined}
+        className="z-20 flex shrink-0 flex-col border-slate-200 bg-slate-50 md:sticky md:top-[calc(4rem+env(safe-area-inset-top))] md:h-[calc(100dvh-4rem-env(safe-area-inset-top))] md:w-[clamp(12rem,21vw,17rem)] md:overflow-y-auto md:border-r md:p-4">
         <WorkspaceNav pathname={pathname} thread={thread}/>
         <div id="workspace-actions" className={(menu?'flex':'hidden')+' absolute inset-x-0 top-[calc(7.25rem+env(safe-area-inset-top))] max-h-[65dvh] flex-1 flex-col overflow-y-auto border-b bg-slate-50 px-4 pb-3 shadow-md md:static md:flex md:max-h-none md:overflow-visible md:border-0 md:p-0 md:shadow-none'}>
           <p className="mb-1 mt-5 px-2 text-xs font-medium uppercase tracking-widest text-slate-500 md:mt-8">Shared workspace</p>
@@ -78,10 +93,13 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
           </div>
         </div>
       </aside>
+      {chat && !navHidden && <ChatSplitter side="left" label="Resize navigation" controls="workspace-navigation"
+        width={navWidth} min={168} max={maxNavigation} onResize={navigation.change} />}
       <div className="min-w-0 flex-1">
         {/* Keep the thread, streaming response and canvas alive across workspace routes. */}
         {(visited || chat) && <div hidden={!chat}>
-          <ChatWorkspace scope={scope} visible={chat} onThreadChange={setThread}/>
+          <ChatWorkspace scope={scope} visible={chat} onThreadChange={setThread}
+            defaultPanelArea={navHidden ? width : width - defaultNavigation - DIVIDER}/>
         </div>}
         {children}
       </div>

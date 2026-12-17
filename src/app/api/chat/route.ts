@@ -1,3 +1,4 @@
+import {deckTask} from '@/lib/pptxgen/turn';
 import { readEffort } from '@/lib/effort';
 import { NextRequest, NextResponse } from 'next/server';
 import { strictChatGate } from '@/lib/connectors/strict-chat';
@@ -147,7 +148,8 @@ export async function POST(request: NextRequest) {
 
     // ── Resolve Auto model selection ──
     // Non-streaming route doesn't handle images, so hasImages is always false.
-    if (isAutoSentinel(effectiveModel)) {
+    const autoDeckModel=isAutoSentinel(effectiveModel);
+    if (autoDeckModel) {
       try {
         const estimatedTokens = countTokens(message)
           + conversationHistory.reduce((sum, m) => sum + countTokens(m.content || ''), 0);
@@ -171,6 +173,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    if(deckTask(message))console.info('[Presentation] selection',{entry:'chat',auto:autoDeckModel,model:effectiveModel});
     if (!effectiveModel) {
       return NextResponse.json({ error: 'Choose a model on an enabled route.' }, { status: 503 });
     }

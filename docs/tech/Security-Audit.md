@@ -1,9 +1,11 @@
 # 🔐 Security Audit Report — ai-assistant
 
-**Audit Date:** 2026-05-22  
-**Fixes Applied:** 2026-05-23  
-**Last Updated:** 2026-05-23  
-**Auditor:** Security Architecture Team  
+> Historical audit from May 2026. Findings, scores and review dates below belong to that assessment. They do not establish the security status of the current build.
+
+**Audit Date:** 2026-05-22
+**Fixes Applied:** 2026-05-23
+**Last Updated:** 2026-05-23
+**Auditor:** Security Architecture Team
 **Status:** ✅ **14 of 16 findings resolved** (87.5% closure rate)
 
 ---
@@ -96,7 +98,7 @@ The application is suitable for production deployment with documented mitigation
 - **Status:** ❌ **CLOSED (FALSE POSITIVE)**
 - **File:** `src/lib/encryption.ts`
 - **Description:** Audit claimed "weak or short key" and "static/predictable IV pattern".
-- **Validation:** 
+- **Validation:**
   - Key: Enforces exactly 64 hex characters = 32 bytes = 256 bits (proper AES-256)
   - IV: Generated with `crypto.randomBytes(12)` for every encryption operation (not static)
   - Key stretching: Not needed for environment-variable-supplied 256-bit key with full entropy
@@ -161,7 +163,7 @@ The application is suitable for production deployment with documented mitigation
 - **File:** `src/app/api/chat/route.ts`, `src/app/api/chat/stream/route.ts`
 - **Description:** No per-user or per-IP rate limiting on authenticated chat endpoints.
 - **Impact:** Single authenticated user can hammer LLM API indefinitely, causing DoS and uncontrolled API costs.
-- **Remediation:** 
+- **Remediation:**
   - Created `src/lib/rate-limiter.ts` with Redis-backed sliding-window limiter
   - Integrated into both chat POST handlers
   - Limits: 30 requests/minute (non-streaming), 15 requests/minute (streaming)
@@ -381,16 +383,16 @@ For full architecture, operations, and rollback guidance, see [AI & API Setup Re
 ## Appendix: False Positives
 
 ### C-6: Encryption Key Derivation Weakness (FALSE)
-**Claim:** "Weak or short key" and "static/predictable IV pattern"  
-**Reality:** AES-256 with random IV per operation  
+**Claim:** "Weak or short key" and "static/predictable IV pattern"
+**Reality:** AES-256 with random IV per operation
 **Technical Details:**
 - Key: 64 hex chars = 32 bytes = 256 bits (proper AES-256)
 - IV: `crypto.randomBytes(12)` called for every encryption (not static)
 - Key stretching: Not needed for environment-variable-supplied 256-bit key
 
 ### H-10: YouTube SSRF (FALSE)
-**Claim:** "YouTube transcript/metadata fetching constructs and follows URLs without validating the final resolved destination"  
-**Reality:** Code extracts video ID only; never fetches user-supplied URLs  
+**Claim:** "YouTube transcript/metadata fetching constructs and follows URLs without validating the final resolved destination"
+**Reality:** Code extracts video ID only; never fetches user-supplied URLs
 **Technical Details:**
 - `extractYouTubeTranscript()` uses regex to extract `videoId`
 - Calls structured API endpoints (Supadata, YoutubeTranscript npm package)
@@ -413,5 +415,5 @@ All fixes have been:
 
 For security questions or to report new vulnerabilities, contact the security architecture team.
 
-**Last Updated:** 2026-05-23  
+**Last Updated:** 2026-05-23
 **Next Review:** 2026-08-23 (quarterly)

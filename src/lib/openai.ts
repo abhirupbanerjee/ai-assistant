@@ -1,3 +1,4 @@
+import {exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
 import { getRequestContext } from './request-context';
@@ -1132,7 +1133,7 @@ async function streamOneCompletion(
   onThinkingChunk?: (text: string) => void,
   interChunkTimeoutMsOverride?: number,
   firstChunkTimeoutMsOverride?: number,
-): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; thinkingContent: string | null; totalTokens: number }> {
+): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; thinkingContent: string | null; totalTokens: number; usage?:unknown; plainRetry?:boolean }> {
   const controller = new AbortController();
   // OpenAI SDK v6+ silently swallows AbortError in its stream iterator
   // (returns instead of throwing), so we track abort state explicitly
@@ -1166,6 +1167,7 @@ async function streamOneCompletion(
 
   let content = '';
   let thinkingContent = '';
+  let streamUsage:unknown;
   let streamTotalTokens = 0;
   const thinkState = { inThink: false, tagBuf: '' };
   let outputStarted = false;
@@ -1183,6 +1185,7 @@ async function streamOneCompletion(
 
       // Capture usage from final chunk (sent when include_usage is true)
       if (chunk.usage) {
+        streamUsage=chunk.usage;
         recordProjectUsage(chunk.usage);
         streamTotalTokens = chunk.usage.total_tokens;
       }
@@ -1258,7 +1261,7 @@ async function streamOneCompletion(
         }))
       : undefined;
 
-  return { content: content || null, tool_calls, thinkingContent: thinkingContent || null, totalTokens: streamTotalTokens };
+  return { content: content || null, tool_calls, thinkingContent: thinkingContent || null, totalTokens: streamTotalTokens, usage:streamUsage };
 }
 
 type StreamCompletionResult = Awaited<ReturnType<typeof streamOneCompletion>>;
@@ -1289,7 +1292,7 @@ async function streamOneCompletionWithThinkingRetry(
         onChunk,
         onThinkingChunk,
         interChunkTimeoutMsOverride,
-      );
+      ).then(result=>({...result,plainRetry:true}));
     }
     const currentTemp = params.temperature;
     if (isTemperatureParamError(error) && currentTemp != null) {
@@ -1646,7 +1649,7 @@ async function streamOllamaCloudCompletion(
   onThinkingChunk?: (text: string) => void,
   interChunkTimeoutMsOverride?: number,
   firstChunkTimeoutMsOverride?: number,
-): Promise<{ content: string | null; tool_calls: undefined; thinkingContent: string | null; totalTokens: number }> {
+): Promise<{ content: string | null; tool_calls: undefined; thinkingContent: string | null; totalTokens: number; usage?:unknown }> {
   const controller = new AbortController();
   let wasAborted = false;
 
@@ -1842,6 +1845,11 @@ export async function generateResponseWithTools(
   // Use the same catalog-capped output allowance that was reserved above.
   const effectiveMaxTokens = requestBudget.maxOutputTokens;
 
+  const reusedEvidence = enableTools ? exportRetryEvidence(userMessage, conversationHistory) : '';
+  const isDeck = enableTools && (!!reusedEvidence || deckTask(userMessage));
+  if (isDeck)
+    systemPrompt +=
+      '\nFor presentation research, use targeted extracts from primary sources. Stop when the requested facts reconcile. Never guess source URLs. Reuse evidence on export retries and report gaps. Reserve calls for pptx_gen and any correction.';
   const browserContext = getRequestContext();
   browserContext.browserModel = effectiveModel;
   const chatTurn = browserContext.userMessage === userMessage && browserContext.browserMode &&
@@ -2053,6 +2061,18 @@ export async function generateResponseWithTools(
       toolChoiceAppliedByRouting = true;
     }
   }
+  const exportOnly = !!(
+    reusedEvidence &&
+    !continuing &&
+    !desktopOnly &&
+    !cloudOnly &&
+    !activeBrowser &&
+    !toolChoiceAppliedByRouting &&
+    tools?.some((t) => t.function.name === 'pptx_gen')
+  );
+  if (exportOnly && tools) {
+    tools = tools.filter((t) => !researchTool(t.function.name));
+  }
   const directPdf = !continuing && !desktopOnly && !cloudOnly && directPdfRequest(userMessage) &&
     tools?.some(tool => tool.function.name === 'doc_gen');
   if (directPdf) {
@@ -2131,7 +2151,7 @@ export async function generateResponseWithTools(
   }
 
   // Format user message with proper context ordering (follow-up hint, summary, RAG)
-  const textContent = formatUserMessage(ctx, truncatedContext, userMessage);
+  const textContent = formatUserMessage(ctx, truncatedContext, userMessage)+reusedEvidence;
 
   if (images && images.length > 0) {
     // Determine image handling strategy based on capabilities
@@ -2283,6 +2303,25 @@ export async function generateResponseWithTools(
   if (directPdf && emitChunk) callbacks = {...callbacks, onChunk: undefined};
   let responseMessage: StreamCompletionResult & ToolCompletionStateCarrier;
   let accumulatedTokens = 0;
+  const deckTurn = !!(isDeck && tools?.some((t) => t.function.name === 'pptx_gen'));
+  const evidence = deckResearch();
+  let pendingDeckError = '';
+  let deckCalls = 0;
+  const started = Date.now();
+  const recordCall = (round: number) => {
+    if (!deckTurn) return;
+    const names = responseMessage.tool_calls?.map((c) => c.function.name) ?? [];
+    logger.info('[Presentation] provider usage', {
+      model: effectiveModel,
+      requested: browserContext.effort?.mode ?? null,
+      effective: responseMessage.plainRetry ? {} : thinkingProfile.requestParams,
+      round,
+      elapsedMs: Date.now() - started,
+      stage: names.includes('pptx_gen') ? 'generation' : names.some(researchTool) ? 'research' : 'response',
+      ...providerCounts(responseMessage.usage, responseMessage.totalTokens),
+      research: evidence.stats(),
+    });
+  };
 
   if (useAnthropicDirect && anthropicClient) {
     const anthropicResult = await streamAnthropicCompletion(
@@ -2340,7 +2379,7 @@ export async function generateResponseWithTools(
       content: mistralResult.content,
       tool_calls: mistralResult.tool_calls as any,
       thinkingContent: mistralResult.thinkingContent,
-      totalTokens: mistralResult.totalTokens,
+      usage: mistralResult.usage, totalTokens: mistralResult.totalTokens,
     };
     accumulatedTokens += mistralResult.totalTokens;
   } else if (useGeminiDirect) {
@@ -2368,7 +2407,7 @@ export async function generateResponseWithTools(
       content: geminiResult.content,
       tool_calls: geminiResult.tool_calls as any,
       thinkingContent: geminiResult.thinkingContent,
-      totalTokens: geminiResult.totalTokens,
+      usage: geminiResult.usage, totalTokens: geminiResult.totalTokens,
     };
     accumulatedTokens += geminiResult.totalTokens;
   } else if (useOpenAIDirect) {
@@ -2392,7 +2431,7 @@ export async function generateResponseWithTools(
       content: openaiResult.content,
       tool_calls: openaiResult.tool_calls,
       thinkingContent: openaiResult.thinkingContent,
-      totalTokens: openaiResult.totalTokens,
+      usage: openaiResult.usage, totalTokens: openaiResult.totalTokens,
     });
     accumulatedTokens += openaiResult.totalTokens;
   } else {
@@ -2400,6 +2439,7 @@ export async function generateResponseWithTools(
     accumulatedTokens += responseMessage.totalTokens;
   }
 
+  recordCall(0);
   // Tool call loop (max iterations to prevent runaway)
   // Load tool call limits from DB (defaults: 50 total, 10 per tool)
   const { maxTotalToolCalls, maxPerToolCalls } = await getLimitsSettings();
@@ -2432,7 +2472,7 @@ export async function generateResponseWithTools(
   // Check if this model supports parallel tool execution
   const parallelToolCapable = await isModelParallelToolCapable(effectiveModel);
 
-  while (responseMessage.tool_calls && totalToolCalls < maxTotalToolCalls && !terminalToolSucceeded) {
+  while (responseMessage.tool_calls && (!deckTurn || iterations < maxTotalToolCalls) && totalToolCalls < maxTotalToolCalls && !terminalToolSucceeded) {
     iterations++;
     logger.debug(`Tool call iteration ${iterations}, total calls ${totalToolCalls}/${maxTotalToolCalls}`);
 
@@ -2488,16 +2528,60 @@ export async function generateResponseWithTools(
           }
         }
         if (toolName === 'doc_gen' || toolName === 'xlsx_gen' || toolName === 'pptx_gen') {
-          const expected = directPdf ? 'pdf' : toolName === 'xlsx_gen' ? 'xlsx' : toolName === 'pptx_gen' ? 'pptx' : undefined;
+          const expected = directPdf
+            ? 'pdf'
+            : toolName === 'xlsx_gen'
+              ? 'xlsx'
+              : toolName === 'pptx_gen'
+                ? 'pptx'
+                : undefined;
           const id = String(parsed.document?.id);
-          if (!parsed.success || parsed.error || parsed.errorCode ||
-              !validDocumentReceipt(parsed.document, expected) || deliveredDocumentIds.has(id)) {
-            deliveryError = 'I could not verify a new document for this request. Please retry the document export.';
-            terminalToolSucceeded = true;
-            result = JSON.stringify({success:false,error:deliveryError,errorCode:'DOCUMENT_UNAVAILABLE'});
-            Object.assign(parsed, JSON.parse(result));
-            delete parsed.document;
+          if (
+            !parsed.success ||
+            parsed.error ||
+            parsed.errorCode ||
+            !validDocumentReceipt(parsed.document, expected) ||
+            deliveredDocumentIds.has(id)
+          ) {
+            const deckFailure =
+              toolName === 'pptx_gen' &&
+              parsed.success === false &&
+              !parsed.document &&
+              typeof parsed.requestId === 'string' &&
+              typeof parsed.error === 'string';
+            const message = deckFailure
+              ? parsed.error + ' Reference ' + parsed.requestId + '.'
+              : 'I could not verify a new document for this request. Check existing attachments before retrying.';
+            if (
+              deckFailure &&
+              parsed.retryable === true &&
+              deckCalls === 1 &&
+              ['INVALID_INPUT', 'SLIDE_LAYOUT'].includes(parsed.errorCode) &&
+              ['plan', 'render'].includes(parsed.stage) &&
+              totalToolCalls < maxTotalToolCalls
+            ) {
+              pendingDeckError = message;
+              // Reuse this turn's evidence. A corrective call may only repair the deck.
+              tools = tools?.filter((t) => t.function.name === 'pptx_gen');
+              completionParams.tools = tools;
+              result = JSON.stringify({
+                ...parsed,
+                suggestion:
+                  'Correct the slide once and call pptx_gen again. Keep the same evidence and do not research again.',
+              });
+            } else {
+              deliveryError = message;
+              terminalToolSucceeded = true;
+              result = JSON.stringify({
+                success: false,
+                error: message,
+                errorCode: deckFailure ? parsed.errorCode : 'DOCUMENT_UNAVAILABLE',
+              });
+              Object.assign(parsed, JSON.parse(result));
+              delete parsed.document;
+            }
           } else {
+            if (toolName === 'pptx_gen') pendingDeckError = '';
             deliveredDocumentIds.add(id);
           }
         }
@@ -2699,6 +2783,13 @@ export async function generateResponseWithTools(
           }
         }
       } catch {
+        if (toolName==='pptx_gen') {
+          deliveryError='I could not verify a PowerPoint receipt. Check existing attachments before retrying.';
+          terminalToolSucceeded=true;
+          success=false;
+          errorMsg=deliveryError;
+          result=JSON.stringify({success:false,error:deliveryError,errorCode:'DOCUMENT_UNAVAILABLE'});
+        }
         logger.debug(`Tool ${toolName} returned non-JSON result, treating as text response`);
       }
 
@@ -2786,13 +2877,58 @@ export async function generateResponseWithTools(
     };
 
     // ── Execute tool calls: sequential or parallel based on model capability ──
-    const useParallel = parallelToolCapable && responseMessage.tool_calls.length > 1;
+    const useParallel =
+      parallelToolCapable &&
+      responseMessage.tool_calls.length > 1 &&
+      !responseMessage.tool_calls.some((c) => c.function.name === 'pptx_gen');
+    const deckInBatch = new Set<string>();
+    const researchLimit = deckTurn ? Math.min(12, Math.max(0, maxTotalToolCalls - 1)) : Infinity;
+    const limitFor = (name: string) =>
+      deckTurn && researchTool(name)
+        ? pendingDeckError || exportOnly
+          ? 0
+          : researchLimit
+        : maxTotalToolCalls;
+    const execute = async (name: string, raw: string) => {
+      const invoke = (args: string) => executeTool(name, args, toolConfigOverrides.get(name), threadId);
+      if (name === 'pptx_gen') {
+        deckCalls++;
+        logger.info('[Presentation] export attempt', {
+          model: effectiveModel,
+          attempt: deckCalls,
+          round: iterations,
+        });
+      }
+      return deckTurn ? evidence.run(name, raw, invoke) : invoke(raw);
+    };
 
     if (!useParallel) {
       // ── Sequential path (existing behavior) ──
       for (const toolCall of responseMessage.tool_calls) {
         const toolName = toolCall.function.name;
 
+        if (toolName === 'pptx_gen') {
+          if (
+            deckInBatch.has(toolCall.function.arguments) ||
+            (deckInBatch.size > 0 && pendingDeckError) ||
+            deliveryError
+          ) {
+            const content = 'Skipped the duplicate or blocked export. Check the preceding result.';
+            messages.push({ role: 'tool', tool_call_id: toolCall.id, content });
+            if (useAnthropicDirect)
+              anthropicToolResults.push({ type: 'tool_result', tool_use_id: toolCall.id, content });
+            continue;
+          }
+          deckInBatch.add(toolCall.function.arguments);
+        }
+        if (deckTurn && totalToolCalls >= limitFor(toolName) && toolName !== 'request_clarification') {
+          const content =
+            'Research budget reached. Use the collected evidence, identify gaps and generate the presentation now.';
+          messages.push({ role: 'tool', tool_call_id: toolCall.id, content });
+          if (useAnthropicDirect)
+            anthropicToolResults.push({ type: 'tool_result', tool_use_id: toolCall.id, content });
+          continue;
+        }
         // Per-tool and total call limit checks (skip meta-tools)
         if (toolName !== 'request_clarification') {
           const toolCount = toolCallCounts.get(toolName) ?? 0;
@@ -2823,8 +2959,7 @@ export async function generateResponseWithTools(
         let errorMsg: string | undefined;
 
         try {
-          const configOverride = toolConfigOverrides.get(toolName);
-          result = await executeTool(toolName, toolCall.function.arguments, configOverride, threadId);
+          result = await execute(toolName, toolCall.function.arguments);
         } catch (error) {
           success = false;
           errorMsg = error instanceof Error ? error.message : 'Unknown error';
@@ -2869,8 +3004,8 @@ export async function generateResponseWithTools(
           continue;
         }
 
-        if (totalToolCalls >= maxTotalToolCalls) {
-          const limitMsg = `Total tool call limit reached (${maxTotalToolCalls}). Cannot execute more tools.`;
+        if (totalToolCalls >= limitFor(toolName)) {
+          const limitMsg = deckTurn?"Use collected evidence and generate the presentation now.": `Total tool call limit reached (${maxTotalToolCalls}). Cannot execute more tools.`;
           messages.push({ role: 'tool', tool_call_id: tc.id, content: limitMsg });
           if (useAnthropicDirect) {
             anthropicToolResults.push({ type: 'tool_result', tool_use_id: tc.id, content: limitMsg });
@@ -2893,10 +3028,9 @@ export async function generateResponseWithTools(
       const parallelResults = await Promise.allSettled(
         validCalls.map(async (tc) => {
           const startTime = Date.now();
-          const configOverride = toolConfigOverrides.get(tc.function.name);
           logger.info(`[Tools] Executing tool (parallel): ${tc.function.name}`);
           try {
-            const result = await executeTool(tc.function.name, tc.function.arguments, configOverride, threadId);
+            const result = await execute(tc.function.name,tc.function.arguments);
             return { result, success: true as boolean, errorMsg: undefined as string | undefined, startTime };
           } catch (error) {
             const errorMsg = error instanceof Error ? error.message : 'Unknown error';
@@ -2975,6 +3109,10 @@ export async function generateResponseWithTools(
 
     if (totalToolCalls >= maxTotalToolCalls) break;
 
+    if(deckTurn && (pendingDeckError || totalToolCalls>=researchLimit)){
+      tools=tools?.filter(t=>!researchTool(t.function.name));
+      completionParams.tools=tools;
+    }
     // Phase A (A3): re-budget before EVERY subsequent provider call. Tool
     // results appended above grow the request after the initial check —
     // evict the oldest reloadable tool results (keeping their stubs) when
@@ -3030,7 +3168,7 @@ export async function generateResponseWithTools(
         content: mistralResult.content,
         tool_calls: mistralResult.tool_calls as any,
         thinkingContent: mistralResult.thinkingContent,
-        totalTokens: mistralResult.totalTokens,
+        usage: mistralResult.usage, totalTokens: mistralResult.totalTokens,
       };
       accumulatedTokens += mistralResult.totalTokens;
     } else if (useGeminiDirect) {
@@ -3057,7 +3195,7 @@ export async function generateResponseWithTools(
         content: geminiResult.content,
         tool_calls: geminiResult.tool_calls as any,
         thinkingContent: geminiResult.thinkingContent,
-        totalTokens: geminiResult.totalTokens,
+        usage: geminiResult.usage, totalTokens: geminiResult.totalTokens,
       };
       accumulatedTokens += geminiResult.totalTokens;
     } else if (useOpenAIDirect) {
@@ -3086,9 +3224,10 @@ export async function generateResponseWithTools(
       );
       accumulatedTokens += responseMessage.totalTokens;
     }
+    recordCall(iterations);
   }
 
-  if (!terminalToolSucceeded && totalToolCalls >= maxTotalToolCalls && responseMessage.tool_calls) {
+  if (!terminalToolSucceeded && (totalToolCalls >= maxTotalToolCalls || (deckTurn && iterations>=maxTotalToolCalls)) && responseMessage.tool_calls) {
     logger.warn('[Tools] Max tool call iterations reached');
 
     const maxToolsMsg = 'You have reached the maximum number of tool calls. Based on all the information gathered so far, please provide a complete and helpful response to the original question.';
@@ -3149,7 +3288,7 @@ export async function generateResponseWithTools(
           content: mistralResult.content,
           tool_calls: undefined,
           thinkingContent: mistralResult.thinkingContent,
-          totalTokens: mistralResult.totalTokens,
+          usage: mistralResult.usage, totalTokens: mistralResult.totalTokens,
         };
         accumulatedTokens += mistralResult.totalTokens;
       } else {
@@ -3170,7 +3309,7 @@ export async function generateResponseWithTools(
           content: geminiResult.content,
           tool_calls: undefined,
           thinkingContent: geminiResult.thinkingContent,
-          totalTokens: geminiResult.totalTokens,
+          usage: geminiResult.usage, totalTokens: geminiResult.totalTokens,
         };
         accumulatedTokens += geminiResult.totalTokens;
       }
@@ -3207,6 +3346,7 @@ export async function generateResponseWithTools(
       );
       accumulatedTokens += responseMessage.totalTokens;
     }
+    recordCall(iterations);
   }
 
   // Phase 6.1 — emit inline mermaid fences into BOTH the live content stream
@@ -3242,14 +3382,29 @@ export async function generateResponseWithTools(
       deliveryError = 'No PDF was attached. Retry the export with a model that supports document generation.';
     }
   }
+  deliveryError ||= pendingDeckError;
+  if (
+    deckTurn &&
+    !deliveryError &&
+    !deliveredDocumentIds.size &&
+    (totalToolCalls >= maxTotalToolCalls || iterations >= maxTotalToolCalls)
+  ) {
+    deliveryError =
+      'The tool budget was exhausted before a presentation could be verified. Retry the export with the collected sources.';
+  }
   if (deliveryError) {
     emitChunk?.(deliveryError);
     responseMessage = {...responseMessage, content:deliveryError};
   } else if (terminalToolSucceeded && terminalToolResults.length > 0) {
     const count = terminalToolResults.filter(r => TERMINAL_TOOLS.has(r.toolName)).length;
-    const statusLine = count === 0 ? 'Tool run completed.' : count === 1
-      ? 'Tool run completed — 1 artifact generated below.'
-      : `Tool run completed — ${count} artifacts generated below.`;
+    const decks = terminalToolResults.filter((r) => r.toolName === 'pptx_gen');
+    const statusLine = decks.length
+      ? decks.map((r) => deckStatus(r.parsedResult)).join('\n')
+      : count === 0
+        ? 'Tool run completed.'
+        : count === 1
+          ? 'Tool run completed — 1 artifact generated below.'
+          : `Tool run completed — ${count} artifacts generated below.`;
     logger.info(`[Tools] Terminal turn completed with ${count} artifact(s); streaming status marker (no summary LLM call)`);
     emitChunk?.(statusLine);
     // Ensure responseMessage.content carries the marker so callers that read

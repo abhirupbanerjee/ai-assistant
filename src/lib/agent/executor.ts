@@ -1,3 +1,4 @@
+import {providerCounts} from '../pptxgen/turn';
 /**
  * Executor Agent
  *
@@ -1311,10 +1312,11 @@ Available slide types and required fields:
 
 All slide types support optional "description" and "speakerNotes".
 
-Supply evidence, takeaway and optional jump {label,slide} per slide.
+Supply evidence, takeaway and optional jump {label,slide} per slide. For each figure provide claims as [{label,unit,period,status,value,source}], where status is observed, assumption, calculated or unknown. Calculated figures need inputs, operation (sum, difference, percentChange or ratio) and decimals. Include decisionData with owner, approver, action, fundingRequested and spendingCap when applicable.
 
 Respond with JSON: { "brief":{"audience":"...","purpose":"pitch","decision":"..."}, "title": "...", "slides": [ { "type": "...", "title": "...", ...per-type fields... } ] }`;
   const response = await generateWithModelFallback(executorModel, prompt, { temperature: 0.4,effort:{mode:getRequestContext().effort?.mode??'auto',stage:'plan'} });
+  console.info('[Presentation] provider usage',{model:response.model,stage:'plan',requested:getRequestContext().effort?.mode??'auto',effective:response.effectiveEffort,...providerCounts(response.usage,0)});
 
   try {
     const extracted = extractJSON(response.content);

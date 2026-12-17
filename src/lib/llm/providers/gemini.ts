@@ -324,6 +324,7 @@ export interface GeminiStreamResult {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tool_calls: { id: string; type: 'function'; function: { name: string; arguments: string } }[] | undefined;
   thinkingContent: string | null;
+  usage?: unknown;
   totalTokens: number;
 }
 
@@ -382,6 +383,7 @@ export async function streamGeminiCompletion(
 
   let content = '';
   let thinkingContent = '';
+  let streamUsage: unknown;
   let streamTotalTokens = 0;
   const toolCallMap = new Map<number, { id: string; name: string; arguments: string }>();
 
@@ -418,6 +420,7 @@ export async function streamGeminiCompletion(
       resetTimeout();
 
       if (chunk.usageMetadata?.totalTokenCount) {
+        streamUsage = chunk.usageMetadata;
         streamTotalTokens = chunk.usageMetadata.totalTokenCount;
       }
 
@@ -485,7 +488,7 @@ export async function streamGeminiCompletion(
     content: content || null,
     tool_calls,
     thinkingContent: thinkingContent || null,
-    totalTokens: streamTotalTokens,
+    usage: streamUsage, totalTokens: streamTotalTokens,
   };
 }
 

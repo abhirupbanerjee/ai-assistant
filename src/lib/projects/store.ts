@@ -184,7 +184,9 @@ export async function details(db: Store, a: Actor, id: string, dev: boolean, sit
     : [];
   const sites = sitesEnabled
     ? (
-        await sql`SELECT s.id,s.name,s.subdomain,s.draft_revision,s.version,x.project IS NOT NULL AS linked,x.required,x.head,x.revision,x.report,x.refresh_deck,x.deck_head FROM site_projects s LEFT JOIN project_sites x ON s.id=x.site
+        await sql`SELECT s.id,s.name,s.subdomain,s.draft_revision,s.version,s.stage,
+ (s.stage='preview' AND s.live_revision IS NULL AND s.approved_revision IS NULL AND s.draft_revision IS NOT NULL) AS private_preview,
+ x.project IS NOT NULL AS linked,x.required,x.head,x.revision,x.report,x.refresh_deck,x.deck_head FROM site_projects s LEFT JOIN project_sites x ON s.id=x.site
  WHERE s.owner_id=${p.owner} AND NOT s.deleting AND (x.project IS NULL OR x.project=${p.id}) ORDER BY s.updated_at DESC`.execute(
           db,
         )

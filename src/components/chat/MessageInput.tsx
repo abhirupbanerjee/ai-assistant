@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useRef, useEffect, useCallback, useMemo, memo } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo } from 'react';
 
-import { ArrowUp, Loader2, Square, Bot, Globe, Paperclip, Brain, BookOpen, MessageSquareQuote } from 'lucide-react';
+import { ArrowUp, SlidersHorizontal, Loader2, Square, Bot, Globe, Paperclip, Brain, BookOpen, MessageSquareQuote } from 'lucide-react';
 import BrowserControls from './BrowserControls';
 import VoiceInput from './VoiceInput';
 import PlusMenu from './PlusMenu';
@@ -45,7 +45,7 @@ interface MessageInputProps {
   requireSources: boolean;
   onStartThread: () => Promise<{id: string} | null>;
   onOpenBrowser?: (sessionId:string) => void;
-  onSend: (message: string, mode?: ChatMode, preferences?: ChatPreferences, options?: { artifactComments?: ArtifactComment[] }) => void;
+  onSend: (message: string, mode?: ChatMode, preferences?: ChatPreferences, options?: { artifactComments?: ArtifactComment[] }) => Promise<void>;
   disabled?: boolean;
   threadId: string | null;
   currentUploads: string[];
@@ -222,11 +222,19 @@ const MessageInput = memo(function MessageInput({
 
 
   // Input state management (COMPACT/EXPANDED/FOCUSED-WRITE)
-  const { state: inputState } = useInputState({
+  const { state: adaptiveState } = useInputState({
     value: message,
     isFocused,
     attachmentCount: currentUploads.length,
   });
+
+  // Keep one real textarea mounted throughout the turn, including when
+  // Enter leaves it focused. Only the optional tools fold away.
+  const [showStreamTools, setShowStreamTools] = useState(false);
+  useEffect(() => { if (!isStreaming) setShowStreamTools(false); }, [isStreaming]);
+  const canFold = !welcome && !requireSources && !preferences.desktopGrant && !artifactComments.length && !isUploading;
+  const compact = canFold && (isStreaming ? !showStreamTools : !isFocused && !message && !currentUploads.length);
+  const inputState = compact ? 'compact' : adaptiveState === 'focused-write' ? 'focused-write' : 'expanded';
 
   // Compute active feature badges for ChipSheet collapsed pill
   const activeFeatures = useMemo<ActiveFeatureBadge[]>(() => {
@@ -281,22 +289,26 @@ const MessageInput = memo(function MessageInput({
   }, [inputState]);
 
 
-  // Auto-resize textarea. Mobile grows from one to three lines, then keeps a
-  // fixed height and uses native textarea scrolling. Desktop behavior remains
-  // unchanged.
-  useEffect(() => {
-    if (textareaRef.current) {
-      const maxHeight = isMobile ? 84 : 150;
-      textareaRef.current.style.height = 'auto';
-      const scrollHeight = textareaRef.current.scrollHeight;
-      textareaRef.current.style.height = `${Math.min(scrollHeight, maxHeight)}px`;
-      textareaRef.current.style.overflowY = isMobile
-        ? (scrollHeight > maxHeight ? 'auto' : 'hidden')
-        : '';
-    }
-  }, [message, isMobile]);
+  // Re-wrap when a divider moves or the welcome screen gives way to chat.
+  // Only observe width changes so setting the height cannot create a resize loop.
+  useLayoutEffect(() => {
+    const field = textareaRef.current;
+    if (!field) return;
+    let width = 0;
+    const resize = () => {
+      if (!field.clientWidth || field.clientWidth === width) return;
+      width = field.clientWidth;
+      const limit = isMobile ? 84 : 150;
+      field.style.height = 'auto';
+      field.style.height = Math.min(field.scrollHeight, limit) + 'px';
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(field);
+    return () => observer.disconnect();
+  }, [message, isMobile, welcome, compact]);
 
-  const isSubmitDisabled = disabled || !modelReady;
+  const isSubmitDisabled = disabled || isStreaming || !modelReady;
 
   // Preference change handlers
   const handleWebSearchToggle = useCallback((enabled: boolean) => {
@@ -357,8 +369,12 @@ const MessageInput = memo(function MessageInput({
         maxSlashCommands: MAX_SLASH_COMMANDS,
       });
 
-    onSend(finalMessage, mode, { ...preferences, toolHints, agentMention, pipeline, pipelineMode }, onSendOptions);
+    // Carry any immediately typed follow-up through the new thread ID handoff.
+    if (!threadId) startingThread.current = true;
+    void onSend(finalMessage, mode, { ...preferences, toolHints, agentMention, pipeline, pipelineMode }, onSendOptions)
+      .finally(() => { startingThread.current = false; });
     setMessage('');
+    setIsFocused(false);
     setActiveSlashCommands([]);
     clearDraft();
     // Reset mode to normal after sending
@@ -366,6 +382,7 @@ const MessageInput = memo(function MessageInput({
   }, [
     message,
     isSubmitDisabled,
+    threadId,
     onSend,
     mode,
     preferences,
@@ -410,7 +427,7 @@ const MessageInput = memo(function MessageInput({
     onSend: handleSubmit,
     onTogglePlusMenu: undefined,
     textareaRef: textareaRef as React.RefObject<HTMLTextAreaElement>,
-    disabled: disabled || isMobile || !visible,
+    disabled: isMobile || !visible,
   });
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -473,6 +490,7 @@ const MessageInput = memo(function MessageInput({
       if (focusRemainsInComposer || focusMovedToCategoryDropdown) return;
 
       setIsFocused(false);
+      setShowStreamTools(false);
       onBlur?.();
     }, 0);
   };
@@ -548,16 +566,19 @@ const MessageInput = memo(function MessageInput({
 
   // Unified layout for both mobile and desktop
   return (
-    <div ref={composerRef} className="bg-white pt-2" data-state={inputState}>
+    <div ref={composerRef} className={isStreaming ? 'bg-white pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'bg-white pt-2'}
+      onBlur={handleBlur} data-state={inputState}>
       {/* Screen reader state announcements */}
       <span role="status" aria-live="polite" className="sr-only">
         {stateAnnouncement}
       </span>
-      <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_4px_22px_rgba(30,55,90,0.06)] focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-50 md:p-4 relative">
+      <div className={`relative rounded-2xl border border-slate-200 bg-white shadow-[0_4px_22px_rgba(30,55,90,0.06)] focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-50 ${
+        compact ? 'flex items-center gap-1 py-1.5 pl-3 pr-2' : welcome ? 'p-3 md:p-4' : 'p-3'
+      }`}>
 
         {/* Chip slots: CategoryChip + AttachmentChipsRow + ArtifactComments (visible in EXPANDED state) */}
         {/* On mobile FOCUSED-WRITE, chips are shown in the ChipSheet instead */}
-        {(categoryChipSlot || attachmentChipsSlot || artifactCommentsSlot) && (welcome || inputState !== 'compact') && (
+        {(categoryChipSlot || attachmentChipsSlot || artifactCommentsSlot) && (!compact || artifactComments.length > 0) && (
           <div className="flex flex-wrap items-center gap-2 empty:hidden">
             {/* On mobile focused-write, show ChipSheet collapsed pill instead of inline chips */}
             {isMobile && inputState === 'focused-write' ? (
@@ -725,35 +746,35 @@ const MessageInput = memo(function MessageInput({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           onFocus={handleFocus}
-          onBlur={handleBlur}
+          onClick={() => { if (!isFocused) handleFocus(); }}
           aria-label="Message"
-          placeholder="Ask a question or describe what you need…"
+          placeholder={isStreaming ? 'Draft a follow-up…' : compact ? 'Message…' : 'Ask a question or describe what you need…'}
           disabled={isUploading}
           rows={1}
-          enterKeyHint={isMobile ? 'enter' : 'send'}
-          className={`w-full bg-transparent resize-none focus:outline-none text-gray-900 placeholder-slate-500 ${
-            welcome ? 'min-h-[72px] text-base md:min-h-[92px] md:text-lg' : isMobile ? 'min-h-[28px] max-h-[84px] leading-7' : 'min-h-[40px] max-h-[40vh]'
+          enterKeyHint={isMobile || isStreaming ? 'enter' : 'send'}
+          className={`block min-w-0 w-full bg-transparent resize-none focus:outline-none text-gray-900 placeholder-slate-500 ${
+            compact ? 'flex-1 leading-7 max-h-[30dvh]' : welcome ? 'min-h-[72px] text-base md:min-h-[92px] md:text-lg' : isMobile ? 'min-h-[28px] max-h-[84px] leading-7' : 'min-h-[28px] leading-7 max-h-[30dvh]'
           }`}
         />
 
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <FileUpload threadId={threadId} currentUploads={currentUploads} onUploadComplete={onUploadComplete}
-            onUrlSourceAdded={onUrlSourceAdded} disabled={creating || disabled || preferences.sourcePolicy?.mode==='selected'}
-            onPrepare={async()=>{
-              if (startingThread.current) return false;
-              startingThread.current=true;
-              setCreating(true);
-              try {
-                const thread=await onStartThread();
-                if (!thread) {
-                  startingThread.current=false;
-                  addToast('Could not start a chat. Check the category and try again.', 'error');
-                }
-                return !!thread;
-              } finally { setCreating(false); }
-            }}/>
-          {inputState!=='focused-write' && categoryChipSlot}
-          <div className="contents">
+        <div className={compact ? 'contents' : 'mt-2 flex flex-wrap items-center gap-2'}>
+          <div className={compact ? 'hidden' : 'contents'}>
+            <FileUpload threadId={threadId} currentUploads={currentUploads} onUploadComplete={onUploadComplete}
+              onUrlSourceAdded={onUrlSourceAdded} disabled={creating || disabled || preferences.sourcePolicy?.mode==='selected'}
+              onPrepare={async()=>{
+                if (startingThread.current) return false;
+                startingThread.current=true;
+                setCreating(true);
+                try {
+                  const thread=await onStartThread();
+                  if (!thread) {
+                    startingThread.current=false;
+                    addToast('Could not start a chat. Check the category and try again.', 'error');
+                  }
+                  return !!thread;
+                } finally { setCreating(false); }
+              }}/>
+            {inputState!=='focused-write' && categoryChipSlot}
             {currentModelInfo && (
               <label className="inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300" title={effortHint}>
                 <Brain size={16} />
@@ -788,56 +809,66 @@ const MessageInput = memo(function MessageInput({
                 </button>
               );
             })()}
+
+            {/* Center: Model selector */}
+            <ModelSelector
+              threadId={threadId}
+              pendingModelId={pendingModelId}
+              onPendingModelChange={onPendingModelChange}
+              onModelStatusChange={onModelStatusChange}
+              onModelInfoChange={handleModelInfoChange}
+              lastAutoPick={lastAutoPick}
+              requireStrictSourceModel={preferences.sourcePolicy?.mode === 'selected'}
+            />
+
           </div>
-
-          {/* Center: Model selector */}
-          <ModelSelector
-            threadId={threadId}
-            pendingModelId={pendingModelId}
-            onPendingModelChange={onPendingModelChange}
-            onModelStatusChange={onModelStatusChange}
-            onModelInfoChange={handleModelInfoChange}
-            lastAutoPick={lastAutoPick}
-            requireStrictSourceModel={preferences.sourcePolicy?.mode === 'selected'}
-          />
-
-          <div className="ml-auto flex items-center gap-1">
-          <VoiceInput onTranscript={handleVoiceTranscript}/>
-          {/* Right action: Send or Stop (during streaming) */}
-          {isStreaming ? (
-            <button
-              onClick={onAbort}
-              className="p-2.5 rounded-full text-white transition-all bg-red-500 hover:bg-red-600 flex-shrink-0"
-              title="Stop generation"
-              aria-label="Stop generation"
-            >
-              <Square size={18} fill="currentColor" />
-            </button>
-          ) : (
-            <button
-              onClick={handleSubmit}
-              disabled={creating || isSubmitDisabled || !message.trim()}
-              className="p-2.5 rounded-full text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
-              style={{
-                backgroundColor: 'var(--accent-color)',
-              }}
-              onMouseEnter={(e) => {
-                if (!isSubmitDisabled && message.trim()) {
-                  e.currentTarget.style.backgroundColor = 'var(--accent-hover)';
-                }
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = 'var(--accent-color)';
-              }}
-              title="Send message"
-              aria-label="Send message"
-            >
-              <ArrowUp size={18} strokeWidth={2.5} />
-            </button>
-          )}
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {(compact || (canFold && isStreaming)) && <button type="button" title="Message options" aria-label="Message options"
+              aria-expanded={!compact}
+              className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+              onClick={() => {
+                if (isStreaming) setShowStreamTools(current => !current);
+                else setIsFocused(true);
+                textareaRef.current?.focus();
+              }}>
+              <SlidersHorizontal size={18} />
+            </button>}
+            <VoiceInput onTranscript={handleVoiceTranscript}/>
+            {/* Right action: Send or Stop (during streaming) */}
+            {isStreaming ? (
+              <button
+                onClick={onAbort}
+                className="p-2.5 rounded-full text-white transition-all bg-red-500 hover:bg-red-600 flex-shrink-0"
+                title="Stop generation"
+                aria-label="Stop generation"
+              >
+                <Square size={18} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                onClick={handleSubmit}
+                disabled={creating || isSubmitDisabled || !message.trim()}
+                className="p-2.5 rounded-full text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+                style={{
+                  backgroundColor: 'var(--accent-color)',
+                }}
+                onMouseEnter={(e) => {
+                  if (!isSubmitDisabled && message.trim()) {
+                    e.currentTarget.style.backgroundColor = 'var(--accent-hover)';
+                  }
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'var(--accent-color)';
+                }}
+                title="Send message"
+                aria-label="Send message"
+              >
+                <ArrowUp size={18} strokeWidth={2.5} />
+              </button>
+            )}
           </div>
         </div>
-        <div className="relative mt-1">
+        <div className={compact ? 'hidden' : 'relative mt-1'}>
           <span className="block text-xs text-slate-600 empty:hidden">
             {preferences.sourcePolicy?.mode==='selected' && 'Selected sources only · '}
             {mode==='autonomous' && 'Advanced mode · '}

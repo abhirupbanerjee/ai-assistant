@@ -30,7 +30,9 @@ export const readPage: ReadPage = async (url, term, signal, discover, checkFragm
   const result = parseOutcome(await response.json(), nonce);
   if (
     result.status === 'ok' &&
-    ((reader === 'bonfire') !== !!result.opportunities || (reader === 'rendered') !== !!result.renderedDigest)
+    ((reader === 'tci') !== !!result.tenders ||
+      (reader === 'bonfire') !== !!result.opportunities ||
+      (reader === 'rendered') !== !!result.renderedDigest)
   )
     return { status: 'failed', reason: 'content' };
   return result;

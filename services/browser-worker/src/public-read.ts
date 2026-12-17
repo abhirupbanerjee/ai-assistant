@@ -1,3 +1,4 @@
+import { readTci, tciPortal } from './tci';
 import { bonfireFeed, bonfireListings, isBonfirePortal } from './bonfire';
 import { renderAllowed, renderPublic } from './champ-render';
 import { lookup } from 'node:dns/promises';
@@ -58,7 +59,7 @@ async function download(url: URL, signal:AbortSignal,kind:keyof typeof formats='
 
 // Render the downloaded HTML with no access to the network or an existing
 // session. Never execute page scripts or feed page output into an action loop.
-export async function extract(browser:Browser, html:string, term:string, base?:string, checkFragments=false) {
+export async function extract(browser:Browser, html:string, term:string, base?:string, checkFragments=false, tci=false) {
   const context=await browser.newContext({javaScriptEnabled:false,acceptDownloads:false,serviceWorkers:'block',offline:true});
   try {
     await context.route('**/*',route=>route.abort());
@@ -67,7 +68,9 @@ export async function extract(browser:Browser, html:string, term:string, base?:s
     if (await page.locator('input[type=password],input[autocomplete=one-time-code]').count()) {
       return {status:'waiting',reason:'login'} as const;
     }
-    return await page.evaluate(({phrase,base,checkFragments})=>{
+    const listing=tci ? await readTci(page,term) : undefined;
+    if (listing && (listing.status==='failed' || !base)) return listing;
+    const result=await page.evaluate(({phrase,base,checkFragments})=>{
       const clean=(s:string,n:number)=>s.replace(/\s+/g,' ').trim().slice(0,n);
       const title=clean(document.title,180);
       const heading=clean(document.querySelector('h1')?.innerText || '',180);
@@ -103,6 +106,7 @@ export async function extract(browser:Browser, html:string, term:string, base?:s
         /^(loading|working|please wait)[.…\s]*$/i.test(text) || (!text && !!document.scripts.length);
       return !text && !needsScript ? {status:'failed' as const} : {status:'ok' as const,title,heading,excerpt,...(needsScript?{needsScript:true}:{}),...(missingFragments===undefined?{}:{missingFragments}),...(base?{links:[...links]}:{})};
     },{phrase:term,base,checkFragments});
+    return listing && result.status==='ok' ? {...listing,links:result.links} : result;
   } finally { await context.close(); }
 }
 
@@ -131,7 +135,9 @@ export async function publicRead(body:Record<string,unknown>, allowlist:string[]
   if (typeof nonce!=='string' || !/^[\da-f-]{36}$/.test(nonce) || typeof target!=='string' ||
       typeof term!=='string' || term.length>80 || target.length>1024 || /[#@\\\s]/.test(target)) throw Error();
   const url=new URL(target);
-  const champ=body.reader==='static'||body.reader==='bonfire'||body.reader==='rendered';
+  const tci=body.reader==='tci';
+  if (tci && target!==tciPortal) return {nonce,status:'failed',reason:'content'};
+  const champ=tci||body.reader==='static'||body.reader==='bonfire'||body.reader==='rendered';
   if(target.includes('?') && (!champ || !url.search || !navigationQuery(url.search))) throw Error();
   if (url.protocol!=='https:' || url.port || url.href!==target ||
       process.env.DEBUG || process.env.PWDEBUG) return {nonce,status:'failed'};
@@ -157,8 +163,8 @@ export async function publicRead(body:Record<string,unknown>, allowlist:string[]
       const result=await download(resource,signal,kind);
       return result.status==='html'?{body:result.html,contentType:result.contentType}:undefined;
     })};
-    const result=await extract(browser,response.html,term,body.discover===true ? target : undefined,body.checkFragments===true);
-    if(!champ && result.status==='ok' && result.needsScript && !result.excerpt && !term) return {nonce,status:'failed'};
+    const result=await extract(browser,response.html,term,body.discover===true ? target : undefined,body.checkFragments===true,tci);
+    if(!champ && result.status==='ok' && 'needsScript' in result && result.needsScript && !result.excerpt && !term) return {nonce,status:'failed'};
     return {nonce,...result};
   } catch { return {nonce,status:'retry'}; }
   finally {

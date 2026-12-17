@@ -119,7 +119,7 @@ function ArtifactCanvasContent({
   const [commentInputOpen, setCommentInputOpen] = useState(false);
   const [commentInputPosition, setCommentInputPosition] = useState<{ x: number; y: number } | undefined>(undefined);
   const [flipCommentInput, setFlipCommentInput] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(isMobile);
+  const [commentsOpen, setCommentsOpen] = useState(false);
 
   // Sibling navigation replaces the displayed artifact without remounting this
   // canvas. Always return mobile users to the reader so a comments page from
@@ -147,11 +147,17 @@ function ArtifactCanvasContent({
   // Close on Escape + arrow navigation (when focus is not in a text input).
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
       if (e.key === 'Escape') {
-        onClose();
+        if (commentInputOpen) {
+          setPendingSelection(null);
+          setCommentInputOpen(false);
+        } else if (commentsOpen) setCommentsOpen(false);
+        else if (mobileScreen === 'comments') setMobileScreen('document');
+        else if (!target?.closest('textarea')) onClose();
         return;
       }
-      const target = e.target as HTMLElement | null;
       const isTypingTarget =
         target &&
         (target.tagName === 'INPUT' ||
@@ -170,7 +176,7 @@ function ArtifactCanvasContent({
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose, hasPrev, hasNext, safeIndex, siblings, onNavigate]);
+  }, [onClose, hasPrev, hasNext, safeIndex, siblings, onNavigate, commentsOpen, mobileScreen, commentInputOpen]);
 
   const [pendingSelection, setPendingSelection] = useState<TextSelection | null>(null);
 
@@ -181,13 +187,15 @@ function ArtifactCanvasContent({
     if (!captured) return;
     // If the selection is near the top of the viewer, render the comment box
     // below the selection so the user can see both the selected text and input.
-    setFlipCommentInput(captured.position.y < 90);
+    setFlipCommentInput(captured.position.y < 205);
+    setCommentsOpen(false);
     setPendingSelection(captured);
     setCommentInputPosition(captured.position);
     setCommentInputOpen(true);
   }, [captureSelection]);
 
   const handleAddImageComment = useCallback(() => {
+    setCommentsOpen(false);
     setPageComment(undefined);
     setPendingSelection(null);
     setFlipCommentInput(false);
@@ -209,7 +217,7 @@ function ArtifactCanvasContent({
       setPendingSelection(null);
       clearSelection();
       setCommentInputOpen(false);
-      if (!isMobile) setSidebarCollapsed(false);
+      if (!isMobile) setCommentsOpen(true);
     },
     [pendingSelection, selection, addTextComment, clearSelection, isMobile]
   );
@@ -219,7 +227,7 @@ function ArtifactCanvasContent({
     async (commentText: string) => {
       if (!(await addImageComment({ commentText, pageNumber: pageComment }))) return;
       setCommentInputOpen(false);
-      if (!isMobile) setSidebarCollapsed(false);
+      if (!isMobile) setCommentsOpen(true);
     },
     [addImageComment, isMobile, pageComment]
   );
@@ -251,11 +259,12 @@ function ArtifactCanvasContent({
 
       {showButton && selection && (isTextSelectable || isDiagram) && !commentInputOpen && (
         <button
+          onMouseDown={e => e.preventDefault()}
           onClick={handleAddTextCommentClick}
           className="absolute z-40 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-full shadow-lg transition-colors"
           style={{
-            left: selection.position.x,
-            top: selection.position.y,
+            left: `clamp(56px, ${selection.position.x}px, 100% - 56px)`,
+            top: `clamp(34px, ${selection.position.y}px, 100%)`,
             transform: 'translate(-50%, -100%)',
           }}
         >
@@ -278,9 +287,8 @@ function ArtifactCanvasContent({
   );
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-white">
+    <div className="artifact-canvas flex flex-col h-full min-h-0 bg-white">
       {(loading || saving || error) && <p role={error ? 'alert' : 'status'} className="p-2 text-sm border-b">{error || (saving ? 'Saving comment…' : 'Loading saved comments…')}</p>}
-      {preview && <div className="px-3 py-1 text-xs border-b flex gap-3"><button className="underline" onClick={()=>{handleAddImageComment();setPageComment(currentPage);}}>Comment on page {currentPage}</button>{comments.some(c=>c.renderVersion&&c.renderVersion!==preview.renderVersion)&&<span>Some saved anchors belong to a previous preview; page numbers have not been remapped.</span>}</div>}
       {isMobile && mobileScreen === 'comments' ? (
         <MobileArtifactComments
           comments={comments}
@@ -301,22 +309,34 @@ function ArtifactCanvasContent({
             onPrev={handlePrev}
             onNext={handleNext}
             commentCount={commentCount}
-            onOpenComments={isMobile ? () => setMobileScreen('comments') : undefined}
-            showCommentsButton={isMobile}
+            commentsOpen={commentsOpen}
+            onOpenComments={() => isMobile ? setMobileScreen('comments') : setCommentsOpen(open => !open)}
             onAddComment={needsGeneralCommentAction ? handleAddImageComment : undefined}
             showAddCommentButton={needsGeneralCommentAction}
             onAddImageComment={artifact.artifactType === 'image' ? handleAddImageComment : undefined}
             showImageCommentButton={artifact.artifactType === 'image'}
           />
-          <div className="flex-1 min-h-0 overflow-hidden flex">
+          {preview && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b bg-slate-50 px-3 py-1 text-xs text-slate-600">
+              <span title={preview.converted ? 'The original file is unchanged' : undefined}>
+                {preview.converted ? <>Converted preview<span className="artifact-action-label"> · Original unchanged</span></> : 'Original PDF'}
+              </span>
+              <button className="min-h-7 font-medium text-blue-700 hover:underline"
+                onClick={() => { handleAddImageComment(); setPageComment(currentPage); }}>
+                Comment on page {currentPage}
+              </button>
+              {comments.some(c => c.renderVersion && c.renderVersion !== preview.renderVersion) &&
+                <span>Some saved anchors belong to a previous preview. Page numbers have not been remapped.</span>}
+            </div>
+          )}
+          <div className="artifact-reader flex min-h-0 flex-1 flex-col overflow-hidden">
             {reader}
-            {!isMobile && (
+            {!isMobile && commentsOpen && (
               <CommentSidebar
                 comments={comments}
                 onRemove={removeComment}
                 onSendAll={handleSendAll}
-                collapsed={sidebarCollapsed}
-                onToggleCollapse={() => setSidebarCollapsed(v => !v)}
+                onClose={() => setCommentsOpen(false)}
               />
             )}
           </div>

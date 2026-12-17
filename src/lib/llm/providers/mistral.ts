@@ -71,7 +71,7 @@ export async function callMistralChat(
     /** Thinking request params (e.g. reasoning_effort) for Magistral/reasoning models. */
     thinkingParams?: Record<string, unknown>;
   }
-): Promise<{ content: string; totalTokens: number }> {
+): Promise<{ content: string; totalTokens: number; usage?:unknown }> {
   const client = await getMistralClient(options?.thinkingParams?.reasoning_effort);
   const cleanModel = stripMistralPrefix(model);
 
@@ -88,6 +88,7 @@ export async function callMistralChat(
 
   return {
     content,
+    usage: response.usage,
     totalTokens: response.usage?.totalTokens || 0,
   };
 }
@@ -100,6 +101,7 @@ export interface MistralStreamResult {
   content: string | null;
   tool_calls: { id: string; type: 'function'; function: { name: string; arguments: string } }[] | undefined;
   thinkingContent: string | null;
+  usage?: unknown;
   totalTokens: number;
 }
 
@@ -152,6 +154,7 @@ export async function streamMistralCompletion(
 
   let content = '';
   let thinkingContent = '';
+  let streamUsage: unknown;
   let streamTotalTokens = 0;
   const toolCallMap = new Map<number, { id: string; name: string; arguments: string }>();
 
@@ -173,6 +176,7 @@ export async function streamMistralCompletion(
 
       // Usage may appear in final chunk
       if (chunk.usage) {
+        streamUsage = chunk.usage;
         streamTotalTokens = chunk.usage.totalTokens ?? 0;
       }
 
@@ -236,7 +240,7 @@ export async function streamMistralCompletion(
     content: content || null,
     tool_calls,
     thinkingContent: thinkingContent || null,
-    totalTokens: streamTotalTokens,
+    usage: streamUsage, totalTokens: streamTotalTokens,
   };
 }
 

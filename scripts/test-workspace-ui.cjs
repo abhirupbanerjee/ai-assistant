@@ -53,6 +53,7 @@ async function check() {
       const changes=[];
       const responses={
         '/api/auth/me':{role:'user',membershipRole:'org_admin'},
+        '/api/projects':{id:'sample',name:'Research',files:[]},
         '/api/branding':{botName:'ABAI'},
         '/api/task-runs':{available:true,champ:true,dev:false,unread:0},
         '/api/user/subscriptions':{subscriptions:[{categoryId:1,categoryName:'AB',isActive:true},{categoryId:2,categoryName:'Research',isActive:true}]},

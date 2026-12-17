@@ -1,9 +1,11 @@
 # Autonomous Mode — Multi-Agent Task Orchestration
 
-> **Audience:** Administrators, power users, developers integrating with AI Assistant  
+> **Audience:** Administrators, power users, developers integrating with AI Assistant
 > **Scope:** Complete guide to autonomous mode configuration, operation, and integration
 
 ---
+
+See [model setup](LLM.md), [tool permissions](Tools.md) and [agent templates](agent-templates.md). For the request examples use a test installation origin in `APP_ORIGIN` and an authorized local cookie jar in `SESSION_COOKIE_JAR`. Keep sessions out of scripts and logs.
 
 ## Table of Contents
 
@@ -13,7 +15,7 @@
 4. [Autonomous Mode Operation](#4-autonomous-mode-operation)
 5. [Streaming Events & External Integration](#5-streaming-events--external-integration)
 6. [Plan States & Error Handling](#6-plan-states--error-handling)
-7. [Known Issues and Fixes](#7-known-issues-and-fixes)
+7. [Verification](#7-verification)
 
 ---
 
@@ -121,8 +123,8 @@
 
 ```bash
 # External system triggers autonomous plan via chat API
-curl -X POST "https://ai.abhirup.app/api/chat/stream" \
-  -H "Cookie: next-auth.session-token=..." \
+curl -X POST "$APP_ORIGIN/api/chat/stream" \
+  --cookie "$SESSION_COOKIE_JAR" \
   -H "Content-Type: application/json" \
   -d '{
     "message": "Monitor this week\u0027s regulatory changes in data protection law across Caricom states. Summarize changes, flag compliance gaps against our current policy, and generate a briefing document.",
@@ -150,7 +152,7 @@ The autonomous agent:
 
 ### Master Toggle
 
-1. Navigate to **Admin → Settings → Agent**
+1. Navigate to **Admin → Settings → Autonomous Mode**
 2. Toggle **Enable Autonomous Mode**
 3. When disabled, the autonomous toggle disappears from the chat UI
 
@@ -178,7 +180,7 @@ The planner can route specific tasks to specialized executor profiles:
 | `long_context` | Large document analysis, synthesis across many sources |
 | `artifact_generation` | Chart, diagram, document generation tasks |
 
-Configure profiles in **Admin → Settings → Agent → Executor Model Profiles**.
+Configure profiles in **Admin → Settings → Autonomous Mode → Executor Model Profiles**.
 
 ### Budget Settings
 
@@ -262,7 +264,7 @@ When enabled:
 
 ### System Prompt Overrides
 
-Each agent role has an overridable system prompt in **Admin → Settings → Agent**:
+Each agent role has an overridable system prompt in **Admin → Settings → Autonomous Mode**:
 
 | Prompt | Purpose |
 |--------|---------|
@@ -390,8 +392,8 @@ During execution, the chat UI receives SSE events:
 Autonomous mode is triggered via the chat streaming API:
 
 ```bash
-curl -X POST "https://ai.abhirup.app/api/chat/stream" \
-  -H "Cookie: next-auth.session-token=..." \
+curl -X POST "$APP_ORIGIN/api/chat/stream" \
+  --cookie "$SESSION_COOKIE_JAR" \
   -H "Content-Type: application/json" \
   -d '{
     "message": "Generate a comprehensive report on...",
@@ -439,8 +441,8 @@ Once a plan is created, external systems can control it:
 Pauses execution after the current wave completes.
 
 ```bash
-curl -X POST "https://ai.abhirup.app/api/autonomous/plan_123/pause" \
-  -H "Cookie: next-auth.session-token=..."
+curl -X POST "$APP_ORIGIN/api/autonomous/plan_123/pause" \
+  --cookie "$SESSION_COOKIE_JAR"
 ```
 
 **Response:** `{ "success": true, "status": "paused" }`
@@ -452,8 +454,8 @@ curl -X POST "https://ai.abhirup.app/api/autonomous/plan_123/pause" \
 Resumes a paused plan.
 
 ```bash
-curl -X POST "https://ai.abhirup.app/api/autonomous/plan_123/resume" \
-  -H "Cookie: next-auth.session-token=..."
+curl -X POST "$APP_ORIGIN/api/autonomous/plan_123/resume" \
+  --cookie "$SESSION_COOKIE_JAR"
 ```
 
 ---
@@ -463,8 +465,8 @@ curl -X POST "https://ai.abhirup.app/api/autonomous/plan_123/resume" \
 Stops execution immediately. Pending tasks are marked `skipped`.
 
 ```bash
-curl -X POST "https://ai.abhirup.app/api/autonomous/plan_123/stop" \
-  -H "Cookie: next-auth.session-token=..."
+curl -X POST "$APP_ORIGIN/api/autonomous/plan_123/stop" \
+  --cookie "$SESSION_COOKIE_JAR"
 ```
 
 ---
@@ -474,8 +476,8 @@ curl -X POST "https://ai.abhirup.app/api/autonomous/plan_123/stop" \
 Resolves a plan-level HITL approval request.
 
 ```bash
-curl -X POST "https://ai.abhirup.app/api/autonomous/plan_123/approve" \
-  -H "Cookie: next-auth.session-token=..." \
+curl -X POST "$APP_ORIGIN/api/autonomous/plan_123/approve" \
+  --cookie "$SESSION_COOKIE_JAR" \
   -H "Content-Type: application/json" \
   -d '{
     "approved": true,
@@ -495,8 +497,8 @@ curl -X POST "https://ai.abhirup.app/api/autonomous/plan_123/approve" \
 Skips a specific pending task.
 
 ```bash
-curl -X POST "https://ai.abhirup.app/api/autonomous/plan_123/tasks/5/skip" \
-  -H "Cookie: next-auth.session-token=..."
+curl -X POST "$APP_ORIGIN/api/autonomous/plan_123/tasks/5/skip" \
+  --cookie "$SESSION_COOKIE_JAR"
 ```
 
 ---
@@ -506,8 +508,8 @@ curl -X POST "https://ai.abhirup.app/api/autonomous/plan_123/tasks/5/skip" \
 When a subagent encounters an unsafe tool, it emits a `subagent_approval` SSE event. The user (or external system) must approve via:
 
 ```bash
-curl -X POST "https://ai.abhirup.app/api/agent/subagent/approve" \
-  -H "Cookie: next-auth.session-token=..." \
+curl -X POST "$APP_ORIGIN/api/agent/subagent/approve" \
+  --cookie "$SESSION_COOKIE_JAR" \
   -H "Content-Type: application/json" \
   -d '{
     "toolCallId": "tc_abc123",
@@ -570,163 +572,6 @@ If a plan is stopped, paused, or fails due to budget exhaustion, the Summarizer 
 
 > "The plan was stopped after 6 of 10 tasks. Here is what was completed: ..."
 
----
+## 7. Verification
 
-## 7. Known Issues and Fixes
-
-### Subagent Context Trimming Drops Useful History
-
-**Status:** By design — configurable via model selection  
-**Affected:** Long subagent ReAct loops (>10 iterations)
-
-#### Problem
-
-When a subagent loop approaches the model's context limit, the system drops the oldest `assistant + tool` pairs. In very long loops, this may remove early reasoning steps that are still relevant.
-
-#### Mitigation
-
-- Use `long_context` executor profile for subagent-heavy tasks
-- Enable **Working Memory** so cross-wave summaries preserve key findings outside the subagent context
-- Limit `max_iterations` to what is genuinely needed (default 15 is usually sufficient)
-
----
-
-### Type Compatibility in Orchestrator
-
-**Status:** Active technical debt  
-**Affected files:** `src/lib/agent/orchestrator.ts`, `src/lib/agent/streaming-executor.ts`
-
-#### Problem
-
-There is a property naming mismatch between `AgentPlan` (camelCase) and `TaskPlan` (snake_case) types. Both files have `// @ts-nocheck` comments to suppress TypeScript errors.
-
-#### Impact
-
-No runtime impact — the code works correctly. The mismatch is purely a type-system inconsistency.
-
-#### Future Fix
-
-Normalize all agent code to use camelCase internally and map at the database boundary.
-
----
-
-### No Automated Tests
-
-**Status:** Active limitation  
-**Affected:** All autonomous agent code
-
-#### Problem
-
-The project has no test suite. Changes to the planner, executor, or orchestrator must be verified manually.
-
-#### Recommended Manual Testing
-
-1. **Simple plan test:** "Summarize the HR policy document" (2–3 tasks)
-2. **Complex plan test:** "Research, analyse, and report on X" (8+ tasks with dependencies)
-3. **Subagent test:** Enable subagent mode, ask a question requiring iterative search
-4. **HITL test:** Trigger plan-level and tool-level approvals
-5. **Budget test:** Set very low budget limits and verify graceful degradation
-6. **Pause/resume test:** Pause mid-execution, verify state persistence, resume
-
----
-
-### WhatsApp RAG is Minimal
-
-**Status:** MVP limitation  
-**Affected:** WhatsApp channel responses for workspace-linked autonomous plans
-
-#### Problem
-
-The WhatsApp processor uses a simplified LLM call without the full RAG retrieval pipeline. Sources, uploaded documents, and advanced tool calling are not used in WhatsApp responses.
-
-#### Workaround
-
-For now, WhatsApp is best used for simple Q&A. For complex autonomous tasks, direct users to the web chat interface.
-
----
-
-### Working Memory is Deterministic (Not Semantic)
-
-**Status:** By design (beta feature)  
-**Affected:** `src/lib/agent/memory.ts`
-
-#### Problem
-
-Working memory uses heuristic keyword extraction (regex frequency) rather than LLM summarization or embeddings. This means:
-- Summaries may miss nuanced relationships between tasks
-- No semantic retrieval — keywords must exactly match
-
-#### Why This Design
-
-- Zero LLM overhead for memory operations
-- No embedding model dependency
-- Feature-gated; can be disabled without schema changes
-
-#### Future Enhancement
-
-Optional LLM-based summarization toggle for higher-quality working memory.
-
----
-
-### Model Escalation on Retry May Use Expensive Models
-
-**Status:** Configurable behavior  
-**Affected:** Budget-sensitive deployments
-
-#### Problem
-
-On retry, the executor escalates to the global default model (retry 1) and then the universal fallback model (retry 2). If these are expensive models, retrying burns budget faster.
-
-#### Mitigation
-
-- Set the universal fallback to a cost-effective model
-- Use per-profile confidence thresholds to reduce retry frequency
-- Monitor `agent_cost_update` SSE events in real time
-
----
-
-## Quick Reference Card
-
-```
-┌────────────────────────────────────────────────────────────┐
-│                AUTONOMOUS MODE QUICK REF                    │
-├────────────────────────────────────────────────────────────┤
-│ ENABLE                                                     │
-│   Admin → Settings → Agent → Enable Autonomous Mode       │
-│                                                            │
-│ CONFIGURE MODELS                                           │
-│   Planner: thinking-capable (Claude, Gemini Pro, o1)      │
-│   Executor: fast tool-capable (GPT-4.1, Claude Haiku)     │
-│   Checker: fast validation (GPT-4.1 Mini)                 │
-│   Summarizer: strong synthesis (GPT-4.1, Claude Sonnet)   │
-│                                                            │
-│ SET BUDGET                                                 │
-│   Calls: 500 | Tokens: 2M | Searches: 100 | Time: 30min   │
-│                                                            │
-│ ENABLE SUBAGENT (optional)                                 │
-│   Admin → Settings → Agent → Subagent Configuration       │
-│   Max iterations: 15 | Budget allocation: 25%             │
-│                                                            │
-│ TRIGGER                                                    │
-│   Chat → Toggle "+- autonomous mode" → Send message       │
-│                                                            │
-│ CONTROL PLAN                                               │
-│   POST /api/autonomous/{planId}/pause                     │
-│   POST /api/autonomous/{planId}/resume                    │
-│   POST /api/autonomous/{planId}/stop                      │
-│   POST /api/autonomous/{planId}/tasks/{taskId}/skip       │
-│                                                            │
-│ HITL APPROVAL                                              │
-│   Plan-level: Chat UI card with Approve/Reject            │
-│   Tool-level: SubagentApprovalCard in chat stream         │
-│                                                            │
-│ WATCH FOR                                                  │
-│   524 timeout → Not applicable (streaming, not HTTP req)  │
-│   Budget warning → Reduce task count or use cheaper model │
-│   Low confidence → Tweak checker threshold or prompts     │
-└────────────────────────────────────────────────────────────┘
-```
-
----
-
-*Last updated: May 2026*
+Test one small task before a multi-step plan. Confirm prompt and budget limits, the displayed plan, approval requests, final artifacts and actual usage. Exercise pause, resume and stop on a disposable run. A stop cannot undo an already completed external action. Check [the orchestrator](../../src/lib/agent/orchestrator.ts), [plan control handlers](../../src/app/api/autonomous/) and [subagent execution](../../src/lib/agent/subagent.ts) when diagnosing a partial result.

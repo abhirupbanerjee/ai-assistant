@@ -177,8 +177,10 @@ export async function checkSolution(page:Page,checks:Case[]){
  await tiles.first().click()
  requireCheck(await page.locator('#content table').count()>0)
  const answers=[]
+ const entity=page.locator('#entity')
  for(const c of checks){
- await page.locator('#entity').selectOption({value:c.scope})
+ // Re-selecting the current option also fires change, clearing follow-up context.
+ if (await entity.inputValue() !== c.scope) await entity.selectOption({value:c.scope})
  await page.locator('#question').fill(c.question)
  await page.locator('#ask button').click()
  requireCheck(page.url()===initial)

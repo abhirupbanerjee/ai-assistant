@@ -105,7 +105,12 @@ async function handle(request: Request) {
           db,
         )
       ).rows;
-      return json({ ...(await details(db, a, id, dev, !!scope?.sites)), available, dev, prototypes });
+      const draftBlock = !dev || prototypes ? undefined
+        : !scope?.sites ? 'Site hosting and the Site project tool must be enabled.'
+        : !scope.changes ? 'Dev file changes are disabled.'
+        : !scope.websites ? 'Dev website creation and private revisions are disabled.'
+        : 'The Sites prototype workspace and website builder are disabled.';
+      return json({ ...(await details(db, a, id, dev, !!scope?.sites)), available, dev, prototypes, draftBlock });
     }
     const action = label.parse(args.action);
     if (action === 'check') {
@@ -257,6 +262,19 @@ async function handle(request: Request) {
             break;
           }
           if (!d.approved || !prototypes) throw missing();
+          if (action === 'refreshSite') {
+            const target = z.object({
+              site: uuid,
+              siteVersion: number,
+              draft: uuid,
+              mode: z.enum(['adopt', 'refresh']),
+            }).parse(args);
+            if (!verify(d.model).passed)
+              throw new SiteError('Resolve failed calculation checks before rebuilding.', 409);
+            const { rebuildDrafts } = await import('@/lib/projects/refresh');
+            await rebuildDrafts(tx, p, d, created, target);
+            break;
+          }
           if (action === 'build') {
             const { createWebsite } = await import('@/lib/dev/website-storage');
             const receipt = await createWebsite(

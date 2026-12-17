@@ -40,3 +40,9 @@ export function fit(
   }
   return null;
 }
+
+// Keep two-line headers aligned. Only reserve extra space when wrapping
+// requires a third line at the smallest readable heading size.
+export function headerExtra(title: string, font: string) {
+  return fit(title, font, 9, 0.86, 26, 19, true) ? 0 : 0.22;
+}

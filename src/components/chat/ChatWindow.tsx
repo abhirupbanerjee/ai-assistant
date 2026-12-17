@@ -252,6 +252,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
 
   const welcomeContent = getWelcomeContent();
   const [loading, setLoading] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [modelReady, setModelReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -886,6 +887,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
 
     // Set sending flag BEFORE createThread (which may trigger onThreadCreated → activeThread change)
     isSendingRef.current = true;
+    setPreparing(true);
 
     let currentThreadId = threadId;
     let createdThread: Thread | null = null;
@@ -893,6 +895,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       createdThread = await createThread();
       if (!createdThread) {
         isSendingRef.current = false;
+        setPreparing(false);
         setError('Failed to create conversation');
         return;
       }
@@ -902,6 +905,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     let sourceSubmission;
     try { sourceSubmission = await prepareSources(currentThreadId); }
     catch (e) { isSendingRef.current = false; setError(e instanceof Error ? e.message : 'Source settings failed'); return; }
+    finally { setPreparing(false); }
 
     const userMessage: Message = {
       id: `user-${Date.now()}`,
@@ -945,16 +949,16 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     };
     retryTurn.current = mode !== 'autonomous' && !pendingUploads.length && !pendingUrlSources.length &&
       !sendOptions.artifactComments?.length && !prefsToUse.desktopGrant ? {threadId:currentThreadId,content} : null;
+    // Consume only the context for this turn. Comments added during the
+    // response belong to the next draft and must survive completion.
+    setPendingUploads([]);
+    setPendingUrlSources([]);
+    onClearArtifactComments?.();
     try {
       await sendStreamingMessage(content, currentThreadId, mode, prefsToUse, sendOptions);
     } finally {
       isSendingRef.current = false;
     }
-
-    // Clear pending uploads/sources and artifact comments after sending
-    setPendingUploads([]);
-    setPendingUrlSources([]);
-    onClearArtifactComments?.();
   }, [browserSessionId, threadId, createThread, sendStreamingMessage, chatPreferences, activeThread, artifactComments, onClearArtifactComments, sourceControls, pendingUploads.length, pendingUrlSources.length]);
 
 
@@ -1179,7 +1183,8 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     />
   ), [uploads, urlSources, pendingUploads, pendingUrlSources, handleRemoveUpload, handleRemoveUrlSource]);
 
-  const hasFirstContent = !!(messages.length || archivedMessages.length || loading || displayError || streamingState.isStreaming);
+  const responding = loading || streamingState.isStreaming;
+  const hasFirstContent = !!(preparing || messages.length || archivedMessages.length || loading || displayError || streamingState.isStreaming);
   const requireSources = !!(sourceControls.blocked || sourceControls.error || sourceControls.loadError || sourceControls.selection.policy.mode === 'selected');
 
   return (
@@ -1357,13 +1362,12 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
           Contains only status indicators and approval cards, NOT the live response text.
           The live response is now rendered inside the main scroll container above
           so the user can scroll freely during streaming (single-container model). */}
-      <div className="px-4 shrink-0">
+      <div className="mx-auto max-h-[45%] w-full max-w-5xl shrink-0 overflow-y-auto px-2 md:px-4">
         {/* Processing Indicator - shows detailed status during all phases */}
         {(streamingState.isStreaming || (loading && streamingState.processingDetails.phase !== 'complete')) && (
           <ProcessingIndicator
             details={streamingState.processingDetails}
             onToggleExpand={toggleProcessingDetails}
-            onAbort={handleAbort}
             isAutonomous={isAutonomousMode}
             isPaused={streamingState.isPaused}
             isStopped={streamingState.isStopped}
@@ -1567,7 +1571,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       </div>
 
        {/* Input (wrapped in ErrorBoundary for resilience) */}
-       <div className={'mx-auto w-full shrink-0 '+(hasFirstContent?'max-w-5xl px-2 md:px-4 has-[details[open]]:max-h-[75%] has-[details[open]]:overflow-y-auto':'max-w-4xl px-4 md:px-9')}>
+       <div className={'mx-auto w-full shrink-0 '+(hasFirstContent?'max-w-5xl px-2 md:px-4 has-[details[open]]:max-h-[65%] has-[details[open]]:overflow-y-auto':'max-w-4xl px-4 md:px-9')}>
        <ErrorBoundary moduleName="MessageInput" fallback={<InputFallback />}>
          <MessageInput onOpenBrowser={onBrowserSessionStarted}
            visible={visible}
@@ -1578,7 +1582,9 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
            requireSources={requireSources}
            sourceControls={<SourcePolicyControls controls={sourceControls} disabled={loading} categoryId={resolveChatCategoryId(null, activeThread) ?? pendingCategoryId} />}
            onSend={sendMessage}
-           disabled={loading || sourceControls.blocked}
+           disabled={preparing || responding || sourceControls.blocked}
+           isStreaming={responding}
+           onAbort={handleAbort}
            modelReady={modelReady}
            pendingModelId={pendingModelId}
            onPendingModelChange={setPendingModelId}
@@ -1613,7 +1619,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
          loadingStarters={loadingStarters} loading={loading}
          onStarterSelect={prompt=>setStarter({prompt})}
        />}
-       <p className="pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 text-xs text-slate-500">Check important information. &nbsp; / tools &nbsp; · &nbsp; @ agents</p>
+       {!responding && <p className="pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 text-xs text-slate-500">Check important information. &nbsp; / tools &nbsp; · &nbsp; @ agents</p>}
        </div>
     </div>
   );

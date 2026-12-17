@@ -1,4 +1,4 @@
-# AI & API Setup Redesign
+# AI and API setup for organizations
 
 ## Overview
 
@@ -15,9 +15,8 @@ See also:
 
 - [LLM architecture](../features/LLM.md)
 - [RAG architecture](../features/RAG.md)
-- [Database reference](DATABASE.md)
-- [Authentication and authorization](auth.md)
-- [Phase F rollback procedure](../../plans/AI_API_Setup_Redesign_PhaseF_Rollback.md)
+- [Database reference](DB-techstack.md)
+- [Authentication and authorization](../user_manuals/ADMIN_GUIDE.md#sign-in-and-roles)
 
 ## Organization Tenancy
 
@@ -113,7 +112,7 @@ The setup UI and runtime configuration use server-side reference tables instead 
 - `provider_capabilities`: supported provider/capability combinations and optional model or service IDs.
 - `organization_capability_config`: the provider, optional credential, optional model/service, and enablement selected by an organization.
 
-Adding a provider requires registry data plus the appropriate runtime adapter/discovery support; it does not require adding a provider card to the consolidated page. See [Adding a New LLM Model](addLLM.md).
+Adding a provider requires registry data plus the appropriate runtime adapter/discovery support; it does not require adding a provider card to the consolidated page. See [Adding a New LLM Model](../features/LLM.md#add-a-provider-or-model).
 
 ### Importance and health
 
@@ -163,7 +162,7 @@ The system supports two credential management paths that coexist during migratio
 
 | Path | UI location | Who can write | Guard function |
 |---|---|---|---|
-| **Platform-managed** | Admin → Settings → API Keys (`/admin?tab=settings&section=api-keys`) | `super_admin` only | [`blockLegacyWriteForPlatform(user)`](../../src/lib/legacy-writes.ts:117) |
+| **Platform-managed** | Admin → Settings → API Keys (`/admin?tab=settings&section=api-keys`) | `super_admin` only | [`blockLegacyWriteForPlatform(user)`](../../src/lib/legacy-writes.ts) |
 | **Organization BYOK** | Admin → Settings → AI & API Setup (`/admin?tab=settings&section=ai-setup`) | `org_admin` for their org; `super_admin` for any org | AI & API Setup APIs (no legacy guard) |
 
 `blockLegacyWriteForPlatform()` bypasses the 409 block when the caller is `super_admin`, allowing platform-level credential writes (llm_providers table, tavily/ocr/reranker settings, web_search tool config, speech settings, route settings) to succeed via the API Keys page. Non-super-admin users still receive the 409 and must use the AI & API Setup page for BYOK credentials.
@@ -177,11 +176,11 @@ Request entry points place `organizationId` in async request context. Nested req
 The runtime path is:
 
 1. Identify the organization from workspace or authenticated request context; absent context resolves to the Default organization for parity.
-2. Call [`resolveCapability()`](../../src/lib/capability-resolver.ts:532) for the required capability.
+2. Call [`resolveCapability()`](../../src/lib/capability-resolver.ts) for the required capability.
 3. Resolve the organization capability row and credential mode.
 4. In `PLATFORM_MANAGED`, use the configured platform credential.
 5. In `ORGANIZATION_BYOK`, use the explicitly selected organization credential or its active default for that provider.
-6. Build or retrieve a provider client through [`ProviderClientFactory`](../../src/lib/provider-client-factory.ts:243).
+6. Build or retrieve a provider client through [`ProviderClientFactory`](../../src/lib/provider-client-factory.ts).
 
 During dual-read migration, a missing new capability configuration can use the legacy settings path. An existing BYOK configuration with a missing credential does **not** use legacy or platform fallback.
 
@@ -232,7 +231,7 @@ The rollout uses four boolean keys in `settings`:
 | `vector-tenancy-enabled` | Qdrant organization payload/filter enforcement. |
 | `ai-api-setup-ui-enabled` | Consolidated UI and legacy-page retirement behavior. |
 
-Absent or invalid values are treated as `false`. Startup invokes [`assertFeatureFlagCombinations()`](../../src/lib/feature-flag-combinations.ts:55) and aborts on invalid ordering:
+Absent or invalid values are treated as `false`. Startup invokes [`assertFeatureFlagCombinations()`](../../src/lib/feature-flag-combinations.ts) and aborts on invalid ordering:
 
 - `vector-tenancy-enabled` requires `org-tenancy-enabled`.
 - `org-credential-resolver-enabled` requires `org-tenancy-enabled`.
@@ -267,7 +266,7 @@ The PostgreSQL/Kysely path is authoritative for this redesign. Legacy SQLite mod
 
 The fast Phase F rollback is to disable `ai-api-setup-ui-enabled`, which restores legacy navigation/write behavior while leaving additive schema and migrated data intact. A full code rollback is also documented. Do not delete organization, credential, or audit data as part of the UI rollback.
 
-Follow the exact procedure and verification checklist in [Phase F Rollback Procedure](../../plans/AI_API_Setup_Redesign_PhaseF_Rollback.md).
+After reverting the flag, verify legacy navigation, provider resolution and a request from each credential mode. For a release rollback, follow [upgrade and recovery](INFRASTRUCTURE.md#upgrade-and-recovery).
 
 ## Key Implementation Files
 

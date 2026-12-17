@@ -1,0 +1,200 @@
+import { z } from 'zod';
+import type { Frame, Story } from './storyboard';
+import { icons } from './icons';
+
+const positive = z.number().finite().positive();
+const note = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .refine((v) => !/__preview=|https?:\/\/preview--/i.test(v));
+export const decisionSchema = z
+  .object({
+    owner: note,
+    approver: note,
+    action: note,
+    spendingCap: note.optional(),
+    fundingRequested: z.boolean().optional(),
+    capacity: z.object({
+      unitsPerRun: positive,
+      targetPerDay: positive,
+      loadPercent: positive.max(100),
+      runsPerDay: positive.int().optional(),
+      minutesPerRun: positive.optional(),
+      minutesPerDay: positive.optional(),
+      unit: note,
+    }),
+  })
+  .partial()
+  .strict();
+export const claimSchema = z
+  .object({
+    label: note,
+    period: note,
+    unit: note,
+    status: z.enum(['observed', 'calculated', 'assumption', 'unknown']),
+    value: z.number().finite().optional(),
+    source: note.optional(),
+    operation: z.enum(['sum', 'difference', 'percentChange', 'ratio']).optional(),
+    inputs: z.array(z.number().finite()).min(1).max(200).optional(),
+    decimals: z.number().int().min(0).max(8).optional(),
+  })
+  .strict();
+export type Decision = z.infer<typeof decisionSchema>;
+export type Claim = z.infer<typeof claimSchema>;
+
+export function claimValue(c: Claim) {
+  const a = c.inputs;
+  if (!a?.length || !c.operation) return;
+  if (c.operation === 'sum') return a.reduce((v, i) => v + i, 0);
+  if (a.length !== 2) return;
+  if (c.operation === 'difference') return a[1] - a[0];
+  if (c.operation === 'ratio') return a[1] === 0 ? undefined : a[0] / a[1];
+  return a[0] === 0 ? undefined : (100 * (a[1] - a[0])) / a[0];
+}
+
+export function chooseIcons(s: Frame) {
+  const used = new Set<string>();
+  const rules: [RegExp, string][] = [
+    [/vehicle|transport|shuttle|car\b|bus\b/i, 'transport'],
+    [/place|where|location|route|corridor/i, 'location'],
+    [/intent|survey|feedback|question/i, 'survey'],
+    [/people|guest|staff|owner|team/i, 'owner'],
+    [/measure|count|visit|trend|volume/i, 'measure'],
+    [/cost|budget|price|money/i, 'cost'],
+    [/time|date|when|schedule/i, 'deadline'],
+    [/source|record|document/i, 'source'],
+    [/check|verify|review/i, 'verify'],
+    [/risk|alert|limit/i, 'alert'],
+  ];
+  return s.iconGridData!.items.map((v) => {
+    const candidates = [
+      ...(v.icon === 'idea' ? [] : [v.icon]),
+      ...rules.filter(([r]) => r.test(v.title)).map(([, k]) => k),
+      ...rules.filter(([r]) => r.test(v.desc)).map(([, k]) => k),
+      v.icon,
+    ];
+    const key = candidates.find((k) => Object.hasOwn(icons, k) && !used.has(k)) || '';
+    if (key) used.add(key);
+    return { ...v, icon: key };
+  });
+}
+
+// Final review uses the paginated outline. Calculations can only validate
+// supplied inputs. They cannot establish whether a web source is true.
+export function reviewDecision(story: Story, pages: Frame[]) {
+  const issues: string[] = [],
+    warnings: string[] = [];
+  const seen = new Map<string, number>();
+  const d = story.decisionData ? decisionSchema.parse(story.decisionData) : undefined;
+  const content = pages.map((p) =>
+    [
+      p.title,
+      p.description,
+      p.content,
+      p.leftContent,
+      p.rightContent,
+      ...(p.stats ?? []).flatMap((v) => [v.label, v.value]),
+    ]
+      .filter(Boolean)
+      .join(' '),
+  );
+  const narrative = content.join(' ');
+  const decisionBrief = d || story.brief?.purpose === 'pitch';
+  if (decisionBrief) {
+    if (
+      !/\b(approve|authorize|reject|decide|recommend|defer|pause|fund|test|pilot|consider|should|select|choose|start|hold|vote)\b/i.test(
+        content[0],
+      )
+    )
+      warnings.push('Open with the decision or recommendation.');
+    if (!d?.owner || !d.approver || !d.action)
+      warnings.push('Name the operating owner, decision-maker and final action.');
+    if (d?.approver && !content.at(-1)?.toLowerCase().includes(d.approver.toLowerCase()))
+      warnings.push('Identify the final approver in the closing slide.');
+    if (d?.action && !content.at(-1)?.toLowerCase().includes(d.action.toLowerCase()))
+      warnings.push('Reconcile the closing request with the planned action.');
+    const limit = content.findIndex((v) => /\b(cannot|uncertainty|limitations?|unknowns?)\b/i.test(v));
+    const workflow = pages.findIndex((p) => p.type === 'process' || p.type === 'swimlane');
+    if (limit > workflow && workflow >= 0)
+      warnings.push('Explain the limits of the evidence before the operating workflow.');
+  }
+  if (
+    (d?.fundingRequested || /\b(?:approve|authorize)\s+(?:a\s+)?capped\b/i.test(narrative)) &&
+    !/\d/.test(d?.spendingCap ?? '') &&
+    !/\b(?:limit|cap|up to|maximum|not to exceed)\b.{0,22}[$£€]\s*\d/i.test(narrative)
+  )
+    issues.push('Define a spending cap or limit the decision to obtaining estimates.');
+  const c = d?.capacity;
+  if (c) {
+    const runs = Math.ceil(c.targetPerDay / ((c.unitsPerRun * c.loadPercent) / 100));
+    const detail =
+      'At ' +
+      c.loadPercent +
+      '% utilization, ' +
+      c.targetPerDay +
+      ' ' +
+      c.unit +
+      ' per day requires ' +
+      runs +
+      ' runs at the assumed load.';
+    if (!c.runsPerDay || !c.minutesPerRun || !c.minutesPerDay)
+      issues.push(detail + ' Supply frequency, cycle time and available operating minutes.');
+    else if (
+      c.runsPerDay * c.minutesPerRun > c.minutesPerDay ||
+      c.targetPerDay > c.unitsPerRun * c.runsPerDay
+    )
+      issues.push('Infeasible schedule. ' + detail);
+    else if (c.runsPerDay < runs) issues.push(detail + ' The proposed frequency needs higher utilization.');
+  } else if (
+    /\d[\d,]*[ -](?:seat|unit)s?\b/i.test(narrative) &&
+    /\d[\d,]* (?:riders?|boardings?|units?) (?:a|per) (?:operating )?day/i.test(narrative)
+  )
+    issues.push('Supply a capacity calculation with utilization and a schedule for the daily target.');
+  for (const [index, p] of pages.entries()) {
+    const at = 'Page ' + (index + 1) + ' · ';
+    const claims = z
+      .array(claimSchema)
+      .max(60)
+      .parse(p.claims ?? []);
+    for (const claim of claims) {
+      const id = [claim.label, claim.unit, claim.period, claim.status].join('|').toLowerCase();
+      const prefix = at + claim.label + ' · ';
+      if (claim.status === 'unknown') {
+        if (claim.value !== undefined) issues.push(prefix + 'Unknown values must remain unset.');
+        continue;
+      }
+      if (claim.value === undefined) issues.push(prefix + 'Missing value.');
+      else {
+        if (seen.has(id) && seen.get(id) !== claim.value)
+          issues.push(prefix + 'Conflicting figures for the same unit and period.');
+        seen.set(id, claim.value);
+      }
+      if (['observed', 'calculated'].includes(claim.status) && !claim.source && !p.evidence)
+        issues.push(prefix + 'Missing source.');
+      if (claim.status === 'calculated') {
+        const v = claimValue(claim);
+        if (
+          v === undefined ||
+          !Number.isFinite(v) ||
+          claim.value === undefined ||
+          Math.abs(v - claim.value) > 0.5 * 10 ** -(claim.decimals ?? 6) + 1e-10
+        )
+          issues.push(prefix + 'Calculation disagrees with its inputs or cannot be verified.');
+      }
+    }
+    if (p.chartData && /\b(latest|most recent|last summer)\b/i.test(content[index])) {
+      const years = p.chartData.series.map((s) => Number(s.name)).filter((y) => y >= 1900 && y < 3000);
+      if (years.length && Math.max(...years) < new Date().getUTCFullYear())
+        warnings.push(at + 'Check the recency claim against the published periods.');
+    }
+    if (
+      p.chartData &&
+      /\bmonth[- ]on[- ]month\b/i.test(p.speakerNotes || '') &&
+      p.chartData.series.filter((s) => /^20\d\d$/.test(s.name)).length > 1
+    )
+      warnings.push(at + 'Check whether this comparison is year over year.');
+  }
+  return { issues: [...new Set(issues)], warnings: [...new Set(warnings)] };
+}

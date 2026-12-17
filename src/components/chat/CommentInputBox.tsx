@@ -38,6 +38,7 @@ export default function CommentInputBox({
         onSave(trimmed);
       }
     } else if (e.key === 'Escape') {
+      e.stopPropagation();
       onCancel();
     }
   };
@@ -45,8 +46,8 @@ export default function CommentInputBox({
   const containerClasses = mobile
     ? 'fixed z-50 left-3 right-3'
     : position
-    ? 'absolute z-50 w-72'
-    : 'absolute z-50 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-80';
+    ? 'absolute z-50 w-72 max-w-[calc(100%-1rem)]'
+    : 'absolute z-50 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-80 max-w-[calc(100%-1rem)]';
 
   return (
     <div
@@ -59,8 +60,8 @@ export default function CommentInputBox({
           ? { bottom: 'max(0.75rem, env(safe-area-inset-bottom))' }
           : position
           ? {
-              left: position.x,
-              top: position.y,
+              left: `clamp(min(50%, 152px), ${position.x}px, max(50%, 100% - 152px))`,
+              top: flipBelow ? `min(${position.y}px, max(0px, 100% - 200px))` : position.y,
               transform: flipBelow ? 'translate(-50%, 0%)' : 'translate(-50%, -100%)',
             }
           : undefined

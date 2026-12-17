@@ -46,6 +46,27 @@ test('Catalogue import retains relationships, scenarios and financial reconcilia
   model.metrics[0].fields = ['absent', 'rwa'];
   assert.throws(() => validateSolution(model));
 });
+test('Peer comparisons keep the last requested metric until the question specifies another', () => {
+  const model = operations();
+  model.metrics.push({
+    ...model.metrics[0],
+    id: 'D02',
+    name: 'Delivered parcels',
+    op: 'sum',
+    fields: ['delivered'],
+    unit: 'count',
+  });
+  const app = engine(model);
+  const prior = app.ask('Delivered parcels for East in Q3 2026');
+  assert.equal(prior.key, 'D02');
+  for (const question of ['Compare peers', 'Compare East and West', 'Peer comparison']) {
+    const comparison = app.ask(question, prior.entity, prior.period, prior.key);
+    assert.equal(comparison.key, 'D02');
+    assert.match(comparison.text, /West 96, East 90 .*Sector 186/);
+  }
+  assert.equal(app.ask('Compare peers on delivery rate', 'Sector', prior.period, prior.key).key, 'D01');
+  assert.equal(app.ask('Compare peers').key, 'D01');
+});
 test('A changed workbook or missing peer cannot silently produce a ranking', () => {
   const model = pilot();
   delete model.rows.at(-1)!.values.npl;

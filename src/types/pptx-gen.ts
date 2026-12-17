@@ -24,6 +24,7 @@ export interface PresentationReview {
   verified: 'structure' | 'render' | 'draft';
 }
 export interface PptxGenToolArgs {
+  decisionData?: import('../lib/pptxgen/decision').Decision;
   brief?: PresentationBrief;
   font?: string;
   /** Presentation title */
@@ -70,6 +71,7 @@ export type SlideType =
   | 'geo';
 
 export interface SlideDefinition {
+  claims?: import('../lib/pptxgen/decision').Claim[];
   takeaway?: string;
   evidence?: string;
   jump?: {label:string; slide:number};
@@ -371,6 +373,8 @@ export interface QuoteSlideData {
 }
 
 export interface AgendaItem {
+  /** One-based source slide number. */
+  slide?: number;
   number?: number;
   title: string;
   description?: string;
@@ -467,11 +471,17 @@ export interface PptxResult {
 // ============ Tool Response ============
 
 export interface PptxGenResponse {
+  requestId?: string;
+  stage?: string;
+  retryable?: boolean;
+  slide?: number;
+  object?: string;
   review?: PresentationReview;
   success: boolean;
   document?: {
     /** thread_outputs/workspace_outputs row id (needed for private preview identity) */
     id?: number;
+    fileType?: 'pptx';
     filename: string;
     fileSize: number;
     slideCount: number;

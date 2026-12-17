@@ -14,6 +14,7 @@ type Info = {
   available: Chat[];
   dev: boolean;
   prototypes: boolean;
+  draftBlock?: string;
   files: {
     id: string;
     name: string;
@@ -39,9 +40,12 @@ type Info = {
     linked: boolean;
     subdomain: string;
     version: number;
-    head: string;
-    draft_revision: string;
-    revision: number;
+    head: string | null;
+    draft_revision: string | null;
+    revision: number | null;
+    required: boolean | null;
+    private_preview: boolean;
+    stage: string;
     refresh_deck: boolean;
     report?: {
       presentation?: { passed: boolean; issues: string[];warnings?:string[];repairs?:string[] };
@@ -64,6 +68,46 @@ const primary =
 const row = 'flex flex-wrap items-center gap-2';
 const title = 'text-lg font-semibold';
 const link = 'text-blue-700 hover:underline';
+function DraftUpdate({ site, design, send }: {
+  site: Info['sites'][number];
+  design: NonNullable<Info['design']>;
+  send: (action: string, fields: Record<string, unknown>) => Promise<void>;
+}) {
+  if (!site.linked || !site.draft_revision) return null;
+  const managed = !!site.required;
+  if (managed && site.head !== site.draft_revision)
+    return <span>Edited in Sites. Keep those changes or create a separate dashboard.</span>;
+  if (!managed && !site.private_preview)
+    return <span>Only unpublished private previews can be converted.</span>;
+  if (managed && !['preview', 'deploy', 'maintain'].includes(site.stage)) return null;
+  return (
+    <details className="basis-full rounded-lg bg-slate-50 px-3 py-2">
+      <summary className="cursor-pointer font-medium text-blue-800">
+        {managed ? 'Refresh dashboard code' : 'Rebuild private Site from design'}
+      </summary>
+      <div className="mt-3 space-y-2">
+        <p>
+          Create a new private revision of <strong>{site.name}</strong> from {design.model.name} ·
+          Design {design.revision} using the latest dashboard code.
+        </p>
+        {!managed && (
+          <p>
+            This replaces the entire draft, including its layout and custom code. The previous revision
+            stays in Site history. Future approved designs can refresh this draft until it is edited in Sites.
+            Sites with login or stored data need a separate dashboard.
+          </p>
+        )}
+        <p>Publishing stays separate. The new draft requires browser tests and fresh approval.</p>
+        <button type="button" className={primary} onClick={() => send('refreshSite', {
+          site: site.id, draft: site.draft_revision, siteVersion: site.version,
+          mode: managed ? 'refresh' : 'adopt',
+        })}>
+          {managed ? 'Refresh private draft' : 'Replace draft with dashboard'}
+        </button>
+      </div>
+    </details>
+  );
+}
 async function api(query: string, data?: Record<string, unknown>) {
   const response = await fetch('/api/projects' + query, {
     cache: 'no-store',
@@ -539,7 +583,8 @@ export default function Projects() {
                           >
                             {info.prototypes &&
                             info.sites.some(
-                              (s) => s.linked && s.head === s.draft_revision && s.revision < d.revision,
+                              (s) => s.linked && s.required && s.head === s.draft_revision &&
+                                s.revision != null && s.revision < d.revision,
                             )
                               ? 'Approve and refresh generated drafts'
                               : 'Approve design'}
@@ -560,6 +605,12 @@ export default function Projects() {
                               <button className={primary} onClick={() => send('build')}>
                                 Create private Site draft
                               </button>
+                            )}
+                            {info.draftBlock && (
+                              <p className="basis-full text-slate-600">
+                                Private Site builds are unavailable. {info.draftBlock} Use Preview design to
+                                test the current dashboard. Existing Sites keep their saved code.
+                              </p>
                             )}
                           </>
                         )}
@@ -592,8 +643,14 @@ export default function Projects() {
               {!!info.sites.length && (
                 <section className={card}>
                   <h2 className={title}>Sites</h2>
+                  {d?.approved && !d.stale && (
+                    <p className="text-slate-600">
+                      Linking adds a reference and leaves the Site unchanged.
+                      {info.prototypes && ' Link a private preview to rebuild it from this design.'}
+                    </p>
+                  )}
                   {info.sites.map((s) => (
-                    <div key={s.id} className={row}>
+                    <div key={s.id + ':' + s.version + ':' + d?.revision} className={row}>
                       <Link className={link} href={'/sites?edit=' + encodeURIComponent(s.subdomain)}>
                         {s.name}
                       </Link>
@@ -601,7 +658,7 @@ export default function Projects() {
                         <button className={btn} onClick={() => send('site', { site: s.id })}>
                           Link Site
                         </button>
-                      ) : !d?.stale && s.head && s.head === s.draft_revision && s.revision === d?.revision ? (
+                      ) : info.prototypes && !d?.stale && s.head && s.head === s.draft_revision && s.revision === d?.revision ? (
                         <>
                           <button className={btn} onClick={() => send('verify', { site: s.id })}>
                             {s.refresh_deck ? 'Verify and refresh briefing' : 'Run browser tests'}
@@ -640,16 +697,19 @@ export default function Projects() {
                                   body:JSON.stringify({action:'preview',id:s.id,version:s.version})});
                                 const data=await r.json();
                                 if(!r.ok || !data.previewUrl)throw Error(data.error || 'Private preview unavailable');
-                                setDemo({id:s.id,head:s.head,url:data.previewUrl});
+                                setDemo({id:s.id,head:s.head!,url:data.previewUrl});
                               })}>Prepare private demo</button>
                               {demo?.id===s.id && demo.head===s.head && <a className={link} target="_blank" rel="noopener noreferrer" href={demo.url}>Open dashboard · private for 30 minutes</a>}
                             </div>
                           )}
                         </>
-                      ) : s.head ? (
+                      ) : s.head && s.revision !== d?.revision ? (
                         'Earlier revision'
                       ) : (
                         'Linked'
+                      )}
+                      {info.prototypes && d?.approved && !d.stale && info.report?.passed && (
+                        <DraftUpdate site={s} design={d} send={send} />
                       )}
                     </div>
                   ))}

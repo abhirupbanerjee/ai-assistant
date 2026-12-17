@@ -1,9 +1,11 @@
 # Agent Bots — Programmatic AI API
 
-> **Audience:** Administrators, API integrators, developers building on AI Assistant  
+> **Audience:** Administrators, API integrators, developers building on AI Assistant
 > **Scope:** Complete guide to creating, configuring, and invoking Agent Bots via REST API
 
 ---
+
+Use your own installation origin in place of `https://assistant.example.org`. See the [API integration guide](../API/API_SPECIFICATION.md) for authentication and error handling.
 
 ## Table of Contents
 
@@ -13,7 +15,7 @@
 4. [Agent Bot API Documentation](#4-agent-bot-api-documentation)
 5. [Integrating in an External Portal or System](#5-integrating-in-an-external-portal-or-system)
 6. [Known Error Codes](#6-known-error-codes)
-7. [Known Issues and Fixes](#7-known-issues-and-fixes)
+7. [Troubleshooting](#7-troubleshooting)
 
 ---
 
@@ -170,7 +172,7 @@ The webhook receives the completed job payload including the download URL.
 
 1. Log in as an Admin
 2. Go to **Admin Dashboard**
-3. Click the **Agent Bots** tab in the left sidebar
+3. Choose **Agents** and expand **Agent Bots**
 
 #### 2. Create the Bot
 
@@ -542,12 +544,14 @@ These endpoints require an authenticated admin/superuser session cookie.
 
 ### Integration Patterns
 
+Run bearer-authenticated examples on your backend. Replace the sample token with a secret read from server configuration.
+
 #### Pattern 0: Discovery / Auto-Configuration (Recommended First Step)
 
 Before invoking an agent bot, an external system can discover its metadata using only the API key. No prior knowledge of the bot's slug, schema, or capabilities is required.
 
 ```bash
-curl -X GET "https://ai.abhirup.app/api/agent-bots/spec" \
+curl -X GET "https://assistant.example.org/api/agent-bots/spec" \
   -H "Authorization: Bearer ab_pk_..."
 ```
 
@@ -558,7 +562,7 @@ curl -X GET "https://ai.abhirup.app/api/agent-bots/spec" \
   "name": "HR Policy Assistant",
   "slug": "hr-assistant",
   "description": "Answers HR policy questions",
-  "baseUrl": "https://ai.abhirup.app/api/agent-bots/hr-assistant",
+  "baseUrl": "https://assistant.example.org/api/agent-bots/hr-assistant",
   "version": {
     "number": 3,
     "label": "v1.2"
@@ -594,27 +598,27 @@ curl -X GET "https://ai.abhirup.app/api/agent-bots/spec" \
   },
   "endpoints": [
     {
-      "path": "https://ai.abhirup.app/api/agent-bots/hr-assistant/invoke",
+      "path": "https://assistant.example.org/api/agent-bots/hr-assistant/invoke",
       "method": "POST",
       "purpose": "Execute the agent bot (sync or async)"
     },
     {
-      "path": "https://ai.abhirup.app/api/agent-bots/hr-assistant/upload",
+      "path": "https://assistant.example.org/api/agent-bots/hr-assistant/upload",
       "method": "POST",
       "purpose": "Upload files to include as context"
     },
     {
-      "path": "https://ai.abhirup.app/api/agent-bots/hr-assistant/jobs/{jobId}",
+      "path": "https://assistant.example.org/api/agent-bots/hr-assistant/jobs/{jobId}",
       "method": "GET",
       "purpose": "Check async job status and results"
     },
     {
-      "path": "https://ai.abhirup.app/api/agent-bots/hr-assistant/jobs/{jobId}/outputs/{outputId}/download",
+      "path": "https://assistant.example.org/api/agent-bots/hr-assistant/jobs/{jobId}/outputs/{outputId}/download",
       "method": "GET",
       "purpose": "Download generated file outputs"
     },
     {
-      "path": "https://ai.abhirup.app/api/agent-bots/spec",
+      "path": "https://assistant.example.org/api/agent-bots/spec",
       "method": "GET",
       "purpose": "Discovery — returns this metadata"
     }
@@ -643,7 +647,7 @@ For requests that complete in under ~30 seconds (simple text/JSON queries with n
 
 ```javascript
 const response = await fetch(
-  'https://ai.abhirup.app/api/agent-bots/hr-bot/invoke',
+  'https://assistant.example.org/api/agent-bots/hr-bot/invoke',
   {
     method: 'POST',
     headers: {
@@ -664,7 +668,7 @@ console.log(result.outputs[0].content);
 
 **When to use:** Simple Q&A, small RAG context, no web search, no document generation.
 
-**Risk:** If the LLM takes too long or triggers multiple tool calls, the request may timeout (see [Known Issues § 524 Timeout](#524-timeout-cloudflare-error)). **The API does not automatically convert a slow sync request to async.**
+**Risk:** If the LLM takes too long or triggers multiple tool calls, the request may timeout (see [Troubleshooting](#7-troubleshooting)). **The API does not automatically convert a slow sync request to async.**
 
 ---
 
@@ -676,7 +680,7 @@ For complex requests (document generation, web search, large context):
 async function invokeAgentBot(slug, input, outputType = 'text') {
   // 1. Submit job
   const invokeRes = await fetch(
-    `https://ai.abhirup.app/api/agent-bots/${slug}/invoke`,
+    `https://assistant.example.org/api/agent-bots/${slug}/invoke`,
     {
       method: 'POST',
       headers: {
@@ -702,7 +706,7 @@ async function invokeAgentBot(slug, input, outputType = 'text') {
   return new Promise((resolve, reject) => {
     const poll = async () => {
       const statusRes = await fetch(
-        `https://ai.abhirup.app/api/agent-bots/${slug}/jobs/${jobId}`,
+        `https://assistant.example.org/api/agent-bots/${slug}/jobs/${jobId}`,
         {
           headers: { 'Authorization': 'Bearer ab_pk_...' },
         }
@@ -737,7 +741,7 @@ const result = await invokeAgentBot('service-simplification', {
 
 // Download the generated file
 if (result.outputs?.[0]?.downloadUrl) {
-  window.open(`https://ai.abhirup.app${result.outputs[0].downloadUrl}`, '_blank');
+  window.open(`https://assistant.example.org${result.outputs[0].downloadUrl}`, '_blank');
 }
 ```
 
@@ -753,7 +757,7 @@ if (result.outputs?.[0]?.downloadUrl) {
 For server-to-server integrations where the external system has a webhook endpoint:
 
 ```bash
-curl -X POST "https://ai.abhirup.app/api/agent-bots/compliance-reporter/invoke" \
+curl -X POST "https://assistant.example.org/api/agent-bots/compliance-reporter/invoke" \
   -H "Authorization: Bearer ab_pk_..." \
   -H "Content-Type: application/json" \
   -d '{
@@ -778,7 +782,7 @@ curl -X POST "https://ai.abhirup.app/api/agent-bots/compliance-reporter/invoke" 
     {
       "type": "pdf",
       "filename": "Q2_Compliance_Report.pdf",
-      "downloadUrl": "https://ai.abhirup.app/api/agent-bots/compliance-reporter/jobs/550e8400/outputs/out_123/download",
+      "downloadUrl": "https://assistant.example.org/api/agent-bots/compliance-reporter/jobs/550e8400/outputs/out_123/download",
       "fileSize": 125000
     }
   ],
@@ -838,11 +842,11 @@ Respect these limits. If you receive `429 Too Many Requests`, wait until `Retry-
 | Code | HTTP | Description | Solution |
 |------|------|-------------|----------|
 | `INVALID_API_KEY` | 401 | API key missing or invalid | Verify the `Authorization: Bearer ab_pk_...` header |
-| `API_KEY_EXPIRED` | 401 | API key has passed its expiry date | Generate a new API key in Admin → Agent Bots → API Keys |
+| `API_KEY_EXPIRED` | 401 | API key has passed its expiry date | Generate a new API key in Admin → Agents → Agent Bots → API Keys |
 | `API_KEY_REVOKED` | 401 | API key was deactivated | Generate a new API key |
 | `RATE_LIMIT_EXCEEDED` | 429 | Too many requests | Wait for `Retry-After` header, or request a higher rate limit |
 | `AGENT_BOT_NOT_FOUND` | 404 | Slug does not match any active bot | Check the slug in the URL |
-| `AGENT_BOT_DISABLED` | 403 | Bot exists but is inactive | Enable the bot in Admin → Agent Bots |
+| `AGENT_BOT_DISABLED` | 403 | Bot exists but is inactive | Enable the bot in Admin → Agents → Agent Bots |
 | `VERSION_NOT_FOUND` | 404 | Requested version does not exist or is inactive | Check version number, or use `default` |
 | `INPUT_VALIDATION_ERROR` | 400 | Input does not match the version's input schema | Check required fields and types |
 | `FILE_VALIDATION_ERROR` | 400 | File type or size not allowed | Check allowed types and size limits in the version config |
@@ -866,166 +870,6 @@ Respect these limits. If you receive `429 Too Many Requests`, wait until `Retry-
 | 500 | Internal Server Error | Processing failed |
 | 524 | Timeout | Cloudflare/proxy timeout (see Known Issues) |
 
----
+## 7. Troubleshooting
 
-## 7. Known Issues and Fixes
-
-### 524 Timeout (Cloudflare Error)
-
-**Status:** ✅ Fixed via async-by-default + polling  
-**Affected:** Agent Bot Test tab, sync invocations with heavy tool usage  
-**Date:** 2026-05-26
-
-#### Problem
-
-When an Agent Bot invoked tools that took a long time (e.g., Tavily `advanced` web search, multiple search rounds, document generation), the total processing time exceeded Cloudflare's ~100 second origin timeout, producing:
-
-```
-524: A timeout occurred
-```
-
-This was especially common when:
-- Output type was `docx`, `pdf`, or `pptx`
-- `web_search` tool was enabled and triggered multiple searches
-- `doc_gen` tool was called by the LLM (which fails in agent-bot context, wasting time)
-- The request was made in **sync mode** (`async: false`)
-
-#### Fix Applied
-
-1. **Async-by-default in Test tab** (`AgentBotTester.tsx`)
-   - The admin Test tab now defaults to `async: true`
-   - Automatically polls the job status endpoint every 2 seconds
-   - Shows live status updates (`pending` → `running` → `completed`/`failed`)
-
-2. **Job status endpoint supports admin testing** (`/api/agent-bots/{slug}/jobs/{jobId}`)
-   - Added `X-Admin-Test: true` header support (same pattern as invoke endpoint)
-   - Admin users can poll job status without needing an API key
-
-3. **Exclude `doc_gen` tool when output is already a document format** (`executor.ts`)
-   - When output type is `pdf`, `docx`, or `md`, the `doc_gen` tool is automatically excluded from the LLM's available tools
-   - Prevents the LLM from wasting time calling `doc_gen` during the conversation (which would fail anyway due to missing thread context), since the output generator handles document creation **after** the LLM finishes
-
-#### Prevention
-
-- **Always use `async: true`** for production integrations
-- **Poll** the job status endpoint every 2–5 seconds
-- **Use webhooks** for server-to-server integrations to avoid polling entirely
-- Keep `searchDepth: basic` in Tavily config if advanced depth is not strictly needed
-
----
-
-### DocGen Tool Fails in Agent Bot Context
-
-**Status:** Mitigated by auto-exclusion  
-**Affected:** Agent bots with `doc_gen` enabled and document output types  
-**Date:** Ongoing
-
-#### Problem
-
-The `doc_gen` tool requires an active chat thread context (`threadId`) to generate documents. Agent Bot invocations do not have a thread context, so every `doc_gen` tool call produces:
-
-```
-[DocGen] No thread context available
-```
-
-This wastes time and tokens, especially if the LLM retries the tool call.
-
-#### Fix
-
-As noted above, `doc_gen` is now automatically excluded when the output type is already a document format (`pdf`, `docx`, `md`). The output generator (`generateDocument` in `output-generator.ts`) handles document creation **after** the LLM response, using the LLM's text output as content.
-
-#### If You Need Document Generation Mid-Conversation
-
-This is not currently supported for Agent Bots. If your use case requires the LLM to generate intermediate documents during tool calling, use the **chat UI** or **workspace** instead.
-
----
-
-### Empty RAG Results When Category Has No Documents
-
-**Status:** Expected behavior  
-**Affected:** Agent bots linked to categories with no uploaded documents
-
-#### Problem
-
-If an Agent Bot is linked to a category but that category has no documents (or the Qdrant collection does not exist), RAG returns empty results:
-
-```
-[Qdrant] Collection category_GOG Enterprise Architecture does not exist, returning empty results
-```
-
-The LLM may then rely entirely on web search (if enabled) or general knowledge.
-
-#### Solution
-
-- Upload documents to the linked categories before invoking the bot
-- Ensure documents finish processing (status: `Ready`) before testing
-- Enable `web_search` tool as a fallback for external information
-
----
-
-### Model-Specific Tool Call Reliability
-
-**Status:** Resolved (June 2026)
-**Affected:** All providers — no longer relevant
-
-#### Historical Context
-
-In the pre-June-2026 LiteLLM-based architecture, streaming tool-call JSON assembly was unreliable for Claude models routed through LiteLLM, causing intermittent failures for document generation tools.
-
-#### Resolution
-
-All providers now use direct native SDKs/APIs (Routes 2/3/5). Every provider — OpenAI, Anthropic, Gemini, Mistral, DeepSeek, Moonshot, Ollama, Fireworks, Ollama Cloud — connects via its own native SDK or API. Tool calling works reliably across all models without exception.
-
-#### For Agent Bot Integrators
-
-- All models support reliable tool calling via direct native SDKs
-- No action required — routing is automatic per model prefix
-
----
-
-## Quick Reference Card
-
-```
-┌────────────────────────────────────────────────────────────┐
-│                    AGENT BOT QUICK REF                      │
-├────────────────────────────────────────────────────────────┤
-│ CREATE BOT                                                 │
-│   Admin → Agent Bots → New Agent Bot                      │
-│                                                            │
-│ CREATE VERSION                                             │
-│   Input schema → Output config → System prompt            │
-│   → Categories → Tools → LLM config → Save                │
-│                                                            │
-│ ACTIVATE                                                   │
-│   Versions tab → Toggle Active → Set as Default           │
-│                                                            │
-│ GET API KEY                                                │
-│   API Keys tab → Generate New Key → Copy immediately      │
-│                                                            │
-│ INVOKE (Async — recommended)                               │
-│   POST /api/agent-bots/{slug}/invoke                      │
-│   Headers: Authorization: Bearer ab_pk_...                │
-│   Body: {input, outputType, async: true}                  │
-│                                                            │
-│ POLL FOR RESULTS                                           │
-│   GET /api/agent-bots/{slug}/jobs/{jobId}                 │
-│   Poll every 2s until status = completed | failed         │
-│                                                            │
-│ DOWNLOAD OUTPUT                                            │
-│   GET /api/agent-bots/{slug}/jobs/{jobId}/outputs/...     │
-│                                                            │
-│ OUTPUT TYPES                                               │
-│   text, json, md, pdf, docx, xlsx, pptx, image,           │
-│   podcast, chart, diagram                                 │
-│                                                            │
-│ ERROR CODES TO WATCH                                       │
-│   524 → Use async mode                                    │
-│   429 → Respect rate limit headers                        │
-│   401 → Check API key                                     │
-│   404 → Check slug / version / jobId                      │
-└────────────────────────────────────────────────────────────┘
-```
-
----
-
-*Last updated: May 2026*
+For a long-running request, use asynchronous invocation and poll the existing job. Check the bot version and its input schema, key status, category links, model availability and tool permissions. For a missing file inspect the output list before retrying. Use the [generated bot documentation](../../src/app/docs/agent-bots/) for the selected deployment. Keep the bearer key on the server.

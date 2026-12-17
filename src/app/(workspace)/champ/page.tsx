@@ -7,8 +7,8 @@ import type { Definition } from '@/lib/task-runs/definition';
 import BackgroundComparison from '@/components/chat/BackgroundComparison';
 import { firstInstant, slots } from '@/lib/task-runs/calendar';
 import {WebsiteHandoff} from '@/app/champ/WebsiteHandoff';
-import { Opportunities, UrlPreview, type UrlTest } from '@/app/champ/UrlPreview';
-import { bonfirePortal, pastedPages, unwrapMarkdown } from '@/lib/task-runs/champ-urls';
+import { Opportunities, Tenders, UrlPreview, type UrlTest } from '@/app/champ/UrlPreview';
+import { bonfirePortal, tciPortal, pastedPages, unwrapMarkdown } from '@/lib/task-runs/champ-urls';
 import { draft } from '@/app/champ/draft';
 
 const panel='rounded-2xl border border-slate-200 bg-white p-5';
@@ -42,7 +42,8 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
   const {urls,errors,notes,fragment}=pastedPages(form.urls);
   const invalid=!!errors.length || !urls.length;
   const hasPortal=urls.some(bonfirePortal);
-  const canRender=urls.some(url=>!bonfirePortal(url));
+  const hasTci=urls.includes(tciPortal);
+  const canRender=urls.some(url=>!bonfirePortal(url) && url!==tciPortal);
   const research=form.mode==='research';
   const recurring=['weekly','daily','weekdays'].includes(form.cadence);
   const limit=research && canRender && form.depth ? form.pages : urls.length;
@@ -92,6 +93,7 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
         {notes.length>0 && <p className="text-sm text-teal-800">{notes.join(' ')}</p>}
         {errors.length>0 && <div role="alert" className="text-sm text-rose-800">{errors.slice(0,10).map(error=><p key={error}>{error}</p>)}</div>}
         {fragment && <button type="button" className={button} onClick={()=>change({urls:unwrapMarkdown(form.urls).replace(/#[^\s"'<>]*/g,'')})}>Remove fragments and check base pages</button>}
+        {research && hasTci && <p className="mt-2 text-sm text-teal-800">CHAMP compares TCI notices by tender reference, including closing dates and links. Leave the phrase blank for all listed tenders.</p>}
         {research && hasPortal && <p className="mt-2 text-sm text-teal-800">Bonfire uses the public Open Opportunities feed. The phrase filters titles and reference numbers.</p>}
         {research && canRender && <label className="mt-2 block text-sm"><input type="checkbox" checked={render}
           onChange={e=>change({render:e.target.checked,depth:0})}/> Render JavaScript on approved hosts · listed pages only</label>}
@@ -134,7 +136,7 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
         <h3 className="font-bold">Review before saving</h3>
         <p>{preview.next?date(preview.next,form.zone)+' · '+form.zone:'Next successful sync for the selected binding'} · {form.cadence} · {outputs[form.output]}</p>
         <p>{limit} pages maximum · up to {preview.plan.maxCents}¢ including retries · private for 24 hours</p>
-        <p>{research?(render?'JavaScript rendering on approved hosts':'Public page research'):'Static HTML health check'}{research && hasPortal?' · Bonfire public feed':''}</p>
+        <p>{research?(render?'JavaScript rendering on approved hosts':'Public page research'):'Static HTML health check'}{research && hasPortal?' · Bonfire public feed':''}{research && hasTci?' · TCI tender list':''}</p>
         {preview.plan.term && <p>Exact phrase · {preview.plan.term}</p>}
         {preview.plan.urls.map(url=><div key={url} className="break-all font-normal">{url}</div>)}
         {form.id && <p className="text-amber-900">Replacing this brief cancels current work and activates the new schedule. {form.forget?'Previous reports and guidance will be deleted.':'Previous runs keep their original settings until expiry.'}</p>}
@@ -171,7 +173,7 @@ function Delivery({report}:{report:Report}) {
       <p className="text-xs text-slate-500">{date(at)} · {e.comparison} · {e.depth?'Linked page · depth '+e.depth:'Approved page'}</p>
       {!!e.missingFragments && <p className="font-medium text-amber-900">{e.missingFragments} unresolved in-page link(s) in static HTML. Check navigation in Dev.</p>}
       <h3 className="font-semibold">{e.title || e.heading}</h3>
-      {e.opportunities?<><p>{e.heading}</p><Opportunities items={e.opportunities}/></>:
+      {e.tenders?<><p>{e.excerpt}</p><Tenders items={e.tenders}/></>:e.opportunities?<><p>{e.heading}</p><Opportunities items={e.opportunities}/></>:
         <p>{e.status==='missing'?'Missing coverage ('+e.reason+')':e.excerpt || 'No matching phrase.'}</p>}
     </div>)}
     <div className="flex flex-wrap gap-2"><button className={button} onClick={()=>offer('creation')}>Draft Dev website request</button>

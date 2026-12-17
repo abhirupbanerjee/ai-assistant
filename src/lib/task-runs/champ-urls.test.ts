@@ -1,11 +1,12 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Kysely, PostgresDialect } from 'kysely';
 import { Pool } from 'pg';
-import { champUrl, pastedPages, navigationQuery } from './champ-urls';
+import { champUrl, pastedPages, navigationQuery, tciPortal, readerFor } from './champ-urls';
 import { draft } from '../../app/champ/draft';
+import { tciPortal as workerPortal } from '../../../services/browser-worker/src/tci';
 import { navigationQuery as workerQuery } from '../../../services/browser-worker/src/public-read';
 import { parseOutcome, publicUrl } from './definition';
 import { testChampUrl } from './test-champ-url';
@@ -69,50 +70,81 @@ test('paste assistance and worker query policy agree, without widening Chat or d
 });
 
 const socket = process.env.TASK_TEST_SOCKET;
+
+const liveBonfire = process.env.CHAMP_LIVE_BONFIRE === '1';
+const liveTci = process.env.CHAMP_LIVE_TCI === '1';
+let closeWorker: (() => void) | undefined;
+test.after(() => closeWorker?.());
+test.before(async () => {
+  if (!socket || (!liveBonfire && !liveTci)) return;
+  process.env.BROWSER_WORKER_SHARED_SECRET = randomUUID();
+  process.env.BROWSER_ALLOWLIST = [liveBonfire && 'bahamas.bonfirehub.com', liveTci && 'www.gov.tc']
+    .filter(Boolean)
+    .join(',');
+  const { server } = require(
+    process.env.CHAMP_TEST_WORKER || '../../../services/browser-worker/src/server',
+  ) as typeof import('../../../services/browser-worker/src/server');
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  closeWorker = () => { server.close(); };
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  process.env.BROWSER_WORKER_URL = 'http://127.0.0.1:' + addr.port;
+});
+
+async function setup(t: TestContext, allowlist: string) {
+  const schema = 'url_' + randomUUID().replaceAll('-', '');
+  const pool = new Pool({
+    host: socket,
+    port: 5432,
+    database: 'postgres',
+    user: 'pilot',
+    options: '-c search_path=' + schema,
+  });
+  const db = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
+  await pool.query('CREATE SCHEMA ' + schema);
+  t.after(async () => {
+    try {
+      await pool.query('DROP SCHEMA ' + schema + ' CASCADE');
+    } finally {
+      await db.destroy();
+    }
+  });
+  await pool.query(readFileSync('src/lib/db/schema/postgres.sql', 'utf8'));
+  await migrateTaskRuns(db);
+  await migrateBrowserSessions(db);
+  await pool.query(HOSTED_CONNECTORS_SCHEMA);
+  await pool.query(
+    "INSERT INTO organizations(id,name) VALUES(7,'fixture');" +
+      "INSERT INTO users(id,email,role,active_organization_id) VALUES(1,'a@test','user',7),(2,'b@test','user',7);" +
+      'INSERT INTO organization_memberships(organization_id,user_id) VALUES (7,1),(7,2);' +
+      "INSERT INTO threads(id,user_id,organization_id,title) VALUES('owned',1,7,'fixture');" +
+      "INSERT INTO tool_configs(id,tool_name,is_enabled,config_json,updated_by) VALUES('a','browser_task_start',1,'{}','test'),('b','browser_task_continue',1,'{}','test')",
+  );
+  const settings = {
+    allowlist,
+    cloudStartCents: 4,
+    backgroundEnabled: true,
+    schedulesEnabled: true,
+    champEnabled: true,
+  };
+  const policy = (patch: object) =>
+    pool.query("UPDATE tool_configs SET config_json=$1 WHERE id='a'", [JSON.stringify({ ...settings, ...patch })]);
+  await policy({});
+  const run = async (read: ReadPage) => {
+    const day = await myDay(db, 1);
+    assert.ok(await dispatchDue(db, new Date(day.responsibilities[0].next_at!).getTime()));
+    assert.ok(await runOne(db, randomUUID(), read, new AbortController().signal));
+    const { activity } = await myDay(db, 1);
+    return getReport(db, 1, activity[0].id);
+  };
+  return { db, pool, policy, run };
+}
+
 test(
   'Test URL and scheduled CHAMP use the same approved Bonfire reader and compare every row',
   { skip: !socket },
   async (t) => {
-    const schema = 'url_' + randomUUID().replaceAll('-', '');
-    const pool = new Pool({
-      host: socket,
-      port: 5432,
-      database: 'postgres',
-      user: 'pilot',
-      options: '-c search_path=' + schema,
-    });
-    const db = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
-    await pool.query('CREATE SCHEMA ' + schema);
-    t.after(async () => {
-      try {
-        await pool.query('DROP SCHEMA ' + schema + ' CASCADE');
-      } finally {
-        await db.destroy();
-      }
-    });
-    await pool.query(readFileSync('src/lib/db/schema/postgres.sql', 'utf8'));
-    await migrateTaskRuns(db);
-    await migrateBrowserSessions(db);
-    await pool.query(HOSTED_CONNECTORS_SCHEMA);
-    await pool.query(
-      "INSERT INTO organizations(id,name) VALUES(7,'fixture');" +
-        "INSERT INTO users(id,email,role,active_organization_id) VALUES(1,'a@test','user',7),(2,'b@test','user',7);" +
-        'INSERT INTO organization_memberships(organization_id,user_id) VALUES (7,1),(7,2);' +
-        "INSERT INTO threads(id,user_id,organization_id,title) VALUES('owned',1,7,'fixture');" +
-        "INSERT INTO tool_configs(id,tool_name,is_enabled,config_json,updated_by) VALUES('a','browser_task_start',1,'{}','test'),('b','browser_task_continue',1,'{}','test')",
-    );
-    const settings = {
-      allowlist: 'bahamas.bonfirehub.com',
-      cloudStartCents: 4,
-      backgroundEnabled: true,
-      schedulesEnabled: true,
-      champEnabled: true,
-    };
-    const policy = (patch: object) =>
-      pool.query("UPDATE tool_configs SET config_json=$1 WHERE id='a'", [
-        JSON.stringify({ ...settings, ...patch }),
-      ]);
-    await policy({});
+    const { db, pool, policy, run } = await setup(t, 'bahamas.bonfirehub.com');
     const body = { context: '1/7', threadId: 'owned', mode: 'research', rate: 4, url: portal, term: '' };
     const signal = new AbortController().signal;
     const sample = Array.from({ length: 33 }, (_, i) => ({
@@ -126,20 +158,7 @@ test(
       assert.equal(url, portal);
       return { status: 'ok', title: 'Bonfire', heading: 'Open', excerpt: 'First rows', opportunities: sample };
     };
-    const live = process.env.CHAMP_LIVE_BONFIRE === '1';
-    if (live) {
-      process.env.BROWSER_WORKER_SHARED_SECRET = randomUUID();
-      process.env.BROWSER_ALLOWLIST = 'bahamas.bonfirehub.com';
-      const { server } =
-        require('../../../services/browser-worker/src/server') as typeof import('../../../services/browser-worker/src/server');
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-      t.after(() => {
-        server.close();
-      });
-      const addr = server.address();
-      assert.ok(addr && typeof addr === 'object');
-      process.env.BROWSER_WORKER_URL = 'http://127.0.0.1:' + addr.port;
-    }
+    const live = liveBonfire;
     const reader = live ? readPage : mock;
     await assert.rejects(testChampUrl(db, 2, body, signal, mock));
     await assert.rejects(
@@ -176,13 +195,6 @@ test(
       output: 'xlsx',
     };
     await responsibility(db, 1, save);
-    const run = async (read: ReadPage) => {
-      const day = await myDay(db, 1);
-      assert.ok(await dispatchDue(db, new Date(day.responsibilities[0].next_at!).getTime()));
-      assert.ok(await runOne(db, randomUUID(), read, signal));
-      const { activity } = await myDay(db, 1);
-      return getReport(db, 1, activity[0].id);
-    };
     const report = await run(reader);
     assert.equal(report.coverage, 'complete');
     assert.equal(report.change, 'baseline');
@@ -221,5 +233,170 @@ test(
         return mock(...args);
       }),
     );
+  },
+);
+
+test('TCI is limited to the exact approved research listing and validated worker records', () => {
+  assert.equal(tciPortal, workerPortal);
+  assert.equal(readerFor(tciPortal, 'research'), 'tci');
+  assert.equal(readerFor(tciPortal, 'health'), 'static');
+  assert.equal(readerFor(tciPortal + '?page=2', 'research'), 'static');
+  assert.equal(readerFor(tciPortal.replace('www.', ''), 'research'), 'static');
+  const row = { reference: 'TR 26/01', notice: 'TENDER NOTICE TR 26/01', url: tciPortal + '/notice' };
+  const parse = (tenders: unknown[]) =>
+    parseOutcome({ nonce: 'n', status: 'ok', heading: '', title: '', excerpt: '', tenders }, 'n');
+  for (const items of [
+    [row, row],
+    [{ ...row, url: row.url + '?token=private' }],
+    [{ ...row, url: 'https://example.org' }],
+    [{ ...row, reference: 'unknown' }],
+    [{ ...row, notice: 'x'.repeat(1501) }],
+    Array(201).fill(row),
+  ])
+    assert.equal(parse(items).status, 'failed');
+  const ok = parse([{ ...row, comparison: 'new', extra: 'secret' }]);
+  assert.ok(ok.status === 'ok');
+  assert.deepEqual(ok.tenders, [row]);
+});
+
+test(
+  'TCI scheduled reports compare all references beyond the excerpt, preserve baselines and deduplicate alerts',
+  { skip: !socket },
+  async (t) => {
+    const { db, pool, run } = await setup(t, 'www.gov.tc');
+    const body = {
+      context: '1/7',
+      threadId: 'owned',
+      mode: 'research',
+      rate: 4,
+      url: tciPortal,
+      term: 'TENDER NOTICE',
+    };
+    const sample = Array.from({ length: 4 }, (_, i) => ({
+      reference: 'TR 26/' + (20 + i),
+      url: tciPortal + '/works-' + i,
+      notice: 'TENDER NOTICE TR 26/' + (20 + i) + ', ' + 'Works '.repeat(22) + 'Closing: 13 January 2027',
+    }));
+    const read: ReadPage = async (url, term, _signal, _discover, _check, reader) => {
+      assert.equal(url, tciPortal);
+      assert.equal(reader, 'tci');
+      if (liveTci) return readPage(url, term, _signal, _discover, _check, reader);
+      return {
+        status: 'ok',
+        title: 'TCI',
+        heading: '4 matched',
+        excerpt: sample
+          .map((s) => s.notice)
+          .join(' ')
+          .slice(0, 400),
+        tenders: sample,
+      };
+    };
+    const { reader, result } = await testChampUrl(db, 1, body, new AbortController().signal, read);
+    assert.equal(reader, 'tci');
+    assert.ok(result.status === 'ok' && result.tenders?.length);
+    const last = result.tenders.at(-1)!;
+    assert.equal(result.excerpt.length, 400);
+    assert.ok(
+      result.tenders
+        .map((t) => t.notice)
+        .join(' ')
+        .lastIndexOf('Closing:') > 400,
+    );
+    await responsibility(db, 1, {
+      ...body,
+      action: 'save',
+      requestId: randomUUID(),
+      objective: 'TCI',
+      urls: [tciPortal],
+      pages: 1,
+      depth: 0,
+      ask: false,
+      ceiling: 12,
+      quietStart: '',
+      quietEnd: '',
+      start: '2090-01-02T07:00',
+      zone: 'America/Nassau',
+      cadence: 'daily',
+      flex: 0,
+      output: 'xlsx',
+    });
+    const alerts = async () =>
+      (await pool.query('SELECT kind FROM task_alerts ORDER BY created_at')).rows.map((r) => r.kind);
+    const snapshot = async () =>
+      (await pool.query('SELECT champ_snapshot FROM task_schedules')).rows[0].champ_snapshot;
+    // Simulate the last pre-upgrade success.
+    await run(async () => ({ ...result, tenders: undefined }));
+    const report = await run(read);
+    const original = report.sources[0].evidence;
+    assert.equal(report.change, 'baseline');
+    assert.equal(original.comparison, 'baseline');
+    assert.ok(original.tenders);
+    assert.ok(original.tenders.every((item) => item.comparison === 'baseline'));
+    assert.deepEqual(
+      original.tenders.map(({ comparison, ...row }) => row),
+      result.tenders,
+    );
+    assert.deepEqual(await alerts(), ['completed', 'completed']);
+    assert.doesNotMatch(JSON.stringify(await snapshot()), /TR |TENDER|www\.gov\.tc/);
+    assert.equal(
+      (await run(async () => ({ ...result, tenders: [...result.tenders!].reverse(), excerpt: 'different' })))
+        .change,
+      'unchanged',
+    );
+    assert.equal((await alerts()).length, 2);
+    const add = {
+      reference: 'TR 99/9876',
+      notice: 'TENDER NOTICE TR 99/9876, New contract',
+      url: tciPortal + '/new-contract',
+    };
+    const expanded = { ...result, tenders: [...result.tenders, add] };
+    const added = await run(async () => expanded);
+    assert.equal(added.change, 'changed');
+    assert.equal(added.sources[0].evidence.tenders?.at(-1)?.comparison, 'new');
+    assert.match(added.sources[0].evidence.excerpt!, /1 new, 0 changed/);
+    assert.equal((await alerts()).at(-1), 'champ_changed');
+    const revised = structuredClone(expanded);
+    revised.tenders.at(-2)!.notice = last.notice.replace(/Closing:.+$/i, 'Closing: 25 February 2099');
+    assert.notEqual(revised.tenders.at(-2)!.notice, last.notice);
+    assert.equal(revised.excerpt, result.excerpt);
+    const amended = await run(async () => revised);
+    assert.equal(amended.change, 'changed');
+    const evidence = amended.sources[0].evidence;
+    assert.match(evidence.excerpt!, /0 new, 1 changed/);
+    assert.ok(evidence.excerpt!.includes('Changed ' + last.reference));
+    assert.equal(evidence.tenders?.at(-2)?.comparison, 'changed');
+    assert.equal(evidence.tenders?.at(-1)?.comparison, 'unchanged');
+    assert.equal((await run(async () => revised)).change, 'unchanged');
+    assert.deepEqual(await alerts(), ['completed', 'completed', 'champ_changed', 'champ_changed']);
+    const { default: ExcelJS } = await import('exceljs');
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await (await download(amended, 'xlsx')).arrayBuffer());
+    const sheet = book.getWorksheet('TCI tenders')!;
+    assert.equal(sheet.rowCount, revised.tenders.length + 1);
+    assert.equal(sheet.getRow(sheet.rowCount - 1).getCell(2).value, 'changed');
+    assert.match(String(sheet.getRow(sheet.rowCount - 1).getCell(3).value), /25 February 2099/);
+    const saved = await snapshot();
+    assert.equal((await run(async () => ({ status: 'failed', reason: 'content' }))).coverage, 'partial');
+    assert.deepEqual(await snapshot(), saved);
+    assert.equal((await run(async () => revised)).change, 'unchanged');
+    const retitled = structuredClone(revised);
+    retitled.tenders.at(-1)!.notice += ' (extension)';
+    assert.equal((await run(async () => retitled)).sources[0].evidence.tenders?.at(-1)?.comparison, 'changed');
+    retitled.tenders.at(-1)!.url += '-revised';
+    assert.equal((await run(async () => retitled)).sources[0].evidence.tenders?.at(-1)?.comparison, 'changed');
+    retitled.tenders.pop();
+    const removed = await run(async () => retitled);
+    assert.equal(removed.change, 'changed');
+    assert.match(removed.sources[0].evidence.excerpt!, /1 no longer listed/);
+    if (liveTci)
+      console.log(
+        'Downloaded TCI listing',
+        result.tenders.map((t) => t.reference),
+        'simulated new',
+        add.reference,
+        'amended',
+        last.reference,
+      );
   },
 );

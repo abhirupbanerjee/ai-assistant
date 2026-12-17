@@ -22,7 +22,6 @@ import {
   XCircle,
   Loader2,
   Zap,
-  StopCircle,
   Pause,
   Play,
   Square,
@@ -41,7 +40,6 @@ import TaskCard from './TaskCard';
 interface ProcessingIndicatorProps {
   details: ProcessingDetails;
   onToggleExpand: () => void;
-  onAbort?: () => void;
   // Agent mode control
   isAutonomous?: boolean;
   isPaused?: boolean;
@@ -199,7 +197,6 @@ function formatContentLength(length?: number): string {
 export default function ProcessingIndicator({
   details,
   onToggleExpand,
-  onAbort,
   isAutonomous = false,
   isPaused = false,
   isStopped = false,
@@ -246,7 +243,7 @@ export default function ProcessingIndicator({
   }, [isPaused, isAgentPhase, agentProgress, details.phase, details.statusMessage, runningTool, phaseInfo.label]);
 
   return (
-    <div className="bg-gray-50 border border-gray-200 rounded-xl overflow-hidden mb-4 relative">
+    <div className="bg-gray-50 border border-gray-200 rounded-xl overflow-hidden relative">
       {/* Paused/Stopped Banner */}
       {(isPaused || isStopped) && isAutonomous && (
         <div className={`px-4 py-1.5 text-xs font-medium ${
@@ -261,42 +258,74 @@ export default function ProcessingIndicator({
       )}
 
       {/* Collapsed Bar */}
-      <button
-        onClick={onToggleExpand}
-        className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-100 transition-colors"
-      >
-        <div className="flex items-center gap-3">
-          <div className={`${phaseInfo.color}`}>
-            {phaseInfo.icon}
+      <div className="flex items-center">
+        <button
+          aria-expanded={details.isExpanded}
+          onClick={onToggleExpand}
+          className="min-w-0 flex-1 flex gap-2 items-center justify-between px-3 py-2 hover:bg-gray-100 transition-colors"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <div className={`${phaseInfo.color}`}>
+              {phaseInfo.icon}
+            </div>
+            <span title={collapsedLabel} className={`truncate text-sm font-medium ${phaseInfo.color}`}>
+              {collapsedLabel}
+            </span>
+            {/* Phase badge */}
+            {isAgentPhase && agentProgress && (
+              <span className="text-xs text-gray-500">
+                ({agentProgress.completed}/{agentProgress.total})
+              </span>
+            )}
+            {details.phase === 'tools' && toolStats.total > 0 && (
+              <span className="text-xs text-gray-500">
+                ({toolStats.completed}/{toolStats.total})
+              </span>
+            )}
           </div>
-          <span className={`text-sm font-medium ${phaseInfo.color}`}>
-            {collapsedLabel}
-          </span>
-          {/* Phase badge */}
-          {isAgentPhase && agentProgress && (
-            <span className="text-xs text-gray-500">
-              ({agentProgress.completed}/{agentProgress.total})
-            </span>
-          )}
-          {details.phase === 'tools' && toolStats.total > 0 && (
-            <span className="text-xs text-gray-500">
-              ({toolStats.completed}/{toolStats.total})
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {details.skills.length > 0 && (
-            <span className="text-xs text-gray-500 bg-gray-200 px-2 py-0.5 rounded-full">
-              {details.skills.length} skill{details.skills.length !== 1 ? 's' : ''}
-            </span>
-          )}
-          {details.isExpanded ? (
-            <ChevronUp size={16} className="text-gray-400" />
-          ) : (
-            <ChevronDown size={16} className="text-gray-400" />
-          )}
-        </div>
-      </button>
+          <div className="flex items-center gap-2">
+            {details.skills.length > 0 && (
+              <span className="whitespace-nowrap text-xs text-gray-500 bg-gray-200 px-2 py-0.5 rounded-full">
+                {details.skills.length} skill{details.skills.length !== 1 ? 's' : ''}
+              </span>
+            )}
+            {details.isExpanded ? (
+              <ChevronUp size={16} className="text-gray-400" />
+            ) : (
+              <ChevronDown size={16} className="text-gray-400" />
+            )}
+          </div>
+        </button>
+
+        {isAutonomous && details.phase !== 'complete' && !isStopped && (
+          <div className="flex shrink-0 items-center gap-1 pr-1">
+            {isPaused ? (
+              <button
+                onClick={(e) => { e.stopPropagation(); onResume?.(); }}
+                className="p-1.5 rounded-lg text-green-500 hover:bg-green-50 hover:text-green-600 transition-colors"
+                title="Resume execution"
+              >
+                <Play size={18} />
+              </button>
+            ) : (
+              <button
+                onClick={(e) => { e.stopPropagation(); onPause?.(); }}
+                className="p-1.5 rounded-lg text-yellow-500 hover:bg-yellow-50 hover:text-yellow-600 transition-colors"
+                title="Pause after current task"
+              >
+                <Pause size={18} />
+              </button>
+            )}
+            <button
+              onClick={(e) => { e.stopPropagation(); onStop?.(); }}
+              className="p-1.5 rounded-lg text-orange-500 hover:bg-orange-50 hover:text-orange-600 transition-colors"
+              title="Stop gracefully (keep completed work)"
+            >
+              <Square size={16} />
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Agent Progress Bar */}
       {agentProgress && agentProgress.total > 0 && (
@@ -305,51 +334,6 @@ export default function ProcessingIndicator({
             className="h-full bg-gradient-to-r from-purple-500 to-blue-500 transition-all duration-500"
             style={{ width: `${agentProgress.percent}%` }}
           />
-        </div>
-      )}
-
-      {/* Control Buttons */}
-      {details.phase !== 'complete' && !isStopped && (
-        <div className="absolute right-12 top-1/2 -translate-y-1/2 flex items-center gap-1" style={isPaused || isStopped ? { top: 'calc(50% + 12px)' } : undefined}>
-          {/* Agent mode controls */}
-          {isAutonomous && (
-            <>
-              {isPaused ? (
-                <button
-                  onClick={(e) => { e.stopPropagation(); onResume?.(); }}
-                  className="p-1.5 rounded-lg text-green-500 hover:bg-green-50 hover:text-green-600 transition-colors"
-                  title="Resume execution"
-                >
-                  <Play size={18} />
-                </button>
-              ) : (
-                <button
-                  onClick={(e) => { e.stopPropagation(); onPause?.(); }}
-                  className="p-1.5 rounded-lg text-yellow-500 hover:bg-yellow-50 hover:text-yellow-600 transition-colors"
-                  title="Pause after current task"
-                >
-                  <Pause size={18} />
-                </button>
-              )}
-              <button
-                onClick={(e) => { e.stopPropagation(); onStop?.(); }}
-                className="p-1.5 rounded-lg text-orange-500 hover:bg-orange-50 hover:text-orange-600 transition-colors"
-                title="Stop gracefully (keep completed work)"
-              >
-                <Square size={16} />
-              </button>
-            </>
-          )}
-          {/* Hard abort button (all modes) */}
-          {onAbort && (
-            <button
-              onClick={(e) => { e.stopPropagation(); onAbort(); }}
-              className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 hover:text-red-600 transition-colors"
-              title="Abort immediately"
-            >
-              <StopCircle size={18} />
-            </button>
-          )}
         </div>
       )}
 

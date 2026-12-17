@@ -1,4 +1,5 @@
-import { fit, fontFor, lines } from './measure';
+import { chooseIcons, reviewDecision, type Decision } from './decision';
+import { fit, fontFor, lines, headerExtra } from './measure';
 export { fit, fontFor, lines } from './measure';
 import { diagramPages, type Diagram } from './diagram';
 import type { PresentationBrief, SlideDefinition } from '@/types/pptx-gen';
@@ -12,6 +13,7 @@ export type Frame = SlideDefinition & {
   sourceIndex?: number;
 };
 export interface Story {
+  decisionData?: Decision;
   title: string;
   slides: Frame[];
   brief?: PresentationBrief;
@@ -55,7 +57,7 @@ function tables(slide: Frame, font: string, compact: boolean) {
     );
   };
   const head = height(table.headers, true);
-  const budget = (slide.description ? 2.84 : 3.39) - (compact ? 0.32 : 0);
+  const budget = (slide.description ? 2.84 : 3.39) - headerExtra(slide.title, font) - (compact ? 0.32 : 0);
   const pages: Frame[] = [];
   let rows: string[][] = [],
     heights = [head],
@@ -133,7 +135,11 @@ function paginate(s: Frame, font: string, compact: boolean): Frame[] {
     }
   }
   if (s.type === 'content' && s.content && !s.capture) {
-    return splitBody(s.content, font, (s.description ? 8 : 10) - (compact ? 2 : 0)).map((content) => ({
+    return splitBody(
+      s.content,
+      font,
+      (s.description ? 8 : 10) - (headerExtra(s.title, font) ? 1 : 0) - (compact ? 2 : 0),
+    ).map((content) => ({
       ...s,
       content,
     }));
@@ -211,8 +217,19 @@ export function storyboard(story: Story, compact = false) {
     }
     if (['stats', 'table', 'chart', 'comparison-matrix'].includes(s.type) && !s.evidence?.trim())
       warnings.push('Check the source for slide ' + (i + 1) + '.');
+    if (s.type === 'icon-grid' && s.iconGridData) {
+      const items = chooseIcons(s);
+      if (items.some((v, k) => v.icon !== s.iconGridData!.items[k].icon))
+        repairs.push('Replaced or omitted redundant icons on slide ' + (i + 1));
+      s.iconGridData = { ...s.iconGridData, items };
+    }
     starts.push(pages.length + 1);
-    const parts = paginate(s, font, compact);
+    let parts: Frame[];
+    try {
+      parts = paginate(s, font, compact);
+    } catch (err) {
+      throw Error('Slide ' + (i + 1) + ' · ' + (err instanceof Error ? err.message : 'Invalid slide data'));
+    }
     if (parts.length > 1) repairs.push('Split slide ' + (i + 1) + ' across ' + parts.length + ' pages.');
     if (s.type === 'chart' && parts[0]?.type === 'table')
       repairs.push('Used an editable data table for dense chart ' + (i + 1));
@@ -226,11 +243,41 @@ export function storyboard(story: Story, compact = false) {
       throw Error('Readable pagination exceeds the slide limit. Reduce the scope or split the deck.');
   });
   for (const p of pages) {
+    // References in authored notes use source slide numbers. Resolve after all
+    // page splits, including ranges whose final slide has continuations.
+    const resolveReferences = (v: string) =>
+      v.replace(
+        /\b(slides?\s+)(\d+)(?:(\s*(?:to|through|–|-)\s*)(\d+))?\b/gi,
+        (match, word, start, sep, end) => {
+          const first = starts[Number(start) - 1];
+          if (!first || (end && !starts[Number(end) - 1])) {
+            warnings.push('Check invalid reference in notes: ' + match);
+            return match;
+          }
+          return word + first + (end ? sep + ((starts[Number(end)] ?? pages.length + 1) - 1) : '');
+        },
+      );
+    if (p.speakerNotes) p.speakerNotes = resolveReferences(p.speakerNotes);
+    if (p.agendaData)
+      p.agendaData = {
+        ...p.agendaData,
+        items: p.agendaData.items.map((item) => {
+          const slide = item.slide === undefined ? undefined : starts[item.slide - 1];
+          if (item.slide !== undefined && (!Number.isInteger(item.slide) || !slide))
+            throw Error('Invalid agenda navigation target.');
+          return {
+            ...item,
+            slide,
+            title: resolveReferences(item.title),
+            description: item.description ? resolveReferences(item.description) : undefined,
+          };
+        }),
+      };
     if (p.jump) {
       const dest = starts[p.jump.slide - 1];
       if (!Number.isInteger(p.jump.slide) || !dest || !p.jump.label?.trim())
         throw Error('Invalid slide navigation target.');
-      p.jump = { label: p.jump.label, slide: dest };
+      p.jump = { label: resolveReferences(p.jump.label), slide: dest };
     }
   }
   if (!story.brief && pages.length >= 3)
@@ -240,5 +287,7 @@ export function storyboard(story: Story, compact = false) {
   if (story.brief && !pages.some((p) => p.type === 'closing'))
     warnings.push('Review the closing decision against the brief.');
   if (story.font && story.font !== font) warnings.push('Font unavailable. Used ' + font + '.');
-  return { pages, font, repairs, warnings, brief: story.brief };
+  const review = reviewDecision(story, pages);
+  warnings.push(...review.warnings);
+  return { pages, font, repairs, warnings, issues: review.issues, brief: story.brief };
 }

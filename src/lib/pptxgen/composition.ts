@@ -1,21 +1,12 @@
+import { headerExtra } from './measure';
 import Pptx from 'pptxgenjs';
 import sharp from 'sharp';
 import { icons } from './icons';
 import { fit, widths, type Story, type Frame } from './storyboard';
 import { normalizeAccent } from './palette';
 
-export const styled = new Set([
-  'title',
-  'closing',
-  'process',
-  'swimlane',
-  'timeline',
-  'icon-grid',
-  'chart',
-  'table',
-  'stats',
-  'content',
-]);
+import { layouts, renderBody } from './layouts';
+export const styled = new Set(layouts);
 export type Asset = { name: string; svg: string };
 export function renderFrame(
   deck: Pptx,
@@ -26,6 +17,7 @@ export function renderFrame(
   count: number,
   assets: Asset[],
   compact: boolean,
+  image?: Buffer,
 ) {
   const page = deck.addSlide();
   const cover = s.type === 'title' || s.type === 'closing';
@@ -66,7 +58,7 @@ export function renderFrame(
       fontSize: result.size,
       bold,
       color,
-      valign: 'middle',
+      valign: name?.startsWith('Column detail') || name === 'Detail' ? 'top' : 'middle',
       paraSpaceAfter: 0,
       paraSpaceBefore: 0,
       wrap: false,
@@ -92,228 +84,310 @@ export function renderFrame(
     page.addShape(deck.ShapeType.rect, { x, y, w, h: 0.018, fill: { color }, line: { transparency: 100 } });
   }
   return (async () => {
-    let start = 0.5;
-    if (story.logo) {
-      const data = await sharp(story.logo, { limitInputPixels: 8_000_000 })
-        .resize(260, 60, { fit: 'contain', background: '#00000000' })
-        .png()
-        .toBuffer();
+    const fullImage = image && (!s.layout || s.layout === 'full');
+    if (fullImage) {
       page.addImage({
-        data: 'data:image/png;base64,' + data.toString('base64'),
-        x: 0.5,
-        y: 0.13,
-        w: 1.3,
-        h: 0.3,
-        altText: 'Organization logo',
+        data:
+          'data:image/png;base64,' +
+          (await sharp(image).resize(1600, 900, { fit: 'cover' }).png().toBuffer()).toString('base64'),
+        x: 0,
+        y: 0,
+        w: 10,
+        h: 5.625,
+        objectName: 'Full image',
       });
-      start = 2;
-    }
-    text(story.organizationName || story.title, start, 0.15, 9.05 - start, 0.3, 11, 9, accent, true, 'Brand');
-    text(
-      String(n).padStart(2, '0') + ' / ' + String(count).padStart(2, '0'),
-      8.86,
-      0.16,
-      0.85,
-      0.26,
-      10,
-      9,
-      muted,
-      false,
-      'Page',
-    );
-    rule(0.5, 0.56, 9, tint);
-    const headline = s.type === 'title';
-    text(
-      s.title,
-      0.49,
-      headline ? 0.84 : 0.65,
-      9,
-      headline ? 1.36 : 0.86,
-      headline ? 34 : 26,
-      headline ? 23 : 19,
-      ink,
-      true,
-      'Headline',
-    );
-    const top = s.description ? 2.03 : 1.56;
-    if (s.description && !headline)
-      text(s.description, 0.51, 1.51, 8.95, 0.47, 14, 12, muted, false, 'Context');
-    const available = 5 - top;
-    if (headline) {
-      if (s.hero) {
-        text(s.hero.value, 0.48, 2.38, 4.35, 1.38, 62, 32, accent, true, 'Main figure');
-        text(s.hero.label, 4.98, 2.36, 4.47, 1.4, 20, 14, ink, true, 'Main figure label');
+    } else {
+      let start = 0.5;
+      if (story.logo) {
+        const data = await sharp(story.logo, { limitInputPixels: 8_000_000 })
+          .resize(260, 60, { fit: 'contain', background: '#00000000' })
+          .png()
+          .toBuffer();
+        page.addImage({
+          data: 'data:image/png;base64,' + data.toString('base64'),
+          x: 0.5,
+          y: 0.13,
+          w: 1.3,
+          h: 0.3,
+          altText: 'Organization logo',
+        });
+        start = 2;
       }
-      const body = [s.description, s.content].filter(Boolean).join('\n');
-      text(body, 0.51, s.hero ? 4 : 2.47, 8.9, s.hero ? 0.95 : 2.3, 19, 14, muted, false, 'Opening argument');
-    } else if (s.capture) {
-      const data = await sharp(s.capture, { limitInputPixels: 16_000_000 })
-        .resize(1280, 720, { fit: 'contain', background: '#ffffff' })
-        .png()
-        .toBuffer();
-      const w = (available * 16) / 9;
-      page.addImage({
-        data: 'data:image/png;base64,' + data.toString('base64'),
-        x: 0.5,
-        y: top,
-        w,
-        h: available,
-        altText: 'Approved dashboard view',
-        objectName: 'Evidence capture',
-      });
-      text(s.content || '', w + 0.85, top, 8.6 - w, available, 17, 13, ink, true, 'Walkthrough');
-    } else if (s.type === 'table') {
-      const t = s.tableData!;
-      const rows = [t.headers, ...t.rows].map((cells, i) =>
-        cells.map((value, j) => ({
-          text: String(value),
-          options: {
-            bold: i === 0 || j === 0,
-            fill: { color: i === 0 ? accent : i % 2 ? tint : background },
-            color: i === 0 ? background : ink,
-            fontSize: i === 0 ? 12 : 11,
-            align: j === 0 ? ('left' as const) : ('center' as const),
-          },
-        })),
+      text(
+        story.organizationName || story.title,
+        start,
+        0.15,
+        9.05 - start,
+        0.3,
+        11,
+        9,
+        accent,
+        true,
+        'Brand',
       );
-      page.addTable(rows, {
-        x: 0.5,
-        y: top,
-        w: 9,
-        colW: widths(s),
-        rowH: s.rowHeights,
-        fontFace: font,
-        margin: [0.02, 0.075, 0.02, 0.075],
-        border: { type: 'none' },
-        autoPage: false,
-        valign: 'middle',
-        objectName: 'Evidence table',
-      });
-    } else if (s.type === 'chart') {
-      const c = s.chartData!;
-      const data = c.series.map((v) => ({ name: v.name, values: v.values, labels: c.categories }));
-      page.addChart(deck.ChartType[c.chartType], data, {
-        x: 0.47,
-        y: top,
-        w: 9.04,
-        h: available,
-        showLegend: c.showLegend ?? (data.length > 1 || ['pie', 'doughnut'].includes(c.chartType)),
-        legendPos: 'b',
-        legendFontFace: font,
-        legendFontSize: 11,
-        legendColor: ink,
-        catAxisLabelFontFace: font,
-        valAxisLabelFontFace: font,
-        valAxisLabelFontSize: 11,
-        catAxisLabelFontSize: 10,
-        catAxisLabelColor: muted,
-        valAxisLabelColor: muted,
-        showValue: c.showValues ?? false,
-        dataLabelPosition: 't',
-        dataLabelColor: ink,
-        dataLabelFormatCode: '0.##',
-        dataLabelFontBold: true,
-        dataLabelFontSize: 11,
-        lineSize: 2.6,
-        lineDataSymbolSize: 6,
-        lineDataSymbol: 'circle',
-        valGridLine: { color: tint, size: 1 },
-        chartColors: [accent, dark ? 'FFC96F' : 'AB4C12', '6576BB', '58955D', '986D96', '8C8370'],
-        ...(c.yAxisLabel
-          ? { showValAxisTitle: true, valAxisTitle: c.yAxisLabel, valAxisTitleColor: ink }
-          : {}),
-      });
-    } else if (s.diagram) {
-      const palette = { accent, ink, background, muted, tint };
-      for (const p of s.diagram.parts) {
-        const { x, y, w, h, name } = p,
-          color = palette[p.color];
-        if (p.kind === 'icon') await icon(p.text!, x, y, w, name);
-        else if (p.kind === 'text') {
-          page.addText(p.text!, {
-            x,
-            y,
-            w,
-            h,
-            objectName: name,
-            margin: 0,
-            fontFace: font,
-            fontSize: p.size,
-            bold: p.bold,
-            color,
-            align: p.center ? 'center' : 'left',
-            valign: 'middle',
-            wrap: false,
-            paraSpaceAfter: 0,
-            paraSpaceBefore: 0,
-          });
-        } else
-          page.addShape(p.kind === 'ellipse' ? deck.ShapeType.ellipse : deck.ShapeType.rect, {
-            x,
-            y,
-            w,
-            h,
-            objectName: name,
-            fill: { color },
-            line: p.outline ? { color: accent, width: 1.25 } : { transparency: 100 },
-          });
-      }
-      for (const edge of s.diagram.wires) {
-        // The native pass sets the path and attaches it to both group IDs.
-        page.addShape(deck.ShapeType.line, {
+      text(
+        String(n).padStart(2, '0') + ' / ' + String(count).padStart(2, '0'),
+        8.86,
+        0.16,
+        0.85,
+        0.26,
+        10,
+        9,
+        muted,
+        false,
+        'Page',
+      );
+      rule(0.5, 0.56, 9, tint);
+      const headline = s.type === 'title';
+      const extra = headline ? 0 : headerExtra(s.title, font);
+      text(
+        s.title,
+        0.49,
+        headline ? 0.84 : 0.65,
+        9,
+        headline ? 1.36 : 0.86 + extra,
+        headline ? 34 : 26,
+        headline ? 23 : 19,
+        ink,
+        true,
+        'Headline',
+      );
+      const split = s.layout && s.layout !== 'full' && (image || s.type === 'metric-cards');
+      const top = (s.description && !split ? 2.03 : 1.56) + extra;
+      if (s.description && !headline && !split)
+        text(s.description, 0.51, 1.51 + extra, 8.95, 0.47, 14, 12, muted, false, 'Context');
+      const available = 5 - top;
+      if (image) {
+        const upper = s.layout === 'split-top',
+          right = s.layout === 'split-right';
+        const w = upper ? 9 : 5,
+          h = upper ? available - 1.28 : available;
+        const data = await sharp(image)
+          .resize(Math.round(w * 150), Math.round(h * 150), { fit: 'contain', background: '#' + background })
+          .png()
+          .toBuffer();
+        page.addImage({
+          data: 'data:image/png;base64,' + data.toString('base64'),
+          x: right ? 4.5 : 0.5,
+          y: top + (upper ? 1.28 : 0),
+          w,
+          h,
+          objectName: 'Illustration',
+        });
+        text(
+          s.description || s.content || '',
+          upper || right ? 0.5 : 5.8,
+          top,
+          upper ? 9 : 3.7,
+          upper ? 1.18 : h,
+          17,
+          12,
+          ink,
+          false,
+          'Caption',
+        );
+      } else if (headline) {
+        if (s.hero) {
+          text(s.hero.value, 0.48, 2.38, 4.35, 1.38, 62, 32, accent, true, 'Main figure');
+          text(s.hero.label, 4.98, 2.36, 4.47, 1.4, 20, 14, ink, true, 'Main figure label');
+        }
+        const body = [s.description, s.content].filter(Boolean).join('\n');
+        text(
+          body,
+          0.51,
+          s.hero ? 4 : 2.47,
+          8.9,
+          s.hero ? 0.95 : 2.3,
+          19,
+          14,
+          muted,
+          false,
+          'Opening argument',
+        );
+      } else if (s.capture) {
+        const data = await sharp(s.capture, { limitInputPixels: 16_000_000 })
+          .resize(1280, 720, { fit: 'contain', background: '#ffffff' })
+          .png()
+          .toBuffer();
+        const w = (available * 16) / 9;
+        page.addImage({
+          data: 'data:image/png;base64,' + data.toString('base64'),
           x: 0.5,
           y: top,
-          w: 0.1,
-          h: 0,
-          line: { color: accent, width: 1.6, endArrowType: 'triangle' },
-          objectName: edge.name,
+          w,
+          h: available,
+          altText: 'Approved dashboard view',
+          objectName: 'Evidence capture',
         });
-      }
-    } else if (s.type === 'stats') {
-      const stats = s.stats!,
-        w = 9 / stats.length;
-      stats.forEach((v, i) => {
-        const x = 0.5 + i * w;
-        text(v.label, x, top + 0.08, w - 0.12, 0.75, 16, 12, muted, true, 'Measure');
-        text(v.value, x, top + 0.85, w - 0.12, 1.05, 35, 20, accent, true, 'Value');
-        text(v.caption || '', x, top + 1.97, w - 0.12, available - 1.97, 14, 11, ink, false, 'Caption');
-      });
-    } else if (s.type === 'icon-grid') {
-      const items = s.iconGridData!.items;
-      const h = available / Math.ceil(items.length / 2);
-      for (const [i, v] of items.entries()) {
-        const x = 0.5 + (i % 2) * 4.6,
-          y = top + Math.floor(i / 2) * h;
-        await icon(v.icon, x, y + 0.15, 0.36, 'Symbol ' + i);
-        text(v.title, x + 0.52, y, 3.82, 0.59, 16, 12, ink, true, 'Item');
-        text(v.desc, x + 0.52, y + 0.61, 3.8, Math.min(1.14, h - 0.64), 13, 11, muted, false, 'Detail');
-      }
-    } else if (s.type === 'closing') {
-      const entries = (s.content || story.brief?.decision || '').split('\n').filter(Boolean);
-      for (const [i, v] of entries.entries()) {
-        const h = available / entries.length;
-        await icon(
-          ['decision', 'owner', 'verify', 'next'][i] || 'action',
-          0.52,
-          top + i * h + (h - 0.35) / 2,
-          0.35,
-          'Action ' + i,
+        text(s.content || '', w + 0.85, top, 8.6 - w, available, 17, 13, ink, true, 'Walkthrough');
+      } else if (s.type === 'table') {
+        const t = s.tableData!;
+        const rows = [t.headers, ...t.rows].map((cells, i) =>
+          cells.map((value, j) => ({
+            text: String(value),
+            options: {
+              bold: i === 0 || j === 0,
+              fill: { color: i === 0 ? accent : i % 2 ? tint : background },
+              color: i === 0 ? background : ink,
+              fontSize: i === 0 ? 12 : 11,
+              align: j === 0 ? ('left' as const) : ('center' as const),
+            },
+          })),
         );
-        text(v, 1.1, top + i * h, 8.38, h, 18, 13, ink, true, 'Decision');
-      }
-    } else if (s.content) {
-      await icon(s.icon || 'idea', 0.5, top + 0.14, 0.4, 'Topic');
-      text(s.content, 1.12, top, 8.38, available, 16, 14, ink, false, 'Body');
+        page.addTable(rows, {
+          x: 0.5,
+          y: top,
+          w: 9,
+          colW: widths(s),
+          rowH: s.rowHeights,
+          fontFace: font,
+          margin: [0.02, 0.075, 0.02, 0.075],
+          border: { type: 'none' },
+          autoPage: false,
+          valign: 'middle',
+          objectName: 'Evidence table',
+        });
+      } else if (s.type === 'chart') {
+        const c = s.chartData!;
+        const data = c.series.map((v) => ({ name: v.name, values: v.values, labels: c.categories }));
+        page.addChart(deck.ChartType[c.chartType], data, {
+          x: 0.47,
+          y: top,
+          w: 9.04,
+          h: available,
+          showLegend: c.showLegend ?? (data.length > 1 || ['pie', 'doughnut'].includes(c.chartType)),
+          legendPos: 'b',
+          legendFontFace: font,
+          legendFontSize: 11,
+          legendColor: ink,
+          catAxisLabelFontFace: font,
+          valAxisLabelFontFace: font,
+          valAxisLabelFontSize: 11,
+          catAxisLabelFontSize: 10,
+          catAxisLabelColor: muted,
+          valAxisLabelColor: muted,
+          showValue: c.showValues ?? false,
+          dataLabelPosition: 't',
+          dataLabelColor: ink,
+          dataLabelFormatCode: data.every((v) => v.values.every(Number.isInteger)) ? '#,##0' : '#,##0.##',
+          valAxisLabelFormatCode: '#,##0.##',
+          ...(c.chartType === 'bar' && data.every((v) => v.values.every((n) => n >= 0))
+            ? { valAxisMinVal: 0 }
+            : {}),
+          dataLabelFontBold: true,
+          dataLabelFontSize: 11,
+          lineSize: 2.6,
+          lineDataSymbolSize: 6,
+          lineDataSymbol: 'circle',
+          valGridLine: { color: tint, size: 1 },
+          chartColors: [accent, dark ? 'FFC96F' : 'AB4C12', '6576BB', '58955D', '986D96', '8C8370'],
+          ...(c.yAxisLabel
+            ? { showValAxisTitle: true, valAxisTitle: c.yAxisLabel, valAxisTitleColor: ink }
+            : {}),
+        });
+      } else if (s.diagram) {
+        const palette = { accent, ink, background, muted, tint };
+        for (const p of s.diagram.parts) {
+          const { x, y, w, h, name } = p,
+            color = palette[p.color];
+          if (p.kind === 'icon') await icon(p.text!, x, y, w, name);
+          else if (p.kind === 'text') {
+            page.addText(p.text!, {
+              x,
+              y,
+              w,
+              h,
+              objectName: name,
+              margin: 0,
+              fontFace: font,
+              fontSize: p.size,
+              bold: p.bold,
+              color,
+              align: p.center ? 'center' : 'left',
+              valign: 'middle',
+              wrap: false,
+              paraSpaceAfter: 0,
+              paraSpaceBefore: 0,
+            });
+          } else
+            page.addShape(p.kind === 'ellipse' ? deck.ShapeType.ellipse : deck.ShapeType.rect, {
+              x,
+              y,
+              w,
+              h,
+              objectName: name,
+              fill: { color },
+              line: p.outline ? { color: accent, width: 1.25 } : { transparency: 100 },
+            });
+        }
+        for (const edge of s.diagram.wires) {
+          // The native pass sets the path and attaches it to both group IDs.
+          page.addShape(deck.ShapeType.line, {
+            x: 0.5,
+            y: top,
+            w: 0.1,
+            h: 0,
+            line: { color: accent, width: 1.6, endArrowType: 'triangle' },
+            objectName: edge.name,
+          });
+        }
+      } else if (s.type === 'stats') {
+        const stats = s.stats!,
+          w = 9 / stats.length;
+        stats.forEach((v, i) => {
+          const x = 0.5 + i * w;
+          text(v.label, x, top + 0.08, w - 0.12, 0.75, 16, 12, muted, true, 'Measure');
+          text(v.value, x, top + 0.85, w - 0.12, 1.05, 35, 20, accent, true, 'Value');
+          text(v.caption || '', x, top + 1.97, w - 0.12, available - 1.97, 14, 11, ink, false, 'Caption');
+        });
+      } else if (s.type === 'icon-grid') {
+        const items = s.iconGridData!.items;
+        const h = available / Math.ceil(items.length / 2);
+        for (const [i, v] of items.entries()) {
+          const x = 0.5 + (i % 2) * 4.6,
+            y = top + Math.floor(i / 2) * h;
+          if (v.icon) await icon(v.icon, x, y + 0.15, 0.36, 'Symbol ' + i);
+          text(v.title, x + 0.52, y, 3.82, 0.59, 16, 12, ink, true, 'Item');
+          text(v.desc, x + 0.52, y + 0.61, 3.8, Math.min(1.14, h - 0.64), 13, 11, muted, false, 'Detail');
+        }
+      } else if (s.type === 'closing') {
+        const entries = (s.content || story.brief?.decision || '').split('\n').filter(Boolean);
+        for (const [i, v] of entries.entries()) {
+          const h = available / entries.length;
+          await icon(
+            ['decision', 'owner', 'verify', 'next'][i] || 'action',
+            0.52,
+            top + i * h + (h - 0.35) / 2,
+            0.35,
+            'Action ' + i,
+          );
+          text(v, 1.1, top + i * h, 8.38, h, 18, 13, ink, true, 'Decision');
+        }
+      } else if (s.type === 'content' && s.content) {
+        if (s.icon && Object.hasOwn(icons, s.icon)) await icon(s.icon, 0.5, top + 0.14, 0.4, 'Topic');
+        text(s.content, 1.12, top, 8.38, available, 16, 14, ink, false, 'Body');
+      } else if (s.type !== 'content')
+        renderBody(deck, page, s, top, { background, ink, accent, muted, tint }, text);
     }
     if (story.footer) text(story.footer, 0.5, 5.16, 6, 0.32, 10, 9, muted, false, 'Footer');
     const nav =
       s.jump ??
-      (count > 1
+      (!fullImage && count > 1
         ? { slide: n === count ? 1 : n + 1, label: n === count ? 'Back to start' : 'Next' }
         : undefined);
     if (nav) text(nav.label, 6.82, 5.14, 2.8, 0.34, 11, 9, accent, true, 'Navigation', nav.slide);
     page.addNotes(
-      [s.speakerNotes, s.takeaway, s.evidence, story.brief?.audience].filter(Boolean).join('\n') || s.title,
+      [
+        s.speakerNotes,
+        s.takeaway,
+        s.evidence,
+        ...(s.claims ?? []).map((c) =>
+          [c.label, c.status, c.value, c.unit, c.period, c.source].filter((v) => v !== undefined).join(' · '),
+        ),
+        story.brief?.audience,
+      ]
+        .filter(Boolean)
+        .join('\n') || s.title,
     );
   })();
 }

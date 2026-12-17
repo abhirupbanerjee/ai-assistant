@@ -1,0 +1,116 @@
+import { readFile } from 'node:fs/promises';
+import { getDb } from '../db/kysely';
+import { addThreadOutput, addWorkspaceOutput, type getThreadContext } from '../db/compat/threads';
+
+type Context = Awaited<ReturnType<typeof getThreadContext>>;
+
+export async function registerDeck(
+  ctx: Context,
+  thread: string,
+  requestId: string,
+  filename: string,
+  filepath: string,
+  bytes: Buffer,
+) {
+  const config = JSON.stringify({ requestId });
+  const db = await getDb();
+  const size = bytes.length;
+  const workspace = ctx.isWorkspace;
+  const persist = () =>
+    workspace
+      ? addWorkspaceOutput(
+          ctx.workspaceId!,
+          ctx.sessionId!,
+          ctx.actualThreadId ?? null,
+          filename,
+          filepath,
+          'pptx',
+          size,
+          config,
+        )
+      : addThreadOutput(thread, null, filename, filepath, 'pptx', size, config);
+  // A lost acknowledgement can follow a committed transaction. Never insert again.
+  const receipt = await persist().catch(() => undefined);
+  const fields = ['id', 'file_type', 'filename', 'filepath', 'file_size', 'generation_config'] as const;
+  const rows = workspace
+    ? await db
+        .selectFrom('workspace_outputs')
+        .select(fields)
+        .where('workspace_id', '=', ctx.workspaceId!)
+        .where('session_id', '=', ctx.sessionId!)
+        .where('filepath', '=', filepath)
+        .limit(2)
+        .execute()
+    : await db
+        .selectFrom('thread_outputs')
+        .select(fields)
+        .where('thread_id', '=', thread)
+        .where('filepath', '=', filepath)
+        .limit(2)
+        .execute();
+  const row = rows[0];
+  if (
+    rows.length !== 1 ||
+    !row ||
+    !Number.isSafeInteger(Number(row.id)) ||
+    Number(row.id) < 1 ||
+    (receipt && receipt.id !== row.id) ||
+    row.filename !== filename ||
+    row.file_type !== 'pptx' ||
+    Number(row.file_size) !== size ||
+    row.generation_config !== config ||
+    !(await readFile(filepath)).equals(bytes)
+  )
+    throw Error('Unverified presentation receipt');
+  return Number(row.id);
+}
+
+export type Stage = 'plan' | 'render' | 'write' | 'register';
+export function exportFailure(error: unknown, stage: Stage, requestId: string, hasImages: boolean) {
+  const message = error instanceof Error ? error.message : '';
+  const slide = Number(message.match(/\bslide (\d+)\b/i)?.[1]) || undefined;
+  const crowded =
+    /overlapping text|intersects text|beyond its shape|outside the canvas|clipped content|crosses the page|needs more room|pagination exceeds|wider layout|widen column|break long words/i.test(
+      message,
+    );
+  const invalid =
+    /^((Slide \d+ · )?(Missing |Invalid |Incomplete |Chart series|Table cells|Provide a complete|Diagram data|Unsupported slide)|Remove private preview)/i.test(
+      message,
+    );
+  const object = /intersects text/.test(message)
+    ? 'line or connector'
+    : message.match(/needs more room for ([\w -]{1,32})\./)?.[1] ||
+      (/table|column/i.test(message) ? 'table' : /chart/i.test(message) ? 'chart' : 'slide');
+  const errorCode =
+    stage === 'register'
+      ? 'WRITE_UNCONFIRMED'
+      : stage === 'write'
+        ? 'WRITE_FAILED'
+        : crowded
+          ? 'SLIDE_LAYOUT'
+          : invalid
+            ? 'INVALID_INPUT'
+            : stage === 'render'
+              ? 'RENDER_FAILED'
+              : 'PLAN_FAILED';
+  const retryable = !hasImages && ['SLIDE_LAYOUT', 'INVALID_INPUT'].includes(errorCode);
+  const reason = {
+    WRITE_UNCONFIRMED:
+      'Could not confirm the saved presentation. Check existing attachments before another export.',
+    WRITE_FAILED: 'Could not save the presentation. Check storage and permissions before exporting again.',
+    SLIDE_LAYOUT: 'Shorten the ' + object + ' or split the content within the slide limit.',
+    INVALID_INPUT: 'Check the ' + object + ' fields, values and navigation targets.',
+    RENDER_FAILED: 'Rendering failed. Check the layout and renderer availability.',
+    PLAN_FAILED: 'Check the presentation data and tool settings.',
+  }[errorCode];
+  return {
+    success: false,
+    stage,
+    requestId,
+    errorCode,
+    slide,
+    object,
+    retryable,
+    error: (slide ? 'Slide ' + slide + '. ' : '') + reason,
+  };
+}
