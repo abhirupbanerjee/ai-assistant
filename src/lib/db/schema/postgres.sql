@@ -254,6 +254,7 @@ CREATE TABLE IF NOT EXISTS messages (
   visualizations_json TEXT,
   generated_images_json TEXT,
   generated_diagrams_json TEXT,
+  generated_podcasts_json TEXT,
   mode TEXT DEFAULT 'normal' CHECK (mode IN ('normal', 'autonomous')),
   plan_id TEXT,
   metadata_json TEXT,

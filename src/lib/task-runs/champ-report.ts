@@ -1,4 +1,4 @@
-import {monitorCheck} from '../projects/monitor';
+import { monitorCheck } from '../projects/monitor-check';
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import { firstInstant } from './calendar';

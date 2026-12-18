@@ -4,12 +4,12 @@ import { z } from 'zod';
 import type { Project, Store } from './context';
 import { missing } from './context';
 import { current, getFile, stale } from './store';
-import { catalogue, designTerms, keyOf, affectedAliases, type Candidate } from './catalogue';
+import { catalogue, designTerms, keyOf, affectedAliases, upstream, type Candidate } from './catalogue';
 import { SiteError } from '../site-hosting/policy';
+import { integrated } from './flags';
 import { effortModes } from '../effort';
 
-export const integrated = () =>
-  process.env.PROJECT_DEFINITIONS_ENABLED === 'true' && process.env.PRIVATE_PROJECTS_ENABLED !== 'false';
+export { integrated } from './flags';
 const uuid = z.string().uuid();
 const ref = z.object({ term: uuid, version: z.number().int().positive() });
 export type Term = Candidate &
@@ -194,10 +194,23 @@ export async function impactReport(db: Store, p: Project, dev: boolean, sites: b
       rows.some((x) => x.term === r.term && x.state === 'draft' && x.version > r.version)
     )
       r.disputed = true;
-  const affected = affectedAliases(
-    rows,
-    rows.filter((r) => r.stale || r.disputed || r.state !== 'approved').map((r) => r.alias),
-  );
+  // An input may have no outputs of its own. Compare approval times so a
+  // dependent approved before the input changed still needs review, even
+  // after every direct binding has been refreshed or expired.
+  const history = (await sql<{ alias: string; approved: number; revised: boolean }>`
+    SELECT t.alias, extract(epoch FROM max(v.decided))::float8 approved, count(*) > 1 revised
+    FROM project_term_versions v JOIN project_terms t ON t.project=v.project AND t.id=v.term
+    WHERE v.project=${p.id} AND v.state='approved' GROUP BY t.alias`.execute(db)).rows;
+  const approvals = new Map(history.map(h => [h.alias, h]));
+  const pending = rows.filter(r => {
+    if (r.stale || r.disputed || r.state !== 'approved') return true;
+    const current = approvals.get(r.alias);
+    return upstream(r.body.inputs, r.body.columns).some(id => {
+      const input = approvals.get(keyOf(id));
+      return current && input?.revised && input.approved > current.approved;
+    });
+  });
+  const affected = affectedAliases(rows, pending.map(r => r.alias));
   const bindings = (
     await sql<Binding>`SELECT b.*,t.alias,(a.term IS NULL
  OR (b.kind='artifact' AND NOT EXISTS(SELECT 1 FROM current_project_files f WHERE f.project=b.project AND f.id::text=b.target AND f.digest=b.revision))
@@ -207,7 +220,15 @@ export async function impactReport(db: Store, p: Project, dev: boolean, sites: b
  ) AS stale FROM project_bindings b
  JOIN project_terms t ON t.id=b.term AND t.project=b.project
  LEFT JOIN project_active_terms a ON a.project=b.project AND a.term=b.term AND a.version=b.version
- WHERE b.project=${p.id} AND (b.kind!='review' OR ${dev}) AND (b.kind!='site' OR ${sites})`.execute(db)
+ WHERE b.project=${p.id}
+ AND (b.kind!='chat' OR EXISTS(
+   SELECT 1 FROM project_chats c JOIN threads h ON h.id=c.thread
+   WHERE c.project=b.project AND h.id=b.details->>'thread' AND h.user_id=${p.owner}
+   AND h.organization_id IS NOT DISTINCT FROM ${p.org}::int
+   AND NOT EXISTS(SELECT 1 FROM thread_source_policies sp WHERE sp.thread_id=h.id AND sp.policy::jsonb->>'mode' IS DISTINCT FROM 'auto')
+   AND (EXISTS(SELECT 1 FROM messages m WHERE m.id=b.target AND m.thread_id=h.id AND m.role='assistant')
+     OR EXISTS(SELECT 1 FROM archived_messages m WHERE m.id=b.target AND m.thread_id=h.id AND m.role='assistant'))))
+ AND (b.kind!='review' OR ${dev}) AND (b.kind!='site' OR ${sites})`.execute(db)
   ).rows;
   const artifacts = (
     await sql<{
@@ -261,11 +282,12 @@ export async function impactReport(db: Store, p: Project, dev: boolean, sites: b
         });
     }
   }
-  for (const b of bindings) if (b.stale) affected.add(b.alias);
-  const impacted = affectedAliases(rows, [...affected]);
+  // A stale output must not mark a newly regenerated sibling as stale.
+  const impacted = new Set(affected);
+  for (const b of bindings) if (b.stale) impacted.add(b.alias);
   return {
     rows,
-    bindings: bindings.map((b) => ({ ...b, affected: b.stale || impacted.has(b.alias) })),
+    bindings: bindings.map((b) => ({ ...b, affected: b.stale || affected.has(b.alias) })),
     affected: [...impacted],
   };
 }

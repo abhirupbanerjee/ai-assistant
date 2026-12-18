@@ -139,6 +139,8 @@ async function handle(request: Request) {
     const created: { site: string; revision: string }[] = [];
     const result = await change(db, a, id, version, action, async (tx) => {
       if(integrated()){
+        // A binding pins a definition version independently of the project edit lock.
+        const binding = () => ({ ...args, version: number.parse(args.definitionVersion) });
         switch(action){
           case 'proposeDefinitions':
             if(args.design&&!dev)throw missing();
@@ -148,9 +150,9 @@ async function handle(request: Request) {
           case 'defaults':return defaults(tx,p,args);
           case 'bindReview':
             if(!dev)throw missing();
-            return bindReview(tx,p,args);
+            return bindReview(tx,p,binding());
           case 'bindArtifact':{
-            const r=await active(tx,p,args);
+            const r=await active(tx,p,binding());
             const f=await getFile(tx,p,uuid.parse(args.file));
             if(!(await sql`SELECT 1 FROM current_project_files WHERE project=${id} AND id=${f.id}`.execute(tx)).rows.length)throw stale();
             return bind(tx,p,r,'artifact',f.id,f.digest,{name:f.name});
@@ -159,9 +161,9 @@ async function handle(request: Request) {
           case 'verifyConnection':{
             if(!prototypes||!scope?.sites)throw missing();
             const connection=await import('@/lib/projects/connected');
-            return action==='connectSite'?connection.connect(tx,p,args,created):connection.verifyConnection(tx,p,args);
+            return action==='connectSite'?connection.connect(tx,p,binding(),created):connection.verifyConnection(tx,p,binding());
           }
-          case 'bindMonitor':return bindMonitor(tx,p,args);
+          case 'bindMonitor':return bindMonitor(tx,p,binding());
         }
       }
       switch (action) {

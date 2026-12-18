@@ -93,3 +93,15 @@ test('only proven empty pages are excluded from missing coverage', () => {
   assert.equal(splitPages([{ pageNumber: 1, text: '', blank: true }]).partial, false);
   assert.equal(splitPages([{ pageNumber: 1, text: '' }]).partial, true);
 });
+
+test('shared reporting obligations do not make unrelated KPIs depend on each other', () => {
+  const { body } = designTerms(operations(), 1)[0];
+  const rows = [
+    { alias: 'IN03', body: { ...body, columns: { 'Proposed KPI': 'K01, K05' }, inputs: ['S04', 'K01', 'K05'] } },
+    { alias: 'K01', body: { ...body, inputs: ['IN03'] } },
+    { alias: 'K05', body: { ...body, inputs: ['IN03'] } },
+    { alias: 'VIEW', body: { ...body, inputs: ['K01'] } },
+  ];
+  assert.deepEqual([...affectedAliases(rows, ['K01'])], ['K01', 'VIEW']);
+  assert.deepEqual([...affectedAliases(rows, ['S04'])], ['S04', 'IN03', 'K01', 'K05', 'VIEW']);
+});

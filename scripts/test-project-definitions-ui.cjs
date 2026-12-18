@@ -11,7 +11,7 @@ async function run() {
  const original={term:'first',alias:'K05',state:'approved',kind:'metric',version:1,disputed:true,body:{name:'Seven-day remittance',unit:'%',rule:'Remitted on time',columns:{}}};
  const incoming={...original,state:'conflict',version:2,body:{name:'Betting net win',unit:'B$',rule:'Accepted bets minus payouts',columns:{}}};
  const next={...original,term:'another',alias:'D01',disputed:false,body:{...original.body,executable:{design:2}}};
- const info={files:[{id:'book',name:'Register.xlsx',revision:2}],sites:[{id:'private',name:'Custom preview',linked:true,private_preview:true,draft_revision:'head',version:5}],prototypes:true,reviews:[],integration:{models:['model'],rows:[original,incoming,next],affected:['K05'],bindings:[],schedules:[{id:'test',objective:'Sample',state:'active',revision:'pin',last_success:'Verified'}]}};
+ const info={files:[{id:'book',name:'Register.xlsx',revision:2}],sites:[{id:'private',name:'Custom preview',linked:true,private_preview:true,draft_revision:'head',version:5}],prototypes:true,reviews:[],integration:{models:['model'],rows:[original,incoming,next],affected:['K05'],bindings:['chat','artifact','output','review','site','monitor'].map(kind=>({kind,target:kind+'-fixture',alias:'K05',version:1,details:{},affected:true})),schedules:[{id:'test',objective:'Sample',state:'active',revision:'pin',last_success:'Verified'}]}};
  window.calls=[];
  createRoot(document.body).render(<Definitions info={info} send={(a,p)=>window.calls.push({a,p})}/>);
  `,
@@ -31,6 +31,9 @@ async function run() {
       page.on('pageerror', (e) => errors.push(e.message));
       page.on('dialog', (d) => d.accept('WIN05'));
       await page.addScriptTag({ content: script });
+      for (const label of ['Chat', 'Document', 'Dev', 'Site', 'CHAMP']) {
+        await page.getByText(label + ' · ', { exact: false }).filter({hasText:'Review needed'}).first().waitFor();
+      }
       const click = (name) => page.getByRole('button', { name }).click();
       await click('Preview Register.xlsx');
       await click('Show incoming conflicts');
@@ -50,6 +53,10 @@ async function run() {
         ['proposeDefinitions', 'resolveConflict', 'connectSite', 'bindMonitor'],
       );
       assert.equal(calls[1].p.alias, 'WIN05');
+      for (const {p} of calls.slice(2)) {
+        assert.equal(p.definitionVersion,1);
+        assert.ok(!Object.hasOwn(p,'version'));
+      }
       assert.equal(calls[2].p.draft, 'head');
       assert.equal(calls[3].p.threshold, 12);
       assert.deepEqual(errors, []);

@@ -471,21 +471,6 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
     .execute();
   console.log('[Kysely] Ensured Moonshot provider exists');
 
-  // Cleanup: remove the retired Azure AI Foundry provider (idempotent — no-op
-  // for fresh installs and databases that never had it).
-  await database
-    .deleteFrom('provider_capabilities')
-    .where('provider_id', '=', 'azure-foundry')
-    .execute();
-  await database
-    .deleteFrom('providers')
-    .where('id', '=', 'azure-foundry')
-    .execute();
-  await database
-    .deleteFrom('llm_providers')
-    .where('id', '=', 'azure-foundry')
-    .execute();
-
   // Migration: Create reindex_jobs table if it doesn't exist
   await sql`
     CREATE TABLE IF NOT EXISTS reindex_jobs (
@@ -529,6 +514,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   // Migration: Add generated_diagrams_json column to messages table
   await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS generated_diagrams_json TEXT`.execute(database);
   console.log('[Kysely] Ensured messages.generated_diagrams_json column exists');
+  await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS generated_podcasts_json TEXT`.execute(database);
 
   // Migration: Rename Ollama model IDs to match actual Ollama API model names
   // Old IDs used a display-friendly prefix (ollama-*); new IDs are the actual model names
@@ -1862,6 +1848,21 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
 
   await sql`CREATE INDEX IF NOT EXISTS idx_provider_capabilities_capability ON provider_capabilities(capability_id)`.execute(database);
   console.log('[Kysely] Ensured provider_capabilities table exists (Phase A)');
+
+  // Cleanup: remove the retired Azure AI Foundry provider (idempotent — no-op
+  // for fresh installs and databases that never had it).
+  await database
+    .deleteFrom('provider_capabilities')
+    .where('provider_id', '=', 'azure-foundry')
+    .execute();
+  await database
+    .deleteFrom('providers')
+    .where('id', '=', 'azure-foundry')
+    .execute();
+  await database
+    .deleteFrom('llm_providers')
+    .where('id', '=', 'azure-foundry')
+    .execute();
 
   // Seed the complete compiled registry on every startup. The operation is
   // idempotent and repairs deployments where Phase B inserted provider and

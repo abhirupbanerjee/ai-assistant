@@ -63,6 +63,8 @@ services:
     environment:
       # environment overrides env_file, including explicit shell/Compose overrides.
       - CF_DNS_API_TOKEN=
+      - PRIVATE_PROJECTS_ENABLED=${PRIVATE_PROJECTS_ENABLED:-true}
+      - PROJECT_DEFINITIONS_ENABLED=${PROJECT_DEFINITIONS_ENABLED:-false}
       - SITE_HOSTING_ENABLED=${SITE_HOSTING_ENABLED:-false}
       - SITE_BASE_URL=${SITE_BASE_URL:-}
       - SITE_SIGNING_SECRET=${SITE_SIGNING_SECRET:-}
@@ -199,6 +201,8 @@ services:
       dockerfile: Dockerfile
       target: task-worker
     environment:
+      - PRIVATE_PROJECTS_ENABLED=${PRIVATE_PROJECTS_ENABLED:-true}
+      - PROJECT_DEFINITIONS_ENABLED=${PROJECT_DEFINITIONS_ENABLED:-false}
       - DATABASE_URL=postgresql://${POSTGRES_USER:-policybot}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-policybot}
       - BROWSER_WORKER_URL=http://browser-worker:8780
       - BROWSER_WORKER_SHARED_SECRET=${BROWSER_WORKER_SHARED_SECRET}

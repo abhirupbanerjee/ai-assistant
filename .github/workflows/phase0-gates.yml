@@ -35,6 +35,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
+      - name: Bundle queue worker with its release inputs
+        run: docker build --target task-builder -f Dockerfile .
+
       - name: Verify site registry consistency, backup and restore in a disposable cluster
         run: NODE20="$(command -v node)" PGBIN="$(pg_config --bindir)" bash scripts/test-site-consistency.sh
 

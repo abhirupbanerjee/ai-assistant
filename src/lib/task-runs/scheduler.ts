@@ -2,7 +2,7 @@ import {cancelHandoffs} from './handoff-worker';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { BrowserPolicyError } from '../browser/routing';
-import {monitorCheck} from '../projects/monitor';
+import { monitorCheck } from '../projects/monitor-check';
 import { comparison, revision, uuid, type Definition } from './definition';
 import { firstInstant, slots, type Cadence } from './calendar';
 import { alert, authorize, insertRun, owner, type Owner, type Store } from './store';

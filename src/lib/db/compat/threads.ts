@@ -434,7 +434,7 @@ export async function addMessage(
   const messageId = options?.messageId || uuidv4();
   const db = await getDb();
 
-  await db
+  const insert = (target: typeof db) => target
     .insertInto('messages')
     .values({
       id: messageId,
@@ -455,6 +455,16 @@ export async function addMessage(
     })
     .execute();
 
+  const ctx = getRequestContext();
+  if (role === 'assistant' && ctx.threadId === threadId && ctx.projectEvidence?.definitions?.length) {
+    const { recordAnswer } = await import('../../projects/provenance');
+    await db.transaction().execute(async tx => {
+      await insert(tx);
+      await recordAnswer(tx, ctx, messageId, threadId);
+    });
+  } else {
+    await insert(db);
+  }
   const msg = await getMessageById(messageId);
   return msg!;
 }

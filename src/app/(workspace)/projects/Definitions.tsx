@@ -7,6 +7,10 @@ const field = 'rounded border border-slate-300 bg-white px-2 py-2 max-w-full';
 const row = 'flex flex-wrap items-center gap-2';
 const button = field + ' text-blue-800 hover:bg-blue-50 disabled:opacity-50';
 const primary = 'rounded bg-blue-700 text-white px-3 py-2 disabled:opacity-50';
+const surface: Record<string, string> = {
+  chat: 'Chat', artifact: 'Document', output: 'Document', review: 'Dev', site: 'Site', monitor: 'CHAMP',
+};
+const binding = (r: Term) => ({ term: r.term, definitionVersion: r.version });
 const ref = (r: Term) => ({ term: r.term, version: r.version });
 export default function Definitions({
   info,
@@ -175,7 +179,7 @@ export default function Definitions({
       <p>{data.affected.length ? data.affected.join(', ') : 'No pending definition changes.'}</p>
       {data.bindings.map((b, i) => (
         <p key={i} className="break-all">
-          {b.kind} · {b.details.name || b.target} · {b.alias} v{b.version} ·{' '}
+          {surface[b.kind] || b.kind} · {b.details.name || b.target} · {b.alias} v{b.version} ·{' '}
           {b.affected
             ? 'Review needed'
             : b.kind === 'site'
@@ -202,7 +206,7 @@ export default function Definitions({
             className={row}
             onSubmit={(e) => {
               e.preventDefault();
-              void send('bindArtifact', { ...ref(current), file: new FormData(e.currentTarget).get('file') });
+              void send('bindArtifact', { ...binding(current), file: new FormData(e.currentTarget).get('file') });
             }}
           >
             <select className={field} aria-label="Project file" name="file">
@@ -224,7 +228,7 @@ export default function Definitions({
                   className={button}
                   key={x.id}
                   onClick={() =>
-                    send('bindReview', { ...ref(current), review: x.id, reviewVersion: x.version })
+                    send('bindReview', { ...binding(current), review: x.id, reviewVersion: x.version })
                   }
                 >
                   Bind Dev review · {x.title} v{x.version}
@@ -248,7 +252,7 @@ export default function Definitions({
                             )
                           )
                             void send('connectSite', {
-                              ...ref(current),
+                              ...binding(current),
                               site: x.id,
                               draft: x.draft_revision,
                               siteVersion: x.version,
@@ -263,7 +267,7 @@ export default function Definitions({
                         <button
                           className={button}
                           onClick={() =>
-                            send('verifyConnection', { ...ref(current), site: x.id, draft: x.draft_revision })
+                            send('verifyConnection', { ...binding(current), site: x.id, draft: x.draft_revision })
                           }
                         >
                           Verify widget
@@ -287,7 +291,7 @@ export default function Definitions({
                     e.preventDefault();
                     const input = new FormData(e.currentTarget);
                     void send('bindMonitor', {
-                      ...ref(current),
+                      ...binding(current),
                       schedule: s.id,
                       scheduleRevision: s.revision,
                       threshold: Number(input.get('threshold')),

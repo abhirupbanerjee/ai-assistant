@@ -29,6 +29,14 @@ const sheets: Record<string, [string, string, string]> = {
   'submissions by gbb': ['obligation', 'ID', 'Output'],
   'other reporting routes': ['obligation', 'ID', 'Route / record'],
 };
+// An obligation lists proposed KPI consumers. Treating those as inputs
+// makes every metric sharing the obligation depend on all the others.
+// Apply this on reads too, preserving immutable, previously imported rows.
+export function upstream(inputs: string[], columns: Record<string, string>) {
+  const consumers = columns?.['Proposed KPI']?.toUpperCase().match(/\bK\d{2}\b/g);
+  return consumers ? inputs.filter(id => !consumers.includes(keyOf(id))) : inputs;
+}
+
 // Formula strings and cached values are evidence only. Never evaluate sheet content.
 export async function catalogue(bytes: Buffer): Promise<Candidate[]> {
   openPackage(bytes);
@@ -84,7 +92,7 @@ export async function catalogue(bytes: Buffer): Promise<Candidate[]> {
         grain: columns['One row or object per'] || columns['Period / scope'] || '',
         coverage,
         columns,
-        inputs,
+        inputs: upstream(inputs, columns),
       };
       const location = sheet.name + '!A' + n + ':' + row.getCell(width).address;
       budget += JSON.stringify(body).length;
@@ -120,7 +128,7 @@ export function affectedAliases(rows: Pick<Candidate, 'alias' | 'body'>[], seeds
   for (let changed = true; changed;) {
     changed = false;
     for (const row of rows)
-      if (!affected.has(row.alias) && row.body.inputs.some((id) => affected.has(keyOf(id)))) {
+      if (!affected.has(row.alias) && upstream(row.body.inputs, row.body.columns).some((id) => affected.has(keyOf(id)))) {
         affected.add(row.alias);
         changed = true;
       }

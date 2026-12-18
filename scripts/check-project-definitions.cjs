@@ -9,6 +9,7 @@ const {
   terms,
   decide,
   lookup,
+  bind,
   bindReview,
   guardReview,
   impactReport,
@@ -52,6 +53,32 @@ module.exports = async function (db, a) {
     const approved = await active(db, p, first);
     assert.equal(lookup([approved], 'Explain K05.')[0].rule, 'Paid within seven days');
     assert.equal((await definitionContext(db, p, 'Define K05'))[0].rule, approved.body.rule);
+    const { recordAnswer } = require('../src/lib/projects/provenance');
+    const thread = randomUUID();
+    await sql`INSERT INTO threads VALUES(${thread},1,10,'Grounded answers')`.execute(db);
+    await sql`INSERT INTO project_chats(thread,project) VALUES(${thread},${p.id})`.execute(db);
+    const answer = async id => {
+      const definitions = await definitionContext(db, p, 'Define K05');
+      const ctx = { threadId:thread, projectOwner:a.owner, organizationId:a.org,
+        projectEvidence:{project:p,definitions,evidence:[],prior:[]} };
+      await sql`INSERT INTO messages(id,thread_id,role,content) VALUES(${id},${thread},'assistant','K05')`.execute(db);
+      await recordAnswer(db, ctx, id, thread);
+    };
+    const chats = async () => (await impactReport(db,p,true,true)).bindings.filter(b=>b.kind==='chat');
+    await answer('original');
+    assert.deepEqual((await chats()).map(b=>b.affected),[false]);
+    const book = new Excel.Workbook();
+    book.addWorksheet('Measures').addRows([
+      ['ID', 'Dashboard label', 'Calculation or display rule'],
+      ['M99', 'Remittance status', 'Display K05'],
+    ]);
+    const view = await saveFile(db, p, 'Dependent.xlsx', Buffer.from(await book.xlsx.writeBuffer()), 'Test');
+    await propose(db, p, {file:view.id});
+    const measure = (await terms(db,p.id)).find(r=>r.alias==='M99');
+    await decision(measure,'approve');
+    await bind(db,p,measure,'artifact',view.id,view.digest,{name:view.name});
+    const dependent = async () => (await impactReport(db,p,true,true)).bindings.find(b=>b.alias==='M99');
+    assert.equal((await dependent()).affected,false);
     const review = randomUUID();
     const draft = { revision: 1, draft: { design: { metric: 'K05 · Seven day remittance' } } };
     await sql`INSERT INTO dev_review_projects(id,owner,org,version,body) VALUES(${review},1,10,1,${JSON.stringify(draft)}::jsonb)`.execute(
@@ -69,7 +96,7 @@ module.exports = async function (db, a) {
     await guardReview(db, review);
     await ingest('Alternate.xlsx', 'Net win');
     const rows = await terms(db, p.id);
-    assert.equal(rows.length, 2);
+    assert.equal(rows.length, 3);
     assert.equal(rows[1].state, 'conflict');
     assert.ok((await definitionContext(db, p, 'Define K05')).every((t) => !t.rule));
     assert.equal(lookup(rows, 'K05')[0].rule, undefined);
@@ -93,6 +120,14 @@ module.exports = async function (db, a) {
     await decision(revision, 'approve');
     assert.equal((await active(db, p, revision)).version, revision.version);
     await assert.rejects(guardReview(db, review));
+    await answer('updated');
+    assert.deepEqual(Object.fromEntries((await chats()).map(b=>[b.target,b.affected])),{original:true,updated:false});
+    await sql`INSERT INTO thread_source_policies VALUES(${thread},'{"mode":"off"}')`.execute(db);
+    assert.deepEqual(await chats(), []);
+    // The original chat is hidden and Dev isn't authorized. Only the
+    // document depending on K05 through M99 should remain visible.
+    const visible = (await impactReport(db,p,false,false)).bindings;
+    assert.deepEqual(visible.map(b=>[b.alias,b.stale,b.affected]),[['M99',false,true]]);
     if (process.env.GBB_FILES) {
       const fs = require('node:fs');
       const path = require('node:path');

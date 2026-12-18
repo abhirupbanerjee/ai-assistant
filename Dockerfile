@@ -12,6 +12,8 @@ RUN npm ci --legacy-peer-deps
 # Optional queue consumer. Bundle only the SQL client and task code.
 FROM deps AS task-builder
 COPY src/lib ./src/lib
+# The CHAMP worker uses the same calculations as the dashboard.
+COPY public/solution-engine.js ./public/solution-engine.js
 RUN node_modules/.bin/esbuild src/lib/task-runs/worker.ts --bundle --platform=node --target=node20 --external:pg-native --outfile=/app/task-worker.cjs
 
 FROM node:20-slim AS task-worker

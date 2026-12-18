@@ -29,6 +29,24 @@ export function sourceManifest(ctx: RequestContext) {
     chats: ref.prior.map((x) => ({ thread: x.chat, id: x.id, role: x.role, at: x.created })),
   };
 }
+// A text reply has no thread_outputs row. Capture the exact approved versions
+// supplied to this turn, in the transaction that persists the assistant reply.
+export async function recordAnswer(db: Store, ctx: RequestContext, message: string, thread: string) {
+  const refs = sourceManifest(ctx)?.definitions?.filter(r => r.status === 'approved');
+  const project = ctx.projectEvidence?.project;
+  if (!project || !refs?.length || ctx.threadId !== thread) return;
+  await sql`INSERT INTO project_bindings(project,term,version,kind,target,revision,details)
+    SELECT p.id,v.term,v.version,'chat',m.id,v.digest,jsonb_build_object('thread',t.id)
+    FROM private_projects p JOIN project_chats c ON c.project=p.id JOIN threads t ON t.id=c.thread
+    JOIN messages m ON m.thread_id=t.id AND m.id=${message} AND m.role='assistant'
+    JOIN project_term_versions v ON v.project=p.id AND v.state='approved'
+    JOIN jsonb_to_recordset(${JSON.stringify(refs)}::jsonb) r(term uuid,version int) ON r.term=v.term AND r.version=v.version
+    WHERE p.id=${project.id} AND p.owner=${ctx.projectOwner} AND t.user_id=p.owner AND t.id=${thread}
+    AND p.org IS NOT DISTINCT FROM ${ctx.organizationId ?? null}::int AND t.organization_id IS NOT DISTINCT FROM p.org
+    AND NOT EXISTS(SELECT 1 FROM thread_source_policies sp WHERE sp.thread_id=t.id AND sp.policy::jsonb->>'mode' IS DISTINCT FROM 'auto')
+    ON CONFLICT DO NOTHING`.execute(db);
+}
+
 export async function recordOutput(db: Store, ctx: RequestContext, output: number, thread: string) {
   if (ctx.threadId !== thread) return;
   const manifest = sourceManifest(ctx);
