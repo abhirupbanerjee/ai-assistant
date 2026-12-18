@@ -1,4 +1,6 @@
-import {deckTask} from './pptxgen/turn';
+import { deckTask, researchTool } from './pptxgen/turn';
+import { isOllamaCloudModel } from './services/ollama-cloud';
+import { resolveOllamaRuntimeContextTokens } from './request-budget';
 /**
  * Auto Model Selector
  *
@@ -10,7 +12,8 @@ import {deckTask} from './pptxgen/turn';
  * Core principle: When no active default is configured, unpinned chats also use
  * "Auto". A user who picks a specific model always gets that model.
  *
- * Ranking signals (in priority order):
+ * Presentation, Excel and research tasks use context eligibility and capability only.
+ * Other tasks use the following ranking signals:
  *   1. Route health — only models on enabled, healthy routes
  *   2. Vision — hard-filter to vision models when images are present
  *   3. Context length — hard-filter to models that fit estimated tokens
@@ -22,7 +25,7 @@ import { getChatModels } from './chat-models';
 import { getAutoToolModelMap, getModelScoringWeights } from './db/compat/config';
 import { getAllModelP50Latencies } from './db/compat/model-latency';
 import { resolveToolRouting } from './tool-routing';
-import { isModelHealthy } from './llm-fallback';
+import { isModelHealthy, isRoute3Model } from './llm-fallback';
 import { AUTO_MODEL_SENTINEL } from './constants';
 import { deriveScores } from './auto-model-scores';
 import { DEPRECATED_MODELS } from './services/model-discovery';
@@ -167,6 +170,50 @@ export async function selectBestModelDetailed(input: AutoSelectionInput): Promis
     throw new Error('No models available for Auto selection. Enable at least one model on an active route.');
   }
 
+  const routing = await resolveToolRouting(input.userMessage, input.categoryIds);
+  const forced = routing.matches.find(m => m.forceMode === 'required');
+  const toolReqs: ModelRequirements[] = routing.matches
+    .map(m => {
+      if (isMcpTool(m.toolName)) {
+        return { requiresToolCalling: true };
+      }
+      return AVAILABLE_TOOLS[m.toolName]?.modelRequirements;
+    })
+    .filter((r): r is ModelRequirements => r != null);
+
+  // Explicit model choices never enter this selector. For long-form work,
+  // prefer the strongest tool model at 1M+ or the largest available fallback.
+  const longForm = !input.dimensionOverride && (
+    deckTask(input.userMessage) ||
+    /\b(?:excels?|xlsx?|spreadsheets?|workbooks?|research|investigate|literature review|fact[- ]check)\b/i.test(input.userMessage) ||
+    routing.matches.some(({ toolName }) => ['pptx_gen', 'xlsx_gen'].includes(toolName) || researchTool(toolName))
+  );
+  if (longForm) {
+    const vision = input.hasImages || toolReqs.some(r => r.requiresVision);
+    const available = candidates.filter(m => m.toolCapable && (!vision || m.visionCapable));
+    if (!available.length) throw new Error('No healthy tool model meets the requested capabilities.');
+    const windowOf = (m: EnabledModel) => Math.min(m.maxInputTokens ?? 0,
+      isRoute3Model(m.id) || isOllamaCloudModel(m.id) ? resolveOllamaRuntimeContextTokens() ?? Infinity : Infinity);
+    const target = Math.max(1_000_000, (input.estimatedTokens ?? 0) + 16384,
+      ...toolReqs.map(r => r.minimumContextTokens ?? 0));
+    const minimum = Math.min(target, Math.max(...available.map(windowOf)));
+    const ranked = available.filter(m => windowOf(m) >= minimum).map(m => {
+      const caps = { ...deriveScores(m), ...m.capabilityScores };
+      const reasoning = caps.reasoning * (vision ? 0.5 : 0.6);
+      const score = reasoning + caps.function_calling * (vision ? 0.3 : 0.4)
+        + (vision ? caps.visual_reasoning * 0.2 : 0);
+      return { model: m, score };
+    }).sort((a, b) => b.score - a.score || windowOf(b.model) - windowOf(a.model)
+      || (b.model.maxOutputTokens ?? 0) - (a.model.maxOutputTokens ?? 0)
+      || a.model.sortOrder - b.model.sortOrder);
+    const allCandidates = ranked.map(({model, score}) => ({
+      modelId: model.id, displayName: model.displayName || model.id, score,
+      dominantFactor: 'quality within ' + (windowOf(model) || 'unknown') + ' token context',
+      breakdown: { capability: score, contextFit: 0, cost: 0, latency: 0, satisfaction: 0 },
+    }));
+    return { ...allCandidates[0], reason: 'long_context', runnerUp: allCandidates[1] ?? null, allCandidates };
+  }
+
   // ── Step 2: Hard filter — vision requirement ──
   // If images are present, prefer vision-capable models.
   // Only fall back to non-vision if NO vision model exists.
@@ -192,8 +239,6 @@ export async function selectBestModelDetailed(input: AutoSelectionInput): Promis
   // ── Step 4: Tool preference signal ──
   // If a forced tool is matched by routing rules and has a preferred model
   // in the auto_tool_model_map, use it directly (if it's still a candidate).
-  const routing = await resolveToolRouting(input.userMessage, input.categoryIds);
-  const forced = routing.matches.find(m => m.forceMode === 'required');
   if (forced) {
     const prefId = await getToolPreferredModel(forced.toolName);
     if (prefId) {
@@ -212,20 +257,6 @@ export async function selectBestModelDetailed(input: AutoSelectionInput): Promis
       }
     }
   }
-
-  // ── Step 4.5: Tool-aware filtering ──
-  // Collect model requirements from matched tools and apply hard filters +
-  // weight boosts. This makes auto-selection tool-specific instead of
-  // using a generic "function_calling" dimension for all tool requests.
-
-  const toolReqs: ModelRequirements[] = routing.matches
-    .map(m => {
-      if (isMcpTool(m.toolName)) {
-        return { requiresToolCalling: true };
-      }
-      return AVAILABLE_TOOLS[m.toolName]?.modelRequirements;
-    })
-    .filter((r): r is ModelRequirements => r != null);
 
   if (toolReqs.length > 0) {
     // Hard filter: tool calling required
@@ -248,19 +279,7 @@ export async function selectBestModelDetailed(input: AutoSelectionInput): Promis
     }
   }
 
-  // Opt-in pending matched quality and cost trials. Organization filters,
-  // explicit model and tool preferences have already taken precedence.
-  const complexDeck =
-    process.env.PRESENTATION_AUTO_ROUTING === 'true' &&
-    !input.dimensionOverride &&
-    deckTask(input.userMessage) &&
-    /research|evidence|editable|chart|diagram|swimlane|sources/i.test(input.userMessage);
-  const targetTokens = (input.estimatedTokens ?? 0) + (complexDeck ? 16384 : 0);
-  if (complexDeck) {
-    const capable = candidates.filter((m) => m.toolCapable);
-    const fits = capable.filter((m) => (m.maxInputTokens ?? 0) >= targetTokens);
-    if (capable.length) candidates = fits.length ? fits : capable;
-  }
+  const targetTokens = input.estimatedTokens ?? 0;
 
   // Weight boosts from tool requirements (applied in scoreOf closure)
   const contextBoost = toolReqs.some(r => r.prefersLargeContext) ? 1.5 : 1;
@@ -294,9 +313,7 @@ export async function selectBestModelDetailed(input: AutoSelectionInput): Promis
   }
 
   function scoresFor(model: EnabledModel) {
-    const caps = (model.capabilityScores ?? deriveScores(model)) as CapabilityScores;
-    if (!complexDeck || input.hasImages) return caps;
-    return { ...caps, [dimension]: 0.55 * (caps.reasoning ?? 0.5) + 0.45 * (caps.function_calling ?? 0.5) };
+    return model.capabilityScores ?? deriveScores(model);
   }
 
   function scoreOf(m: EnabledModel): number {

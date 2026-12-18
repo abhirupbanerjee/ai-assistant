@@ -8,7 +8,7 @@ import BackgroundComparison from '@/components/chat/BackgroundComparison';
 import { firstInstant, slots } from '@/lib/task-runs/calendar';
 import {WebsiteHandoff} from '@/app/champ/WebsiteHandoff';
 import { Opportunities, Tenders, UrlPreview, type UrlTest } from '@/app/champ/UrlPreview';
-import { bonfirePortal, tciPortal, pastedPages, unwrapMarkdown } from '@/lib/task-runs/champ-urls';
+import { bonfirePortal, tciPortal, pastedPages, textCoverage, unwrapMarkdown } from '@/lib/task-runs/champ-urls';
 import { draft } from '@/app/champ/draft';
 
 const panel='rounded-2xl border border-slate-200 bg-white p-5';
@@ -85,6 +85,11 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
       <button className={button+' self-end'} onClick={()=>void submit('draft')}>Use last chat request</button>
       <label className="sm:col-span-2">Objective<textarea className={field} value={form.objective} maxLength={300}
         placeholder="Review new public announcements and prepare a daily brief" onChange={e=>change({objective:e.target.value})}/></label>
+      <button type="button" className={button} disabled={!form.objective.trim()} onClick={()=>{
+        const proposed=draft(form.objective,form.zone);
+        change({...proposed,urls:proposed.urls||form.urls,pages:proposed.urls?proposed.pages:form.pages,render:false});
+      }}>Suggest settings from objective</button>
+      <button type="button" className={button} disabled={invalid} onClick={async()=>{for(const url of urls)await testUrl(url)}}>Test all listed pages</button>
       <div className="sm:col-span-2">
         <label>Approved public HTTPS pages<textarea rows={3} maxLength={12500} className={field} value={form.urls}
           aria-invalid={!!errors.length} aria-describedby="champ-url-hint"
@@ -113,6 +118,7 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
         <label>Exact phrase (optional)<input className={field} value={form.term} maxLength={80} onChange={e=>change({term:e.target.value})}/></label>
         <label>Follow links<select disabled={render || !canRender} className={field} value={canRender?form.depth:0} onChange={e=>change({depth:Number(e.target.value)})}>
           <option value={0}>Listed pages only</option><option value={1}>Same site · one level</option><option value={2}>Same site · two levels</option></select></label>
+        {canRender && <p className="text-sm font-normal text-slate-600 sm:col-span-2">On general pages, leave the phrase blank to compare all visible text. Enter a phrase to compare every matching line. The preview shows up to 400 characters.</p>}
         {canRender && form.depth>0 && <label>Total page limit<input type="number" min={urls.length} max={10} className={field} value={form.pages} onChange={e=>change({pages:Number(e.target.value)})}/></label>}
       </>}
       <label>Frequency<select className={field} value={form.cadence} onChange={e=>change({cadence:e.target.value})}>
@@ -160,6 +166,11 @@ function Delivery({report}:{report:Report}) {
   return <article className={panel+' space-y-4'}>
     <h2 className="text-lg font-bold">{report.brief.objective}</h2>
     <p>{report.change} · {report.coverage} coverage · expires {date(report.expires)}</p>
+    {report.sources.map(({evidence:{metric:m}},i)=>m&&<div key={i} className="rounded-lg border bg-slate-50 p-3">
+      <strong>Approved project metric · {m.alias} v{m.version}</strong>
+      <p>Sector · {m.period} · {m.value} {m.unit}</p>
+      <p>{m.breach?'Threshold breached':'Within threshold'} · Alert when {m.operator} {m.threshold} {m.unit}</p>
+    </div>)}
     <div className="flex flex-wrap gap-2">
       <a className={primary} href={url+'pdf'}>Two-page PDF</a>
       {['xlsx','slides'].includes(output) && <a className={button} href={url+output}>{outputs[output]}</a>}
@@ -173,6 +184,7 @@ function Delivery({report}:{report:Report}) {
       <p className="text-xs text-slate-500">{date(at)} · {e.comparison} · {e.depth?'Linked page · depth '+e.depth:'Approved page'}</p>
       {!!e.missingFragments && <p className="font-medium text-amber-900">{e.missingFragments} unresolved in-page link(s) in static HTML. Check navigation in Dev.</p>}
       <h3 className="font-semibold">{e.title || e.heading}</h3>
+      {e.textComparison && <p className="text-sm text-slate-600">{textCoverage(e.textComparison)}{e.excerpt?' · Preview below':''}</p>}
       {e.tenders?<><p>{e.excerpt}</p><Tenders items={e.tenders}/></>:e.opportunities?<><p>{e.heading}</p><Opportunities items={e.opportunities}/></>:
         <p>{e.status==='missing'?'Missing coverage ('+e.reason+')':e.excerpt || 'No matching phrase.'}</p>}
     </div>)}

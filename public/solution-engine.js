@@ -84,9 +84,13 @@ function solutionEngine(model) {
       period: p,
       view,
       status,
-      evidence: rows.map((r) => r.evidence),
+      evidence: status === 'answered' ? rows.map((r) => r.evidence) : [],
     });
     const missing = (why) => reply('Missing data. ' + why, undefined, 'Catalogue', 'missing');
+    if (!entities.includes(scope) && scope !== 'Sector')
+      return reply('This comparison is outside the authorized scope.', undefined, 'Overview', 'restricted');
+    if (/\b(by (island|country|region|geography|province|city)|geographic(?:al)?|nassau|grand bahama|freeport|new providence)\b/.test(q) && !mentioned.length)
+      return reply('Geographic breakdown is unavailable for this scope.', undefined, 'Overview', 'unsupported');
     const pairs = entities.map((e) => [e, e.toLowerCase()]);
     if (
       (q.match(/\bbank [a-z]\b/g) || []).some((x) => !pairs.some((a) => x === a[1])) ||

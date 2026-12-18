@@ -1,3 +1,4 @@
+import type { TextComparison } from './definition';
 import { BrowserPolicyError, privateHost } from '../browser/routing';
 
 // The worker has its own Docker build context. Keep this positive list in
@@ -50,12 +51,18 @@ export function bonfirePortal(url: string) {
 }
 
 export const tciPortal = 'https://www.gov.tc/publicservice/government-tenders';
-export type Reader = 'tci' | 'static' | 'bonfire' | 'rendered';
+export type Reader = 'text' | 'linked' | 'tci' | 'static' | 'bonfire' | 'rendered';
 export function readerFor(url: string, mode: string, render?: boolean, bonfire = true): Reader {
   if (mode !== 'research') return 'static';
   if (url === tciPortal) return 'tci';
   if (bonfire && bonfirePortal(url)) return 'bonfire';
-  return render ? 'rendered' : 'static';
+  return render ? 'rendered' : 'text';
+}
+
+export function textCoverage({ characters, matches }: TextComparison) {
+  const scope =
+    matches === null ? 'Full visible text' : matches + (matches === 1 ? ' phrase match' : ' phrase matches');
+  return scope + ' · ' + characters.toLocaleString('en-US') + ' characters scanned';
 }
 
 export function unwrapMarkdown(text: string) {

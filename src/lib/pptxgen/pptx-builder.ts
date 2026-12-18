@@ -20,6 +20,7 @@ export interface PptxOptions {
   brief?: import('@/types/pptx-gen').PresentationBrief;
   font?: string;
   maxSlides?: number;
+  request?: string;
   logo?: Buffer;
   convert?: (b: Buffer) => Promise<Buffer>;
   title: string;

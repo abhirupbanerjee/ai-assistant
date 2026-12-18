@@ -1,3 +1,5 @@
+import {integrated,propose,decide,impactReport,bindReview,defaults,terms,active,bind} from '@/lib/projects/definitions';
+import {schedules,bindMonitor} from '@/lib/projects/monitor';
 import { sql } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { z, ZodError } from 'zod';
@@ -110,7 +112,13 @@ async function handle(request: Request) {
         : !scope.changes ? 'Dev file changes are disabled.'
         : !scope.websites ? 'Dev website creation and private revisions are disabled.'
         : 'The Sites prototype workspace and website builder are disabled.';
-      return json({ ...(await details(db, a, id, dev, !!scope?.sites)), available, dev, prototypes, draftBlock });
+      const integration=integrated()?{
+        ...(await impactReport(db,p,dev,!!scope?.sites)),
+        defaults:(p as typeof p & {chat_defaults?:unknown}).chat_defaults,
+        models:(await (await import('@/lib/chat-models')).getChatModels()).map(m=>m.id),
+        schedules: await schedules(db,p)
+      }:undefined;
+      return json({ ...(await details(db, a, id, dev, !!scope?.sites)), integration, available, dev, prototypes, draftBlock });
     }
     const action = label.parse(args.action);
     if (action === 'check') {
@@ -130,6 +138,32 @@ async function handle(request: Request) {
     if (version !== p.version) throw stale();
     const created: { site: string; revision: string }[] = [];
     const result = await change(db, a, id, version, action, async (tx) => {
+      if(integrated()){
+        switch(action){
+          case 'proposeDefinitions':
+            if(args.design&&!dev)throw missing();
+            return propose(tx,p,args);
+          case 'resolveConflict':
+          case 'approveDefinitions':return decide(tx,p,args);
+          case 'defaults':return defaults(tx,p,args);
+          case 'bindReview':
+            if(!dev)throw missing();
+            return bindReview(tx,p,args);
+          case 'bindArtifact':{
+            const r=await active(tx,p,args);
+            const f=await getFile(tx,p,uuid.parse(args.file));
+            if(!(await sql`SELECT 1 FROM current_project_files WHERE project=${id} AND id=${f.id}`.execute(tx)).rows.length)throw stale();
+            return bind(tx,p,r,'artifact',f.id,f.digest,{name:f.name});
+          }
+          case 'connectSite':
+          case 'verifyConnection':{
+            if(!prototypes||!scope?.sites)throw missing();
+            const connection=await import('@/lib/projects/connected');
+            return action==='connectSite'?connection.connect(tx,p,args,created):connection.verifyConnection(tx,p,args);
+          }
+          case 'bindMonitor':return bindMonitor(tx,p,args);
+        }
+      }
       switch (action) {
         case 'instructions':
           await sql`UPDATE private_projects SET instructions=${z.string().max(2000).parse(args.text)} WHERE id=${id}`.execute(
@@ -248,6 +282,11 @@ async function handle(request: Request) {
           const d = await current(tx, p);
           if (!d || d.stale || d.revision !== args.revision) throw stale();
           if (action === 'approve') {
+            if(integrated()){
+              const aliases=new Set(d.model.metrics.map(m=>m.id.toUpperCase()));
+              if((await terms(tx,id)).some(r=>aliases.has(r.alias)&&r.disputed))
+                throw new SiteError('Resolve conflicting project metrics before design approval.',409);
+            }
             if (!verify(d.model).passed)
               throw new SiteError('Resolve failed scenarios before approval.', 409);
             await sql`UPDATE project_designs SET approved=now() WHERE project=${id} AND revision=${d.revision}`.execute(

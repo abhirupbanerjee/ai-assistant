@@ -256,6 +256,16 @@ export async function updateThreadModel(threadId: string, selectedModel: string 
   return (result.numUpdatedRows ?? BigInt(0)) > BigInt(0);
 }
 
+export async function projectDefaults(threadId:string) {
+  if(process.env.PROJECT_DEFINITIONS_ENABLED!=='true'||process.env.PRIVATE_PROJECTS_ENABLED==='false') return;
+  const db=await getDb();
+  const row=(await sql<{settings:{model:string;effort:import('../../effort').EffortMode}|null;owner:number;org:number|null}>`
+    SELECT p.chat_defaults settings,p.owner,p.org FROM private_projects p JOIN project_chats c ON c.project=p.id
+    JOIN threads t ON t.id=c.thread AND t.user_id=p.owner AND t.organization_id IS NOT DISTINCT FROM p.org
+    WHERE c.thread=${threadId} AND NOT EXISTS(SELECT 1 FROM thread_source_policies sp WHERE sp.thread_id=t.id AND sp.policy::jsonb->>'mode' IS DISTINCT FROM 'auto')`.execute(db)).rows[0];
+  if(row?.settings && (await (await import('../../projects/context')).actorScope(db,row.owner)).org===row.org)return row.settings;
+}
+
 export async function getEffectiveModelForThread(threadId: string): Promise<string | null> {
   // Check thread for model override, then fall back to global default
   const db = await getDb();
@@ -267,7 +277,7 @@ export async function getEffectiveModelForThread(threadId: string): Promise<stri
 
   if (!thread) return null;
   const { getChatModels, threadSelection } = await import('../../chat-models');
-  const choice = threadSelection(thread.selected_model, await getChatModels());
+  const choice = threadSelection(thread.selected_model || (await projectDefaults(threadId))?.model || null, await getChatModels());
   return choice.effectiveModelValid ? choice.effectiveModel : null;
 }
 

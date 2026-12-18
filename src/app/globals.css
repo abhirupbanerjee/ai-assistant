@@ -488,6 +488,15 @@ input, textarea, select {
   }
 }
 
+/* Chat can be narrow even on a wide display. Keep the file actions together when possible. */
+.document-result { container: document-result / inline-size; }
+@container document-result (max-width: 15rem) {
+  .document-result-body { padding: 0.5rem; }
+  .document-result-icon,
+  .document-result-actions button > span { display: none; }
+  .document-result-actions button { padding-inline: 0.5rem; }
+}
+
 /* The reader may occupy only a small part of a large desktop window. */
 .artifact-canvas { container: artifact / inline-size; }
 .artifact-action-label { display: none; }

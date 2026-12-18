@@ -31,6 +31,7 @@
  *   surface a contract-shaped error envelope.
  */
 
+import { getRequestContext } from '../request-context';
 import { generateResponseWithTools } from '@/lib/openai';
 import { getAgentById, type AgentRecord, type AgentRoleFamily } from '@/lib/db/compat/agents';
 import { getEnabledModel, getDefaultModel } from '@/lib/db/compat/enabled-models';
@@ -403,6 +404,10 @@ async function resolveModel(
       boundModelId: agent.modelId,
     });
   }
+  // Preserve an explicitly bound specialist model. Otherwise inherit the
+  // validated interactive project choice, never a value supplied in tool JSON.
+  const inherited = getRequestContext().projectModel;
+  if (inherited && (await getEnabledModel(inherited))?.enabled) return inherited;
   const defaultModel = await getDefaultModel();
   if (defaultModel?.enabled) return defaultModel.id;
   // Last-resort: read the raw llm settings model string. This covers

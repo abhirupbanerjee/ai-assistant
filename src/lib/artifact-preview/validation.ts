@@ -291,7 +291,7 @@ const { inflateRawSync } = require('node:zlib');
             text:i.str,x:i.transform[4],y:i.transform[5],width:i.width,height:i.height
           }))
         } : undefined;
-        text.push({ pageNumber: n, text: value, layout });
+        text.push({ pageNumber: n, text: value, layout, ...(ops.fnArray.length===0 && annotations.length===0 && !value.trim()?{blank:true}:{}) });
       }
       page.cleanup();
     }
@@ -301,7 +301,7 @@ const { inflateRawSync } = require('node:zlib');
 `;
 
 type Layout={width:number;height:number;images:number;boxes:{text:string;x:number;y:number;width:number;height:number}[]}
-type Inspection = { pages: number; text?: {pageNumber: number; text: string;layout?:Layout}[] };
+type Inspection = { pages: number; text?: {pageNumber: number; text: string;blank?:boolean;layout?:Layout}[] };
 export async function inspect(bytes: Buffer, format: string, signal?: AbortSignal): Promise<number> {
   return (await inspectDocument(bytes, format, false, signal)).pages;
 }

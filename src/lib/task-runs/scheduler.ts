@@ -2,6 +2,7 @@ import {cancelHandoffs} from './handoff-worker';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { BrowserPolicyError } from '../browser/routing';
+import {monitorCheck} from '../projects/monitor';
 import { comparison, revision, uuid, type Definition } from './definition';
 import { firstInstant, slots, type Cadence } from './calendar';
 import { alert, authorize, insertRun, owner, type Owner, type Store } from './store';
@@ -73,6 +74,7 @@ export async function dispatchDue(db:Store, clock?:number) {
     let notice:string|undefined;
     try {
       if (revision(item.definition)!==item.revision) throw invalid();
+      if(item.definition.champ)await monitorCheck(tx,item.id);
       const {config}=await authorize(tx,item,item.definition,true);
       if (due===undefined || due+flex<new Date(item.next_at).getTime() || (!item.catch_up && now-due>300_000)) {
         notice='missed';
@@ -124,6 +126,7 @@ export async function dispatchEvent(db:Store) {
     if (!item) return false;
     try {
       if (!item.event_id || !item.definition.champ?.binding || revision(item.definition)!==item.revision) throw invalid();
+      await monitorCheck(tx,item.id);
       const {config}=await authorize(tx,item,item.definition,true);
       await sql`SELECT pg_advisory_xact_lock(72824,0)`.execute(tx);
       await insertRun(tx,item,config,item.definition,randomUUID(),null,{id:item.id,at:new Date()});

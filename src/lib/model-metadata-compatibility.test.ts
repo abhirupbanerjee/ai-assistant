@@ -24,7 +24,8 @@ function load(file: string, dependencies: Record<string, unknown> = {}, globals:
 }
 const compatibility = load('./model-compatibility.ts');
 const metadata = load('./model-metadata-compatibility.ts', { './model-compatibility': compatibility });
-const thinking = load('./llm-thinking.ts', { './model-compatibility': compatibility });
+const effort = load('./effort.ts', { './model-compatibility': compatibility });
+const thinking = load('./llm-thinking.ts', { './model-compatibility': compatibility, './effort': effort });
 const ids = ['gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'claude-fable-5-1', 'claude-opus-5-5'];
 const stale = { toolCapable: false, visionCapable: false, parallelToolCapable: false,
   thinkingCapable: false, forcedToolCapable: true, maxInputTokens: 24000, maxOutputTokens: 4096,

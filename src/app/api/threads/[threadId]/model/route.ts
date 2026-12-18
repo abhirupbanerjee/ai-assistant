@@ -41,9 +41,12 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const dbThread = await getThreadById(threadId);
 
     const availableModels = await getChatModels();
+    const defaults=await (await import('@/lib/db/compat/threads')).projectDefaults(threadId);
     return NextResponse.json({
       threadId,
-      ...threadSelection(dbThread?.selected_model ?? null, availableModels),
+      ...threadSelection(dbThread?.selected_model || defaults?.model || null, availableModels),
+      selectedModel: dbThread?.selected_model ?? null,
+      projectDefaults: defaults,
       availableModels: availableModels.map(model => ({ ...model,
         strictSourceCompatible: supportsInternalCompletionModel(model.id) })),
     });

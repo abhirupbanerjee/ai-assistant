@@ -1,3 +1,4 @@
+import { slideBounds } from '../pptxgen/constraints';
 import {randomUUID} from 'node:crypto';
 import { registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
 import { diagramConcerns, editorialReview, storyInstructions } from '../pptxgen/editorial';
@@ -648,7 +649,9 @@ For image slides, provide an imagePrompt describing the visual.`,
       }
 
       // Use admin-configured limits, falling back to defaults
-      const maxSlides = config.maxSlides ?? PPTX_GEN_DEFAULTS.maxSlides;
+      const request = context.presentationRequest ?? context.userMessage ?? context.effort?.task ?? '';
+      const adminMax = config.maxSlides ?? PPTX_GEN_DEFAULTS.maxSlides;
+      const {max:maxSlides} = slideBounds(request,adminMax);
       const maxImageSlides = config.maxImageSlides ?? PPTX_GEN_DEFAULTS.maxImageSlides;
 
       // Step 2: Validate inputs
@@ -670,7 +673,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         return JSON.stringify({
           success: false,stage,requestId,
           error: `Slide limit exceeded: ${args.slides.length} slides, maximum is ${maxSlides}`,
-          errorCode: 'LIMIT_EXCEEDED',
+          errorCode: 'INVALID_INPUT',retryable:true,
           suggestion: `Reduce the number of slides to ${maxSlides} or fewer`,
         } as PptxGenResponse);
       }
@@ -762,7 +765,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         `[PptxGen] Generating presentation with ${slidesToProcess.length} slide(s)`
       );
 
-      const diagramIssues = diagramConcerns(slidesToProcess, context.userMessage ?? context.effort?.task);
+      const diagramIssues = diagramConcerns(slidesToProcess, request);
       const editorial = await editorialReview({...args,slides:slidesToProcess},context);
       const logo=config.branding?.enabled && config.branding.logoUrl;
       const localLogo=logo && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo) && logo.length<1400000
@@ -771,7 +774,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       stage='render';
       hasImages=slidesToProcess.some(slide=>slide.type==='image');
       const result = await generatePptx({
-        logo:localLogo,decisionData:args.decisionData,brief:args.brief,font:args.font,maxSlides,
+        logo:localLogo,decisionData:args.decisionData,brief:args.brief,font:args.font,maxSlides,request,
         title: args.title,
         slides: slidesToProcess as SlideDefinition[],
         theme: args.theme??config.defaultTheme,

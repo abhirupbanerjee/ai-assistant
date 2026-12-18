@@ -115,20 +115,12 @@ function ArtifactCanvasContent({
     useArtifactComments(artifact, preview);
 
   const isMobile = useIsMobile();
-  const [mobileScreen, setMobileScreen] = useState<'document' | 'comments'>('document');
   const [commentInputOpen, setCommentInputOpen] = useState(false);
   const [commentInputPosition, setCommentInputPosition] = useState<{ x: number; y: number } | undefined>(undefined);
   const [flipCommentInput, setFlipCommentInput] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
 
-  // Sibling navigation replaces the displayed artifact without remounting this
-  // canvas. Always return mobile users to the reader so a comments page from
-  // the prior artifact cannot be shown for the newly selected artifact.
-  useEffect(() => {
-    setMobileScreen('document');
-    setCommentInputOpen(false);
-    setPendingSelection(null);
-  }, [artifact.artifactId]);
+  const mobileComments = isMobile && commentsOpen;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const isTextSelectable = TEXT_SELECTABLE_TYPES.includes(artifact.artifactType);
@@ -154,7 +146,6 @@ function ArtifactCanvasContent({
           setPendingSelection(null);
           setCommentInputOpen(false);
         } else if (commentsOpen) setCommentsOpen(false);
-        else if (mobileScreen === 'comments') setMobileScreen('document');
         else if (!target?.closest('textarea')) onClose();
         return;
       }
@@ -176,7 +167,7 @@ function ArtifactCanvasContent({
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose, hasPrev, hasNext, safeIndex, siblings, onNavigate, commentsOpen, mobileScreen, commentInputOpen]);
+  }, [onClose, hasPrev, hasNext, safeIndex, siblings, onNavigate, commentsOpen, commentInputOpen]);
 
   const [pendingSelection, setPendingSelection] = useState<TextSelection | null>(null);
 
@@ -289,11 +280,11 @@ function ArtifactCanvasContent({
   return (
     <div className="artifact-canvas flex flex-col h-full min-h-0 bg-white">
       {(loading || saving || error) && <p role={error ? 'alert' : 'status'} className="p-2 text-sm border-b">{error || (saving ? 'Saving comment…' : 'Loading saved comments…')}</p>}
-      {isMobile && mobileScreen === 'comments' ? (
+      {mobileComments ? (
         <MobileArtifactComments
           comments={comments}
           onRemove={removeComment}
-          onBackToDocument={() => setMobileScreen('document')}
+          onBackToDocument={() => setCommentsOpen(false)}
           onSendAll={handleSendAll}
         />
       ) : (
@@ -310,7 +301,7 @@ function ArtifactCanvasContent({
             onNext={handleNext}
             commentCount={commentCount}
             commentsOpen={commentsOpen}
-            onOpenComments={() => isMobile ? setMobileScreen('comments') : setCommentsOpen(open => !open)}
+            onOpenComments={() => setCommentsOpen(open => !open)}
             onAddComment={needsGeneralCommentAction ? handleAddImageComment : undefined}
             showAddCommentButton={needsGeneralCommentAction}
             onAddImageComment={artifact.artifactType === 'image' ? handleAddImageComment : undefined}
@@ -329,19 +320,20 @@ function ArtifactCanvasContent({
                 <span>Some saved anchors belong to a previous preview. Page numbers have not been remapped.</span>}
             </div>
           )}
-          <div className="artifact-reader flex min-h-0 flex-1 flex-col overflow-hidden">
-            {reader}
-            {!isMobile && commentsOpen && (
-              <CommentSidebar
-                comments={comments}
-                onRemove={removeComment}
-                onSendAll={handleSendAll}
-                onClose={() => setCommentsOpen(false)}
-              />
-            )}
-          </div>
         </>
       )}
+      {/* Hide the PDF reader during mobile review so page, zoom and scroll position survive. */}
+      <div className={mobileComments ? 'hidden' : 'artifact-reader flex min-h-0 flex-1 flex-col overflow-hidden'}>
+        {(!mobileComments || preview) && reader}
+        {!isMobile && commentsOpen && (
+          <CommentSidebar
+            comments={comments}
+            onRemove={removeComment}
+            onSendAll={handleSendAll}
+            onClose={() => setCommentsOpen(false)}
+          />
+        )}
+      </div>
     </div>
   );
 }

@@ -1,14 +1,21 @@
+import {monitorCheck} from '../projects/monitor';
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import { firstInstant } from './calendar';
+import { textCoverage } from './champ-urls';
 import type { Brief,ReadDetails,Tender } from './definition';
 import type { Run, Store } from './store';
 
-export type Evidence = ReadDetails & {url:string;depth:number;missingFragments?:number;status:'ok'|'missing';comparison?:string;title?:string;heading?:string;excerpt?:string;reason?:string};
+export type Evidence = ReadDetails & {metric?:Awaited<ReturnType<typeof monitorCheck>>;url:string;depth:number;missingFragments?:number;status:'ok'|'missing';comparison?:string;title?:string;heading?:string;excerpt?:string;reason?:string};
 export type Source = {at:string; evidence:Evidence};
-export function finding(e:Evidence) {
+export function finding(e:Evidence):string {
+  if(e.metric){
+    const m=e.metric;
+    return [m.alias+' v'+m.version,m.period,'Sector',m.value+' '+m.unit,m.breach?'Threshold breached':'Within threshold',m.operator+' '+m.threshold,finding({...e,metric:undefined})].join(' · ');
+  }
   if (e.status==='missing') return 'Missing coverage ('+e.reason+').';
   if (e.missingFragments) return e.missingFragments+' unresolved in-page links in static HTML. Check rendered navigation.';
+  if (e.textComparison) return textCoverage(e.textComparison)+(e.excerpt?' · Preview — '+e.excerpt:'');
   return e.excerpt || 'No matching phrase.';
 }
 
@@ -55,37 +62,53 @@ function compareTenders(e:Evidence, tenders:Tender[], last:Record<string,string>
   return {tenders,excerpt:[counts,e.heading,...details].join(' · ').slice(0,400)};
 }
 
+// Comparison inputs must be independent of display text and page counters.
+// In phrase mode even the preview can include unrelated neighbouring lines.
+function comparisonData(e:Evidence, mode:Brief['mode']) {
+  if (mode==='health') return [e.url,e.status,e.reason,...(e.missingFragments?[e.missingFragments]:[])];
+  if (e.tenders) return [e.url,'tci-v1',e.tenders.map(t=>[t.reference,t.notice,t.url]).sort(([a],[b])=>a.localeCompare(b))];
+  if (e.textComparison) {
+    const {version,reader,matches,digest}=e.textComparison;
+    return [e.url,'text',version,reader,matches,digest];
+  }
+  return [e.url,e.status,e.reason,e.title,e.heading,e.excerpt,
+    ...(e.opportunities?[e.opportunities.map(o=>[o.id,o.reference,o.name,o.closes])]:[])];
+}
+
 // Called while finalizing the last checkpoint. No timestamps in the digest.
 // A failed check may trigger a notice but never replaces a successful baseline.
 export async function completeReport(db:Store,run:Run) {
   const brief=run.definition.champ!;
   const {rows}=await sql<{evidence:Evidence}>`SELECT evidence FROM task_run_results WHERE run_id=${run.id} ORDER BY step`.execute(db);
   const partial=rows.some(r=>r.evidence.status==='missing');
-  const data=rows.map(({evidence:e})=>brief.mode==='health'?[e.url,e.status,e.reason,...(e.missingFragments?[e.missingFragments]:[])]:
-    e.tenders?[e.url,'tci-v1',e.tenders.map(t=>[t.reference,t.notice,t.url]).sort(([a],[b])=>a.localeCompare(b))]:
-    [e.url,e.status,e.reason,e.title,e.heading,e.excerpt,
-    ...(e.opportunities?[e.opportunities.map(o=>[o.id,o.reference,o.name,o.closes])]:[]),
-    ...(e.renderedDigest?[e.renderedDigest]:[])]);
+  const data=rows.map(({evidence})=>comparisonData(evidence,brief.mode));
   // Hash URLs too. A baseline contains neither page text nor discovered links.
   const snapshot=Object.fromEntries(data.map(entry=>[hash(entry[0]),hash(entry)]));
+  const metric=run.schedule_id?await monitorCheck(db,run.schedule_id):undefined;
+  if(metric)snapshot[hash(['approved-metric'])]=hash(metric);
   const digest=pageDigest(snapshot);
   const {rows:[last]}=await sql<{last_digest:string|null;last_attempt_digest:string|null;champ_snapshot:Record<string,string>}>`SELECT last_digest,last_attempt_digest,champ_snapshot
     FROM task_schedules WHERE id=${run.schedule_id} FOR UPDATE`.execute(db);
-  // Compare all other pages normally during the one-time switch to structured rows.
+  // Compare other sources normally when a reader first replaces excerpt-only evidence.
   const comparable={...snapshot};
-  let upgraded=false;
+  let upgraded=false, textUpgrade=false;
   for (const [step,{evidence}] of rows.entries()) {
     const key=hash(evidence.url);
     const previous=last.champ_snapshot[key];
     const firstList=evidence.tenders && !last.champ_snapshot[tenderScope(evidence.url)];
-    if (firstList && previous) {
+    const text=evidence.textComparison;
+    const marker=text && hash(['text',text.version,text.reader,text.matches===null,evidence.url]);
+    if (marker) snapshot[marker]=snapshot[key];
+    const firstText=marker && previous && !last.champ_snapshot[marker];
+    if ((firstList || firstText) && previous) {
       comparable[key]=previous;
       upgraded=true;
+      if (firstText) textUpgrade=true;
     }
-    const comparison=evidence.status==='missing'?'missing':!last.last_digest || firstList?'baseline':
+    const comparison=evidence.status==='missing'?'missing':!last.last_digest || firstList || firstText?'baseline':
       !previous?'new':previous===snapshot[key]?'unchanged':'changed';
     const detail=evidence.tenders?compareTenders(evidence,evidence.tenders,last.champ_snapshot,snapshot):{};
-    await sql`UPDATE task_run_results SET evidence=evidence||${JSON.stringify({comparison,...detail})}::jsonb
+    await sql`UPDATE task_run_results SET evidence=evidence||${JSON.stringify({comparison,...detail,...(step===0&&metric?{metric}:{})})}::jsonb
       WHERE run_id=${run.id} AND step=${step}`.execute(db);
   }
   const repeat=last.last_attempt_digest===digest;
@@ -99,5 +122,11 @@ export async function completeReport(db:Store,run:Run) {
     next_at=CASE WHEN ${partial} THEN next_at ELSE next_at+${brief.flex}*interval '1 minute' END,
     last_digest=CASE WHEN ${partial} THEN last_digest ELSE ${digest} END,
     last_success=CASE WHEN ${partial} THEN last_success ELSE now() END WHERE id=${run.schedule_id}`.execute(db);
-  return repeat ? undefined : partial ? 'incomplete' : upgraded && baseline ? 'completed' : last.last_attempt_digest ? 'champ_changed' : 'completed';
+  if (repeat) return;
+  if (partial) return 'incomplete';
+  if (metric?.breach) return 'champ_changed';
+  // A comparison upgrade alone shouldn't notify every existing monitor.
+  if (textUpgrade && baseline && last.last_attempt_digest===last.last_digest) return;
+  if (upgraded && baseline) return 'completed';
+  return last.last_attempt_digest ? 'champ_changed' : 'completed';
 }

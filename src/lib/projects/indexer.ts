@@ -15,12 +15,12 @@ type Source = { filename: string; bytes: Buffer };
 type Loader = (job: Job) => Promise<Source>;
 export type Section = { page: number; pos: number; body: string; embedding?: number[] };
 const pattern = /\.(xlsx|pptx|docx|txt|json|md|csv|pdf)$/i;
-export function splitPages(pages: { pageNumber: number; text: string }[]) {
+export function splitPages(pages: { pageNumber: number; text: string; blank?:boolean }[]) {
   const sections: Section[] = [];
   let partial = false;
   for (const p of pages) {
     if (!p.text.trim()) {
-      partial = true;
+      if(!p.blank) partial = true;
       continue;
     }
     for (let pos = 0; pos < p.text.length; pos += 1950) {

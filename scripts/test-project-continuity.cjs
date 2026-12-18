@@ -532,6 +532,7 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
         sql`UPDATE site_projects SET approved_revision=draft_revision WHERE id=${site.site}`.execute(db),
         /PROJECT_VERIFICATION_REQUIRED/,
       );
+      await require('./check-connected-project.cjs')(db,p,approved);
       console.log(
         'Private conversion, same-design rebuild, stale and edited draft guards, release gate and deck checks passed.',
       );
@@ -568,6 +569,7 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
         );
       }
     }
+    await require('./check-project-definitions.cjs')(db,a);
     await sql`UPDATE organization_memberships SET status='removed' WHERE user_id=1`.execute(db);
     await assert.rejects(authorize(db, await actorScope(db, 1), p.id));
     console.log(

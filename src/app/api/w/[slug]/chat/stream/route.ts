@@ -464,12 +464,15 @@ export async function POST(
                 const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
                 const parsed = JSON.parse(content);
 
-                if ((toolName === 'web_search' || toolName === 'web_extract') && parsed.results && Array.isArray(parsed.results)) {
-                  for (const result of parsed.results) {
+                const webResults = toolName === 'web_crawl' ? parsed.pages :
+                  toolName === 'web_search' || toolName === 'web_extract' ? parsed.results : undefined;
+                if (Array.isArray(webResults)) {
+                  for (const result of webResults) {
+                    if (!result?.url || result.error || result.success === false) continue;
                     webSources.push({
                       documentName: `[WEB] ${result.title || result.url}`,
                       pageNumber: 0,
-                      chunkText: result.content?.substring(0, 200) || '',
+                      chunkText: result.content?.substring(0, toolName === 'web_search' ? 200 : 1000) || '',
                       score: result.score || 0,
                       url: result.url,
                     });

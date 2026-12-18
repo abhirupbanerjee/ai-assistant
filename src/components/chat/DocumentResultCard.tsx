@@ -53,6 +53,8 @@ function getFileTypeLabel(fileType: string): string {
   switch (fileType) {
     case 'pdf':
       return 'PDF Document';
+    case 'pptx':
+      return 'PowerPoint';
     case 'docx':
       return 'Word Document';
     case 'md':
@@ -109,35 +111,37 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
   const isConvertible = document.fileType === 'pptx' || document.fileType === 'docx' || document.fileType === 'xlsx';
 
   return (
-    <div className={`rounded-lg border p-4 mt-3 ${isExpired ? 'bg-gray-50 border-gray-200 opacity-60' : 'bg-green-50 border-green-200'}`}>
-      <div className="flex items-start gap-3">
-        {/* File icon */}
-        <div className="flex-shrink-0 p-2 bg-white rounded-lg shadow-sm">
-          {getFileIcon(document.fileType)}
-        </div>
-
-        {/* Document info */}
-        <div className="flex-1 min-w-0">
-          <h4 className={`font-medium truncate ${isExpired ? 'text-gray-400 line-through' : 'text-green-900'}`}>
-            {document.filename}
-          </h4>
-          <div className={`flex items-center gap-2 text-sm mt-0.5 ${isExpired ? 'text-gray-400' : 'text-green-700'}`}>
-            <span>{getFileTypeLabel(document.fileType)}</span>
-            <span className={isExpired ? 'text-gray-300' : 'text-green-400'}>•</span>
-            <span>{document.fileSizeFormatted}</span>
+    <div className={`document-result rounded-lg border mt-3 ${isExpired ? 'bg-gray-50 border-gray-200 opacity-60' : 'bg-green-50 border-green-200'}`}>
+      <div className="document-result-body flex flex-wrap items-center gap-2 p-4">
+        <div className="flex min-w-0 flex-[1_1_12rem] items-start gap-3">
+          {/* File icon */}
+          <div className="document-result-icon shrink-0 p-2 bg-white rounded-lg shadow-sm">
+            {getFileIcon(document.fileType)}
           </div>
-          {expirationText && (
-            <div className={`flex items-center gap-1 text-xs mt-1 ${
-              isExpired ? 'text-red-500' : isWarning ? 'text-amber-600' : 'text-green-600'
-            }`}>
-              {isExpired ? <AlertTriangle size={12} /> : isWarning ? <AlertTriangle size={12} /> : <Clock size={12} />}
-              <span>{expirationText}</span>
+
+          {/* Document info */}
+          <div className="flex-1 min-w-0">
+            <h4 title={document.filename} className={`font-medium truncate ${isExpired ? 'text-gray-400 line-through' : 'text-green-900'}`}>
+              {document.filename}
+            </h4>
+            <div className={`flex flex-wrap items-center gap-x-1.5 text-sm mt-0.5 ${isExpired ? 'text-gray-400' : 'text-green-700'}`}>
+              <span>{getFileTypeLabel(document.fileType)}</span>
+              <span className={isExpired ? 'text-gray-300' : 'text-green-400'}>•</span>
+              <span>{document.fileSizeFormatted}</span>
             </div>
-          )}
+            {expirationText && (
+              <div className={`flex items-center gap-1 text-xs mt-1 ${
+                isExpired ? 'text-red-500' : isWarning ? 'text-amber-600' : 'text-green-600'
+              }`}>
+                {isExpired ? <AlertTriangle size={12} /> : isWarning ? <AlertTriangle size={12} /> : <Clock size={12} />}
+                <span>{expirationText}</span>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Action buttons */}
-        <div className="flex items-center gap-2">
+        <div className="document-result-actions flex max-w-full flex-wrap items-center gap-2 [&>div]:contents">
           {!isExpired && outputId !== undefined && !Number.isNaN(outputId) && (
             <SaveToCloudButtons
               outputId={outputId}

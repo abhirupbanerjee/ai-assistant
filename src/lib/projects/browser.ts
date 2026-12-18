@@ -6,7 +6,10 @@ import { runPreview } from '../site-hosting/preview-smoke';
 import { type Solution } from './model';
 
 export async function inspect(owner: number, s: Solution, site: string, head: string, slug: string) {
-  const checks = scenarios(s);
+  const report=await inspectChecks(owner,site,head,slug,scenarios(s));
+  return {...report,passed:verify(s).passed&&report.passed};
+}
+export async function inspectChecks(owner:number,site:string,head:string,slug:string,checks:{question:string;scope:string;expected:string[]}[]) {
   const scope = await reserveReview(owner),
     started = Date.now();
   try {
@@ -47,7 +50,7 @@ export async function inspect(owner: number, s: Solution, site: string, head: st
     await scope.recheck();
     await audit(scope, 'cloud', 'responsive', 'ok', undefined, siteOrigin(slug, true), started);
     return {
-      passed: verify(s).passed && answers.every((c) => c.pass) && screens.every((v) => !v.overflow),
+      passed: answers.every((c) => c.pass) && screens.every((v) => !v.overflow),
       screens,
       answers,
     };

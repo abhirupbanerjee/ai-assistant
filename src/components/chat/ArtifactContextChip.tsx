@@ -31,22 +31,23 @@ export default function ArtifactContextChip({
       : comment.artifactTitle;
 
   return (
-    <div className="relative inline-flex items-center gap-1.5 max-w-full">
+    <div className="relative inline-flex min-w-0 max-w-full items-center gap-1">
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
-        className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-gray-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-full transition-colors"
+        aria-expanded={expanded}
+        className="inline-flex min-w-0 items-center gap-1.5 px-2 py-1 text-xs font-medium text-gray-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-full transition-colors"
         title={comment.commentText}
       >
-        {isImage ? <ImageIcon size={12} /> : <MessageSquare size={12} />}
+        {isImage ? <ImageIcon className="shrink-0" size={12} /> : <MessageSquare className="shrink-0" size={12} />}
         <span className="truncate">{label}</span>
         {total > 1 && (
-          <span className="text-[10px] text-blue-500">{index + 1}/{total}</span>
+          <span className="shrink-0 text-[10px] text-blue-500">{index + 1}/{total}</span>
         )}
       </button>
 
       {expanded && (
-        <div className="absolute bottom-full left-0 mb-2 z-20 w-64 bg-white rounded-lg shadow-lg border border-gray-200 p-3 text-left">
+        <div className="absolute bottom-full left-0 mb-2 z-20 w-64 [overflow-wrap:anywhere] bg-white rounded-lg shadow-lg border border-gray-200 p-3 text-left">
           <p className="text-xs font-medium text-gray-900 mb-1">
             {comment.artifactTitle}
           </p>
@@ -66,10 +67,10 @@ export default function ArtifactContextChip({
         <button
           type="button"
           onClick={() => onRemove(comment.commentId)}
-          className="text-gray-400 hover:text-red-600 p-0.5 rounded"
+          className="flex size-8 shrink-0 items-center justify-center rounded-full text-gray-500 hover:bg-red-50 hover:text-red-600"
           aria-label="Remove artifact comment"
         >
-          <X size={12} />
+          <X size={14} />
         </button>
       )}
     </div>

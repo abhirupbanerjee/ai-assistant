@@ -1,5 +1,6 @@
 import type Pptx from 'pptxgenjs';
-import type { SlideDefinition, SlideType } from '@/types/pptx-gen';
+import type { Frame } from './storyboard';
+import type { SlideType } from '@/types/pptx-gen';
 import { normalizeAccent } from './palette';
 
 type Text = (
@@ -48,7 +49,7 @@ export const layouts: SlideType[] = [
 export function renderBody(
   deck: Pptx,
   page: Pptx.Slide,
-  s: SlideDefinition,
+  s: Frame,
   top: number,
   pal: Palette,
   text: Text,
@@ -116,7 +117,7 @@ export function renderBody(
     }
     case 'agenda': {
       const data = s.agendaData;
-      grid(data?.items, 1, (item, x, y, w, h, i) => {
+      grid(data?.items, s.agendaColumns ?? 1, (item, x, y, w, h, i) => {
         const numbered = data?.numbered !== false;
         if (numbered) text(String(item.number ?? i + 1), x, y, 0.48, h, 18, 11, accent, true, 'Index ' + i);
         const dx = numbered ? 0.56 : 0;

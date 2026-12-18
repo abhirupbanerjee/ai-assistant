@@ -6,6 +6,7 @@ import { Kysely, PostgresDialect } from 'kysely';
 import { Pool } from 'pg';
 import { champUrl, pastedPages, navigationQuery, tciPortal, readerFor } from './champ-urls';
 import { draft } from '../../app/champ/draft';
+import { compareText } from '../../../services/browser-worker/src/champ-text';
 import { tciPortal as workerPortal } from '../../../services/browser-worker/src/tci';
 import { navigationQuery as workerQuery } from '../../../services/browser-worker/src/public-read';
 import { parseOutcome, publicUrl } from './definition';
@@ -85,7 +86,9 @@ test.before(async () => {
     process.env.CHAMP_TEST_WORKER || '../../../services/browser-worker/src/server',
   ) as typeof import('../../../services/browser-worker/src/server');
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  closeWorker = () => { server.close(); };
+  closeWorker = () => {
+    server.close();
+  };
   const addr = server.address();
   assert.ok(addr && typeof addr === 'object');
   process.env.BROWSER_WORKER_URL = 'http://127.0.0.1:' + addr.port;
@@ -130,10 +133,13 @@ async function setup(t: TestContext, allowlist: string) {
   const policy = (patch: object) =>
     pool.query("UPDATE tool_configs SET config_json=$1 WHERE id='a'", [JSON.stringify({ ...settings, ...patch })]);
   await policy({});
-  const run = async (read: ReadPage) => {
+  const run = async (read: ReadPage, pages = 1) => {
     const day = await myDay(db, 1);
     assert.ok(await dispatchDue(db, new Date(day.responsibilities[0].next_at!).getTime()));
-    assert.ok(await runOne(db, randomUUID(), read, new AbortController().signal));
+    for (let i = 0; i < pages; i++) {
+      if (i) await pool.query("UPDATE task_runs SET ready_at=now() WHERE state='queued'");
+      assert.ok(await runOne(db, randomUUID(), read, new AbortController().signal));
+    }
     const { activity } = await myDay(db, 1);
     return getReport(db, 1, activity[0].id);
   };
@@ -240,8 +246,8 @@ test('TCI is limited to the exact approved research listing and validated worker
   assert.equal(tciPortal, workerPortal);
   assert.equal(readerFor(tciPortal, 'research'), 'tci');
   assert.equal(readerFor(tciPortal, 'health'), 'static');
-  assert.equal(readerFor(tciPortal + '?page=2', 'research'), 'static');
-  assert.equal(readerFor(tciPortal.replace('www.', ''), 'research'), 'static');
+  assert.equal(readerFor(tciPortal + '?page=2', 'research'), 'text');
+  assert.equal(readerFor(tciPortal.replace('www.', ''), 'research'), 'text');
   const row = { reference: 'TR 26/01', notice: 'TENDER NOTICE TR 26/01', url: tciPortal + '/notice' };
   const parse = (tenders: unknown[]) =>
     parseOutcome({ nonce: 'n', status: 'ok', heading: '', title: '', excerpt: '', tenders }, 'n');
@@ -400,3 +406,169 @@ test(
       );
   },
 );
+
+const textUrl = 'https://example.test/announcements';
+const longText = 'Notice one\n' + 'other '.repeat(22000) + '\nNotice two';
+const comparisonFixture = (text: string, term = '', render = false) => ({
+  status: 'ok' as const,
+  title: 'News',
+  heading: 'Notices',
+  ...compareText(text, 'News', term, render ? 'rendered' : 'static')!,
+});
+const textBrief = {
+  context: '1/7',
+  threadId: 'owned',
+  mode: 'research',
+  rate: 4,
+  url: textUrl,
+  term: '',
+  action: 'save',
+  objective: 'Review notices',
+  urls: [textUrl],
+  pages: 1,
+  depth: 0,
+  ask: false,
+  ceiling: 12,
+  quietStart: '',
+  quietEnd: '',
+  start: '2090-01-02T07:00',
+  zone: 'America/Nassau',
+  cadence: 'daily',
+  flex: 0,
+  output: 'report',
+};
+
+test('the app rejects excerpt-only, wrong-reader, wrong-scope and malformed results from workers', async (t) => {
+  const saved = process.env.BROWSER_WORKER_URL;
+  process.env.BROWSER_WORKER_URL = 'http://127.0.0.1:12345';
+  t.after(() => {
+    if (saved === undefined) delete process.env.BROWSER_WORKER_URL;
+    else process.env.BROWSER_WORKER_URL = saved;
+  });
+  const result = comparisonFixture(longText);
+  let response: object = result;
+  t.mock.method(globalThis, 'fetch', async (_url: URL, init: RequestInit) => {
+    const { nonce } = JSON.parse(String(init.body));
+    return Response.json({ ...response, nonce });
+  });
+  const read = (reader: Parameters<ReadPage>[5], term = '') =>
+    readPage(textUrl, term, new AbortController().signal, false, false, reader);
+  assert.deepEqual(await read('text'), result);
+  assert.deepEqual(await read('linked'), result);
+  assert.equal((await read('rendered')).status, 'failed');
+  assert.equal((await read('text', 'notice')).status, 'failed');
+  assert.equal((await read(undefined)).status, 'failed');
+  response = { ...result, textComparison: undefined, renderedDigest: 'a'.repeat(64) };
+  for (const reader of ['text', 'linked', 'rendered'] as const)
+    assert.equal((await read(reader)).status, 'failed');
+  for (const invalid of [
+    { digest: 'bad' },
+    { version: 2 },
+    { characters: 4000001 },
+    { matches: -1 },
+    { matches: 0 },
+    { reader: 'chat' },
+  ]) {
+    response = { ...result, textComparison: { ...result.textComparison, ...invalid } };
+    assert.equal((await read('text')).status, 'failed');
+  }
+  response = comparisonFixture(longText, 'notice', true);
+  assert.deepEqual(await read('rendered', 'notice'), response);
+  response = { ...result, textComparison: { ...result.textComparison, raw: longText } };
+  assert.deepEqual(await read('text'), result);
+});
+
+for (const render of [false, true]) {
+  test(
+    'scheduled ' +
+      (render ? 'rendered phrase' : 'static full-page') +
+      ' monitoring detects late changes without duplicate alerts',
+    { skip: !socket },
+    async (t) => {
+      const { db, pool, run } = await setup(t, 'example.test');
+      const term = render ? 'Notice' : '';
+      const body = { ...textBrief, term, render, requestId: randomUUID() };
+      let current = longText;
+      const read: ReadPage = async (url, phrase, _signal, _discover, _check, reader) => {
+        assert.equal(url, textUrl);
+        assert.equal(reader, render ? 'rendered' : 'text');
+        assert.equal(phrase, term);
+        return comparisonFixture(current, term, render);
+      };
+      const { result } = await testChampUrl(db, 1, body, new AbortController().signal, read);
+      assert.ok(result.status === 'ok' && result.textComparison);
+      assert.ok(result.textComparison.characters > 100000);
+      assert.equal(result.textComparison.matches, render ? 2 : null);
+      await responsibility(db, 1, body);
+      const alerts = async () =>
+        (await pool.query('SELECT kind FROM task_alerts ORDER BY id')).rows.map((r) => r.kind);
+      const snapshot = async () =>
+        (await pool.query('SELECT champ_snapshot FROM task_schedules')).rows[0].champ_snapshot;
+      // A legacy excerpt has no comparable full-page history.
+      await run(async () => ({ ...result, textComparison: undefined }));
+      const upgraded = await run(read);
+      assert.equal(upgraded.change, 'baseline');
+      assert.equal(upgraded.sources[0].evidence.comparison, 'baseline');
+      assert.deepEqual(await alerts(), ['completed']);
+      assert.equal((await run(read)).change, 'unchanged');
+      current += ' revised-deadline';
+      const changed = await run(read);
+      const evidence = changed.sources[0].evidence;
+      assert.equal(changed.change, 'changed');
+      assert.equal(evidence.comparison, 'changed');
+      assert.equal(evidence.excerpt, result.excerpt);
+      assert.notEqual(evidence.textComparison?.digest, result.textComparison.digest);
+      assert.doesNotMatch(JSON.stringify(evidence), /revised-deadline/);
+      assert.equal((await run(read)).change, 'unchanged');
+      assert.deepEqual(await alerts(), ['completed', 'champ_changed']);
+      const saved = await snapshot();
+      assert.doesNotMatch(JSON.stringify(saved), /Notice|revised|example.test/);
+      assert.equal((await run(async () => ({ status: 'failed', reason: 'content' }))).coverage, 'partial');
+      assert.deepEqual(await snapshot(), saved);
+      assert.equal((await run(read)).change, 'unchanged');
+      const afterRecovery = await alerts();
+      if (render) {
+        current = current.replace('other', 'unrelated');
+        assert.equal((await run(read)).change, 'unchanged');
+        assert.deepEqual(await alerts(), afterRecovery);
+        current += '\nNotice three';
+        assert.equal((await run(read)).sources[0].evidence.textComparison?.matches, 3);
+        current = 'No matching terms';
+        assert.equal((await run(read)).change, 'changed');
+        current = 'Still absent';
+        assert.equal((await run(read)).change, 'unchanged');
+      } else {
+        current = current.replace('other', '  other   ');
+        assert.equal((await run(read)).change, 'unchanged');
+        assert.deepEqual(await alerts(), afterRecovery);
+        current = current.slice(0, 60000) + 'middle edit' + current.slice(60000);
+        assert.equal((await run(read)).change, 'changed');
+        current = 'start edit ' + current;
+        assert.equal((await run(read)).change, 'changed');
+      }
+      assert.equal((await alerts()).length, afterRecovery.length + 2);
+    },
+  );
+}
+
+test('a late edit on a discovered page changes only that source', { skip: !socket }, async (t) => {
+  const { db, run } = await setup(t, 'example.test');
+  await responsibility(db, 1, { ...textBrief, requestId: randomUUID(), depth: 1, pages: 2, ceiling: 24 });
+  const child = 'https://example.test/linked';
+  let text = longText;
+  const read: ReadPage = async (url, _term, _signal, _discover, _check, reader) => {
+    if (url === textUrl) return { ...comparisonFixture('Index'), links: [child] };
+    assert.equal(reader, 'linked');
+    assert.equal(url, child);
+    return comparisonFixture(text);
+  };
+  assert.equal((await run(read, 2)).change, 'baseline');
+  text += ' final character';
+  const changed = await run(read, 2);
+  assert.equal(changed.change, 'changed');
+  assert.deepEqual(
+    changed.sources.map((s) => s.evidence.comparison),
+    ['unchanged', 'changed'],
+  );
+  assert.equal((await run(read, 2)).change, 'unchanged');
+});

@@ -1,3 +1,4 @@
+import { reference, slideSource } from './evidence';
 import { z } from 'zod';
 import type { Frame, Story } from './storyboard';
 import { icons } from './icons';
@@ -126,6 +127,17 @@ export function reviewDecision(story: Story, pages: Frame[]) {
     !/\b(?:limit|cap|up to|maximum|not to exceed)\b.{0,22}[$£€]\s*\d/i.test(narrative)
   )
     issues.push('Define a spending cap or limit the decision to obtaining estimates.');
+  const scope = [d?.action, story.brief?.decision, content[0], content.at(-1)].join(' ');
+  const planningOnly =
+    !d?.fundingRequested &&
+    /\b(?:planning only|(?:authorize|approve) (?:the )?(?:planning|research|estimates|quotes|a demand test)|(?:defer|postpone) (?:the )?launch|(?:separate|later) (?:funding and )?launch vote)\b/i.test(
+      scope,
+    ) &&
+    !/\b(?:approve|authorize) (?:the )?(?:funding|launch|spending)\b/i.test(
+      d?.action ?? content.at(-1) ?? '',
+    );
+  const scheduleGap = (message: string) =>
+    (planningOnly ? warnings : issues).push((planningOnly ? 'Before launch approval, ' : '') + message);
   const c = d?.capacity;
   if (c) {
     const runs = Math.ceil(c.targetPerDay / ((c.unitsPerRun * c.loadPercent) / 100));
@@ -139,21 +151,51 @@ export function reviewDecision(story: Story, pages: Frame[]) {
       ' per day requires ' +
       runs +
       ' runs at the assumed load.';
-    if (!c.runsPerDay || !c.minutesPerRun || !c.minutesPerDay)
-      issues.push(detail + ' Supply frequency, cycle time and available operating minutes.');
-    else if (
-      c.runsPerDay * c.minutesPerRun > c.minutesPerDay ||
-      c.targetPerDay > c.unitsPerRun * c.runsPerDay
+    if (
+      c.runsPerDay &&
+      ((c.minutesPerRun && c.minutesPerDay && c.runsPerDay * c.minutesPerRun > c.minutesPerDay) ||
+        c.targetPerDay > c.unitsPerRun * c.runsPerDay)
     )
       issues.push('Infeasible schedule. ' + detail);
-    else if (c.runsPerDay < runs) issues.push(detail + ' The proposed frequency needs higher utilization.');
-  } else if (
-    /\d[\d,]*[ -](?:seat|unit)s?\b/i.test(narrative) &&
-    /\d[\d,]* (?:riders?|boardings?|units?) (?:a|per) (?:operating )?day/i.test(narrative)
-  )
-    issues.push('Supply a capacity calculation with utilization and a schedule for the daily target.');
+    else if (c.runsPerDay && c.runsPerDay < runs)
+      issues.push(detail + ' The proposed frequency needs higher utilization.');
+    else {
+      const missing = [
+        !c.runsPerDay && 'departure frequency',
+        !c.minutesPerRun && 'cycle time',
+        !c.minutesPerDay && 'available operating minutes',
+      ].filter(Boolean);
+      if (missing.length) scheduleGap('check ' + missing.join(', ') + '. ' + detail);
+    }
+  } else {
+    const data = pages
+      .flatMap((p) => [
+        p.speakerNotes,
+        ...(p.stats ?? []).map((v) => v.caption),
+        p.tableData?.headers.join(' '),
+        ...(p.tableData?.rows ?? []).map((row) => row.join(' ')),
+        ...(p.claims ?? []).map((v) => v.label + ' ' + v.value),
+      ])
+      .join(' ');
+    const facts = narrative + ' ' + data;
+    if (
+      /\d[\d,]*[ -](?:seat|unit)s?\b/i.test(facts) &&
+      /\d[\d,]* (?:riders?|boardings?|units?) (?:a|per) (?:operating )?day/i.test(facts)
+    ) {
+      const calculated =
+        /\b(?:occupancy|utili[sz]ation|load factor)\b/i.test(facts) &&
+        /\d+(?:\.\d+)?\s*%/.test(facts) &&
+        /(?:\d+(?:\.\d+)?\s+(?:runs?|trips?|departures?)\s+(?:a|per|each)\s+day|(?:runs?|trips?|departures?) (?:needed )?per day(?: implied)?\s*[:~≈]?\s*\d+)/i.test(
+          facts,
+        );
+      if (calculated)
+        scheduleGap('verify the calculated departures against cycle time and available operating minutes.');
+      else issues.push('Supply a capacity calculation with utilization and a schedule for the daily target.');
+    }
+  }
   for (const [index, p] of pages.entries()) {
     const at = 'Page ' + (index + 1) + ' · ';
+    const source = slideSource(p);
     const claims = z
       .array(claimSchema)
       .max(60)
@@ -171,7 +213,7 @@ export function reviewDecision(story: Story, pages: Frame[]) {
           issues.push(prefix + 'Conflicting figures for the same unit and period.');
         seen.set(id, claim.value);
       }
-      if (['observed', 'calculated'].includes(claim.status) && !claim.source && !p.evidence)
+      if (['observed', 'calculated'].includes(claim.status) && !reference(claim.source) && !source)
         issues.push(prefix + 'Missing source.');
       if (claim.status === 'calculated') {
         const v = claimValue(claim);

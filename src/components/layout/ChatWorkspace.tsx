@@ -14,7 +14,6 @@ import ArtifactsPanel from '@/components/chat/ArtifactsPanel';
 import {ReviewAccess} from '@/components/reviews/Chat';
 import ArtifactCanvas from '@/components/chat/ArtifactCanvas';
 import BrowserSessionViewer from '@/components/chat/viewers/BrowserSessionViewer';
-import MobileArtifactCanvas from '@/components/mobile/MobileArtifactCanvas';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useSwipeGesture } from '@/hooks/useSwipeGesture';
@@ -400,15 +399,18 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
             />
           </ErrorBoundary></ReviewAccess>
         </main>
-        {!isMobile && (
+        {/* Keep the same viewer mounted when the side panel becomes a full-screen overlay. */}
+        {(!isMobile || viewing) && (
           <>
-            {!hideArtifacts && (
+            {!isMobile && !hideArtifacts && (
               <ChatSplitter side="right" label="Resize artifacts" controls="artifacts-panel"
                 width={panelWidth} min={MIN_ARTIFACTS} max={maxRight} onResize={panel.change}
                 onCollapse={viewing ? undefined : () => files.change(files.width, true)} />
             )}
-            <div id="artifacts-panel" data-panel-id="artifacts-panel" style={{ width: panelWidth }}
-              className={hideArtifacts ? 'hidden' : 'min-w-0 shrink-0 overflow-hidden'}>
+            <div id="artifacts-panel" data-panel-id="artifacts-panel" style={isMobile ? undefined : { width: panelWidth }}
+              className={isMobile
+                ? 'fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-white'
+                : hideArtifacts ? 'hidden' : 'min-w-0 shrink-0 overflow-hidden'}>
               {canvasState.mode === 'canvas' && canvasState.artifact ? (
                 <ArtifactCanvas
                   artifact={canvasState.artifact}
@@ -448,43 +450,20 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
         )}
       </div>
 
-      {/* Mobile-only: FABs and full-page menus */}
-      {isMobile && (
-        <>
-          {canvasState.mode === 'browser' && canvasState.browserSessionId ? (
-            <div className="fixed inset-0 z-50 bg-gray-900">
-              <BrowserSessionViewer
-                key={canvasState.browserSessionId}
-                onResume={(thread, session) => chatWindowRef.current?.resumeBrowser(thread, session) ?? false}
-                sessionId={canvasState.browserSessionId}
-                onClose={canvasState.closeBrowserSession}
-              />
-            </div>
-          ) : canvasState.mode === 'canvas' && canvasState.artifact ? (
-            <MobileArtifactCanvas
-              artifact={canvasState.artifact}
-              onClose={canvasState.closeCanvas}
-              threadId={artifactsData.threadId}
-              siblings={canvasState.siblings}
-              onNavigate={canvasState.navigateTo}
-              onSendComments={handleSendComments}
-            />
-          ) : (
-            <MobileArtifactsMenu
-              threadId={artifactsData.threadId}
-              uploads={artifactsData.uploads}
-              generatedDocs={artifactsData.generatedDocs}
-              generatedImages={artifactsData.generatedImages}
-              generatedPodcasts={artifactsData.generatedPodcasts}
-              urlSources={artifactsData.urlSources}
-              onRemoveUpload={handleRemoveUpload}
-              onRemoveUrlSource={handleRemoveUrlSource}
-              onArtifactClick={(item: ArtifactCanvasItem, siblings: ArtifactCanvasItem[]) =>
-                canvasState.openCanvas(item, siblings)
-              }
-            />
-          )}
-        </>
+      {isMobile && !viewing && (
+        <MobileArtifactsMenu
+          threadId={artifactsData.threadId}
+          uploads={artifactsData.uploads}
+          generatedDocs={artifactsData.generatedDocs}
+          generatedImages={artifactsData.generatedImages}
+          generatedPodcasts={artifactsData.generatedPodcasts}
+          urlSources={artifactsData.urlSources}
+          onRemoveUpload={handleRemoveUpload}
+          onRemoveUrlSource={handleRemoveUrlSource}
+          onArtifactClick={(item: ArtifactCanvasItem, siblings: ArtifactCanvasItem[]) =>
+            canvasState.openCanvas(item, siblings)
+          }
+        />
       )}
 
     </div>

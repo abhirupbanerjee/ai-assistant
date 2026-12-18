@@ -334,10 +334,13 @@ export async function POST(request: NextRequest) {
         // mention path. When 2+ @agent tokens are detected inline, the app
         // executes steps sequentially and injects all artifacts into the
         // main LLM's context.
-        const effort = { mode: readEffort('effortMode' in body ? body.effortMode : undefined, 'thinkingEnabled' in body ? body.thinkingEnabled : undefined), task: message };
-        const invokeWithEffort = (...args: Parameters<typeof executeAgentTool>) =>
-          runWithContextAsync({ threadId, organizationId: organizationId ?? undefined, effort },
-            () => executeAgentTool(...args));
+        const requested = readEffort('effortMode' in body ? body.effortMode : undefined, 'thinkingEnabled' in body ? body.thinkingEnabled : undefined);
+        const inherited = await (await import('@/lib/db/compat/threads')).projectDefaults(threadId);
+        const projectModel = inherited?.model && !isAutoSentinel(effectiveModel) ? effectiveModel : undefined;
+        const effort = { mode: requested==='auto' ? inherited?.effort ?? requested : requested, task: message };
+        const invokeWithEffort = (name:string, task:string, context:string, hints: Parameters<typeof executeAgentTool>[2]) =>
+          runWithContextAsync({ threadId, organizationId: organizationId ?? undefined, effort, agentTask:task, projectModel, projectOwner: dbUser?.id },
+            async () => executeAgentTool(name, JSON.stringify({task,context:[context,await referencesFor(task)].filter(Boolean).join('\n\n')}), hints,threadId));
         let agentResultContext = '';
         // Resolve against the signed-in owner for each handoff. A preceding
         // step may have created a file or lost access to a linked source.
@@ -443,9 +446,8 @@ export async function POST(request: NextRequest) {
               try {
                 const resultJson = await invokeWithEffort(
                   `agent__${step.agentId}`,
-                  JSON.stringify({ task: step.task, context: [stepContext, await referencesFor(step.task)].filter(Boolean).join('\n\n') }),
+                  step.task, stepContext,
                   step.toolHints.length > 0 ? step.toolHints : undefined,
-                  threadId,
                 );
                 const result = JSON.parse(resultJson);
                 emitAgentArtifact(result, step);
@@ -528,16 +530,12 @@ export async function POST(request: NextRequest) {
         if (agentMention && !(pipeline && pipeline.length >= 2)) {
           try {
             const agentToolName = `agent__${agentMention}`;
-            const agentArgs = JSON.stringify({
-              task: message,
-              context: await referencesFor(message),
-            });
+
             send({ type: 'status', phase: 'init', content: `Invoking @${agentMention} agent…` });
             const resultJson = await invokeWithEffort(
               agentToolName,
-              agentArgs,
+              message, '',
               toolHints && toolHints.length > 0 ? toolHints : undefined,
-              threadId,
             );
             const result = JSON.parse(resultJson);
 
@@ -840,6 +838,7 @@ export async function POST(request: NextRequest) {
             threadId,
             messageId: assistantMessageId,
             effort,
+            projectModel,
             browserMode: selectedBrowser,
             browserSessionId,
             projectOwner: dbUser?.id,
@@ -1351,13 +1350,16 @@ export async function POST(request: NextRequest) {
                 const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
                 const parsed = JSON.parse(content);
 
-                if ((toolName === 'web_search' || toolName === 'web_extract') && parsed.results && Array.isArray(parsed.results)) {
-                  for (const result of parsed.results) {
+                const webResults = toolName === 'web_crawl' ? parsed.pages :
+                  toolName === 'web_search' || toolName === 'web_extract' ? parsed.results : undefined;
+                if (Array.isArray(webResults)) {
+                  for (const result of webResults) {
+                    if (!result?.url || result.error || result.success === false) continue;
                     const docName = `[WEB] ${result.title || result.url}`;
                     webSources.push({
                       documentName: docName,
                       pageNumber: 0,
-                      chunkText: result.content?.substring(0, 200) || '',
+                      chunkText: result.content?.substring(0, toolName === 'web_search' ? 200 : 1000) || '',
                       score: result.score || 0,
                       url: result.url,
                     });

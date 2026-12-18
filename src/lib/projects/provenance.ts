@@ -14,6 +14,7 @@ export function sourceManifest(ctx: RequestContext) {
   ];
   return {
     version: ref.project.version,
+    ...(ref.definitions?.length ? {definitions:ref.definitions.map(({term,version,alias,digest,location,source,status})=>({term,version,alias,digest,location,source,status}))}:{}),
     files: [
       ...ref.evidence
         .filter((x) => x.sourceVersion)

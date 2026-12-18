@@ -121,16 +121,22 @@ async function run() {
           providerBindings: {},
         },
         '/api/browser-sessions/desktop': { enabled: true, auto: true, cloud: true },
+        '/api/connectors/accounts': { google: { connected: true } },
         '/api/connectors/sources': { bindings: [], providers: [] },
         '/api/threads/retention': { count: 0 },
       };
+      const filename = 'workshop_team_agenda_and_facilitator_notes_v2.pptx';
       const comments = [];
+      let previewRequests = 0;
       await page.route('**/*', (route) => {
         const req = route.request(),
           path = new URL(req.url()).pathname;
         if (req.resourceType() === 'document')
           return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
-        if (path === '/preview.pdf') return route.fulfill({ contentType: 'application/pdf', body: pdf });
+        if (path === '/preview.pdf') {
+          previewRequests++;
+          return route.fulfill({ contentType: 'application/pdf', body: pdf });
+        }
         if (path === '/pdfjs/pdf.worker.min.mjs')
           return route.fulfill({ contentType: 'text/javascript', path: 'public' + path });
         if (/^\/pdfjs\/standard_fonts\/[\w.-]+$/.test(path)) return route.fulfill({ path: 'public' + path });
@@ -142,13 +148,14 @@ async function run() {
                 : { converted: true, pdfUrl: 'https://workspace.test/preview.pdf', renderVersion: 'render1' },
           });
         if (path === '/api/user/artifact-preview/output/1/comments') {
+          const data = req.postDataJSON();
           const comment = {
-            ...req.postDataJSON(),
+            ...data,
             commentId: 'c' + comments.length,
             artifactId: '1',
-            artifactTitle: 'Workshop.pptx',
+            artifactTitle: filename,
             persisted: true,
-            kind: 'page',
+            kind: data.selectedText ? 'selection' : 'page',
           };
           comments.push(comment);
           return route.fulfill({ json: { comment } });
@@ -172,7 +179,7 @@ async function run() {
       const click = (name) => page.getByRole('button', { name, exact: typeof name === 'string' }).click();
       await open('/chat');
       const message = page.getByRole('textbox', { name: 'Message', exact: true });
-      await page.evaluate(() => {
+      await page.evaluate((filename) => {
         const fallback = window.fetch;
         window.turns = [];
         window.fetch = async (url, options) => {
@@ -189,7 +196,7 @@ async function run() {
                   subtype: 'document',
                   data: {
                     id: '1',
-                    filename: 'Workshop.pptx',
+                    filename,
                     fileType: 'pptx',
                     fileSize: 12345,
                     fileSizeFormatted: '12 KB',
@@ -213,7 +220,7 @@ async function run() {
           });
           return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
         };
-      });
+      }, filename);
       await message.fill('Draft a short agenda for our team workshop.');
       const sendButton = page.getByRole('button', { name: 'Send message', exact: true });
       await page.waitForFunction(
@@ -341,7 +348,45 @@ async function run() {
       await sendButton.click();
       await page.locator('.streaming-live').waitFor();
       await page.evaluate(() => window.deck());
-      await click('Open in canvas');
+      // A narrow chat must fit both actions, even when the viewport is desktop-sized.
+      const drive = page.getByTitle('Save to Google Drive');
+      const openCard = page.getByRole('button', { name: 'Open in canvas' });
+      await drive.waitFor();
+      const checkCard = async () => {
+        const card = page.locator('main .document-result');
+        await card.scrollIntoViewIfNeeded();
+        assert.ok(await card.evaluate((el) => {
+          const bounds = el.getBoundingClientRect();
+          const metadata = el.querySelector('h4').parentElement.getBoundingClientRect();
+          const buttons = [...el.querySelectorAll('button')];
+          return el.scrollWidth <= el.clientWidth && buttons.length >= 2 && buttons.every((button) => {
+            const box = button.getBoundingClientRect();
+            return box.left >= bounds.left && box.right <= bounds.right && box.bottom <= bounds.bottom &&
+              (box.left >= metadata.right || box.top >= metadata.bottom) &&
+              button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+          });
+        }), 'Document actions must fit and be reachable without scrolling the card sideways');
+      };
+      if (width >= 768) {
+        await resize(1280, 720);
+        await right.press('End');
+        assert.equal((await measure()).center, 320);
+        await checkCard();
+        await snap('narrow-card');
+        await drive.click();
+        await page.getByRole('button', { name: 'Save now' }).waitFor();
+        await drive.click();
+        await openCard.click();
+        await page.getByLabel('PDF page number').waitFor();
+        await click('Back to artifacts');
+        await right.press('Home');
+        await resize(width);
+      } else {
+        await resize(320, 720);
+        await checkCard();
+        await resize(width);
+      }
+      await openCard.click();
       const sheet = page.locator('.artifact-pdf-sheet');
       const fit = async () => {
         await page.locator('.artifact-pdf-text span').first().waitFor({ state: 'attached' });
@@ -353,6 +398,7 @@ async function run() {
         return Math.round((await sheet.boundingBox()).width);
       };
       console.log('preview', width, await measure(), await fit());
+      if (width >= 768) await checkCard();
       await snap('preview');
       assert.equal(await page.getByRole('region', { name: 'Artifact comments' }).count(), 0);
       await click('Next PDF page');
@@ -389,8 +435,7 @@ async function run() {
         assert.equal(await page.getByLabel('PDF page number').inputValue(), '2');
         await fit();
         await page
-          .locator('.artifact-pdf-text span')
-          .first()
+          .locator('.artifact-pdf-text')
           .evaluate((el) => {
             const range = document.createRange();
             range.selectNodeContents(el);
@@ -403,7 +448,8 @@ async function run() {
         await selected.fill('Spell this out.');
         await click('Save');
         await selected.waitFor({ state: 'hidden' });
-        assert.ok(comments[1].selectedText);
+        assert.ok(comments[1].selectedText.length > 40);
+        assert.equal(comments[1].pageNumber, 2);
         await click('Collapse comments');
         await click(/Open comments/);
         await resize(1720, 900);
@@ -416,6 +462,35 @@ async function run() {
         await click(/Open comments/);
         await snap('comments');
       }
+      // Switching between the document, comments and desktop must keep the actual slide.
+      const loads = previewRequests;
+      const checkSlide = async () => {
+        await fit();
+        assert.equal(await page.getByLabel('PDF page number').inputValue(), '2');
+        await page.getByRole('button', { name: 'Comment on page 2' }).waitFor();
+        await page.locator('.artifact-pdf-text').getByText('Practice in pairs').waitFor({ state: 'attached' });
+        assert.equal(previewRequests, loads);
+      };
+      if (width >= 768) {
+        await click('Collapse comments');
+        await resize(768);
+        await checkSlide();
+        await resize(390, 844);
+        await checkSlide();
+        await click(/Open comments/);
+      }
+      await snap('mobile-comments');
+      await click('Back to document');
+      await checkSlide();
+      await snap('return');
+      await click(/Open comments/);
+      await page.keyboard.press('Escape');
+      await checkSlide();
+      await click(/Open comments/);
+      if (width >= 768) {
+        await resize(width);
+        await checkSlide();
+      }
       await click(/Attach to chat/);
       await page.getByLabel('Remove artifact comment').first().waitFor();
       await page.evaluate(() => window.done());
@@ -424,6 +499,32 @@ async function run() {
       if (width >= 768) assert.equal((await measure()).right, 56);
       assert.equal(await page.getByLabel('Remove artifact comment').count(), comments.length);
       await snap('attached');
+      if (width >= 768) {
+        const remove = page.getByLabel('Remove artifact comment');
+        assert.equal(await remove.count(), 2);
+        for (const w of [390, 320]) {
+          await resize(w, 844);
+          const reachable = await remove.evaluateAll((buttons) => buttons.map((button) => {
+            const box = button.getBoundingClientRect();
+            const composer = button.closest('[data-state]').getBoundingClientRect();
+            return box.left >= composer.left && box.right <= Math.min(innerWidth, composer.right) &&
+              button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+          }));
+          assert.deepEqual(reachable, [true, true], 'Both comment remove buttons must be visible at ' + w);
+          await snap('attachments-' + w);
+        }
+        const label = page.getByTitle(comments[0].commentText, { exact: true });
+        await label.tap();
+        await page.locator('main [data-state]').getByText(filename, { exact: true }).and(page.locator('p')).waitFor();
+        assert.equal(await label.getAttribute('aria-expanded'), 'true');
+        await label.tap();
+        await remove.first().tap();
+        assert.equal(await remove.count(), 1);
+        assert.equal(await label.count(), 0);
+        await remove.first().tap();
+        assert.equal(await remove.count(), 0);
+        assert.equal(comments.length, 2, 'Removing attachments must leave the saved comments intact');
+      }
       assert.deepEqual(errors, []);
       await page.close();
       console.log('Chat layout checks passed at', width);

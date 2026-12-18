@@ -210,6 +210,11 @@ export function impact(before: Solution | undefined, after: Solution) {
       }
     }
   }
+  const lineage = (s:Solution,id:string) => {
+    const field=s.fields.find(f=>f.id===id);
+    const dataset=s.datasets.find(d=>d.id===field?.dataset);
+    return [field,dataset,s.sources.find(origin=>origin.id===dataset?.source)];
+  };
   const changed = after.metrics.filter(
     (m) =>
       scopeChanged ||
@@ -220,14 +225,15 @@ export function impact(before: Solution | undefined, after: Solution) {
       JSON.stringify(m) !== JSON.stringify(before?.metrics.find((x) => x.id === m.id)) ||
       m.fields.some(
         (f) =>
-          JSON.stringify(after.fields.find((x) => x.id === f)) !==
-          JSON.stringify(before?.fields.find((x) => x.id === f)),
+          !before || different(lineage(after,f),lineage(before,f)),
       ),
   );
   const removed = before?.metrics.filter((m) => !after.metrics.some((x) => x.id === m.id)) ?? [];
+  const ids = new Set([...changed,...removed].map(m=>m.id));
+  const tested = new Set([...after.tests,...(before?.tests??[])].map(t=>t.metric));
   return {
-    metrics: [...changed, ...removed].map((m) => m.id),
-    views: Array.from(new Set([...changed, ...removed].map((m) => m.view))),
-    tests: after.tests.filter((t) => changed.some((m) => m.id === t.metric)).map((t) => t.metric),
+    metrics: [...ids],
+    views: [...new Set([...changed,...(before?.metrics??[]).filter(m=>ids.has(m.id))].map(m=>m.view))],
+    tests: [...tested].filter(id=>ids.has(id)||different(before?.tests.filter(t=>t.metric===id),after.tests.filter(t=>t.metric===id))),
   };
 }

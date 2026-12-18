@@ -12,7 +12,7 @@ export type ReadPage = (
 ) => Promise<Outcome>;
 
 // One shared request contract for Test URL and the task worker. An older worker
-// must never silently substitute the static shell for requested dynamic content.
+// must never silently substitute an excerpt for a full comparison.
 export const readPage: ReadPage = async (url, term, signal, discover, checkFragments, reader) => {
   const nonce = randomUUID();
   const response = await fetch(new URL('/public-read', process.env.BROWSER_WORKER_URL), {
@@ -28,11 +28,17 @@ export const readPage: ReadPage = async (url, term, signal, discover, checkFragm
   });
   if (!response.ok) return { status: response.status >= 500 ? 'retry' : 'failed' };
   const result = parseOutcome(await response.json(), nonce);
+  if (result.status !== 'ok') return result;
+  const expectedReader =
+    reader === 'rendered' ? 'rendered' : reader === 'text' || reader === 'linked' ? 'static' : undefined;
+  // Test URL can display a script warning. The scheduler marks it missing.
   if (
-    result.status === 'ok' &&
-    ((reader === 'tci') !== !!result.tenders ||
-      (reader === 'bonfire') !== !!result.opportunities ||
-      (reader === 'rendered') !== !!result.renderedDigest)
+    (reader === 'tci') !== !!result.tenders ||
+    (reader === 'bonfire') !== !!result.opportunities ||
+    (result.needsScript && expectedReader === 'static'
+      ? !!result.textComparison
+      : result.textComparison?.reader !== expectedReader) ||
+    (result.textComparison && (result.textComparison.matches !== null) !== !!term.trim())
   )
     return { status: 'failed', reason: 'content' };
   return result;

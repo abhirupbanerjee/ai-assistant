@@ -8,7 +8,13 @@ import type { collect } from '@/lib/projects/context';
 type Project = { id: string; name: string; version: number; thread?: string; instructions: string };
 type Chat = { id: string; title: string };
 type Check = { test: string; expected: string; actual: string; pass: boolean };
-type Info = {
+import Definitions from './Definitions';
+export type Info = {
+  integration?: Awaited<ReturnType<typeof import('@/lib/projects/definitions').impactReport>> & {
+    defaults?: {model:string;effort:string};
+    models:string[];
+    schedules: Awaited<ReturnType<typeof import('@/lib/projects/monitor').schedules>>;
+  };
   p: Project;
   chats: Chat[];
   available: Chat[];
@@ -320,6 +326,7 @@ export default function Projects() {
                     previous answers remain.
                   </p>
                 </section>
+                {info.integration&&<Definitions key={p.id+'-'+p.version} info={info} send={send}/>}
                 <section className={card}>
                   <h2 className={title}>Project files</h2>
                   <p>

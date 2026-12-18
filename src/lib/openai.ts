@@ -1,4 +1,4 @@
-import {exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
+import {exportRetry,deckResearchLimit,exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
 import { getRequestContext } from './request-context';
@@ -1845,12 +1845,15 @@ export async function generateResponseWithTools(
   // Use the same catalog-capped output allowance that was reserved above.
   const effectiveMaxTokens = requestBudget.maxOutputTokens;
 
+  const retryDeck = enableTools ? exportRetry(userMessage,conversationHistory) : undefined;
   const reusedEvidence = enableTools ? exportRetryEvidence(userMessage, conversationHistory) : '';
-  const isDeck = enableTools && (!!reusedEvidence || deckTask(userMessage));
+  const isDeck = enableTools && (!!retryDeck || deckTask(userMessage));
   if (isDeck)
     systemPrompt +=
-      '\nFor presentation research, use targeted extracts from primary sources. Stop when the requested facts reconcile. Never guess source URLs. Reuse evidence on export retries and report gaps. Reserve calls for pptx_gen and any correction.';
+      '\nFor presentation research, target primary sources directly. Batch related URLs in web_extract. Use at most eight web calls including maps and crawls. Avoid broad crawls and repeat queries. Stop when the requested facts reconcile. Never guess source URLs. Reuse evidence on export retries and report gaps. Reserve calls for pptx_gen and any correction.';
   const browserContext = getRequestContext();
+  const deckBrief = browserContext.agentTask ?? userMessage;
+  browserContext.presentationRequest = retryDeck ? retryDeck.request + '\n' + deckBrief : deckBrief;
   browserContext.browserModel = effectiveModel;
   const chatTurn = browserContext.userMessage === userMessage && browserContext.browserMode &&
     browserContext.browserMode !== 'off' && browserContext.threadId;
@@ -2062,16 +2065,18 @@ export async function generateResponseWithTools(
     }
   }
   const exportOnly = !!(
-    reusedEvidence &&
+    retryDeck && (reusedEvidence || /\b(?:export only|re-?export|retry (?:the )?export)\b/i.test(userMessage)) &&
     !continuing &&
     !desktopOnly &&
     !cloudOnly &&
     !activeBrowser &&
-    !toolChoiceAppliedByRouting &&
+    (typeof toolChoice !== 'object' || researchTool(toolChoice.function.name) || toolChoice.function.name === 'pptx_gen') &&
     tools?.some((t) => t.function.name === 'pptx_gen')
   );
   if (exportOnly && tools) {
-    tools = tools.filter((t) => !researchTool(t.function.name));
+    tools = tools.filter((t) => t.function.name === 'pptx_gen');
+    toolChoice = {type:'function',function:{name:'pptx_gen'}};
+    toolChoiceAppliedByRouting = true;
   }
   const directPdf = !continuing && !desktopOnly && !cloudOnly && directPdfRequest(userMessage) &&
     tools?.some(tool => tool.function.name === 'doc_gen');
@@ -2882,7 +2887,7 @@ export async function generateResponseWithTools(
       responseMessage.tool_calls.length > 1 &&
       !responseMessage.tool_calls.some((c) => c.function.name === 'pptx_gen');
     const deckInBatch = new Set<string>();
-    const researchLimit = deckTurn ? Math.min(12, Math.max(0, maxTotalToolCalls - 1)) : Infinity;
+    const researchLimit = deckTurn ? deckResearchLimit(maxTotalToolCalls) : Infinity;
     const limitFor = (name: string) =>
       deckTurn && researchTool(name)
         ? pendingDeckError || exportOnly

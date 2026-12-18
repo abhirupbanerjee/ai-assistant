@@ -1,4 +1,4 @@
-import {exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
+import {exportRetry,deckResearchLimit,exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 /**
  * Offline front-door contract tests. Compile the actual function declarations
  * from openai.ts into an injected scope, avoiding its DB/native import graph.
@@ -115,7 +115,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     getHistoryForAPI: (ctx: { history: { all: unknown[] } }) => ctx.history.all,
     formatUserMessage: (_ctx: unknown, _context: unknown, user: string) => user,
     countTokens: (text: string) => text.length,
-    exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
+    exportRetry,deckResearchLimit,exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
     getToolDefinitions: async () => tools,
     resolveSkills: async () => ({}), resolveToolRouting: async () => ({ matches: [] }),
     determineToolChoice: () => 'required',
@@ -579,7 +579,7 @@ test('PowerPoint corrects pre-write failures once and never repeats uncertain wr
   }
 });
 
-test('parallel web requests leave a presentation export slot and retain the first source', async () => {
+test('parallel web requests reserve export and repair slots and retain the first source', async () => {
   const mock = responsesMock();
   mock.outputs[0][2].name = 'web_search';
   mock.outputs[0].push({
@@ -594,7 +594,8 @@ test('parallel web requests leave a presentation export slot and retain the firs
   const executed: string[] = [];
   const api = harness({
     getLimitsSettings: async () => ({
-      maxTotalToolCalls: 2,
+      // One research call plus the two slots reserved by deckResearchLimit.
+      maxTotalToolCalls: 3,
       maxPerToolCalls: 2,
       conversationHistoryMessages: 20,
     }),

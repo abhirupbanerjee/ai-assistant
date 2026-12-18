@@ -116,7 +116,7 @@ test('TCI verifies every row before filtering and excludes surrounding navigatio
     const html=(rows:string)=>'<nav>TENDER NOTICE TR 20/19 '+ 'x'.repeat(600) + '</nav>'+
       '<form class="com-content-category__articles"><table class="com-content-category__table"><tbody>'+
       rows+'</tbody></table></form>';
-    const read=(source:string,term='TENDER NOTICE')=>extract(browser,source,term,undefined,false,true);
+    const read=(source:string,term='TENDER NOTICE')=>extract(browser,source,term,undefined,false,'tci');
     const rows=Array.from({length:6},(_,i)=>row('TR 26/'+(20+i),'works-'+i)).join('');
     const original=html(rows);
     const added=html(rows+row('TR 26/26','added'));

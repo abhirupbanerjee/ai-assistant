@@ -56,7 +56,11 @@ const expected = [
 ];
 export function scenarios(s: Solution) {
   if (s.metrics[0].id !== 'K021' || !s.entities.includes('Bank A'))
-    return [{ scope: 'Sector', question: s.metrics[0].id, expected: [s.metrics[0].name] }];
+    return [
+      ...s.metrics.slice(0, 8).map(m=>({scope:'Sector',question:m.id,expected:[m.name]})),
+      ...s.entities.slice(0,4).map(scope=>({scope,question:s.metrics[0].id,expected:[s.metrics[0].name,scope]})),
+      {scope:'Sector',question:s.metrics[0].id+' by geography',expected:['Geographic breakdown is unavailable']},
+    ];
   return [...questions, ...variants]
     .map((question, i) => ({ scope: 'Sector', question, expected: expected[i % 16] }))
     .concat(

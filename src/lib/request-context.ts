@@ -33,6 +33,10 @@ export interface RequestContext {
   userId?: string;
   /** User message for context-aware tool decisions */
   userMessage?: string;
+  /** Current instructions, including the prior brief for a presentation export retry. */
+  presentationRequest?: string;
+  agentTask?: string;
+  projectModel?: string;
   /**
    * Organization ID for tenancy-scoped credential resolution (AI & API Setup
    * Redesign). Absent → the DEFAULT organization (parity with legacy runtime).

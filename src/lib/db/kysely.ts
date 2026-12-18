@@ -1,3 +1,4 @@
+import { migrateDefinitions } from './definitions-migration';
 import { migrateProjectSearch } from './project-search-migration';
 import { migrateProjects } from './projects-migration';
 import {migrateDevReviews} from './dev-review-migration';
@@ -2647,6 +2648,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await runMigration(database, '2026-12-14-site-revision-inventory', migrateSiteRevisionInventory);
   await runMigration(database, '2026-12-17-private-projects-v1', migrateProjects);
   await runMigration(database, '2026-12-17-project-search-v2', migrateProjectSearch);
+  await runMigration(database, '2026-12-18-project-definitions-v1', migrateDefinitions);
 
   // ── Phase B: durable extracted-source storage for chat uploads ──────
   // Originals live on disk (thread_uploads.filepath); these tables persist

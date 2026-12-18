@@ -59,6 +59,8 @@ export async function rebuildDrafts(
     if (target?.mode === 'adopt') {
       if (required || head || revision || s.stage !== 'preview' || s.live_revision || s.approved_revision)
         throw stale();
+      if (process.env.PROJECT_DEFINITIONS_ENABLED==='true' && (await sql`SELECT 1 FROM project_bindings WHERE kind='site' AND target=${site}`.execute(db)).rows.length)
+        throw new SiteError('A connected Site cannot be converted in place.',409);
       const manifest = await readSiteManifest(site, target.draft);
       if (manifest.login || manifest.collections.length) {
         throw new SiteError(

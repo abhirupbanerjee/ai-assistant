@@ -50,7 +50,20 @@ export function comparison(input: Record<string,unknown>, rate: number, minimum 
 
 export type Opportunity = { id:string; reference:string; name:string; closes:string };
 export type Tender = { reference:string; notice:string; url:string; comparison?:'baseline'|'new'|'changed'|'unchanged' };
-export type ReadDetails = { tenders?:Tender[]; opportunities?:Opportunity[]; renderedDigest?:string; needsScript?:boolean };
+export type TextComparison = {
+  version:1; reader:'static'|'rendered'; characters:number; matches:number|null; digest:string;
+};
+export type ReadDetails = { tenders?:Tender[]; opportunities?:Opportunity[]; textComparison?:TextComparison; needsScript?:boolean };
+
+function parseTextComparison(input:unknown):TextComparison|undefined {
+  if (!input || typeof input!=='object') return;
+  const {version,reader,characters,matches,digest}=input as Record<string,unknown>;
+  if (version!==1 || (reader!=='static' && reader!=='rendered') ||
+      typeof characters!=='number' || !Number.isInteger(characters) || characters<1 || characters>4_000_000 ||
+      !(matches===null || (typeof matches==='number' && Number.isInteger(matches) && matches>=0 && matches<=characters)) ||
+      typeof digest!=='string' || !/^[a-f0-9]{64}$/.test(digest)) return;
+  return {version,reader,characters,matches,digest};
+}
 
 function validTenders(items:unknown):items is Tender[] {
   return Array.isArray(items) && items.length<=200 && items.every(item=>
@@ -83,6 +96,9 @@ export function parseOutcome(data: unknown, nonce: string): Outcome {
   if (x.status === 'retry') return {status:'retry'};
   if (x.status === 'ok' && typeof x.title === 'string' && x.title.length <= 180 &&
       typeof x.heading === 'string' && x.heading.length <= 180 && typeof x.excerpt === 'string' && x.excerpt.length <= 400) {
+    const textComparison=parseTextComparison(x.textComparison);
+    if (x.textComparison!==undefined && (!textComparison || x.tenders!==undefined || x.opportunities!==undefined ||
+        x.needsScript===true || (textComparison.matches===0)!==(x.excerpt===''))) return {status:'failed',reason:'content'};
     const items=x.opportunities;
     const tenders=x.tenders;
     if (tenders!==undefined && !validTenders(tenders)) return {status:'failed',reason:'content'};
@@ -90,7 +106,7 @@ export function parseOutcome(data: unknown, nonce: string): Outcome {
     return {status:'ok',
       ...(tenders?{tenders:tenders.map(({reference,notice,url})=>({reference,notice,url}))}:{}),
       ...(items?{opportunities:items.map(({id,name,reference,closes})=>({id,name,reference,closes}))}:{}),
-      ...(typeof x.renderedDigest==='string' && /^[a-f0-9]{64}$/.test(x.renderedDigest)?{renderedDigest:x.renderedDigest}:{}),
+      ...(textComparison?{textComparison}:{}),
       ...(x.needsScript===true?{needsScript:true}:{}),
       title:x.title,heading:x.heading,excerpt:x.excerpt,
       ...(typeof x.missingFragments==='number' && Number.isInteger(x.missingFragments) && x.missingFragments>=0 &&

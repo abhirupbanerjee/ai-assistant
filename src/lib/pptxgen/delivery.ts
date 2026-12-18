@@ -94,15 +94,21 @@ export function exportFailure(error: unknown, stage: Stage, requestId: string, h
               ? 'RENDER_FAILED'
               : 'PLAN_FAILED';
   const retryable = !hasImages && ['SLIDE_LAYOUT', 'INVALID_INPUT'].includes(errorCode);
-  const reason = {
-    WRITE_UNCONFIRMED:
-      'Could not confirm the saved presentation. Check existing attachments before another export.',
-    WRITE_FAILED: 'Could not save the presentation. Check storage and permissions before exporting again.',
-    SLIDE_LAYOUT: 'Shorten the ' + object + ' or split the content within the slide limit.',
-    INVALID_INPUT: 'Check the ' + object + ' fields, values and navigation targets.',
-    RENDER_FAILED: 'Rendering failed. Check the layout and renderer availability.',
-    PLAN_FAILED: 'Check the presentation data and tool settings.',
-  }[errorCode];
+  const count = message.match(/(?:slide limit of |at least )(\d+) (?:pages|slides)/);
+  const reason = count
+    ? /at least/.test(message)
+      ? 'Supply at least ' + count[1] + ' slides after pagination.'
+      : 'Use at most ' + count[1] + ' slides after pagination. Combine metrics or shorten the roadmap.'
+    : {
+        WRITE_UNCONFIRMED:
+          'Could not confirm the saved presentation. Check existing attachments before another export.',
+        WRITE_FAILED:
+          'Could not save the presentation. Check storage and permissions before exporting again.',
+        SLIDE_LAYOUT: 'Shorten the ' + object + ' or split the content within the slide limit.',
+        INVALID_INPUT: 'Check the ' + object + ' fields, values and navigation targets.',
+        RENDER_FAILED: 'Rendering failed. Check the layout and renderer availability.',
+        PLAN_FAILED: 'Check the presentation data and tool settings.',
+      }[errorCode];
   return {
     success: false,
     stage,

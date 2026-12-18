@@ -387,7 +387,7 @@ export function layoutDiagram(s: SlideDefinition, font: string): Diagram {
   return diagram;
 }
 
-export function diagramPages(s: Frame, font: string, compact: boolean): Frame[] {
+export function diagramPages(s: Frame, font: string, compact: boolean, pack = false): Frame[] {
   const t = s.type === 'timeline' ? events.parse(s.timelineData) : undefined;
   if (s.processData && s.swimlaneData) throw Error('Supply only one workflow definition.');
   const d = t ? undefined : flow.parse(s.swimlaneData ?? s.processData);
@@ -398,7 +398,7 @@ export function diagramPages(s: Frame, font: string, compact: boolean): Frame[] 
   const pages: Frame[] = [];
   const total = t?.events.length ?? d!.steps.length;
   const graph = !!(d?.lanes || d?.edges);
-  const cap = graph ? total : compact ? 3 : 4;
+  const cap = graph ? total : pack && t ? 6 : compact ? 3 : 4;
   for (let i = 0; i < total;) {
     let length = Math.min(cap, total - i);
     if (!graph && total - i > length) length = Math.ceil((total - i) / Math.ceil((total - i) / length));

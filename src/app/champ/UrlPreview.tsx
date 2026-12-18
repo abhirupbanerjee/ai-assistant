@@ -1,5 +1,5 @@
 import type { Opportunity, Outcome, Tender } from '@/lib/task-runs/definition';
-import type { Reader } from '@/lib/task-runs/champ-urls';
+import { textCoverage, type Reader } from '@/lib/task-runs/champ-urls';
 
 export function Opportunities({ items }: { items: Opportunity[] }) {
   if (!items.length) return <p>No open opportunities matched this check.</p>;
@@ -106,12 +106,16 @@ export function UrlPreview({ test: { reader, result } }: { test: UrlTest }) {
         </p>
       )}
       <p>{result.heading}</p>
+      {result.textComparison && <p className="text-xs">{textCoverage(result.textComparison)}</p>}
       {result.tenders ? (
         <Tenders items={result.tenders} />
       ) : result.opportunities ? (
         <Opportunities items={result.opportunities} />
       ) : (
-        <p className="mt-1">{result.excerpt || 'No matching text found.'}</p>
+        <p className="mt-1">
+          {result.textComparison && result.excerpt ? 'Preview · ' : ''}
+          {result.excerpt || 'No matching text found.'}
+        </p>
       )}
     </div>
   );

@@ -1,3 +1,5 @@
+import { hasSources, missingReleases } from './evidence';
+import { slideBounds, planAgenda } from './constraints';
 import { chooseIcons, reviewDecision, type Decision } from './decision';
 import { fit, fontFor, lines, headerExtra } from './measure';
 export { fit, fontFor, lines } from './measure';
@@ -11,6 +13,7 @@ export type Frame = SlideDefinition & {
   diagram?: Diagram;
   rowHeights?: number[];
   sourceIndex?: number;
+  agendaColumns?: number;
 };
 export interface Story {
   decisionData?: Decision;
@@ -22,6 +25,7 @@ export interface Story {
   theme?: string;
   font?: string;
   maxSlides?: number;
+  request?: string;
   footer?: string;
   logo?: Buffer;
 }
@@ -85,7 +89,7 @@ function tables(slide: Frame, font: string, compact: boolean) {
   return pages;
 }
 
-function paginate(s: Frame, font: string, compact: boolean): Frame[] {
+function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame[] {
   if (s.type === 'comparison-matrix' && s.comparisonMatrixData) {
     const m = s.comparisonMatrixData;
     return tables(
@@ -145,11 +149,21 @@ function paginate(s: Frame, font: string, compact: boolean): Frame[] {
     }));
   }
   if (s.type === 'timeline' || s.type === 'process' || s.type === 'swimlane')
-    return diagramPages(s, font, compact);
+    return diagramPages(s, font, compact, pack === 2);
   const items = s.type === 'icon-grid' ? s.iconGridData?.items : s.type === 'stats' ? s.stats : null;
   if (items?.length) {
     const result: Frame[] = [];
-    const n = s.type === 'stats' ? 3 : s.type === 'icon-grid' ? (compact ? 2 : 4) : compact ? 3 : 4;
+    const captionHeight = 5 - (s.description ? 2.03 : 1.56) - headerExtra(s.title, font) - 1.97;
+    const four =
+      pack &&
+      s.stats?.length === 4 &&
+      s.stats.every(
+        (v) =>
+          fit(v.label, font, 2.13, 0.75, 16, 12, true) &&
+          fit(v.value, font, 2.13, 1.05, 35, 20, true) &&
+          (!v.caption || fit(v.caption, font, 2.13, captionHeight, 14, 11)),
+      );
+    const n = s.type === 'stats' ? (four ? 4 : 3) : compact ? 2 : 4;
     for (let i = 0; i < items.length; i += n) {
       if (s.type === 'stats') result.push({ ...s, stats: s.stats!.slice(i, i + n) });
       else
@@ -169,6 +183,33 @@ function paginate(s: Frame, font: string, compact: boolean): Frame[] {
 }
 
 export function storyboard(story: Story, compact = false) {
+  const bounds = slideBounds(story.request ?? '', story.maxSlides);
+  if (bounds.min > bounds.max)
+    throw Error('Invalid slide count. The requested minimum exceeds the slide limit.');
+  const plan = buildPlan(story, compact, 0);
+  const displaced = (pages: Frame[]) => bounds.pinned.find((i) => pages[i - 1]?.sourceIndex !== i - 1);
+  let final = plan;
+  if (plan.pages.length > bounds.max || displaced(plan.pages)) {
+    final = buildPlan(story, compact, 2);
+    if (final.pages.length < bounds.min) final = buildPlan(story, compact, 1);
+  }
+  if (final.pages.length > bounds.max)
+    throw Error(
+      'Readable pagination exceeds the slide limit of ' +
+        bounds.max +
+        ' pages. Reduce the scope or split the deck.',
+    );
+  if (final.pages.length < bounds.min)
+    throw Error('Invalid slide count. Supply at least ' + bounds.min + ' slides.');
+  const moved = displaced(final.pages);
+  if (moved)
+    throw Error(
+      'Slide ' + moved + ' needs more room for preceding content. Preserve the requested position.',
+    );
+  return final;
+}
+
+function buildPlan(story: Story, compact: boolean, pack: number) {
   const font = fontFor(story.font),
     pages: Frame[] = [],
     repairs: string[] = [],
@@ -183,7 +224,7 @@ export function storyboard(story: Story, compact = false) {
       (raw.timelineData && raw.type !== 'timeline')
     )
       throw Error('Diagram data does not match the slide layout.');
-    const s = { ...raw, diagram: undefined, sourceIndex: i };
+    const s: Frame = { ...raw, diagram: undefined, sourceIndex: i };
     if (
       /__preview=|https?:\/\/preview--/i.test(
         [s.speakerNotes, s.title, s.content, s.description, s.evidence, s.takeaway].join(' '),
@@ -215,8 +256,6 @@ export function storyboard(story: Story, compact = false) {
       s.chartData = { ...s.chartData, showLegend: true };
       repairs.push('Restored a legend for the series on slide ' + (i + 1));
     }
-    if (['stats', 'table', 'chart', 'comparison-matrix'].includes(s.type) && !s.evidence?.trim())
-      warnings.push('Check the source for slide ' + (i + 1) + '.');
     if (s.type === 'icon-grid' && s.iconGridData) {
       const items = chooseIcons(s);
       if (items.some((v, k) => v.icon !== s.iconGridData!.items[k].icon))
@@ -226,7 +265,7 @@ export function storyboard(story: Story, compact = false) {
     starts.push(pages.length + 1);
     let parts: Frame[];
     try {
-      parts = paginate(s, font, compact);
+      parts = paginate(s, font, compact, pack);
     } catch (err) {
       throw Error('Slide ' + (i + 1) + ' · ' + (err instanceof Error ? err.message : 'Invalid slide data'));
     }
@@ -239,7 +278,9 @@ export function storyboard(story: Story, compact = false) {
         title: p.title + (parts.length > 1 ? '  (' + (j + 1) + '/' + parts.length + ')' : ''),
       }),
     );
-    if (pages.length > (story.maxSlides ?? 50))
+    // A six-event roadmap and four metrics can each fold two pages into one.
+    // Bound intermediate work even when all authored slides expand.
+    if (pages.length > 100)
       throw Error('Readable pagination exceeds the slide limit. Reduce the scope or split the deck.');
   });
   for (const p of pages) {
@@ -273,6 +314,7 @@ export function storyboard(story: Story, compact = false) {
           };
         }),
       };
+    if (p.type === 'agenda') p.agendaColumns = planAgenda(p, font, repairs, (p.sourceIndex ?? 0) + 1);
     if (p.jump) {
       const dest = starts[p.jump.slide - 1];
       if (!Number.isInteger(p.jump.slide) || !dest || !p.jump.label?.trim())
@@ -287,7 +329,16 @@ export function storyboard(story: Story, compact = false) {
   if (story.brief && !pages.some((p) => p.type === 'closing'))
     warnings.push('Review the closing decision against the brief.');
   if (story.font && story.font !== font) warnings.push('Font unavailable. Used ' + font + '.');
+  for (const [index, p] of pages.entries()) {
+    if (
+      ['stats', 'table', 'chart', 'comparison-matrix'].includes(p.type) &&
+      !hasSources(p) &&
+      !p.claims?.length
+    )
+      warnings.push('Check the source for slide ' + (index + 1) + '.');
+  }
   const review = reviewDecision(story, pages);
+  review.issues.push(...missingReleases(story.request ?? '', pages));
   warnings.push(...review.warnings);
   return { pages, font, repairs, warnings, issues: review.issues, brief: story.brief };
 }

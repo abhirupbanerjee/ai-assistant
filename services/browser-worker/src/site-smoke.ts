@@ -167,6 +167,18 @@ export async function checkSolution(page:Page,checks:Case[]){
  requireCheck(image.length<=750000&&initial===page.url())
  views.push({width,height,overflow,jpeg:image.toString('base64')})
  }
+ if(checks.every(c=>c.scope==='@project-metric')){
+ const widget=page.locator('details#project-metric')
+ await widget.locator('summary').click()
+ const choice=widget.locator('select'),answers:string[]=[]
+ requireCheck(await choice.locator('option').count()===checks.length)
+ for(const c of checks){
+ await choice.selectOption({value:c.question})
+ answers.push((await widget.locator('output').innerText()).slice(0,1600))
+ requireCheck(page.url()===initial)
+ }
+ return {views,answers}
+ }
  const period=page.locator('#period'),choices=await period.locator('option').count()
  requireCheck(choices>0)
  await period.selectOption({index:0})

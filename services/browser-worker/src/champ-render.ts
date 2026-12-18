@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { compareText } from './champ-text';
 import type { Browser } from 'playwright';
 
 export function renderAllowed(url: URL) {
@@ -91,26 +91,14 @@ export async function renderPublic(
     if (await page.locator('input[type=password],input[autocomplete=one-time-code]').count())
       return { status: 'waiting', reason: 'login' } as const;
     // Playwright's isolated world reads text without invoking site-defined helpers.
-    const text = (await page.locator('body').innerText({ timeout: 1000 }))
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 100000);
-    if (!text || /^(loading|working|please wait)[.…\s]*$/i.test(text)) return denied;
-    const title = (await page.title()).slice(0, 180);
+    const text = await page.locator('body').innerText({ timeout: 1000 });
+    const title = await page.title();
+    const result = compareText(text, title, term, 'rendered');
+    if (!result || /^(loading|working|please wait)[.…\s]*$/i.test(text.trim())) return denied;
     const first = page.locator('h1').first();
     const heading = ((await first.count()) ? await first.innerText({ timeout: 1000 }) : '').slice(0, 180);
-    const index = term ? text.toLowerCase().indexOf(term.toLowerCase()) : 0;
-    const excerpt = index < 0 ? '' : text.slice(Math.max(0, index - 90), Math.max(0, index - 90) + 400);
     if (page.url() !== url.href || incomplete) return denied;
-    return {
-      status: 'ok',
-      title,
-      heading,
-      excerpt,
-      renderedDigest: createHash('sha256')
-        .update(term ? excerpt : text)
-        .digest('hex'),
-    } as const;
+    return { status: 'ok', title: title.slice(0, 180), heading, ...result } as const;
   } finally {
     await context.close();
   }

@@ -12,6 +12,7 @@ const pool = new Pool({
   user: 'cbob',
   database: 'postgres',
   max: 1,
+  idleTimeoutMillis: 0, // The temp tables belong to this session across slow renders.
   options: '-c search_path=pg_temp',
 });
 const db = new Kysely({ dialect: new PostgresDialect({ pool }) });
@@ -97,6 +98,24 @@ function fresh() {
   story.decisionData.owner = 'Operations';
   story.decisionData.action = 'request quotes and test guest demand';
   s.splice(6, 0, ...s.splice(9, 1));
+  // Same constraints as the production test, including the original agenda failure.
+  s[1].description = 'Assess demand, operating capacity and the decision to proceed.';
+  s[1].agendaData.items = [
+    ['Park visits', 3],
+    ['Monthly trends', 4],
+    ['Assumptions', 5],
+    ['Demand', 6],
+    ['Daily capacity', 7],
+    ['Guest requests', 8],
+    ['Launch checks', 9],
+    ['Milestones', 10],
+  ].map(([title, slide]) => ({ title, slide, description: s[slide - 1].title }));
+  for (const i of [2, 3]) {
+    s[i].speakerNotes = [s[i].speakerNotes, s[i].evidence].filter(Boolean).join('\n');
+    delete s[i].evidence;
+  }
+  s[6].stats.push({ label: 'Daily departures', value: '17', caption: '120 ÷ 7.2, rounded up' });
+  for (const slide of s.slice(2)) slide.jump = { label: 'Overview', slide: 2 };
   return story;
 }
 async function main() {
@@ -107,7 +126,14 @@ async function main() {
     'CREATE TEMP TABLE thread_outputs(id serial primary key,thread_id text,message_id text,filename text,filepath text,file_type text,file_size int,generation_config text,expires_at text,created_at timestamp default now()); CREATE TEMP TABLE workspace_outputs(LIKE thread_outputs INCLUDING DEFAULTS,workspace_id text,session_id text);',
   );
   const execute = (threadId, args) =>
-    runWithContextAsync({ threadId }, async () => JSON.parse(await pptxGenTool.execute(args)));
+    runWithContextAsync(
+      {
+        threadId,
+        userMessage:
+          'Prepare a 9–12 slide presentation. Use comparison layout on slide 5. Cite the June, July and August 2025 monthly releases with links in notes.',
+      },
+      async () => JSON.parse(await pptxGenTool.execute(args)),
+    );
   const story = fresh();
   assert.equal((await execute('missing', story)).errorCode, 'NO_CONTEXT');
   const invalid = structuredClone(story);
@@ -117,7 +143,9 @@ async function main() {
   assert.equal(err.retryable, true);
   assert.ok(!fs.existsSync(process.env.DOC_OUTPUT_DIR));
   lost = true;
+  const start = performance.now();
   const result = await execute('main', story);
+  console.log('Yellowstone tool to registered document (ms)', Math.round(performance.now() - start));
   console.log(
     'Result',
     result.success,
@@ -128,7 +156,11 @@ async function main() {
   );
   assert.ok(result.success);
   assert.equal(result.review.verified, 'render');
-  assert.equal(result.document.slideCount, 12);
+  assert.equal(result.document.slideCount, 11);
+  assert.equal(result.review.outline[4].title, 'Facts Measured, Assumptions Labeled');
+  assert.ok(result.review.repairs.some((v) => v.includes('agenda')));
+  assert.ok(!result.review.warnings.some((v) => v.includes('source')));
+  fs.writeFileSync(path.join(root, 'Fresh.json'), JSON.stringify(result.review, null, 2));
   const rows = await db.selectFrom('thread_outputs').selectAll().execute();
   assert.equal(rows.length, 1);
   assert.equal(result.document.id, rows[0].id);

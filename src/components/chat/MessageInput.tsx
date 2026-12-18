@@ -397,7 +397,7 @@ const MessageInput = memo(function MessageInput({
   const artifactCommentsSlot = useMemo(() => {
     if (artifactComments.length === 0) return null;
     return (
-      <div className="flex flex-wrap items-center gap-2 mb-2">
+      <div className="mb-2 flex min-w-0 max-w-full flex-wrap items-center gap-2">
         {artifactComments.map((comment, idx) => (
           <ArtifactContextChip
             key={comment.commentId}

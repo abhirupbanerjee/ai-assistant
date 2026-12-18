@@ -1,3 +1,4 @@
+import {monitorCheck} from '../projects/monitor';
 import { sql } from 'kysely';
 import {verificationAccess} from './handoff-worker';
 import { admitPage, lockPageBudget } from './page-admission';
@@ -44,6 +45,7 @@ async function eligible(db: Store, run: Run) {
     throw new BrowserPolicyError('Page outside the approved brief.');
   }
   if (run.handoff_parent) return verificationAccess(db,run);
+  if(run.schedule_id&&plan.champ)await monitorCheck(db,run.schedule_id);
   return authorize(db,run,plan,!!run.schedule_id);
 }
 
@@ -140,7 +142,7 @@ export async function checkpoint(db: Store, claim: Run, result: Outcome) {
         : result.status==='ok' ? {status:'ok',title:result.title,heading:result.heading,excerpt:result.excerpt,...fragments,
           ...(brief && result.tenders?{tenders:result.tenders}:{}),
           ...(brief && result.opportunities?{opportunities:result.opportunities}:{}),
-          ...(brief && result.renderedDigest?{renderedDigest:result.renderedDigest}:{})}
+          ...(brief?.mode==='research' && result.textComparison?{textComparison:result.textComparison}:{})}
         : {status:'missing',reason:result.status==='waiting'?result.reason:result.status==='failed' && result.reason?result.reason:'unavailable'};
       const {rows:[updated]} = await sql<Run>`UPDATE task_runs SET
         state=CASE WHEN next_step+1=${queue.length} THEN 'completed' ELSE 'queued' END,
@@ -183,7 +185,8 @@ export async function runOne(db: Store, worker: string, read: ReadPage, stop: Ab
     if (stop.aborted || !await renew(db,run) || controller.signal.aborted) return true;
     const page=pages(run)[run.next_step];
     const brief=run.definition.champ;
-    const reader=brief && !page.depth && !run.handoff_parent ? readerFor(page.url,brief.mode,brief.render,!!brief.bonfire) : undefined;
+    const reader=!brief || run.handoff_parent ? undefined : page.depth ? 'linked' :
+      readerFor(page.url,brief.mode,brief.render,!!brief.bonfire);
     const result = await read(page.url,run.definition.term,controller.signal,!!brief?.depth,run.checkFragments,reader)
       .catch(():Outcome => ({status:'retry'}));
     if (!controller.signal.aborted) await checkpoint(db,run,result);

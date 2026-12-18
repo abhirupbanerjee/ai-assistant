@@ -115,6 +115,7 @@ async function persist(db:Store,user:number,s:Scope,e:Entry,q:Input,initial=fals
         return;
       }
     }else{
+      if(process.env.PROJECT_DEFINITIONS_ENABLED==='true' && (q.action==='approve'||q.action==='self'||q.action==='prototype'))await (await import('../../projects/definitions')).guardReview(trx,id);
       const result=await sql`UPDATE dev_review_projects SET body=${value}::jsonb,reviewer=${reviewer},risk=${risk},
         version=version+1,updated=now() WHERE id=${id} AND owner=${owner} AND version=${version}
         AND org IS NOT DISTINCT FROM ${s.org}::int RETURNING id`.execute(trx);
