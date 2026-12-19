@@ -8,8 +8,10 @@ import type { collect } from '@/lib/projects/context';
 type Project = { id: string; name: string; version: number; thread?: string; instructions: string };
 type Chat = { id: string; title: string };
 type Check = { test: string; expected: string; actual: string; pass: boolean };
+import Handover from './Handover';
 import Definitions from './Definitions';
 export type Info = {
+  handover?:boolean;github?:boolean;drive?:boolean;onedrive?:boolean;
   integration?: Awaited<ReturnType<typeof import('@/lib/projects/definitions').impactReport>> & {
     defaults?: {model:string;effort:string};
     models:string[];
@@ -29,6 +31,7 @@ export type Info = {
     origin: string;
     digest: string;
     derived: boolean;
+    checks?:import('@/lib/projects/file-review').FileReview[];
     indexing?: string;
     pinned: boolean;
   }[];
@@ -54,7 +57,7 @@ export type Info = {
     stage: string;
     refresh_deck: boolean;
     report?: {
-      presentation?: { passed: boolean; issues: string[];warnings?:string[];repairs?:string[] };
+      presentation?: import('@/types/pptx-gen').PresentationReview;
       passed: boolean;
       screens: { width: number; file: string }[];
       answers: { question: string; actual: string; pass: boolean }[];
@@ -177,6 +180,13 @@ export default function Projects() {
     d = info?.design;
   const send = (action: string, fields: Record<string, unknown> = {}) =>
     run(async () => {
+      if(action==='proposeDefinitions' && fields.file){
+        const preview=await api('',{action:'inspectCatalogue',id:p?.id,version:p?.version,file:fields.file});
+        const message=preview.report.map((s:import('@/lib/projects/catalogue').SheetReport)=>
+          [s.sheet,s.mapping,s.count+' rows',s.duplicates+' duplicates'].join(' · ')).join('\n');
+        if(!window.confirm(message+'\n\nStage only the recognised rows for review?'))return;
+        fields.reviewedDigest=preview.digest;
+      }
       const result = await api('', {
         action,
         id: p?.id,
@@ -326,6 +336,7 @@ export default function Projects() {
                     previous answers remain.
                   </p>
                 </section>
+                {info.handover&&<Handover info={info} key={p.id+'-handover-'+p.version}/>}
                 {info.integration&&<Definitions key={p.id+'-'+p.version} info={info} send={send}/>}
                 <section className={card}>
                   <h2 className={title}>Project files</h2>
@@ -363,6 +374,11 @@ export default function Projects() {
                             {f.origin} · {f.digest.slice(0, 10)} {f.indexing && '· Index ' + f.indexing}
                           </div>
                         </div>
+                        {f.checks?.map((check,i)=><details key={i} className="w-full">
+                          <summary>{i?'Previous':'Latest'} file review · {check.results.filter(r=>r.status==='passed').length} of {check.results.length} checks passed</summary>
+                          {check.results.map(r=><p key={r.name}>{r.name} · {r.status} · {r.detail}</p>)}
+                        </details>)}
+                        {!f.stale && /\.(pptx|xlsx|docx|pdf|md)$/i.test(f.name)&&<button className={btn} onClick={()=>send('reviewFile',{file:f.id})}>Review this revision</button>}
                         {['failed', 'partial'].includes(f.indexing || '') && (
                           <button className={btn} onClick={() => send('retryIndex', { file: f.id })}>
                             Retry indexing
@@ -506,6 +522,7 @@ export default function Projects() {
                     <button className={btn} onClick={() => send('design', { example: 'pilot' })}>
                       New CBOB version
                     </button>
+                    <button className={btn} onClick={() => send('design',{example:'bfiu'})}>New BFIU test version · Synthetic</button>
                     <button className={btn} onClick={() => send('design', { example: 'operations' })}>
                       New dispatch version
                     </button>
@@ -687,6 +704,11 @@ export default function Projects() {
                               ))}
                             </details>
                           )}
+                          {s.report?.presentation?.attempts?.map((run,i)=><details key={i}>
+                            <summary>Presentation check {i+1} · {run.verified} · {run.passed?'Passed':'Needs review'}</summary>
+                            <code className="break-all">{run.digest}</code>
+                            {run.issues.map((issue,j)=><p key={j}>{issue}</p>)}
+                          </details>)}
                           {s.report?.presentation && (
                             <span>
                               {s.report.presentation.passed
@@ -697,6 +719,8 @@ export default function Projects() {
                           )}
                           {s.report?.passed && (
                             <div className="flex flex-wrap gap-2">
+                              <button className={btn} onClick={() => send('deck',{site:s.id,purpose:'solution'})}>Solution design and architecture</button>
+                              <button className={btn} onClick={() => send('deck',{site:s.id,purpose:'performance'})}>Performance and KPI architecture</button>
                               <button className={btn} onClick={() => send('deck', { site: s.id, purpose:'pitch' })}>Create leadership pitch</button>
                               <button className={btn} onClick={() => send('deck', { site: s.id, purpose:'review' })}>Create operational review</button>
                               <button className={btn} disabled={busy} onClick={() => run(async () => {

@@ -36,8 +36,12 @@ async function rendered(page: Page, response: Response | null, job: Job, file: s
 }
 
 /** Fixed read-only script, never exposed through the interactive sessions API. */
-export async function checkPages(page: Page, job: Job) {
+type Progress = (step: string, status: 'running' | 'passed' | 'skipped') => void;
+export async function checkPages(page: Page, job: Job, report: Progress = () => {}) {
+  report('document', 'running');
   await rendered(page, await page.goto(job.origin + '/'), job, 'index.html');
+  report('document','passed');
+  report('navigation', job.pages.length > 1 ? 'running' : 'skipped');
   if (job.pages.length > 1) {
     const links = page.locator('a[href]');
     let navigated = false;
@@ -52,16 +56,21 @@ export async function checkPages(page: Page, job: Job) {
       break;
     }
     requireCheck(navigated);
+    report('navigation','passed');
   }
   // Browser navigation (not page-provided fetch/evaluate), with real cookies,
   // egress checks and response bodies from the network, not generated scripts.
   for (const name of [null, ...job.collections]) {
+    if (name === null) report('session','running');
+    else if (name === job.collections[0]) report('collections','running');
     const url = job.origin + (name === null ? '/__site/me' : '/__site/data/' + name);
     const response = await page.goto(url);
     requireCheck(response && response.url() === url && response.status() === 200 && response.headers()['content-type']?.startsWith('application/json'));
     const json = await response.json();
     requireCheck(name === null ? json.authenticated === true && json.preview === true : Array.isArray(json.records) && json.records.every((r: {id?: unknown; data?: unknown}) => typeof r?.id === 'string' && r.data && typeof r.data === 'object' && !Array.isArray(r.data)));
+    if (name === null) report('session','passed');
   }
+  report('collections',job.collections.length ? 'passed' : 'skipped');
 }
 
 // Advisory only. Never interpret a screenshot or page-provided measurement
@@ -114,6 +123,12 @@ export async function siteSmoke(input: Record<string, unknown>, allowlist: strin
   if (active) return { ...result, reason: 'busy' };
   if (!previewAllowed(new URL(job.origin), allowlist, baseUrl)) return { ...result, reason: 'host' };
   if (process.env.DEBUG || process.env.PWDEBUG) return { ...result, reason: 'debug' };
+  const steps: Record<string, {status: string; ms: number}> = {};
+  let start = Date.now();
+  const report: Progress = (key, status) => {
+    if (status === 'running') start = Date.now();
+    steps[key] = {status: status === 'running' ? 'failed' : status, ms: status === 'passed' ? Date.now()-start : 0};
+  };
   active = true;
   let browser: Browser | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -145,7 +160,8 @@ export async function siteSmoke(input: Record<string, unknown>, allowlist: strin
       // Network errors are useful diagnostics even when the document rendered.
       return { ...result, status: 'reviewed', views, resourceErrors: broken };
     }
-    await checkPages(page, job);
+    await checkPages(page, job, report);
+    steps.resources = {status: broken ? 'failed' : 'passed', ms: 0};
     if(job.checks){
       const observations=await checkSolution(page,job.checks);
       return {...result,status:broken?'failed':'observed',...observations};
@@ -153,7 +169,7 @@ export async function siteSmoke(input: Record<string, unknown>, allowlist: strin
     if (!broken) result.status = 'passed';
   } catch { /* no URL, exception, page text or browser diagnostics in reports */ }
   finally { clearTimeout(timer); try { await browser?.close(); } finally { active = false; } }
-  return result.status === 'not_run' ? { ...result, reason: 'launch' } : result;
+  return result.status === 'not_run' ? { ...result, reason: 'launch' } : { ...result, steps };
 }
 
 // Only a bounded list of questions, never owner-supplied selectors, scripts or URLs.

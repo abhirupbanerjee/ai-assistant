@@ -33,6 +33,7 @@ async function request<T>(body?:object,query=''):Promise<T> {
 
 function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()=>void;onSaved:()=>void}) {
   const [form,set]=useState(initial);
+  const [sourceRequest,rememberRequest]=useState<{text:string;thread:string}>();
   const [preview,review]=useState<Preview>();
   const [busy,lock]=useState(false);
   const [error,warn]=useState('');
@@ -64,6 +65,7 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
     try {
       if (action==='draft') {
         const {content}=await request<{content:string}>({action,threadId:form.threadId});
+        rememberRequest({text:content,thread:form.threadId});
         change({...draft(content,Intl.DateTimeFormat().resolvedOptions().timeZone),render:false});
       } else {
         const source=day.bindings.find(b=>b.id===form.binding);
@@ -83,6 +85,11 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
         {!day.threads.some(t=>t.id===form.threadId) && <option value={form.threadId}>Original conversation</option>}
         {day.threads.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select></label>
       <button className={button+' self-end'} onClick={()=>void submit('draft')}>Use last chat request</button>
+      {sourceRequest?.thread===form.threadId && sourceRequest && <details className="sm:col-span-2">
+        <summary>Original chat request {sourceRequest.text.length>300 && '· Objective limited to 300 characters. Check the full rule before saving.'}</summary>
+        <p className="whitespace-pre-wrap break-words">{sourceRequest.text}</p>
+        <a href={'/chat?thread='+encodeURIComponent(form.threadId)}>Open conversation</a>
+      </details>}
       <label className="sm:col-span-2">Objective<textarea className={field} value={form.objective} maxLength={300}
         placeholder="Review new public announcements and prepare a daily brief" onChange={e=>change({objective:e.target.value})}/></label>
       <button type="button" className={button} disabled={!form.objective.trim()} onClick={()=>{
@@ -136,6 +143,7 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
       <label>Estimated cost ceiling per run (cents)<input type="number" min={0} className={field} placeholder={String(cost)} value={form.ceiling}
         onChange={e=>change({ceiling:e.target.value})}/></label>
       <label className="self-center"><input type="checkbox" checked={form.ask} onChange={e=>change({ask:e.target.checked})}/> Ask before retrying a login or redirect</label>
+      <p className="sm:col-span-2 text-slate-600">Use Test URL before scheduling. If a host is blocked, an administrator can compare the application allowlist with the browser worker policy. A successful read confirms reachability only. Metric data comes from the approved project snapshot.</p>
       <p className="font-normal text-slate-600 sm:col-span-2">The objective labels the brief. Only these settings control the checks. Champ reads approved public content without signing in or following redirects. Check the preview for the content you expect. Unreadable pages are marked missing. Quiet hours delay report alerts only.</p>
       {form.id && <label className="sm:col-span-2"><input type="checkbox" checked={form.forget} onChange={e=>change({forget:e.target.checked})}/> Forget prior guidance and delete all past reports and activity for this responsibility</label>}
       {preview && <div className="space-y-2 rounded-xl bg-teal-50 p-4 sm:col-span-2">

@@ -11,7 +11,7 @@ export type Source = {at:string; evidence:Evidence};
 export function finding(e:Evidence):string {
   if(e.metric){
     const m=e.metric;
-    return [m.alias+' v'+m.version,m.period,'Sector',m.value+' '+m.unit,m.breach?'Threshold breached':'Within threshold',m.operator+' '+m.threshold,finding({...e,metric:undefined})].join(' · ');
+    return [m.alias+' v'+m.version,m.period,m.observed?'Snapshot '+m.observed:'Snapshot date unavailable','Sector',m.value+' '+m.unit,m.breach?'Threshold breached':'Within threshold',m.operator+' '+m.threshold,finding({...e,metric:undefined})].join(' · ');
   }
   if (e.status==='missing') return 'Missing coverage ('+e.reason+').';
   if (e.missingFragments) return e.missingFragments+' unresolved in-page links in static HTML. Check rendered navigation.';

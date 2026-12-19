@@ -14,7 +14,19 @@ export function sourceManifest(ctx: RequestContext) {
   ];
   return {
     version: ref.project.version,
-    ...(ref.definitions?.length ? {definitions:ref.definitions.map(({term,version,alias,digest,location,source,status})=>({term,version,alias,digest,location,source,status}))}:{}),
+    ...(ref.definitions?.length
+      ? {
+          definitions: ref.definitions.map(({ term, version, alias, digest, location, source, status }) => ({
+            term,
+            version,
+            alias,
+            digest,
+            location,
+            source,
+            status,
+          })),
+        }
+      : {}),
     files: [
       ...ref.evidence
         .filter((x) => x.sourceVersion)
@@ -32,7 +44,7 @@ export function sourceManifest(ctx: RequestContext) {
 // A text reply has no thread_outputs row. Capture the exact approved versions
 // supplied to this turn, in the transaction that persists the assistant reply.
 export async function recordAnswer(db: Store, ctx: RequestContext, message: string, thread: string) {
-  const refs = sourceManifest(ctx)?.definitions?.filter(r => r.status === 'approved');
+  const refs = sourceManifest(ctx)?.definitions?.filter((r) => r.status === 'approved');
   const project = ctx.projectEvidence?.project;
   if (!project || !refs?.length || ctx.threadId !== thread) return;
   await sql`INSERT INTO project_bindings(project,term,version,kind,target,revision,details)
@@ -79,7 +91,7 @@ export async function linkedWork(db: Store, p: Project, access?: WorkAccess) {
     }
   }
   if (!access.dev && !access.sites) return;
-  // Surface metadata only. The source systems still authorize inspection,
+  // Bound linked review excerpts to the same owner, organization and Dev grant. The source systems still authorize inspection,
   // editing, preview, verification and release.
   const { rows: designs } = access.dev
     ? await sql<{
@@ -104,7 +116,10 @@ export async function linkedWork(db: Store, p: Project, access?: WorkAccess) {
       )
     : { rows: [] };
   const { rows: reviews } = access.dev
-    ? await sql`SELECT d.id,d.version,left(d.body->'draft'->>'title',100) AS title FROM dev_review_projects d JOIN project_reviews x ON x.review=d.id
+    ? await sql`SELECT d.id,d.version,left(d.body->'draft'->>'title',100) AS title,
+ d.body->>'revision' revision,'Review draft' as status,left(d.body->'draft'->>'scope',320) as scope,
+ left(d.body->'draft'->'design'->>'target',320) as target,left(d.body->'draft'->'design'->>'decision',480) as decision,
+ left(d.body->'draft'->'code'->>'tests',240) as tests FROM dev_review_projects d JOIN project_reviews x ON x.review=d.id
  WHERE x.project=${p.id} AND d.owner=${p.owner} AND d.org IS NOT DISTINCT FROM ${p.org}::int LIMIT 10`.execute(
         db,
       )

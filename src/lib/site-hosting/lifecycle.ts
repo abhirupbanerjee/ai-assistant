@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import type { SiteContext } from '../projects/site-context';
 import type { Store } from '../projects/context';
 import { getSiteProject, createSiteProject, listSiteProjects, updateSiteProject, finishSiteDeletion, withSiteStorageLock, prepareLiveSeeds, siteHistory, initializeSiteDatabase, provisionSiteUser, readSiteHits } from '../db/compat';
@@ -109,9 +110,11 @@ export async function manageSiteProject(ownerId: number, input: ProjectInput, ow
       const revision = project.draft_revision;
       if (!revision || revision !== input.revision) throw new SiteError('REVISION_MISMATCH', 409);
       // Reserve before I/O. A recheck (including a crashed one) revokes approval.
-      const checking = await updateSiteProject(project, { stage: 'preview', approved_revision: null }, 'smoke_not_run', project.id);
-      const check = await verifyPreview(project.id, revision, project.subdomain).catch(() => ({ status: 'failed' as const, message: undefined }));
-      return { project: await updateSiteProject(checking, {}, `smoke_${check.status}`, project.id), check };
+      const run=randomUUID();
+      const checking=await updateSiteProject(project,{stage:'preview',approved_revision:null},'smoke_not_run',project.id,
+        {run,started:new Date().toISOString(),duration:0,steps:[],pending:true});
+      const check=await verifyPreview(project.id,revision,project.subdomain,run);
+      return { project: await updateSiteProject(checking, {}, `smoke_${check.status}`, project.id, check.evidence), check };
     }
     case 'approve':
       return { project: await updateSiteProject(project, transitionSite(project, 'approve', input.revision, ownerAction), 'approved') };

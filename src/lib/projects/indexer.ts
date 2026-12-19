@@ -1,3 +1,4 @@
+import {reviewFile,saveReview} from './file-review';
 import { sql } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { hash } from '../artifact-preview/policy';
@@ -86,6 +87,10 @@ export async function processIndex(db: Store, loader: Loader = (j) => load(db, j
     const digest = hash(bytes);
     const pages = await extractLocal(bytes, filename);
     const { sections, partial } = splitPages(pages);
+    if(j.file_id && /\.(pptx|xlsx|docx|pdf|md)$/i.test(filename)){
+      const review=reviewFile(filename,bytes,pages);
+      await saveReview(db,j.file_id,review);
+    }
     if (!sections.length) throw Error('No extractable text');
     const model = await encode(sections, encoder);
     await db.transaction().execute(async (tx) => {

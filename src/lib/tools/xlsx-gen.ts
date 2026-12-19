@@ -377,10 +377,11 @@ The generated file will be available for download.`,
 
       console.log(`[XlsxGen] Spreadsheet generated: ${filename} (${formatFileSize(result.fileSize)})`);
 
+      const review=await (await import('../projects/file-review')).generatedReview(filename,result.buffer);
       return JSON.stringify({
-        success: true,
+        success: true,review,
         document: {
-          id: docId,
+          id: docId,digest:review.digest,
           filename,
           fileSize: result.fileSize,
           sheetCount: result.sheetCount,

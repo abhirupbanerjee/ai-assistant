@@ -8,10 +8,11 @@
 
 export interface PresentationBrief {
   audience: string;
-  purpose: 'pitch' | 'review' | 'walkthrough' | 'training';
+  purpose: 'pitch' | 'review' | 'walkthrough' | 'training' | 'solution' | 'performance';
   decision: string;
 }
 export interface PresentationReview {
+  attempts?:{digest:string;passed:boolean;issues:string[];verified:string}[];
   digest?: string;
   brief?: PresentationBrief;
   outline?: {title:string;type:string;sourceSlide:number}[];

@@ -1,6 +1,6 @@
 import type { Solution } from '../src/lib/projects/model';
 declare function engine(model: Solution): {
-  calculate: (id: string, entity?: string, period?: string, loss?: number | 'fixed') => number | null;
+  calculate: (id: string, entity?: string, period?: string, loss?: number | 'fixed', precise?:boolean) => number | null;
   ask: (
     question: string,
     entity?: string,

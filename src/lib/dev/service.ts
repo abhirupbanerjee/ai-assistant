@@ -10,7 +10,7 @@ import { buildConnectorIdentityHeaders, getConnectorHmacSecret } from '../connec
 import { safeDecrypt } from '../encryption';
 import { hostingConfig, assertRevision, SiteError } from '../site-hosting/policy';
 import { readSiteFile, readSiteManifest } from '../site-hosting/store';
-import { smokeStatus } from '../site-hosting/lifecycle-policy';
+import { previewCheck } from '../site-hosting/checks';
 import { allowedPath, describe, summarize, textFile, type Catalog, type Entry, type FileData,
   type Pin, type ProjectData, type Repositories } from './review';
 
@@ -64,7 +64,9 @@ export async function devAccess(db:Store,user:number) {
   const references=websites && config.cloudEnabled && config.screenshotEnabled && policy.next?.config.screenshotEnabled!==false &&
     !!config.allowlist && config.responsiveReview;
   const git=changes && !!process.env.DEV_GITHUB_REPOSITORIES?.trim() && config.devGitEnabled && !!github && (process.env.DEV_GITHUB_SECRET?.length ?? 0)>=32;
-  const context=hash(JSON.stringify([user,org,policy.revision,sites,git,git?process.env.DEV_GITHUB_REPOSITORIES:null,config.devSandboxEnabled?runner()?.origin:null,github?.account,github?.account_version,github?.version]));
+  const createOwners=changes&&config.devGitEnabled&&github&&(process.env.DEV_GITHUB_SECRET?.length??0)>=32
+    ? (process.env.DEV_GITHUB_CREATE_OWNERS||'').split(',').map(s=>s.trim()).filter(Boolean):[];
+  const context=hash(JSON.stringify([user,org,policy.revision,sites,createOwners,git,git?process.env.DEV_GITHUB_REPOSITORIES:null,config.devSandboxEnabled?runner()?.origin:null,github?.account,github?.account_version,github?.version]));
   const organizations=coerceAllowlist(config.desktopOrganizations);
   const desktop=config.devDesktopEnabled && (!organizations.length || organizations.includes(String(org)));
   const reviews=config.devReviewsEnabled;
@@ -72,7 +74,7 @@ export async function devAccess(db:Store,user:number) {
     followUp:reviews && config.devReviewChampEnabled && config.champEnabled && config.schedulesEnabled &&
       config.backgroundEnabled && config.cloudEnabled && !!config.allowlist.trim() && !!policy.next?.isEnabled,
     prototypes:websites && config.sitePrototypesEnabled};
-  return {features,context,github,sites,org,desktop,audits:config.devAuditsEnabled,changes,policyRevision:policy.revision,websites,references,git,sandbox:config.devSandboxEnabled};
+  return {features,context,github,createOwners,sites,org,desktop,audits:config.devAuditsEnabled,changes,policyRevision:policy.revision,websites,references,git,sandbox:config.devSandboxEnabled};
 }
 
 export async function catalog(db:Store,user:number):Promise<Catalog> {
@@ -122,8 +124,7 @@ async function website(db:Store,user:number,id:string,input:Input):Promise<Proje
     return {head,base,path:input.path as string,previous:a.source,current:b.source};
   }
   return {head,base,version:['preview','deploy','maintain'].includes(site.stage)?site.version:undefined,name:site.name,title:base?'Draft compared with live':site.live_revision===head?'Live revision':'Private draft',
-    before:a.entries,after:b.entries,pulls:[],checks:{items:[{name:'Website preview smoke test',
-      status:site.draft_revision===head?smokeStatus(site):'not_run'}]}};
+    before:a.entries,after:b.entries,pulls:[],checks:{items:[previewCheck(site,head)]}};
 }
 
 async function connector(grant:Grant,body:Input):Promise<ConnectorResult> {
@@ -173,5 +174,14 @@ export async function review(db:Store,user:number,input:Input,read=connector) {
     return describe(result);
   }
   if (action!=='review') throw invalid();
+  if(site && scope.features.reviews && process.env.PRIVATE_PROJECTS_ENABLED!=='false'){
+    const reports=await sql<NonNullable<ProjectData['documents']>[number]>`SELECT f.name,f.revision,r.report
+      FROM project_sites x JOIN private_projects p ON x.project=p.id JOIN current_project_files f ON f.project=p.id
+      JOIN project_file_reviews r ON r.file=f.id AND r.digest=f.digest
+      WHERE x.site=${site} AND p.owner=${user} AND p.org IS NOT DISTINCT FROM ${scope.org}::int
+        AND (r.report->>'head' IS NULL OR r.report->>'head'=${result.head})
+      ORDER BY r.id DESC LIMIT 15`.execute(db);
+    if(reports.rows.length) result.documents=reports.rows;
+  }
   return summarize(result);
 }

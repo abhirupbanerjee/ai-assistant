@@ -27,10 +27,30 @@ export function valueOf(cell: ExcelJS.CellValue): string {
     );
   return '';
 }
+// ExcelJS expects unprefixed spreadsheet elements. Work on a bounded copy
+// of the package so the original source digest and coordinates stay intact.
+export function workbookBytes(bytes: Buffer) {
+  const zip = openPackage(bytes);
+  let changed = false;
+  for (const entry of zip.getEntries()) {
+    if (!/^xl\/(?:worksheets\/sheet\d+|workbook|sharedStrings|styles)\.xml$/.test(entry.entryName)) continue;
+    const xml = entry.getData().toString('utf8');
+    const prefix = xml.match(
+      /xmlns:([a-zA-Z_]\w*)=["']http:\/\/schemas.openxmlformats.org\/spreadsheetml\/2006\/main["']/,
+    )?.[1];
+    if (!prefix) continue;
+    zip.updateFile(
+      entry.entryName,
+      Buffer.from(xml.replace(new RegExp('(<[/]?)' + prefix + ':', 'g'), '$1')),
+    );
+    changed = true;
+  }
+  return changed ? zip.toBuffer() : bytes;
+}
 export async function readWorkbook(bytes: Buffer) {
   openPackage(bytes);
   const book = new ExcelJS.Workbook();
-  await book.xlsx.load(bytes as unknown as ExcelJS.Buffer);
+  await book.xlsx.load(workbookBytes(bytes) as unknown as ExcelJS.Buffer);
   let cells = 0;
   return book.worksheets.map((sheet, i) => {
     const width = sheet.columnCount;
@@ -121,7 +141,7 @@ export async function sheetRange(bytes: Buffer, sheet: string, cells = 'A1:H25')
   )
     throw Error('Limit to 300 cells');
   const book = new ExcelJS.Workbook();
-  await book.xlsx.load(bytes as unknown as ExcelJS.Buffer);
+  await book.xlsx.load(workbookBytes(bytes) as unknown as ExcelJS.Buffer);
   const ws = book.getWorksheet(sheet);
   if (!ws) throw Error('Unknown worksheet');
   const values = [];

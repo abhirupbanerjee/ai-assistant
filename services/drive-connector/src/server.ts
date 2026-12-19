@@ -535,7 +535,7 @@ async function handleRequest(
     // much larger envelope for those paths (path-based op name is known here;
     // /invoke may also carry an upload op, so it gets the larger cap too).
     const bodyLimit =
-      path === '/drive_upload_file' || path === '/invoke' ? UPLOAD_BODY_LIMIT : DEFAULT_BODY_LIMIT;
+      path === '/drive_upload_file' || path === '/ms_drive_upload_file' || path === '/invoke' ? UPLOAD_BODY_LIMIT : DEFAULT_BODY_LIMIT;
 
     let body: unknown;
     try {

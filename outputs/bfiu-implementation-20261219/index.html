@@ -1,0 +1,720 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+ <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+ <meta name="viewport" content="width=device-width,initial-scale=1"><title>Decision dashboard</title>
+ <style>
+ *{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:#173348;font:15px/1.5 "Open Sans",Arial,sans-serif;overflow-wrap:anywhere}
+ header{color:white;background:#075662;border-bottom:4px solid #e5b660}
+ header>div,main,nav{max-width:1290px;margin:auto;padding:18px 4%}
+ header>div,.line,form{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+ h1,h2,h3,p{margin:0 0 8px}h1{font: bold 28px Georgia,serif}h2{font-size:23px}h3{font-size:17px}
+ small{display:block;font-size:13px}button,select,input{font:inherit;padding:9px 12px;border:1px solid #bdd1d7;border-radius:8px;color:inherit;background:white;max-width:100%}
+ select{color:#173348}button{cursor:pointer}button:hover,button[aria-pressed=true],form button{background:#07495a;color:white}
+ nav{display:flex;gap:5px;overflow:auto;padding-block:12px}nav button{border:none;font-size:14px}
+ main{padding-top:4px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:14px}
+ .split{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:14px}
+ article,.tile,aside{background:white;border:1px solid #d7e3e7;border-radius:14px;padding:18px;margin:8px 0;min-width:0}
+ .tile{text-align:left;margin:0}.tile strong{display:block;font-size:29px;font-variant-numeric:tabular-nums}.warn{background:#ffeddf;color:#913a18}.ok{background:#dbf3ea;color:#00483c}
+ aside{border-left:5px solid #d6a142}input{flex:1;min-width:min(210px,100%)}output{white-space:pre-line;display:block;margin:10px 0}
+ .scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}th,td{padding:10px;border-bottom:1px solid #deeaec;min-width:86px;overflow-wrap:normal}th{background:#e9f1f4}
+ svg{width:100%;display:block}footer{font-size:12px;color:#435f6f;margin:16px 0}.bars{display:flex;gap:8px;align-items:end;height:174px;margin-block:12px}.bars div{flex:1;background:#075662;border-radius:5px 5px 0 0}
+ @media(max-width:740px){.split{grid-template-columns:1fr}.grid{grid-template-columns:1fr 1fr;gap:8px}.tile{padding:10px}.tile strong{font-size:22px}article{padding:12px}header>div{gap:6px}h1{font-size:23px}}
+ </style></head><body><header><div><div><h1 id="name"></h1><small>Illustrative data · For demonstration only</small></div><div class="line"><select id="entity" aria-label="Entity"></select><select id="period" aria-label="Period"></select></div></div></header>
+ <nav aria-label="Views" id="views"></nav><main><div id="content"></div>
+ <article><h3>Ask Compass</h3><form id="ask"><input id="question" required maxlength="300" aria-label="Question" placeholder="Ask about a KPI or comparison"><button>Ask</button></form><output id="answer" aria-live="polite"></output><small id="evidence"></small></article>
+ <footer id="source"></footer></main>
+ <script>// Shared by generated offline dashboards and the server that verifies them.
+function solutionEngine(model) {
+  const { entities, periods, metrics } = model;
+  const last = periods[periods.length - 1];
+  const round = (n) => Math.round(n * 10000) / 10000;
+  const format = (v, unit = '%') =>
+    v == null
+      ? 'Awaiting inputs'
+      : unit === 'B$m'
+        ? 'B$' + round(v) + 'm'
+        : round(v) + (unit === '%' ? '%' : unit === 'count' ? '' : ' ' + unit);
+  const select = (list, scope, period) =>
+    list.filter((x) => x.period === period && (scope === 'Sector' || x.entity === scope));
+  const days = (a) => Math.max(0, (Date.parse(a.asOf) - Date.parse(a.due)) / 86400000);
+  function calculate(key, scope = 'Sector', period = last, loss = 0, precise = false) {
+    const round = (n) => (precise ? n : Math.round(n * 10000) / 10000);
+    const m = metrics.find((x) => x.id === key);
+    if (!m || !periods.includes(period) || !(scope === 'Sector' || entities.includes(scope))) return null;
+    const batch = model.batches?.find((b) => b.period === period);
+    if ((m.fields.join('/') === 'timely/expected' || m.fields.join('/') === 'received/expected') && !batch)
+      return null;
+    if (
+      model.batches &&
+      (!batch?.complete ||
+        !Number.isFinite(Date.parse(batch.observed)) ||
+        (m.fields.includes('timely') && !batch.cutoff))
+    )
+      return null;
+    const rows = select(model.rows, scope, period);
+    if (rows.length !== (scope === 'Sector' ? entities.length : 1)) return null;
+    const [a, b] = m.fields;
+    if (rows.some((r) => m.fields.some((f) => !Number.isFinite(r.values[f])))) return null;
+    const total = (f) => rows.reduce((n, r) => n + r.values[f], 0);
+    const capital = (r) => r.values[a] - (loss === 'fixed' ? r.values.fixedLoss : (r.values[a] * loss) / 100);
+    const actions = select(model.actions, scope, period);
+    const filings = select(model.filings, scope, period);
+    switch (m.op) {
+      case 'sum':
+        return round(total(a));
+      case 'max':
+        return Math.max(...rows.map((r) => r.values[a]));
+      case 'mean':
+        return round(total(a) / rows.length);
+      case 'ratio':
+      case 'gap': {
+        if (rows.some((r) => r.values[b] <= 0 || !Number.isFinite(capital(r)))) return null;
+        if (m.op === 'gap')
+          return round(
+            rows.reduce((n, r) => n + Math.max(0, (r.values[b] * m.threshold) / 100 - capital(r)), 0),
+          );
+        return round((100 * rows.reduce((n, r) => n + capital(r), 0)) / total(b));
+      }
+      case 'received':
+      case 'timely':
+        if (!filings.length || filings.some((f) => f.disputed || !f.due)) return null;
+        return round(
+          (100 * filings.filter((f) => f.received && (m.op === 'received' || f.received <= f.due)).length) /
+            filings.length,
+        );
+      case 'age':
+        return actions.length ? Math.max(...actions.map(days)) : null;
+      case 'reviews':
+        return actions.length ? actions.filter((a) => a.kind === 'AML' && days(a) > 0).length : null;
+      case 'overdue':
+        return actions.length ? actions.filter((a) => days(a) > 0 && a.critical).length : null;
+      default:
+        return null;
+    }
+  }
+  function ask(question, scope = 'Sector', period = last, previous) {
+    let q = question.toLowerCase().trim().replace(/\s+/g, ' ');
+    const tokens = new Set(q.match(/\b[a-z][a-z0-9_]*\b/g) || []);
+    const explicit = metrics.filter((m) => tokens.has(m.id.toLowerCase()));
+    const named = explicit[0] || metrics.find((m) => q.includes(m.name.toLowerCase()));
+    const mentioned = entities.filter((x) =>
+      (' ' + q.replace(/[?,.!]/g, ' ') + ' ').includes(' ' + x.toLowerCase() + ' '),
+    );
+    const requested = periods.filter((p) => q.includes(p.toLowerCase()));
+    const short = (q.match(/\bq[1-4]\b(?!\s+\d{4})/g) || []).map((x) =>
+      periods.filter((p) => p.toLowerCase().startsWith(x + ' ')),
+    );
+    for (const choices of short)
+      if (choices.length === 1 && !requested.includes(choices[0])) requested.push(choices[0]);
+    const ranking =
+      /highest|lowest|worst|best|largest|smallest|most |least |rank|top |weakest|strongest/.test(q);
+    const compare =
+      /compare (the )?(banks|institutions|peers)|side.by.side|peer comparison|compare both|both banks|across (banks|institutions)/.test(
+        q,
+      );
+    const global =
+      ranking ||
+      compare ||
+      mentioned.length > 1 ||
+      (!mentioned.length && /sector/.test(q)) ||
+      /system.wide|all (banks|returns|institutions)|which (bank|institution)/.test(q);
+    const entity = global ? 'Sector' : mentioned[0] || scope;
+    const p = requested.at(-1) || period;
+    const rows = select(model.rows, entity, p);
+    const value = (k, e = entity, t = p, l = 0) => calculate(k, e, t, l);
+    const metric = (k) => metrics.find((m) => m.id === k);
+    const show = (k, e = entity, t = p, l = 0) => format(value(k, e, t, l), metric(k)?.unit);
+    const reply = (text, key, view = 'Overview', status = 'answered') => ({
+      text,
+      key,
+      entity,
+      period: p,
+      view,
+      status,
+      evidence: status === 'answered' ? rows.map((r) => r.evidence) : [],
+    });
+    const missing = (why) => reply('Missing data. ' + why, undefined, 'Catalogue', 'missing');
+    if (!entities.includes(scope) && scope !== 'Sector')
+      return reply('This comparison is outside the authorized scope.', undefined, 'Overview', 'restricted');
+    if (
+      /\b(by (island|country|region|geography|province|city)|geographic(?:al)?|nassau|grand bahama|freeport|new providence|abaco|eleuthera|andros|exuma|bimini|cat island|long island)\b/.test(
+        q,
+      )
+    )
+      return reply(
+        'Geographic breakdown is unavailable for this scope.',
+        undefined,
+        'Overview',
+        'unsupported',
+      );
+    if (short.some((list) => list.length !== 1))
+      return missing('Specify a unique quarter and year from the available periods.');
+    if ([...tokens].some((x) => /^k\d+$/.test(x) && !metrics.some((m) => m.id.toLowerCase() === x)))
+      return missing('Unknown metric ID.');
+    if (explicit.length > 1) {
+      if (requested.length > 1 || mentioned.length > 1)
+        return missing('Select one period and population for this comparison.');
+      return reply(
+        explicit.map((m) => m.id + ' ' + m.name + ' ' + show(m.id)).join(' · ') + ' · ' + entity + ' · ' + p,
+        explicit[0].id,
+      );
+    }
+    const pairs = entities.map((e) => [e, e.toLowerCase()]);
+    if (
+      (q.match(/\bbank [a-z]\b/g) || []).some((x) => !pairs.some((a) => x === a[1])) ||
+      ((ranking || compare) && entities.length < 2)
+    )
+      return reply('This comparison is outside the authorized scope.', undefined, 'Overview', 'restricted');
+    if ((q.match(/\bq[1-4] \d{4}\b/g) || []).some((x) => !periods.some((y) => x === y.toLowerCase())))
+      return missing('No observations for that period.');
+    if (!named && /liquidity coverage|\blcr\b/.test(q))
+      return missing(
+        'High-quality liquid assets and 30-day net cash outflows are required for LCR. Liquid assets as a share of assets is a different measure.',
+      );
+    if (!named && /provision|reserve coverage/.test(q))
+      return missing(
+        'Comparable loan loss provisions and non-performing loans are required for both periods.',
+      );
+    const actions = select(model.actions, entity, p);
+    if (!named && /aml|money laundering|reviews? backlog/.test(q)) {
+      const reviews = actions.filter((a) => a.kind === 'AML' && days(a) > 0);
+      return actions.length
+        ? reply(
+            reviews.length +
+              ' overdue AML reviews. ' +
+              reviews.map((a) => a.entity + ' · ' + a.task + ' · ' + a.evidence).join(' / '),
+            undefined,
+            'AML',
+          )
+        : missing('No review register for ' + p);
+    }
+    if (!named && /supervis|action|remediat|restoration|follow.up|doing about/.test(q)) {
+      return actions.length
+        ? reply(
+            actions
+              .map(
+                (a) =>
+                  a.entity +
+                  ' · ' +
+                  a.id.replaceAll('_', '-') +
+                  ' · ' +
+                  a.task +
+                  ' · ' +
+                  a.owner +
+                  ' · due ' +
+                  a.due +
+                  ' · ' +
+                  days(a) +
+                  ' days overdue · ' +
+                  a.evidence,
+              )
+              .join('\n'),
+            undefined,
+            'Actions',
+          )
+        : missing('No action register for ' + p);
+    }
+    if (!named && /filing|returns?|submiss|on.time|punctual/.test(q)) {
+      const files = select(model.filings, entity, p),
+        rate = value('K094');
+      if (rate == null)
+        return missing('Timing requires expected filings, due dates and undisputed receipt records.');
+      const count = files.filter((f) => f.received && f.received <= f.due).length;
+      return reply(
+        count +
+          ' of ' +
+          files.length +
+          ' on time (' +
+          format(rate) +
+          '). ' +
+          files.filter((f) => f.received).length +
+          ' received. ' +
+          files
+            .filter((f) => !f.received || f.received > f.due)
+            .map((f) => f.entity + ' ' + f.name + (!f.received ? ' missing' : ' late'))
+            .join(', '),
+        'K094',
+        'Reporting',
+      );
+    }
+    const bank = metric('K021')?.fields[0] === 'capital';
+    // A peer comparison changes the entity scope. Keep the preceding measure
+    // unless the user explicitly names another one.
+    const follow =
+      compare || mentioned.length > 1 || /what about|how about|and |same for|what if/.test(q.slice(0, 13));
+    const key =
+      named?.id ||
+      (bank &&
+        (/non.perform|npl|bad loan|problem loan/.test(q)
+          ? 'K052'
+          : /liquid/.test(q)
+            ? 'K032'
+            : /roa|return on assets|profitab|earnings/.test(q)
+              ? 'K033'
+              : /capital|adequacy|healthy|health|car\b/.test(q)
+                ? 'K021'
+                : null)) ||
+      (follow && previous && metric(previous)?.fields.length ? previous : null) ||
+      (follow && metrics[0].id);
+    if (/^(open|go to|show me) /.test(q)) {
+      const view = metrics
+        .map((m) => m.view)
+        .concat(['Overview', 'Evidence', 'Catalogue', 'Stress', 'Peers'])
+        .find((v) => q.endsWith(v.toLowerCase()));
+      if (view) return reply('Opening ' + view, undefined, view);
+    }
+    const m = metric(key);
+    if (!m)
+      return reply(
+        'Unsupported question. Ask for a listed KPI, period comparison or ranking.',
+        undefined,
+        'Catalogue',
+        'unsupported',
+      );
+    const view = m.view;
+    if (bank && key === 'K021' && /loss|lose|reduction|fall by|drop by|stress|decline by|cut by/.test(q)) {
+      const pct = q.match(/(\d+(?:\.\d+)?)\s*(%|percent)/);
+      const loss = q.includes('fixed') ? 'fixed' : pct ? Number(pct[1]) : null;
+      if (loss == null || loss > 100 || /-\d/.test(q))
+        return reply('Specify a capital loss from 0% to 100%, or fixed loss.', key, 'Stress', 'unsupported');
+      if (value(key, entity, p, loss) == null || value('K024', entity, p, loss) == null)
+        return missing('Capital, loss and risk-weighted assets required.');
+      return reply(
+        p +
+          ' · ' +
+          entity +
+          ' capital ' +
+          show(key, entity, p, loss) +
+          '. Shortfall ' +
+          show('K024', entity, p, loss) +
+          '. ' +
+          (entity === 'Sector'
+            ? entities
+                .map((e) => e + ' ' + show(key, e, p, loss) + ' · gap ' + show('K024', e, p, loss))
+                .join(', ')
+            : ''),
+        key,
+        'Stress',
+      );
+    }
+    if (bank && key === 'K021' && /additional|require|shortfall|gap|need|restore/.test(q)) {
+      if (value('K024') == null)
+        return missing('Eligible capital, risk-weighted assets and target required.');
+      return reply(
+        entity +
+          ' needs ' +
+          show('K024') +
+          ' against the illustrative ' +
+          metric('K024').threshold +
+          '% target. ' +
+          rows.map((r) => r.evidence).join(', '),
+        key,
+        'Capital',
+      );
+    }
+    if (value(key) == null)
+      return missing(
+        m.name + ' requires ' + (m.fields.join(', ') || 'dated records') + ' for ' + entity + ' in ' + p,
+      );
+    if (ranking || compare || mentioned.length > 1) {
+      const desc = !/lowest|smallest|least |weakest/.test(q);
+      const order = entities.slice().sort((x, y) => (value(key, x) - value(key, y)) * (desc ? -1 : 1));
+      const first = order[0];
+      const trend =
+        /trend|quarter|perform|history/.test(q) && ranking
+          ? '\n' + periods.map((t) => t + ' ' + show(key, first, t)).join(' → ')
+          : '';
+      return reply(
+        m.name +
+          ' · ' +
+          p +
+          ' · ' +
+          order.map((e) => e + ' ' + show(key, e)).join(', ') +
+          ' · Sector ' +
+          show(key) +
+          trend,
+        key,
+        'Peers',
+      );
+    }
+    const prior =
+      requested.length > 1 ? requested[0] : periods[periods.indexOf(p) - (/year|yoy/.test(q) ? 4 : 1)];
+    const change =
+      /why|compar|deterior|change|versus| vs |movement|yoy|previous|prior/.test(q) || requested.length > 1;
+    if (change && value(key, entity, prior) == null)
+      return missing('A comparable prior observation is required.');
+    const delta = change
+      ? ' (' +
+        round(value(key) - value(key, entity, prior)) +
+        (m.unit === '%' ? ' percentage points' : ' ' + m.unit) +
+        ')'
+      : '';
+    const detail =
+      bank && key === 'K021' && change
+        ? ' Eligible capital ' +
+          format(
+            select(model.rows, entity, prior).reduce((n, r) => n + r.values.capital, 0),
+            'B$m',
+          ) +
+          ' → ' +
+          format(
+            rows.reduce((n, r) => n + r.values.capital, 0),
+            'B$m',
+          ) +
+          '.'
+        : '';
+    return reply(
+      entity +
+        ' · ' +
+        m.name +
+        ' · ' +
+        (change ? prior + ' ' + show(key, entity, prior) + ' → ' : '') +
+        p +
+        ' ' +
+        show(key) +
+        delta +
+        detail +
+        ' · ' +
+        m.id,
+      key,
+      view,
+    );
+  }
+  return { calculate, ask, format, select, days };
+}
+if (typeof module !== 'undefined') module.exports = solutionEngine;
+
+ ;(function(model){/* global model, solutionEngine */
+const api = solutionEngine(model);
+const el = (id) => document.getElementById(id);
+const esc = (v) =>
+  String(v ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+const { metrics, entities, periods } = model;
+const primary = metrics.slice(0, 4);
+const bank = metrics[0].fields[0] === 'capital';
+const views = [
+  ...new Set([
+    'Overview',
+    ...metrics.map((m) => m.view).filter((x) => x !== 'Catalogue'),
+    'Peers',
+    ...(bank ? ['Stress'] : []),
+    'Evidence',
+    'Catalogue',
+  ]),
+];
+el('name').textContent = model.name;
+el('source').textContent = 'Source · ' + model.source + ' · All records and thresholds are illustrative.';
+for (const entity of ['Sector', ...entities]) el('entity').add(new Option(entity, entity));
+for (const period of periods) el('period').add(new Option(period, period));
+el('period').value = periods.at(-1);
+let view = 'Overview',
+  previous,
+  selected = metrics[0],
+  loss = 20;
+const table = (labels, rows) =>
+  '<div class="scroll"><table><thead><tr>' +
+  labels.map((x) => '<th>' + esc(x) + '</th>').join('') +
+  '</tr></thead><tbody>' +
+  rows.map((row) => '<tr>' + row.map((x) => '<td>' + esc(x) + '</td>').join('') + '</tr>').join('') +
+  '</tbody></table></div>';
+function render() {
+  const p = el('period').value,
+    e = el('entity').value;
+  const calc = (m, scope = e, period = p) => api.calculate(m.id, scope, period);
+  const show = (m, scope = e, period = p) => api.format(calc(m, scope, period), m.unit);
+  const records = api.select(model.rows, e, p);
+  const tasks = api.select(model.actions, e, p).filter((a) => view !== 'AML' || a.kind === 'AML');
+  const filings = api.select(model.filings, e, p);
+  const group = metrics.filter((m) => m.view === view);
+  const m = group.includes(selected) ? selected : group[0] || selected;
+  el('views').innerHTML = views
+    .map(
+      (x, i) => '<button data-view="' + i + '" aria-pressed="' + (x === view) + '">' + esc(x) + '</button>',
+    )
+    .join('');
+  const trend = (metric) => {
+    const values = periods.map((t) => calc(metric, e, t));
+    const points = values.filter((v) => v != null);
+    if (!points.length) return '<p>Awaiting observations</p>';
+    const low = Math.min(...points),
+      high = Math.max(...points);
+    const coords = values.map((v, i) => [
+      38 + (494 * i) / Math.max(1, values.length - 1),
+      145 - (110 * (v - low)) / (high - low || 1),
+    ]);
+    return (
+      '<h3>' +
+      esc(metric.name) +
+      ' · ' +
+      esc(e) +
+      '</h3><svg role="img" aria-label="Historical trend" viewBox="0 0 570 198">' +
+      values
+        .map((v, i) => {
+          const [x, y] = coords[i];
+          return (
+            (v == null
+              ? ''
+              : (i && values[i - 1] != null
+                  ? '<line x1="' +
+                    coords[i - 1][0] +
+                    '" y1="' +
+                    coords[i - 1][1] +
+                    '" x2="' +
+                    x +
+                    '" y2="' +
+                    y +
+                    '" stroke="#058581" stroke-width="4"/>'
+                  : '') +
+                '<circle cx="' +
+                x +
+                '" cy="' +
+                y +
+                '" r="5" fill="#004955"/><text x="' +
+                x +
+                '" y="' +
+                (y - 13) +
+                '" text-anchor="middle" font-size="14">' +
+                esc(v) +
+                '</text>') +
+            '<text x="' +
+            x +
+            '" y="180" text-anchor="middle" font-size="12">' +
+            esc(periods[i]) +
+            '</text>'
+          );
+        })
+        .join('') +
+      '</svg><small>' +
+      esc(metric.unit) +
+      ' · ' +
+      esc(metric.formula) +
+      '</small>'
+    );
+  };
+  const tiles = (list) =>
+    '<div class="grid">' +
+    list
+      .map((metric) => {
+        const idx = periods.indexOf(p),
+          prev = idx ? calc(metric, e, periods[idx - 1]) : null;
+        return (
+          '<button class="tile" data-metric="' +
+          metric.id +
+          '">' +
+          esc(metric.name) +
+          '<strong>' +
+          esc(show(metric)) +
+          '</strong><small>' +
+          esc(metric.id) +
+          (prev == null ? '' : ' · Prior ' + esc(api.format(prev, metric.unit))) +
+          '</small></button>'
+        );
+      })
+      .join('') +
+    '</div>';
+  const actionList = () =>
+    tasks.length
+      ? tasks
+          .map(
+            (a) =>
+              '<aside><b>' +
+              esc(a.entity) +
+              ' · ' +
+              esc(a.task) +
+              '</b><p>' +
+              esc(a.owner) +
+              ' · ' +
+              api.days(a) +
+              ' days overdue</p><small>' +
+              esc(a.id.replaceAll('_', '-')) +
+              ' · ' +
+              esc(a.due) +
+              ' · ' +
+              esc(a.evidence) +
+              '</small></aside>',
+          )
+          .join('')
+      : '<p>No action records for this selection.</p>';
+  let html = '<h2>' + esc(view) + ' · ' + esc(p) + '</h2>';
+  if (view === 'Overview') {
+    html +=
+      '<p>' +
+      esc(model.objective) +
+      '</p>' +
+      tiles(primary) +
+      '<div class="split"><article>' +
+      trend(primary[0]) +
+      '</article><article><h3>Priorities</h3>' +
+      actionList() +
+      '</article></div>';
+  } else if (view === 'Peers') {
+    html +=
+      '<article>' +
+      table(
+        ['Entity', ...primary.map((x) => x.name)],
+        ['Sector', ...entities].map((x) => [x, ...primary.map((metric) => show(metric, x))]),
+      ) +
+      '</article>';
+  } else if (view === 'Stress') {
+    html +=
+      '<article><h3>Eligible capital loss</h3><label>Equal loss <input id="loss" type="range" min="0" max="100" value="' +
+      loss +
+      '"> <span id="pct"></span></label><div id="scenario"></div><small>Fixed scenario deducts the recorded loss at each institution. Gaps are summed without netting.</small></article>';
+  } else if (view === 'Catalogue') {
+    html +=
+      '<article><input aria-label="Filter catalogue" id="search" placeholder="Filter by name, field or ID"><p>' +
+      (metrics.length+(model.plannedMetrics?.length||0)) +
+      ' definitions</p><div id="list"></div></article>';
+  } else if (view === 'Evidence') {
+    html +=
+      '<article>' +
+      table(
+        ['Entity', 'Reference', 'Input', 'Observation'],
+        records.flatMap((r) => Object.entries(r.values).map(([k, v]) => [r.entity, r.evidence, k, v])),
+      ) +
+      '</article>';
+  } else {
+    html += tiles(group);
+    if (view === 'AML' || view === 'Actions') html += actionList();
+    else if (view === 'Reporting')
+      html +=
+        '<article>' +
+        table(
+          ['Entity', 'Return', 'Due', 'Received', 'Status'],
+          filings.map((f) => [
+            f.entity,
+            f.name,
+            f.due,
+            f.received,
+            f.disputed ? 'Disputed' : !f.received ? 'Missing' : f.received > f.due ? 'Late' : 'On time',
+          ]),
+        ) +
+        '</article>';
+    else
+      html +=
+        '<article>' +
+        trend(m) +
+        table(
+          ['Entity', ...m.fields, m.name, 'Evidence'],
+          records.map((r) => [r.entity, ...m.fields.map((k) => r.values[k]), show(m, r.entity), r.evidence]),
+        ) +
+        '<p>' +
+        esc(m.decision) +
+        ' · ' +
+        esc(m.owner) +
+        ' · ' +
+        esc(m.action) +
+        '</p></article>';
+  }
+  if (view === 'Peers' || view === 'Overview') {
+    const heat = metrics.filter((x) => x.view !== 'Catalogue' && calc(x) != null);
+    html +=
+      '<article><h3>Exception review</h3><div class="scroll"><table><thead><tr><th>Measure</th>' +
+      entities.map((x) => '<th>' + esc(x) + '</th>').join('') +
+      '</tr></thead><tbody>' +
+      heat
+        .map(
+          (x) =>
+            '<tr><td>' +
+            esc(x.name) +
+            '</td>' +
+            entities
+              .map((y) => {
+                const n = calc(x, y),
+                  bad =
+                    n != null &&
+                    (x.op === 'gap' || x.op === 'reviews' || x.op === 'overdue' || x.op === 'age'
+                      ? n > 0
+                      : x.op === 'timely'
+                        ? n < 100
+                        : x.threshold != null
+                          ? n < x.threshold
+                          : null);
+                return (
+                  '<td class="' +
+                  (bad ? 'warn' : bad === false && n != null ? 'ok' : '') +
+                  '">' +
+                  esc(show(x, y)) +
+                  (bad ? ' · Review' : '') +
+                  '</td>'
+                );
+              })
+              .join('') +
+            '</tr>',
+        )
+        .join('') +
+      '</tbody></table></div></article>';
+  }
+  el('content').innerHTML = html;
+  if (el('loss')) {
+    const update = () => {
+      loss = Number(el('loss').value);
+      el('pct').textContent = loss + '%';
+      el('scenario').innerHTML = table(
+        ['Entity', 'Baseline', 'Stressed', 'Gap', 'Fixed loss ratio'],
+        ['Sector', ...entities].map((x) => [
+          x,
+          ...[0, loss].map((l) => api.format(api.calculate('K021', x, p, l))),
+          api.format(api.calculate('K024', x, p, loss), 'B$m'),
+          api.format(api.calculate('K021', x, p, 'fixed')),
+        ]),
+      );
+    };
+    el('loss').oninput = update;
+    update();
+  }
+  if (el('list')) {
+    const filter = () => {
+      el('list').innerHTML = table(
+        ['KPI', 'Name', 'Value', 'Calculation', 'View', 'Owner'],
+        [...metrics,...(model.plannedMetrics||[]).map(m=>({...m,planned:true,formula:'No observations',view:'Planned'}))]
+          .sort((a,b)=>a.id.localeCompare(b.id))
+          .filter((x) => JSON.stringify(x).toLowerCase().includes(el('search').value.toLowerCase()))
+          .map((x) => [x.id, x.name, x.planned?'Unavailable':show(x), x.formula, x.view, x.owner]),
+      );
+    };
+    el('search').oninput = filter;
+    filter();
+  }
+}
+function reset() {
+  previous = undefined;
+  el('answer').textContent = '';
+  el('evidence').textContent = '';
+  render();
+}
+el('entity').onchange = el('period').onchange = reset;
+el('views').onclick = (event) => {
+  if (event.target.dataset.view != null) {
+    view = views[event.target.dataset.view];
+    render();
+  }
+};
+el('content').onclick = (event) => {
+  const button = event.target.closest('[data-metric]');
+  if (button) {
+    selected = metrics.find((x) => x.id === button.dataset.metric);
+    view = selected.view;
+    render();
+  }
+};
+el('ask').onsubmit = (event) => {
+  event.preventDefault();
+  const result = api.ask(el('question').value, el('entity').value, el('period').value, previous);
+  if (result.status === 'answered') {
+    previous = result.key;
+    el('entity').value = result.entity;
+    el('period').value = result.period;
+    selected = metrics.find((m) => m.id === result.key) || selected;
+    if (views.includes(result.view)) view = result.view;
+    render();
+  }
+  el('answer').textContent = result.text;
+  el('evidence').textContent = result.status === 'answered' ? result.evidence.join(' · ') : '';
+};
+render();
+
+ })({"name":"BFIU Intelligence","objective":"Assess quarterly coverage using synthetic sector totals.","entities":["Banks","Insurers","Gaming"],"periods":["Q2 2026","Q3 2026"],"metrics":[{"id":"K05","name":"Timely coverage","op":"ratio","fields":["timely","expected"],"unit":"%","view":"Reporting","owner":"A02 Coverage","decision":"First valid by confirmed close. Flag below 90%.","threshold":90,"action":"Verify exceptions and record disposition.","formula":"100 × Σ timely / Σ expected"},{"id":"K06","name":"Receipt coverage","op":"ratio","fields":["received","expected"],"unit":"%","view":"Reporting","owner":"A02 Coverage","decision":"Trace missing returns at snapshot","action":"Verify exceptions and record disposition.","formula":"100 × Σ received / Σ expected"}],"plannedMetrics":[{"id":"K01","name":"STR intake","owner":"A01 Intake"},{"id":"K02","name":"Immediate disclosures","owner":"A01 Intake"},{"id":"K03","name":"Open information requests","owner":"A01 Intake"},{"id":"K04","name":"Handling exceptions","owner":"A02 Coverage"},{"id":"K07","name":"Completed analyses","owner":"A03 Analysis"},{"id":"K08","name":"Outbound exchanges","owner":"A03 Analysis"},{"id":"K09","name":"Governance milestones","owner":"A04 Governance"}],"batches":[{"period":"Q2 2026","zone":"America/Nassau","observed":"2026-07-20T16:00:00-04:00","cutoff":"2026-07-15T16:00:00-04:00","complete":true},{"period":"Q3 2026","zone":"America/Nassau","observed":"2026-10-20T16:00:00-04:00","cutoff":"2026-10-15T16:00:00-04:00","complete":true}],"rows":[{"entity":"Banks","period":"Q2 2026","values":{"expected":10,"timely":10,"received":10},"evidence":"TEST R03 · D03 row 1"},{"entity":"Insurers","period":"Q2 2026","values":{"expected":6,"timely":5,"received":6},"evidence":"TEST R03 · D03 row 2"},{"entity":"Gaming","period":"Q2 2026","values":{"expected":4,"timely":3,"received":4},"evidence":"TEST R03 · D03 row 3"},{"entity":"Banks","period":"Q3 2026","values":{"expected":10,"timely":9,"received":10},"evidence":"TEST R03 · D03 row 4"},{"entity":"Insurers","period":"Q3 2026","values":{"expected":6,"timely":5,"received":5},"evidence":"TEST R03 · D03 row 5"},{"entity":"Gaming","period":"Q3 2026","values":{"expected":4,"timely":2,"received":3},"evidence":"TEST R03 · D03 row 6"}],"actions":[],"filings":[],"source":"Workbook v1 · 24b2203a35c9e7fd3a635ca15760091c3733f4392c49a948f73e0d43e680f510"})</script></body></html>

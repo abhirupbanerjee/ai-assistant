@@ -1,3 +1,4 @@
+import {architectureIssues} from './architecture';
 import { hasSources, missingReleases } from './evidence';
 import { slideBounds, planAgenda } from './constraints';
 import { chooseIcons, reviewDecision, type Decision } from './decision';
@@ -338,6 +339,7 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
       warnings.push('Check the source for slide ' + (index + 1) + '.');
   }
   const review = reviewDecision(story, pages);
+  review.issues.push(...architectureIssues(story.request||'',pages));
   review.issues.push(...missingReleases(story.request ?? '', pages));
   warnings.push(...review.warnings);
   return { pages, font, repairs, warnings, issues: review.issues, brief: story.brief };

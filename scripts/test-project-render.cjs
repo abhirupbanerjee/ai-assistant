@@ -31,13 +31,13 @@ async function run() {
     );
     return readFileSync(name + '.pdf');
   };
-  for (const test of ['pilot', 'operations']) {
+  for (const test of ['pilot', 'operations','bfiu']) {
     const base = join(root, test);
     const file = readFileSync(base + '.xlsx'),
       s = await importWorkbook(file);
     const source = 'Design.xlsx v1 · ' + hash(file),
       head = 'local-' + hash(readFileSync(base + '.html'));
-    for (const purpose of ['pitch', 'review']) {
+    for (const purpose of ['pitch','review','solution','performance']) {
       const {
         buffer: bytes,
         pdf,
@@ -62,11 +62,21 @@ async function run() {
         const scenarios = slides.find((v) => v.includes('Fixed losses'));
         for (const expected of ['25.75%', '22%', 'B$5m', '20% per entity'])
           assert.ok(scenarios?.includes(expected), expected);
+      } else if(test==='bfiu'){
+        if(purpose==='performance'){
+          assert.match(slides.join(' '),/K05/);
+          assert.match(slides.join(' '),/K06/);
+          assert.match(slides.join(' '),/Timely, late and missing/);
+        }
       } else {
         assert.match(slides[0], /East/);
         assert.doesNotMatch(slides.join(' '), /Bank A|CBOB|Capital shortfall/i);
       }
-      const output = base + (purpose === 'pitch' ? '' : '-review');
+      if(purpose==='performance'||purpose==='solution'){
+        assert.ok(xml.includes('a:stCxn')&&xml.includes('a:endCxn'));
+        assert.match(slides.join(' '),purpose==='solution'?/Solution architecture/:/KPI tree/);
+      }
+      const output = base + (purpose === 'pitch' ? '' : '-'+purpose);
       writeFileSync(output + '.pptx', bytes);
       writeFileSync(output + '.pdf', pdf);
       if (test === 'pilot' && purpose === 'pitch') {

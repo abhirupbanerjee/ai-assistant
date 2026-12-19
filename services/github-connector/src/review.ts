@@ -109,9 +109,9 @@ export async function inspect(body:unknown,get:Get) {
   }
 
   const checks=await get(root+'/commits/'+revision+'/check-runs?per_page=50').then(raw=>{
-    const data=raw as {total_count:number;check_runs:{head_sha:string;name:string;status:string;conclusion:string|null}[]};
+    const data=raw as {total_count:number;check_runs:{id:number;head_sha:string;name:string;status:string;conclusion:string|null}[]};
     return {items:data.check_runs.filter(c=>c.head_sha===revision).slice(0,50)
-      .map(c=>({name:c.name.slice(0,160),status:c.conclusion || c.status})),partial:data.total_count>50};
+      .map(c=>({name:c.name.slice(0,160),status:c.conclusion || c.status,...(Number.isSafeInteger(c.id)?{link:'https://github.com/'+project.name+'/runs/'+c.id}:{})})),partial:data.total_count>50};
   }).catch(()=>({items:[],unavailable:true}));
   const pulls=await get(root+'/pulls?state=open&per_page=30').then(raw=>(raw as Pull[])
     .filter(p=>p.head.repo?.id===repo && p.base.repo.id===repo).map(p=>({number:p.number,title:p.title.slice(0,200)})))

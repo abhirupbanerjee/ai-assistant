@@ -62,6 +62,22 @@ const schema = z.object({
     .array(z.object({ id, dataset: id, name: label, unit: label, mapping: label, validation: label }))
     .min(1)
     .max(1000),
+  plannedMetrics: z
+    .array(z.object({ id, name: label, owner: label }))
+    .max(100)
+    .optional(),
+  batches: z
+    .array(
+      z.object({
+        period: label,
+        zone: label,
+        observed: z.string().datetime({ offset: true }),
+        cutoff: z.string().datetime({ offset: true }).optional(),
+        complete: z.boolean(),
+      }),
+    )
+    .max(40)
+    .optional(),
   metrics: z.array(metric).min(1).max(400),
   entities: z.array(label).min(1).max(40),
   periods: z.array(label).min(1).max(40),
@@ -100,14 +116,30 @@ const schema = z.object({
   tests: z
     .array(z.object({ metric: id, entity: label, period: label, expected: num }))
     .min(1)
-    .max(100),
+    .max(1000),
 });
 export type Solution = z.infer<typeof schema>;
 export type Metric = Solution['metrics'][number];
+export function orderedPeriods(periods: string[]) {
+  const end = (p: string) => {
+    const q = /^Q([1-4]) (\d{4})$/.exec(p);
+    if (q) return Date.UTC(+q[2], +q[1] * 3, 0);
+    if (/^\d{4}(-\d\d(-\d\d)?)?$/.test(p)) {
+      const [year, month, day] = p.split('-').map(Number);
+      const date = Date.UTC(year, (month ?? 12) - (day ? 1 : 0), day ?? 0);
+      if (new Date(date).toISOString().startsWith(p)) return date;
+    }
+    throw new SiteError('Use dated quarters (Q3 2026), ISO dates, months or years.');
+  };
+  const ordered = periods.map((p) => ({ p, end: end(p) })).sort((a, b) => a.end - b.end);
+  if (!unique(ordered.map((x) => String(x.end)))) throw new SiteError('Duplicate period end.');
+  return ordered.map((x) => x.p);
+}
 export function validateSolution(raw: unknown): Solution {
   const result = schema.safeParse(raw);
   if (!result.success) throw new SiteError('Invalid design at ' + result.error.issues[0].path.join('.'));
   const s = result.data;
+  s.periods = orderedPeriods(s.periods);
   const check = (ok: unknown, what: string) => {
     if (!ok) throw new SiteError('Check ' + what);
   };
@@ -117,6 +149,32 @@ export function validateSolution(raw: unknown): Solution {
     unique(s.entities) && unique(s.periods) && !s.entities.some((x) => x.toLowerCase() === 'sector'),
     'entities and periods',
   );
+  check(unique([...s.metrics, ...(s.plannedMetrics ?? [])].map((m) => m.id)), 'duplicate metric ID');
+  if (s.batches) {
+    check(
+      s.batches.length === s.periods.length && unique(s.batches.map((b) => b.period)),
+      'one observation batch per period',
+    );
+    for (const batch of s.batches) {
+      check(
+        s.periods.includes(batch.period) && batch.complete && Date.parse(batch.observed) <= Date.now(),
+        'batch period, completeness and observation time',
+      );
+      check(
+        !batch.cutoff || Date.parse(batch.cutoff) <= Date.parse(batch.observed),
+        'cutoff after observation',
+      );
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: batch.zone });
+      } catch {
+        check(false, 'batch time zone');
+      }
+      check(
+        s.rows.filter((r) => r.period === batch.period).length === s.entities.length,
+        'complete sector population',
+      );
+    }
+  }
   for (const f of s.flows)
     check(
       [f.from, f.to].every((x) => s.components.some((c) => c.id === x)),
@@ -173,6 +231,16 @@ export function validateSolution(raw: unknown): Solution {
       Object.keys(row.values).every((k) => fields.has(k)),
       'observation fields',
     );
+  for (const r of s.rows) {
+    const { expected, timely, received } = r.values;
+    if (['expected', 'timely', 'received'].every((k) => k in r.values))
+      check(
+        [expected, timely, received].every((n) => Number.isSafeInteger(n) && Number(n) >= 0) &&
+          Number(timely) <= Number(received) &&
+          Number(received) <= Number(expected),
+        'timely, received and expected counts',
+      );
+  }
   for (const t of s.tests)
     check(
       s.metrics.some((m) => m.id === t.metric) &&
@@ -193,7 +261,10 @@ export function impact(before: Solution | undefined, after: Solution) {
   // Field definitions alone miss corrections made to the underlying observations.
   const different = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
   const scopeChanged =
-    !before || different(before.entities, after.entities) || different(before.periods, after.periods);
+    !before ||
+    different(before.entities, after.entities) ||
+    different(before.periods, after.periods) ||
+    different(before.batches, after.batches);
   const filingsChanged = different(before?.filings, after.filings);
   const actionsChanged = different(before?.actions, after.actions);
   const fields = new Set<string>();
@@ -210,10 +281,10 @@ export function impact(before: Solution | undefined, after: Solution) {
       }
     }
   }
-  const lineage = (s:Solution,id:string) => {
-    const field=s.fields.find(f=>f.id===id);
-    const dataset=s.datasets.find(d=>d.id===field?.dataset);
-    return [field,dataset,s.sources.find(origin=>origin.id===dataset?.source)];
+  const lineage = (s: Solution, id: string) => {
+    const field = s.fields.find((f) => f.id === id);
+    const dataset = s.datasets.find((d) => d.id === field?.dataset);
+    return [field, dataset, s.sources.find((origin) => origin.id === dataset?.source)];
   };
   const changed = after.metrics.filter(
     (m) =>
@@ -223,17 +294,23 @@ export function impact(before: Solution | undefined, after: Solution) {
       (fields.has('fixedLoss') && ['ratio', 'gap'].includes(m.op)) ||
       m.fields.some((f) => fields.has(f)) ||
       JSON.stringify(m) !== JSON.stringify(before?.metrics.find((x) => x.id === m.id)) ||
-      m.fields.some(
-        (f) =>
-          !before || different(lineage(after,f),lineage(before,f)),
-      ),
+      m.fields.some((f) => !before || different(lineage(after, f), lineage(before, f))),
   );
   const removed = before?.metrics.filter((m) => !after.metrics.some((x) => x.id === m.id)) ?? [];
-  const ids = new Set([...changed,...removed].map(m=>m.id));
-  const tested = new Set([...after.tests,...(before?.tests??[])].map(t=>t.metric));
+  const ids = new Set([...changed, ...removed].map((m) => m.id));
+  const tested = new Set([...after.tests, ...(before?.tests ?? [])].map((t) => t.metric));
   return {
     metrics: [...ids],
-    views: [...new Set([...changed,...(before?.metrics??[]).filter(m=>ids.has(m.id))].map(m=>m.view))],
-    tests: [...tested].filter(id=>ids.has(id)||different(before?.tests.filter(t=>t.metric===id),after.tests.filter(t=>t.metric===id))),
+    views: [
+      ...new Set([...changed, ...(before?.metrics ?? []).filter((m) => ids.has(m.id))].map((m) => m.view)),
+    ],
+    tests: [...tested].filter(
+      (id) =>
+        ids.has(id) ||
+        different(
+          before?.tests.filter((t) => t.metric === id),
+          after.tests.filter((t) => t.metric === id),
+        ),
+    ),
   };
 }

@@ -1,0 +1,65 @@
+Workbook {
+  obligation: 20,
+  metric: 12,
+  role: 5,
+  view: 5,
+  dataset: 11,
+  field: 98,
+  source: 9
+}
+With BFIU sheet label 140
+Second chat recovered Coral and Distinct expected filers with first valid receipt by confirmed portal close divided by all expected filers. Include nil returns.
+Design conflicts 10
+Executable version 2 100 × Σ timely / Σ expected [ 'TIMELY', 'EXPECTED' ]
+Chat [ [ 'Metrics!A6:J6', '100 × Σ timely / Σ expected' ] ] [
+  [ 'Rows!A8:D8', 'Banks', 9, 10, 'SIM-26-3-BK' ],
+  [ 'Rows!A9:D9', 'Insurers', 5, 6, 'SIM-26-3-IN' ],
+  [ 'Rows!A10:D10', 'Gaming', 2, 4, 'SIM-26-3-GM' ]
+]
+K05 Sector · TPR window coverage · Q3 2026 80% · K05
+And for Gaming? Gaming · TPR window coverage · Q3 2026 50% · K05
+K05 on time? Missing data. Timing requires expected filings, due dates and undisputed receipt records.
+K05 for Abaco? Sector · TPR window coverage · Q3 2026 80% · K05
+K05 by geography Geographic breakdown is unavailable for this scope.
+Lookup by route 0
+Name only, unbound accepted 0
+Dev accepted correct label with incompatible numerator
+Champ {
+  alias: 'K05',
+  version: 2,
+  period: 'Q3 2026',
+  unit: '%',
+  value: 80,
+  operator: 'below',
+  threshold: 90,
+  breach: true
+}
+Out-of-order accepted? true last listed period and rate Q2 2026 90
+Wrong formula without K05 test true 90
+Initial links { chat: false, review: false, monitor: false, site: false }
+Conflicting definition { chat: true, review: true, monitor: true, site: true }
+Draft only, unchanged catalogue false false 0 [
+  [ 'Rows!A8:D8', 'Banks', 9, 10, 'SIM-26-3-BK' ],
+  [ 'Rows!A9:D9', 'Insurers', 5, 6, 'SIM-26-3-IN' ],
+  [ 'Rows!A10:D10', 'Gaming', 3, 4, 'SIM-26-3-GM' ]
+]
+Reordered periods Champ actual {
+  alias: 'K05',
+  version: 4,
+  period: 'Q2 2026',
+  unit: '%',
+  value: 90,
+  operator: 'below',
+  threshold: 90,
+  breach: false
+}
+Replacing only the IN06 timing cell
+Replaced catalogue { chat: false, review: false, monitor: false, site: false } Champ value 80
+After catalogue replacement Dev accepted Site projection { period: 'Q3 2026', value: 80 }
+Changed draft scenario pass false approval false definitions 0 draft facts [
+  [ 'Rows!A8:D8', 'Banks', 9, 10, 'SIM-26-3-BK' ],
+  [ 'Rows!A9:D9', 'Insurers', 5, 6, 'SIM-26-3-IN' ],
+  [ 'Rows!A10:D10', 'Gaming', 3, 4, 'SIM-26-3-GM' ]
+]
+Draft included in formatted context? true
+Revised design blocks Dev and Champ. BFIU run complete.

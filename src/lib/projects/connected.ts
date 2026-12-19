@@ -15,6 +15,7 @@ import { describe } from '../dev/review';
 // Only explicitly selected, approved sector aggregates can leave the project.
 // No evidence rows, entity data, document identifiers or arbitrary workbook code.
 export async function projection(db: Store, p: Project, r: Term) {
+  r=await active(db,p,r);
   const d = await current(db, p);
   const execution = r.body.executable;
   if (
@@ -23,6 +24,7 @@ export async function projection(db: Store, p: Project, r: Term) {
     !execution ||
     d.revision !== execution.design ||
     d.workbook !== r.source ||
+    !d.model.tests.some(t=>t.metric===execution.metric && t.entity==='Sector' && t.period===d.model.periods.at(-1)) ||
     !verify(d.model).passed
   )
     throw stale();

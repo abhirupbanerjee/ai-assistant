@@ -1,3 +1,4 @@
+import {architectureGuidance,architectureIntent} from './pptxgen/architecture';
 import {exportRetry,deckResearchLimit,exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
@@ -1848,6 +1849,7 @@ export async function generateResponseWithTools(
   const retryDeck = enableTools ? exportRetry(userMessage,conversationHistory) : undefined;
   const reusedEvidence = enableTools ? exportRetryEvidence(userMessage, conversationHistory) : '';
   const isDeck = enableTools && (!!retryDeck || deckTask(userMessage));
+  if(enableTools && architectureIntent(userMessage).length) systemPrompt += "\n"+architectureGuidance;
   if (isDeck)
     systemPrompt +=
       '\nFor presentation research, target primary sources directly. Batch related URLs in web_extract. Use at most eight web calls including maps and crawls. Avoid broad crawls and repeat queries. Stop when the requested facts reconcile. Never guess source URLs. Reuse evidence on export retries and report gaps. Reserve calls for pptx_gen and any correction.';

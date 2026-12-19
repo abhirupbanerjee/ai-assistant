@@ -1,10 +1,11 @@
+import {architectureFrames} from './architecture';
 import engine from '../../../public/solution-engine';
 import { formula, type Solution, type Metric } from './model';
 import { produce, type ProductionOptions } from '../pptxgen/produce';
 import type { Story, Frame } from '../pptxgen/storyboard';
 import { SiteError } from '../site-hosting/policy';
 
-export type Purpose = 'pitch' | 'review';
+export type Purpose = 'pitch' | 'review' | 'solution' | 'performance';
 export function projectStory(
   s: Solution,
   source: string,
@@ -21,7 +22,7 @@ export function projectStory(
     .filter((a) => a.period === last && a.asOf > a.due)
     .sort((a, b) => Number(b.critical) - Number(a.critical) || a.due.localeCompare(b.due));
   const primary =
-    metrics.find(
+    (purpose==='performance' ? metrics.find(m=>m.fields.join('/')==='timely/expected'):undefined) ?? metrics.find(
       (m) =>
         m.threshold != null &&
         m.op === 'ratio' &&
@@ -116,6 +117,8 @@ export function projectStory(
       )
       .join('\n'),
   };
+  if(purpose==='solution'||purpose==='performance')
+    for(const frame of architectureFrames(s,purpose,primary.id))add(frame);
   if (purpose === 'pitch') add(workflow);
   const [a, b] = primary.fields;
   const name = (field: string) => s.fields.find((f) => f.id === field)?.name ?? field;
@@ -290,6 +293,7 @@ export function projectStory(
     title: s.name,
     organizationName: s.name,
     accentColor: s.accent,
+    request:purpose==='solution'?'Solution design and architecture':purpose==='performance'?'Performance and KPI architecture':undefined,
     brief: { audience: s.audience, purpose, decision },
     footer: last + (fictional ? '   /   Illustrative data and targets' : ''),
     slides: frames,

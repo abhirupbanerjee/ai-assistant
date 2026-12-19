@@ -1,0 +1,64 @@
+AI Assistant local run at 6528cc7e
+Workbook {
+  obligation: 20,
+  metric: 12,
+  role: 5,
+  view: 5,
+  dataset: 11,
+  field: 98,
+  source: 9
+}
+With BFIU sheet label 140
+Second chat recovered Coral and Distinct expected filers with first valid receipt by confirmed portal close divided by all expected filers. Include nil returns.
+Design conflicts 10
+Executable version 2 100 × Σ timely / Σ expected [ 'TIMELY', 'EXPECTED' ]
+Chat [ [ 'Metrics!A6:J6', '100 × Σ timely / Σ expected' ] ] [
+  [ 'Rows!A8:D8', 'Banks', 9, 10, 'SIM-26-3-BK' ],
+  [ 'Rows!A9:D9', 'Insurers', 5, 6, 'SIM-26-3-IN' ],
+  [ 'Rows!A10:D10', 'Gaming', 2, 4, 'SIM-26-3-GM' ]
+]
+K05 Sector · TPR window coverage · Q3 2026 80% · K05
+And for Gaming? Gaming · TPR window coverage · Q3 2026 50% · K05
+K05 on time? Missing data. Timing requires expected filings, due dates and undisputed receipt records.
+K05 for Abaco? Sector · TPR window coverage · Q3 2026 80% · K05
+K05 by geography Geographic breakdown is unavailable for this scope.
+Lookup by route 0
+Dev accepted correct label with incompatible numerator
+Champ {
+  alias: 'K05',
+  version: 2,
+  period: 'Q3 2026',
+  unit: '%',
+  value: 80,
+  operator: 'below',
+  threshold: 90,
+  breach: true
+}
+Initial links { chat: false, review: false, monitor: false, site: false }
+Conflicting definition { chat: true, review: true, monitor: true, site: true }
+Replaced catalogue { chat: false, review: false, monitor: false, site: false } Champ value 80
+Revised design blocks Dev and Champ. BFIU run complete.
+
+Continuity baseline
+Passed history depth, revocation, live hash change, worker deletion race, lineage, refresh and pin tests
+Connected private Site preservation, release gate, CHAMP preflight, calculation and revocation passed.
+Private conversion, same-design rebuild, stale and edited draft guards, release gate and deck checks passed.
+Project definition migration, version, conflict, isolation and review guards passed.
+Isolation, stale updates, selected sources, expiry, retention, revision gate and four Office/PDF reads passed.
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3139.811493
+Definitions UI
+Definition review, conflicting meanings, connection and monitor controls passed at 390
+Definition review, conflicting meanings, connection and monitor controls passed at 1280
+Chromium comparisons
+390 BFIU-Intelligence.html passed 120 measure comparisons
+390 index.html passed 120 measure comparisons
+1360 BFIU-Intelligence.html passed 120 measure comparisons
+1360 index.html passed 120 measure comparisons

@@ -38,6 +38,7 @@ Start with the [README](../README.md) to run the application locally. These guid
 
 ## Historical evidence and proposals
 
+- [BFIU implementation plan](tech/bfiu-implementation-plan.md) covers shared project context, editable architecture presentations, iterative file reviews, Site verification and exports to ZIP, GitHub, Google Drive and OneDrive.
 - [May 2026 security audit](tech/Security-Audit.md) records findings for the audited version.
 - [Champ monitoring redesign](tech/champ-monitoring-redesign.md) describes proposed work and acceptance criteria.
 - [December project review](features/projects.md#evidence-from-17-december-2026) includes local tests. Compare the [production baseline](project-production-browser-review-2026-12-17.md) with the [Compass retest](compass-production-retest-2026-12-17.md).

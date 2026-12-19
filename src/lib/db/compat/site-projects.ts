@@ -5,7 +5,7 @@ import type { DB, SiteProjectsTable } from '../db-types';
 import { LIMITS, SiteError, validateSubdomain } from '../../site-hosting/policy';
 
 export type SiteProject = Selectable<SiteProjectsTable>;
-export interface SiteEvent { at: string; action: string; revision: string | null; note?: string }
+export interface SiteEvent { at: string; action: string; revision: string | null; note?: string; evidence?: import('../../site-hosting/checks').RunEvidence }
 export function siteHistory(project: SiteProject): SiteEvent[] { return JSON.parse(project.history_json); }
 export async function listSiteProjects(ownerId: number) {
   return (await getReadyDb()).selectFrom('site_projects').selectAll().where('owner_id', '=', ownerId).orderBy('updated_at', 'desc').execute();
@@ -39,10 +39,10 @@ export async function createSiteProject(ownerId: number, name: string, brief: st
 }
 export type SitePatch = Partial<Pick<SiteProject, 'stage' | 'plan' | 'design' | 'draft_revision' | 'live_revision' | 'approved_revision' | 'paused' | 'seed_epoch' | 'deleting' | 'storage_checkpoint' | 'revision_inventory'>>;
 /** Compare-and-swap: approval always refers to the exact draft that was previewed. */
-export async function updateSiteProject(project: SiteProject, patch: SitePatch, action: string, note?: string) {
-  return updateOn(await getReadyDb(), project, patch, action, note);
+export async function updateSiteProject(project: SiteProject, patch: SitePatch, action: string, note?: string, evidence?: SiteEvent['evidence']) {
+  return updateOn(await getReadyDb(), project, patch, action, note, evidence);
 }
-export async function updateOn(db: Kysely<DB>, project: SiteProject, patch: SitePatch, action: string, note?: string) {
+export async function updateOn(db: Kysely<DB>, project: SiteProject, patch: SitePatch, action: string, note?: string, evidence?: SiteEvent['evidence']) {
   if (action === 'build') {
     if (!patch.draft_revision) throw new SiteError('BUILD_REQUIRED', 409);
     patch = { ...patch, storage_checkpoint: patch.draft_revision };
@@ -53,7 +53,7 @@ export async function updateOn(db: Kysely<DB>, project: SiteProject, patch: Site
     inventory[revision] = action !== 'build';
     patch = { ...patch, revision_inventory: JSON.stringify(inventory) };
   }
-  const history = [...siteHistory(project), { at: new Date().toISOString(), action, revision, ...(note ? { note: note.slice(0, 4000) } : {}) }].slice(-200);
+  const history = [...siteHistory(project), { at: new Date().toISOString(), action, revision, ...(evidence ? { evidence } : {}), ...(note ? { note: note.slice(0, 4000) } : {}) }].slice(-200);
   const row = await db.updateTable('site_projects').set({ ...patch, version: project.version + 1, updated_at: new Date().toISOString(), history_json: JSON.stringify(history) }).where('id', '=', project.id).where('owner_id', '=', project.owner_id).where('version', '=', project.version).where('deleting', '=', false).returningAll().executeTakeFirst();
   if (!row) throw new SiteError('SITE_CHANGED_RELOAD', 409);
   return row;

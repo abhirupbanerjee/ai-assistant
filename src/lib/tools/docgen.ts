@@ -364,11 +364,13 @@ export const documentGenerationTool: ToolDefinition = {
 
       console.log(`[DocGen] Document generated: ${result.filename} (${formatFileSize(result.fileSize)})`);
 
+      const review=format==='html'?undefined:await (await import('../projects/file-review')).generatedReview(
+         result.filename,await (await import('node:fs/promises')).readFile(result.filepath));
       return JSON.stringify({
-        success: true,
-        message: 'Document generated successfully. Do NOT call doc_gen again unless the user explicitly requests another document.',
+        success: true,review,
+        message: review?.passed===false?'Saved a draft. Report outstanding review issues.':'Document generated successfully. Preserve this file unless edits are requested.',
         document: {
-          id: result.id,
+          id: result.id,digest:review?.digest,
           filename: result.filename,
           fileType: result.fileType,
           fileSize: result.fileSize,

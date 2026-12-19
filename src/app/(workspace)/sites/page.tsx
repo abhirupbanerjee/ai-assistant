@@ -7,6 +7,8 @@ import Link from 'next/link';
 import VisualReview from '@/app/sites/VisualReview';
 import { useEffect, useState } from 'react';
 import type { SiteProject, SiteEvent } from '@/lib/db/compat/site-projects';
+import { CheckDetails } from '@/components/reviews/RecordedCheck';
+import { previewCheck } from '@/lib/site-hosting/checks';
 import { smokeStatus } from '@/lib/site-hosting/lifecycle-policy';
 import { SITE_STAGES } from '@/lib/site-hosting/policy';
 
@@ -170,6 +172,7 @@ export default function WebsitesPage() {
               }}>Review request in chat</button>
             </div>}
             <RegionReview key={project.id + project.version} id={project.id} version={project.version} revision={project.draft_revision} busy={busy} act={act} />
+            {project.draft_revision && <CheckDetails check={previewCheck(project,project.draft_revision)} />}
             <p role="status">Server browser check: <strong>{smoke.replace('_', ' ')}</strong>{smoke === 'not_run' && ' — run the preview check before approval.'}</p>
             {['preview', 'deploy'].includes(project.stage) && <button className={button} disabled={busy} onClick={() => void act('verify', { revision: project.draft_revision })}>Run preview check (clears any approval)</button>}
             {project.stage === 'preview' && <button className={button} disabled={busy || smoke !== 'passed'} onClick={() => void act('approve', { revision: project.draft_revision })}>I reviewed this revision — approve for deployment</button>}

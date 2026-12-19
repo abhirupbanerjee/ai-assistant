@@ -161,6 +161,7 @@ export async function details(db: Store, a: Actor, id: string, dev: boolean, sit
     await sql`SELECT id,name,revision,digest,origin,created,octet_length(data) AS size,design_revision IS NOT NULL AS derived,
  EXISTS(SELECT 1 FROM project_preferences WHERE file=f.id) AS pinned,
  (SELECT state FROM project_index_jobs WHERE file_id=f.id) AS indexing,
+ (SELECT jsonb_agg(r.report ORDER BY r.id DESC) FROM (SELECT id,report FROM project_file_reviews WHERE file=f.id AND digest=f.digest ORDER BY id DESC LIMIT 3) r) AS checks,
  NOT EXISTS(SELECT 1 FROM current_project_files cf WHERE cf.id=f.id) AS stale FROM project_files f WHERE project=${p.id} ORDER BY created DESC,revision DESC`.execute(
       db,
     )

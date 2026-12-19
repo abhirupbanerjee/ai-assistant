@@ -268,6 +268,11 @@ export function pilot(seed = 2026): Solution {
       ['K119', 1],
       ['K120', 15],
       ['K121', 2],
+      ['K001',110], ['K002',400], ['K007',7], ['K008',162], ['K009',400],
+      ['K014',14], ['K015',400], ['K020',24], ['K022',500],
+      ...(['minutesDown','incidents','alerts'] as const).map((field,index)=>[
+        'K12'+(index+2),rows.filter(r=>r.period===period).reduce((sum,r)=>sum+r.values[field],0)
+      ]),
     ]
       .map(([metric, expected]) => ({ metric, expected, entity: 'Sector', period }))
       .concat([{ metric: 'K021', expected: 28.9, entity: 'Sector', period: 'Q2 2026' }]),

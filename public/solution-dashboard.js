@@ -181,7 +181,7 @@ function render() {
   } else if (view === 'Catalogue') {
     html +=
       '<article><input aria-label="Filter catalogue" id="search" placeholder="Filter by name, field or ID"><p>' +
-      metrics.length +
+      (metrics.length+(model.plannedMetrics?.length||0)) +
       ' definitions</p><div id="list"></div></article>';
   } else if (view === 'Evidence') {
     html +=
@@ -285,9 +285,10 @@ function render() {
     const filter = () => {
       el('list').innerHTML = table(
         ['KPI', 'Name', 'Value', 'Calculation', 'View', 'Owner'],
-        metrics
+        [...metrics,...(model.plannedMetrics||[]).map(m=>({...m,planned:true,formula:'No observations',view:'Planned'}))]
+          .sort((a,b)=>a.id.localeCompare(b.id))
           .filter((x) => JSON.stringify(x).toLowerCase().includes(el('search').value.toLowerCase()))
-          .map((x) => [x.id, x.name, show(x), x.formula, x.view, x.owner]),
+          .map((x) => [x.id, x.name, x.planned?'Unavailable':show(x), x.formula, x.view, x.owner]),
       );
     };
     el('search').oninput = filter;

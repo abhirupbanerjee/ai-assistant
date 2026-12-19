@@ -4,6 +4,7 @@ import {authHeaders,resolveAuth} from './ops';
 import {invalidateUserToken} from './vault';
 import {ReviewError} from './review';
 
+import {handover,allowedCreator} from './handover';
 type Request=(path:string,method?:'POST'|'PATCH'|'PUT',body?:object)=>Promise<unknown>;
 type Job={
   repo:number;name:string;head:string;path:string;draft:string;step:string;
@@ -26,6 +27,7 @@ export function verifyChange(user:string,body:unknown,signature:unknown) {
   for (const [k,v] of spent) if (v<=now) spent.delete(k);
   if (!Number.isSafeInteger(until) || until<=now || until>now+30000 || !/^[a-f0-9-]{36}$/.test(id) ||
       spent.has(id) || spent.size>=1000 || !Number.isSafeInteger(job?.repo) ||
+      !(job.step==='handover'&&job.repo===0&&typeof job.name==='string'&&allowedCreator(job.name)) &&
       !process.env.DEV_GITHUB_REPOSITORIES?.split(',').map(s=>s.trim()).includes(String(job.repo)))
     throw new ReviewError(403);
   spent.set(id,until);
@@ -39,7 +41,7 @@ export async function changeRequest(cfg:AppConfig,user:string,body:unknown,signa
   if (!auth.ok || !auth.data) throw new ReviewError(403);
   const headers={...authHeaders(auth.data.token),'Content-Type':'application/json'};
   const signal=AbortSignal.timeout(Math.min(cfg.githubTimeoutMs,30000));
-  return change(job,async(path,method,data)=>{
+  const send:Request=async(path,method,data)=>{
     const response=await fetch('https://api.github.com'+path,{headers,method:method ?? 'GET',
       body:data && JSON.stringify(data),redirect:'error',signal});
     if (!response.ok || !response.body) throw new ReviewError(response.status===403?403:409);
@@ -53,7 +55,9 @@ export async function changeRequest(cfg:AppConfig,user:string,body:unknown,signa
       chunks.push(chunk.value);
     }
     return JSON.parse(Buffer.concat(chunks).toString());
-  });
+  };
+  if(job.step==='handover')return handover(job as unknown as Parameters<typeof handover>[0],send);
+  return change(job,send);
 }
 
 export async function change(job:Job,send:Request) {

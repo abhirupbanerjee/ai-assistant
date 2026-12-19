@@ -1,7 +1,8 @@
+import {architectureIntent} from './architecture';
 import type { Message } from '@/types';
 // The cache belongs to one tool loop. No source content crosses turns or threads.
 export const deckTask = (task: string) =>
-  /\b(powerpoints?|pptx|presentations?|slide decks?|slides|(?:pitch|board|a|the) deck)\b/i.test(task);
+  architectureIntent(task).length>0 || /\b(powerpoints?|pptx|presentations?|slide decks?|slides|(?:pitch|board|a|the) deck)\b/i.test(task);
 export const researchTool = (name: string) =>
   ['web_search', 'web_extract', 'web_map', 'web_crawl'].includes(name);
 // Reserve space for the export and one repair, including concurrent tool batches.

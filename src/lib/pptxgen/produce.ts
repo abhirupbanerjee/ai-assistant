@@ -13,6 +13,7 @@ export interface ProductionOptions {
 export async function produce(story: Story, options: ProductionOptions = {}) {
   const signal = options.signal ?? new AbortController().signal;
   const repairs: string[] = [];
+  const attempts:NonNullable<import('@/types/pptx-gen').PresentationReview['attempts']>=[];
   const images = new Map<number, Buffer | undefined>();
   async function attempt(compact: boolean) {
     signal.throwIfAborted();
@@ -72,6 +73,8 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
     }));
     review.warnings.push(...plan.warnings);
     review.repairs = [...new Set([...repairs, ...plan.repairs])];
+    attempts.push({digest:review.digest,passed:review.passed,issues:[...review.issues],verified:review.verified});
+    review.attempts=attempts;
     return { buffer, review, pdf, plan };
   }
   // Never retry a generative image operation or a write to the document store.

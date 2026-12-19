@@ -1,0 +1,122 @@
+{
+  "label": "Workbook v1 · 24b2203a35c9e7fd3a635ca15760091c3733f4392c49a948f73e0d43e680f510",
+  "checks": [
+    {
+      "scope": "Sector",
+      "question": "K05",
+      "expected": [
+        "Timely coverage"
+      ]
+    },
+    {
+      "scope": "Sector",
+      "question": "K06",
+      "expected": [
+        "Receipt coverage"
+      ]
+    },
+    {
+      "scope": "Banks",
+      "question": "K05",
+      "expected": [
+        "Timely coverage",
+        "Banks"
+      ]
+    },
+    {
+      "scope": "Insurers",
+      "question": "K05",
+      "expected": [
+        "Timely coverage",
+        "Insurers"
+      ]
+    },
+    {
+      "scope": "Gaming",
+      "question": "K05",
+      "expected": [
+        "Timely coverage",
+        "Gaming"
+      ]
+    },
+    {
+      "scope": "Sector",
+      "question": "K05 by geography",
+      "expected": [
+        "Geographic breakdown is unavailable"
+      ]
+    },
+    {
+      "question": "K05 on time?",
+      "expected": [
+        "80%"
+      ],
+      "scope": "Sector"
+    },
+    {
+      "question": "K05 in Q2",
+      "expected": [
+        "90%"
+      ],
+      "scope": "Sector"
+    },
+    {
+      "question": "K05 for the gaming sector in Q2 2026",
+      "expected": [
+        "75%"
+      ],
+      "scope": "Sector"
+    },
+    {
+      "question": "K05 for Abaco?",
+      "expected": [
+        "Geographic breakdown is unavailable"
+      ],
+      "scope": "Sector"
+    },
+    {
+      "question": "K050",
+      "expected": [
+        "Unknown metric"
+      ],
+      "scope": "Sector"
+    },
+    {
+      "question": "K05 and K06 in Q3 2026",
+      "expected": [
+        "90%"
+      ],
+      "scope": "Sector"
+    },
+    {
+      "question": "K05 Gaming Q3",
+      "expected": [
+        "50%"
+      ],
+      "scope": "Sector"
+    },
+    {
+      "question": "K05 Q4",
+      "expected": [
+        "Specify a unique quarter"
+      ],
+      "scope": "Sector"
+    }
+  ],
+  "answers": [
+    "Sector · Timely coverage · Q3 2026 80% · K05",
+    "Sector · Receipt coverage · Q3 2026 90% · K06",
+    "Banks · Timely coverage · Q3 2026 90% · K05",
+    "Insurers · Timely coverage · Q3 2026 83.3333% · K05",
+    "Gaming · Timely coverage · Q3 2026 50% · K05",
+    "Geographic breakdown is unavailable for this scope.",
+    "Sector · Timely coverage · Q3 2026 80% · K05",
+    "Sector · Timely coverage · Q2 2026 90% · K05",
+    "Gaming · Timely coverage · Q2 2026 75% · K05",
+    "Geographic breakdown is unavailable for this scope.",
+    "Missing data. Unknown metric ID.",
+    "K05 Timely coverage 80% · K06 Receipt coverage 90% · Sector · Q3 2026",
+    "Gaming · Timely coverage · Q3 2026 50% · K05",
+    "Missing data. Specify a unique quarter and year from the available periods."
+  ]
+}

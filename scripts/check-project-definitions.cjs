@@ -92,6 +92,9 @@ module.exports = async function (db, a) {
       ),
       /IMMUTABLE_DEFINITION/,
     );
+    draft.draft.design.metric = 'Seven day remittance';
+    await sql`UPDATE dev_review_projects SET body=${JSON.stringify(draft)}::jsonb WHERE id=${review}`.execute(db);
+    await assert.rejects(guardReview(db, review));
     await bindReview(db, p, { ...first, review, reviewVersion: 1 });
     await guardReview(db, review);
     await ingest('Alternate.xlsx', 'Net win');
@@ -127,7 +130,7 @@ module.exports = async function (db, a) {
     // The original chat is hidden and Dev isn't authorized. Only the
     // document depending on K05 through M99 should remain visible.
     const visible = (await impactReport(db,p,false,false)).bindings;
-    assert.deepEqual(visible.map(b=>[b.alias,b.stale,b.affected]),[['M99',false,true]]);
+    assert.deepEqual(visible.map(b=>[b.alias,b.stale,b.affected]),[['M99',true,true]]);
     if (process.env.GBB_FILES) {
       const fs = require('node:fs');
       const path = require('node:path');

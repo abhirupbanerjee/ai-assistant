@@ -1,0 +1,554 @@
+{
+  "name": "BFIU Intelligence",
+  "objective": "Track reporting completeness and route exceptions for review.",
+  "seed": 2026,
+  "audience": "FIU operations",
+  "accent": "#066b6b",
+  "requirements": [
+    "Use aggregate data only."
+  ],
+  "decisions": [
+    "Use the confirmed portal close and count nil returns."
+  ],
+  "risks": [
+    "Calendar overrides need approval."
+  ],
+  "roadmap": [
+    "Reconcile roster before activating alerts."
+  ],
+  "components": [
+    {
+      "id": "Ledger",
+      "name": "Reporting register",
+      "boundary": "Restricted"
+    },
+    {
+      "id": "Review",
+      "name": "Review dashboard",
+      "boundary": "Aggregates only"
+    }
+  ],
+  "flows": [
+    {
+      "from": "Ledger",
+      "to": "Review",
+      "interface": "Approved quarterly export",
+      "state": "target"
+    }
+  ],
+  "sources": [
+    {
+      "id": "Sim",
+      "origin": "Synthetic snapshot from BFIU catalogue",
+      "owner": "Performance",
+      "frequency": "Quarterly",
+      "classification": "Fictional",
+      "asOf": "2026-10-30",
+      "applicability": "Three example sectors",
+      "status": "Simulation"
+    }
+  ],
+  "datasets": [
+    {
+      "id": "D11",
+      "name": "Quarterly aggregates",
+      "source": "Sim",
+      "grain": "Sector and quarter",
+      "keys": [
+        "entity",
+        "period"
+      ],
+      "related": [],
+      "refresh": "Quarterly"
+    }
+  ],
+  "fields": [
+    {
+      "id": "str",
+      "dataset": "D11",
+      "name": "Original STRs",
+      "unit": "count",
+      "mapping": "D11.str",
+      "validation": "Whole number, nonnegative"
+    },
+    {
+      "id": "complete",
+      "dataset": "D11",
+      "name": "Originals passing initial quality",
+      "unit": "count",
+      "mapping": "D11.complete",
+      "validation": "Whole number, nonnegative"
+    },
+    {
+      "id": "triaged",
+      "dataset": "D11",
+      "name": "Originals triaged by snapshot",
+      "unit": "count",
+      "mapping": "D11.triaged",
+      "validation": "Whole number, nonnegative"
+    },
+    {
+      "id": "expected",
+      "dataset": "D11",
+      "name": "In-scope institution quarters",
+      "unit": "count",
+      "mapping": "D11.expected",
+      "validation": "Whole number, nonnegative"
+    },
+    {
+      "id": "timely",
+      "dataset": "D11",
+      "name": "Valid by confirmed close",
+      "unit": "count",
+      "mapping": "D11.timely",
+      "validation": "Whole number, nonnegative"
+    },
+    {
+      "id": "received",
+      "dataset": "D11",
+      "name": "Valid by snapshot",
+      "unit": "count",
+      "mapping": "D11.received",
+      "validation": "Whole number, nonnegative"
+    },
+    {
+      "id": "missing",
+      "dataset": "D11",
+      "name": "Expected less received",
+      "unit": "count",
+      "mapping": "D11.missing",
+      "validation": "Whole number, nonnegative"
+    },
+    {
+      "id": "urgent",
+      "dataset": "D11",
+      "name": "Immediate disclosure count",
+      "unit": "count",
+      "mapping": "D11.urgent",
+      "validation": "Whole number, nonnegative"
+    },
+    {
+      "id": "due",
+      "dataset": "D11",
+      "name": "Production requests due",
+      "unit": "count",
+      "mapping": "D11.due",
+      "validation": "Whole number, nonnegative"
+    },
+    {
+      "id": "answered",
+      "dataset": "D11",
+      "name": "Completed by due time",
+      "unit": "count",
+      "mapping": "D11.answered",
+      "validation": "Whole number, nonnegative"
+    },
+    {
+      "id": "sent",
+      "dataset": "D11",
+      "name": "Permitted dispatches",
+      "unit": "count",
+      "mapping": "D11.sent",
+      "validation": "Whole number, nonnegative"
+    }
+  ],
+  "metrics": [
+    {
+      "id": "K01",
+      "name": "Original STRs",
+      "unit": "count",
+      "decision": "Count original institution STRs by first receipt. Exclude linked updates and auditor-only reports.",
+      "owner": "Intake",
+      "action": "Check duplicates and volume shifts.",
+      "fields": [
+        "str"
+      ],
+      "op": "sum",
+      "view": "Performance"
+    },
+    {
+      "id": "K02",
+      "name": "First-pass completeness",
+      "unit": "%",
+      "decision": "Originals passing all applicable checks at first receipt divided by originals. Pending stays in denominator.",
+      "owner": "Intake",
+      "action": "Return exceptions for restricted review.",
+      "fields": [
+        "complete",
+        "str"
+      ],
+      "op": "ratio",
+      "view": "Performance"
+    },
+    {
+      "id": "K03",
+      "name": "Triage coverage",
+      "unit": "%",
+      "decision": "Originals triaged by snapshot divided by originals in receipt cohort.",
+      "owner": "Analysis",
+      "action": "Assign remaining items by urgency.",
+      "fields": [
+        "triaged",
+        "str"
+      ],
+      "op": "ratio",
+      "view": "Performance"
+    },
+    {
+      "id": "K04",
+      "name": "TPRs expected",
+      "unit": "count",
+      "decision": "Count distinct in-scope institutions at quarter end.",
+      "owner": "Registry",
+      "action": "Reconcile roster changes.",
+      "fields": [
+        "expected"
+      ],
+      "op": "sum",
+      "view": "Performance"
+    },
+    {
+      "id": "K05",
+      "name": "TPR window coverage",
+      "unit": "%",
+      "decision": "Distinct expected filers with first valid receipt by confirmed portal close divided by all expected filers. Include nil returns.",
+      "owner": "Compliance",
+      "action": "Check exceptions below the illustrative 90% threshold. Verify the calendar first.",
+      "fields": [
+        "timely",
+        "expected"
+      ],
+      "op": "ratio",
+      "view": "Performance"
+    },
+    {
+      "id": "K06",
+      "name": "TPR receipt coverage",
+      "unit": "%",
+      "decision": "Distinct expected filers with any valid receipt by snapshot divided by expected filers, including late receipts.",
+      "owner": "Compliance",
+      "action": "Trace absent receipts before contacting filers.",
+      "fields": [
+        "received",
+        "expected"
+      ],
+      "op": "ratio",
+      "view": "Performance"
+    },
+    {
+      "id": "K07",
+      "name": "TPRs missing",
+      "unit": "count",
+      "decision": "Expected filers without a valid receipt at snapshot.",
+      "owner": "Compliance",
+      "action": "Check portal incidents before escalation.",
+      "fields": [
+        "missing"
+      ],
+      "op": "sum",
+      "view": "Performance"
+    },
+    {
+      "id": "K08",
+      "name": "Immediate disclosures",
+      "unit": "count",
+      "decision": "Count distinct immediate disclosures received in period, separate from quarterly returns.",
+      "owner": "Duty officer",
+      "action": "Review every disclosure immediately.",
+      "fields": [
+        "urgent"
+      ],
+      "op": "sum",
+      "view": "Performance"
+    },
+    {
+      "id": "K09",
+      "name": "Production response rate",
+      "unit": "%",
+      "decision": "Requests completed by the individual deadline divided by production requests due. Exclude compliance notices.",
+      "owner": "Legal",
+      "action": "Check privilege and service before escalation.",
+      "fields": [
+        "answered",
+        "due"
+      ],
+      "op": "ratio",
+      "view": "Performance"
+    },
+    {
+      "id": "K10",
+      "name": "Intelligence dispatches",
+      "unit": "count",
+      "decision": "Count distinct authorised recipient dispatches sent in period. One case may have several recipients.",
+      "owner": "Analysis",
+      "action": "Check permissions and dispatch proof.",
+      "fields": [
+        "sent"
+      ],
+      "op": "sum",
+      "view": "Performance"
+    }
+  ],
+  "entities": [
+    "Banks",
+    "Insurers",
+    "Gaming"
+  ],
+  "periods": [
+    "Q1 2026",
+    "Q2 2026",
+    "Q3 2026"
+  ],
+  "rows": [
+    {
+      "entity": "Banks",
+      "period": "Q1 2026",
+      "values": {
+        "str": 30,
+        "complete": 26,
+        "triaged": 27,
+        "expected": 10,
+        "timely": 8,
+        "received": 9,
+        "missing": 1,
+        "urgent": 1,
+        "due": 6,
+        "answered": 5,
+        "sent": 7
+      },
+      "evidence": "SIM-26-1-BK"
+    },
+    {
+      "entity": "Insurers",
+      "period": "Q1 2026",
+      "values": {
+        "str": 9,
+        "complete": 7,
+        "triaged": 7,
+        "expected": 6,
+        "timely": 5,
+        "received": 6,
+        "missing": 0,
+        "urgent": 0,
+        "due": 2,
+        "answered": 2,
+        "sent": 2
+      },
+      "evidence": "SIM-26-1-IN"
+    },
+    {
+      "entity": "Gaming",
+      "period": "Q1 2026",
+      "values": {
+        "str": 11,
+        "complete": 9,
+        "triaged": 10,
+        "expected": 4,
+        "timely": 3,
+        "received": 4,
+        "missing": 0,
+        "urgent": 0,
+        "due": 2,
+        "answered": 1,
+        "sent": 3
+      },
+      "evidence": "SIM-26-1-GM"
+    },
+    {
+      "entity": "Banks",
+      "period": "Q2 2026",
+      "values": {
+        "str": 34,
+        "complete": 31,
+        "triaged": 32,
+        "expected": 10,
+        "timely": 10,
+        "received": 10,
+        "missing": 0,
+        "urgent": 1,
+        "due": 7,
+        "answered": 6,
+        "sent": 8
+      },
+      "evidence": "SIM-26-2-BK"
+    },
+    {
+      "entity": "Insurers",
+      "period": "Q2 2026",
+      "values": {
+        "str": 11,
+        "complete": 9,
+        "triaged": 10,
+        "expected": 6,
+        "timely": 5,
+        "received": 6,
+        "missing": 0,
+        "urgent": 0,
+        "due": 3,
+        "answered": 3,
+        "sent": 2
+      },
+      "evidence": "SIM-26-2-IN"
+    },
+    {
+      "entity": "Gaming",
+      "period": "Q2 2026",
+      "values": {
+        "str": 15,
+        "complete": 12,
+        "triaged": 13,
+        "expected": 4,
+        "timely": 3,
+        "received": 4,
+        "missing": 0,
+        "urgent": 1,
+        "due": 2,
+        "answered": 2,
+        "sent": 4
+      },
+      "evidence": "SIM-26-2-GM"
+    },
+    {
+      "entity": "Banks",
+      "period": "Q3 2026",
+      "values": {
+        "str": 40,
+        "complete": 36,
+        "triaged": 37,
+        "expected": 10,
+        "timely": 9,
+        "received": 10,
+        "missing": 0,
+        "urgent": 1,
+        "due": 8,
+        "answered": 7,
+        "sent": 10
+      },
+      "evidence": "SIM-26-3-BK"
+    },
+    {
+      "entity": "Insurers",
+      "period": "Q3 2026",
+      "values": {
+        "str": 12,
+        "complete": 10,
+        "triaged": 11,
+        "expected": 6,
+        "timely": 5,
+        "received": 5,
+        "missing": 1,
+        "urgent": 0,
+        "due": 3,
+        "answered": 2,
+        "sent": 3
+      },
+      "evidence": "SIM-26-3-IN"
+    },
+    {
+      "entity": "Gaming",
+      "period": "Q3 2026",
+      "values": {
+        "str": 18,
+        "complete": 14,
+        "triaged": 15,
+        "expected": 4,
+        "timely": 2,
+        "received": 3,
+        "missing": 1,
+        "urgent": 1,
+        "due": 4,
+        "answered": 3,
+        "sent": 5
+      },
+      "evidence": "SIM-26-3-GM"
+    }
+  ],
+  "actions": [],
+  "filings": [],
+  "tests": [
+    {
+      "metric": "K05",
+      "entity": "Sector",
+      "period": "Q1 2026",
+      "expected": 80
+    },
+    {
+      "metric": "K05",
+      "entity": "Sector",
+      "period": "Q2 2026",
+      "expected": 90
+    },
+    {
+      "metric": "K05",
+      "entity": "Sector",
+      "period": "Q3 2026",
+      "expected": 80
+    },
+    {
+      "metric": "K01",
+      "entity": "Sector",
+      "period": "Q3 2026",
+      "expected": 70
+    },
+    {
+      "metric": "K02",
+      "entity": "Sector",
+      "period": "Q3 2026",
+      "expected": 85.7143
+    },
+    {
+      "metric": "K03",
+      "entity": "Sector",
+      "period": "Q3 2026",
+      "expected": 90
+    },
+    {
+      "metric": "K04",
+      "entity": "Sector",
+      "period": "Q3 2026",
+      "expected": 20
+    },
+    {
+      "metric": "K05",
+      "entity": "Sector",
+      "period": "Q3 2026",
+      "expected": 80
+    },
+    {
+      "metric": "K06",
+      "entity": "Sector",
+      "period": "Q3 2026",
+      "expected": 90
+    },
+    {
+      "metric": "K07",
+      "entity": "Sector",
+      "period": "Q3 2026",
+      "expected": 2
+    },
+    {
+      "metric": "K08",
+      "entity": "Sector",
+      "period": "Q3 2026",
+      "expected": 2
+    },
+    {
+      "metric": "K09",
+      "entity": "Sector",
+      "period": "Q3 2026",
+      "expected": 80
+    },
+    {
+      "metric": "K10",
+      "entity": "Sector",
+      "period": "Q3 2026",
+      "expected": 18
+    },
+    {
+      "metric": "K05",
+      "entity": "Gaming",
+      "period": "Q3 2026",
+      "expected": 50
+    }
+  ]
+}

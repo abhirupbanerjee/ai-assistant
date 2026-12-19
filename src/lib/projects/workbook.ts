@@ -1,3 +1,4 @@
+import {workbookBytes} from './office';
 import ExcelJS from 'exceljs';
 import { type Solution, validateSolution, formula } from './model';
 import { SiteError } from '../site-hosting/policy';
@@ -59,7 +60,7 @@ export async function importWorkbook(bytes: Buffer) {
   try {
     openPackage(bytes);
     const book = new ExcelJS.Workbook();
-    await book.xlsx.load(bytes as unknown as ExcelJS.Buffer);
+    await book.xlsx.load(workbookBytes(bytes) as unknown as ExcelJS.Buffer);
     const value: Record<string, unknown> = Object.create(null);
     function rows(name: string, cols: string[]) {
       const ws = book.getWorksheet(name);

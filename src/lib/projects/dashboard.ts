@@ -11,6 +11,7 @@ export async function dashboard(s: Solution, source: string) {
     entities: s.entities,
     periods: s.periods,
     metrics: s.metrics.map((m) => ({ ...m, formula: formula(m) })),
+    plannedMetrics:s.plannedMetrics,batches:s.batches,
     rows: s.rows,
     actions: s.actions,
     filings: s.filings,

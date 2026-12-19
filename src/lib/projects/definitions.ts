@@ -50,7 +50,6 @@ export function lookup(rows: Term[], query: string) {
   return rows
     .filter(
       (r) =>
-        r.kind === 'metric' &&
         (tokens.has(r.alias) ||
           (r.body.name.length >= 5 && query.toLowerCase().includes(r.body.name.toLowerCase()))),
     )
@@ -58,7 +57,7 @@ export function lookup(rows: Term[], query: string) {
     .map((r) => ({
       term: r.term,
       version: r.version,
-      alias: r.alias,
+      kind:r.kind, alias: r.alias,
       name: r.body.name,
       unit: r.body.unit,
       status: r.disputed ? 'Conflict — ask for clarification' : r.stale ? 'Source changed' : r.state,
@@ -75,7 +74,7 @@ export async function definitionContext(db: Store, p: Project, query: string) {
   if (!integrated()) return [];
   return lookup(
     (
-      await sql<Term>`SELECT * FROM project_current_terms WHERE project=${p.id} AND kind='metric' AND (disputed OR state='approved' AND EXISTS(SELECT 1 FROM project_active_terms a WHERE a.project=project_current_terms.project AND a.term=project_current_terms.term AND a.version=project_current_terms.version)) ORDER BY alias,version`.execute(
+      await sql<Term>`SELECT * FROM project_current_terms WHERE project=${p.id} AND (disputed OR state='approved' AND EXISTS(SELECT 1 FROM project_active_terms a WHERE a.project=project_current_terms.project AND a.term=project_current_terms.term AND a.version=project_current_terms.version)) ORDER BY alias,version`.execute(
         db,
       )
     ).rows,
@@ -90,13 +89,28 @@ async function stage(
   file: { id: string; digest: string; revision: number },
 ) {
   const existing = await terms(db, p.id);
+  const eligible=new Set((await sql<{term:string}>`SELECT term FROM project_active_terms WHERE project=${p.id}`.execute(db)).rows.map(r=>r.term));
   const pending = [];
   for (const item of items) {
     const previous = existing.filter((t) => t.alias === item.alias);
-    if (previous.some((t) => t.source === file.id && t.location === item.location)) continue;
+    if (previous.some((t) => t.source === file.id && t.location === item.location &&
+      (t.state!=='approved'||eligible.has(t.term)||previous.some(v=>v.state!=='approved')))) continue;
     const id = previous[0]?.term || randomUUID();
     if (previous.some((t) => t.kind !== item.kind))
       throw fail('A code spans different definition types. Qualify the incoming code.');
+    if(item.body.executable){
+      const original=previous.find(r=>r.state==='approved');
+      if(previous.length&&!original) throw fail('Approve the business definition before mapping.');
+      if(original?.disputed)throw fail('Resolve the business rule conflict before mapping.');
+      const business=original?.body.executable ? original.body.business : original && {
+        version:original.version,source:original.source,digest:original.digest,location:original.location,
+        rule:original.body.rule,inputs:upstream(original.body.inputs,original.body.columns)
+      };
+      if(business){
+        item.body.business=business;
+        item.body.inputs=[...new Set([...item.body.inputs,...business.inputs])];
+      }
+    }
     const state = previous.length ? 'conflict' : 'draft';
     const row = {
       ...item,
@@ -123,6 +137,13 @@ async function stage(
  JOIN project_terms t ON t.project=${p.id} AND t.alias=i->>'alias'`.execute(db);
 }
 
+export async function inspectCatalogue(db:Store,p:Project,file:unknown){
+ const f=await getFile(db,p,uuid.parse(file));
+ if(!/\.xlsx$/i.test(f.name)) throw stale();
+ const report:import('./catalogue').SheetReport[]=[];
+ await catalogue(f.data,report);
+ return {report,digest:f.digest};
+}
 export async function propose(db: Store, p: Project, args: Record<string, unknown>) {
   const d = args.design ? await current(db, p) : undefined;
   if (args.design && (!d?.approved || d.stale || d.revision !== args.design)) throw stale();
@@ -184,6 +205,12 @@ export async function decide(db: Store, p: Project, args: Record<string, unknown
       db,
     );
   }
+  // Pin the entire approved batch after all its rows have changed state.
+  if(choice==='approve')await sql`INSERT INTO project_term_inputs(project,term,version,dependency,dependency_version)
+    SELECT v.project,v.term,v.version,u.term,u.version FROM project_current_terms v
+    JOIN jsonb_to_recordset(${JSON.stringify(selected)}::jsonb) s(term uuid,version int) ON s.term=v.term AND s.version=v.version
+    JOIN project_current_terms u ON u.project=v.project AND u.state='approved' AND v.body->'inputs' ? u.alias
+    WHERE v.project=${p.id} AND u.term<>v.term ON CONFLICT DO NOTHING`.execute(db);
 }
 
 export async function impactReport(db: Store, p: Project, dev: boolean, sites: boolean) {
@@ -267,8 +294,9 @@ export async function impactReport(db: Store, p: Project, dev: boolean, sites: b
       )
     ).rows;
     for (const review of reviews) {
-      const alias = keyOf(review.metric || '').split(/\s/)[0];
-      const term = rows.find((r) => r.alias === alias && r.kind === 'metric');
+      const metric=keyOf(review.metric||'');
+      const term=rows.find(r=>r.kind==='metric' && (r.alias===metric.split(/\s/)[0] || keyOf(r.body.name)===metric));
+      const alias=term?.alias||metric;
       if (term && !bindings.some((b) => b.kind === 'review' && b.target === review.id))
         bindings.push({
           kind: 'review',
@@ -325,9 +353,10 @@ export async function bindReview(db: Store, p: Project, args: Record<string, unk
     await sql<{
       revision: string;
       metric: string;
+      mapping:{numerator?:string;denominator?:string;confirmation?:string};
       draft: string;
       version: number;
-    }>`SELECT d.body->>'revision' revision,d.version,
+    }>`SELECT d.body->>'revision' revision,d.version,d.body->'draft'->'design' mapping,
  d.body->'draft'->'design'->>'metric' metric,md5((d.body->'draft')::text) draft FROM dev_review_projects d JOIN project_reviews x ON x.review=d.id
  WHERE d.id=${target} AND x.project=${p.id} AND d.owner=${p.owner} AND d.org IS NOT DISTINCT FROM ${p.org}::int FOR UPDATE OF d`.execute(
       db,
@@ -344,11 +373,16 @@ export async function bindReview(db: Store, p: Project, args: Record<string, unk
     )
   )
     throw fail('The Dev metric and approved meaning differ. Reconcile the alias and name in Dev first.');
+  const fields=term.body.executable?.fields;
+  if(term.body.executable && (!fields || !fields.length || !review.mapping.confirmation?.trim()
+    || keyOf(review.mapping.numerator||'')!==keyOf(fields[0])
+    || keyOf(review.mapping.denominator||'')!==keyOf(fields[1]||'N/A')))
+    throw fail('Use the approved field IDs in numerator and denominator (N/A for a single field) and record owner confirmation.');
   await sql`DELETE FROM project_bindings WHERE project=${p.id} AND kind='review' AND target=${target}`.execute(
     db,
   );
   await bind(db, p, term, 'review', target, review.revision, {
-    draft: review.draft,
+    draft: review.draft, mappingChecked:true,
     design: term.body.executable?.design,
   });
 }
@@ -359,12 +393,14 @@ export async function guardReview(db: Store, id: string) {
     db,
   );
   const invalid = await sql`SELECT 1 FROM project_reviews x JOIN dev_review_projects d ON x.review=d.id
- JOIN project_terms t ON t.project=x.project AND t.kind='metric' AND t.alias=split_part(upper(trim(d.body->'draft'->'design'->>'metric')),' ',1)
+ JOIN project_terms t ON t.project=x.project AND t.kind='metric' AND (t.alias=split_part(upper(trim(d.body->'draft'->'design'->>'metric')),' ',1)
+ OR EXISTS(SELECT 1 FROM project_current_terms n WHERE n.term=t.id AND n.project=t.project
+ AND upper(trim(n.body->>'name'))=upper(trim(d.body->'draft'->'design'->>'metric'))))
  WHERE d.id=${id} AND EXISTS(SELECT 1 FROM project_current_terms c WHERE c.term=t.id AND c.project=x.project)
  AND NOT EXISTS(SELECT 1 FROM project_bindings b WHERE b.project=x.project AND b.kind='review' AND b.target=d.id::text AND b.term=t.id)
  UNION ALL SELECT 1 FROM project_bindings b JOIN dev_review_projects d ON d.id::text=b.target
  LEFT JOIN project_active_terms t ON t.project=b.project AND t.term=b.term AND t.version=b.version
- WHERE b.kind='review' AND b.target=${id} AND (t.term IS NULL OR b.revision IS DISTINCT FROM d.body->>'revision'
+ WHERE b.kind='review' AND b.target=${id} AND (t.term IS NULL OR (t.body ? 'executable' AND b.details->>'mappingChecked' IS DISTINCT FROM 'true') OR b.revision IS DISTINCT FROM d.body->>'revision'
  OR b.details->>'draft' IS DISTINCT FROM md5((d.body->'draft')::text) OR
  (b.details ? 'design' AND b.details->>'design' IS DISTINCT FROM (SELECT max(revision)::text FROM project_designs WHERE project=b.project)))`.execute(
     db,

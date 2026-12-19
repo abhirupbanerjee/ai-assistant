@@ -89,28 +89,14 @@ function verifyToolOutput(
   const resultLC = result.toLowerCase();
 
   switch (toolType) {
-    case 'doc_gen': {
-      // Check for successful document generation
-      const hasDocument = resultLC.includes('document generated') ||
-                          resultLC.includes('.docx') ||
-                          resultLC.includes('.pdf') ||
-                          resultLC.includes('download:');
-      const hasFailed = resultLC.includes('failed') || resultLC.includes('error');
-
-      if (hasDocument && !hasFailed) {
-        return {
-          status: 'approved',
-          confidence_score: 100,
-          notes: 'Document generated successfully',
-          tokens_used: 0,
-        };
-      }
-      return {
-        status: 'needs_review',
-        confidence_score: 0,
-        notes: hasFailed ? 'Document generation failed' : 'No document output detected',
-        tokens_used: 0,
-      };
+    case 'doc_gen':
+    case 'xlsx_gen': {
+      try{
+        const {document,review}=JSON.parse(result);
+        if(document?.digest && document.digest===review?.digest && review.passed===true && review.verified==='render' && review.issues?.length===0)
+          return {status:'approved',confidence_score:100,notes:'File passed rendered review',tokens_used:0};
+      }catch{ /* Require evidence from the file itself. */ }
+      return {status:'needs_review',confidence_score:0,notes:'File content and layout need review.',tokens_used:0};
     }
 
     case 'image_gen': {
@@ -191,15 +177,6 @@ function verifyToolOutput(
         notes: hasFailed ? 'Web search failed' : 'Web search status unclear',
         tokens_used: 0,
       };
-    }
-
-    case 'xlsx_gen': {
-      const hasFile = resultLC.includes('spreadsheet generated') || resultLC.includes('.xlsx');
-      const hasFailed = resultLC.includes('failed') || resultLC.includes('error');
-      if (hasFile && !hasFailed) {
-        return { status: 'approved', confidence_score: 100, notes: 'Spreadsheet generated successfully', tokens_used: 0 };
-      }
-      return { status: 'needs_review', confidence_score: 0, notes: hasFailed ? 'Spreadsheet generation failed' : 'No spreadsheet output detected', tokens_used: 0 };
     }
 
     case 'pptx_gen': {

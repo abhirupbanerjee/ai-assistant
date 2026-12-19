@@ -13,7 +13,7 @@ const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 const invalid=()=>new SiteError('Approval expired or project changed. Review the file again.',409);
 const denied=()=>new SiteError('This change is unavailable under the current Dev policy.',403);
 
-async function dispatch(grant:Grant,job:object,id:string):Promise<Partial<Receipt>> {
+export async function dispatch(grant:Grant,job:object,id:string):Promise<Partial<Receipt>> {
   const token=grant.credential?safeDecrypt(grant.credential):process.env.GITHUB_CONNECTOR_BEARER_TOKEN;
   const key=process.env.DEV_GITHUB_SECRET;
   const identity=buildConnectorIdentityHeaders(grant.email);

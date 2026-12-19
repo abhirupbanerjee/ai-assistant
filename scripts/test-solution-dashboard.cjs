@@ -19,7 +19,8 @@ async function save(name, data) {
 async function run() {
   const browser = await chromium.launch();
   try {
-    for (const test of [pilot, operations]) {
+    const {bfiu,questions}=require('./bfiu-fixture.cjs');
+    for (const test of [pilot, operations,bfiu]) {
       const start = Date.now(),
         book = await workbook(test()),
         solution = await importWorkbook(book);
@@ -33,6 +34,7 @@ async function run() {
       assert.deepEqual(errors, []);
       page.setDefaultTimeout(3000);
       const checks = scenarios(solution);
+      if(test===bfiu)checks.push(...questions);
       const { views, answers } = await checkSolution(page, checks);
       assert.deepEqual(errors, []);
       for (const [i, answer] of answers.entries())

@@ -86,3 +86,19 @@ export async function migrateProjectSearch(db: Kysely<DB>) {
  CREATE TRIGGER project_forget_thread BEFORE DELETE ON threads FOR EACH ROW EXECUTE FUNCTION forget_thread_index();
  `.execute(db);
 }
+
+export async function migrateProjectDelivery(db:Kysely<DB>){
+ await sql`
+ CREATE TABLE IF NOT EXISTS project_file_reviews (
+   id bigserial PRIMARY KEY,file uuid NOT NULL REFERENCES project_files(id) ON DELETE CASCADE,
+   digest text NOT NULL,report jsonb NOT NULL,created timestamptz NOT NULL DEFAULT now()
+ );
+ CREATE INDEX IF NOT EXISTS project_review_history ON project_file_reviews(file,id DESC);
+ CREATE TABLE IF NOT EXISTS project_deliveries(
+   id uuid PRIMARY KEY,project uuid NOT NULL REFERENCES private_projects(id) ON DELETE CASCADE,
+   actor integer NOT NULL, digest text NOT NULL,destination text NOT NULL,
+   state text NOT NULL,receipt jsonb,created timestamptz NOT NULL DEFAULT now()
+ );
+ CREATE INDEX IF NOT EXISTS delivery_history ON project_deliveries(project,created DESC);
+ `.execute(db);
+}

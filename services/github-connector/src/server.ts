@@ -207,7 +207,7 @@ async function handleRequest(
 
     let body: unknown;
     try {
-      body = await readJsonBody(req, DEFAULT_BODY_LIMIT);
+      body = await readJsonBody(req, path==='/dev-changes'&&identity.verified?10*1024*1024:DEFAULT_BODY_LIMIT);
     } catch (err) {
       sendJson(req, res, cfg, 400, { ok: false, error: (err as Error).message });
       return;

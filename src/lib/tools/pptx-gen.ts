@@ -280,7 +280,7 @@ For image slides, provide an imagePrompt describing the visual.`,
             owner:{type:'string'},approver:{type:'string'},action:{type:'string'},fundingRequested:{type:'boolean'},spendingCap:{type:'string'},
             capacity:{type:'object',properties:{unit:{type:'string'},unitsPerRun:{type:'number'},targetPerDay:{type:'number'},loadPercent:{type:'number'},runsPerDay:{type:'integer'},minutesPerRun:{type:'number'},minutesPerDay:{type:'number'}},required:['unit','unitsPerRun','targetPerDay','loadPercent']},
           }},
-          brief:{type:'object',properties:{audience:{type:'string'},purpose:{type:'string',enum:['pitch','review','walkthrough','training']},decision:{type:'string'}},required:['audience','purpose','decision']},
+          brief:{type:'object',properties:{audience:{type:'string'},purpose:{type:'string',enum:['pitch','review','walkthrough','training','solution','performance']},decision:{type:'string'}},required:['audience','purpose','decision']},
           font:{type:'string',description:'Requested brand font. Use only when supplied.'},
           title: {
             type: 'string',

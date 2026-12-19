@@ -26,6 +26,13 @@ export async function migrateDefinitions(db: Store) {
     FOREIGN KEY(project,term,version) REFERENCES project_term_versions ON DELETE CASCADE
   );
   CREATE INDEX IF NOT EXISTS project_consumer ON project_bindings(kind,target);
+  CREATE TABLE IF NOT EXISTS project_term_inputs(
+    project uuid NOT NULL,term uuid NOT NULL,version integer NOT NULL,
+    dependency uuid NOT NULL,dependency_version integer NOT NULL,
+    PRIMARY KEY(project,term,version,dependency),
+    FOREIGN KEY(project,term,version) REFERENCES project_term_versions ON DELETE CASCADE,
+    FOREIGN KEY(project,dependency,dependency_version) REFERENCES project_term_versions ON DELETE CASCADE
+  );
   CREATE OR REPLACE VIEW project_current_terms AS
    WITH versions AS (
      SELECT v.*, max(version) FILTER (WHERE state='approved') OVER w AS latest,
@@ -33,6 +40,13 @@ export async function migrateDefinitions(db: Store) {
      FROM project_term_versions v WINDOW w AS (PARTITION BY project,term))
    SELECT v.*,t.alias,t.kind, f.name AS filename,
     (v.source IS NULL OR f.id IS NULL OR f.digest<>v.digest OR
+     (v.body ? 'business' AND NOT EXISTS(
+       SELECT 1 FROM project_term_versions b JOIN current_project_files bf ON bf.id=b.source AND bf.project=b.project AND bf.digest=b.digest
+       WHERE b.project=v.project AND b.term=v.term AND b.version::text=v.body->'business'->>'version'
+         AND b.state='approved' AND b.digest=v.body->'business'->>'digest')) OR
+     (v.body ? 'executable' AND NOT (v.body ? 'business') AND EXISTS(
+       SELECT 1 FROM project_term_versions b WHERE b.project=v.project AND b.term=v.term AND b.version<v.version
+       AND b.state='approved' AND NOT (b.body ? 'executable'))) OR
      (v.body ? 'executable' AND NOT EXISTS(
        SELECT 1 FROM project_designs d WHERE d.project=v.project AND d.workbook=v.source
        AND d.revision::text=v.body->'executable'->>'design' AND d.approved IS NOT NULL
@@ -41,9 +55,31 @@ export async function migrateDefinitions(db: Store) {
    LEFT JOIN current_project_files f ON f.project=v.project AND f.id=v.source
    WHERE v.state IN ('draft','conflict') OR v.version=v.latest;
   CREATE OR REPLACE VIEW project_active_terms AS
-   SELECT * FROM project_current_terms WHERE state='approved' AND NOT stale AND NOT disputed
-   AND NOT EXISTS(SELECT 1 FROM project_term_versions incoming WHERE incoming.project=project_current_terms.project
-     AND incoming.term=project_current_terms.term AND incoming.state='draft' AND incoming.version>project_current_terms.version);
+   WITH RECURSIVE edges AS (
+     SELECT v.project,v.alias,v.decided,upper(input.id) AS dependency
+     FROM project_current_terms v
+     CROSS JOIN LATERAL jsonb_array_elements_text(v.body->'inputs') input(id)
+     WHERE v.state='approved' AND NOT (upper(input.id)=ANY(regexp_split_to_array(
+        upper(concat_ws(' ',v.body->'columns'->>'Proposed KPI',v.body->'columns'->>'KPI IDs')), '[^A-Z0-9]+')))
+   ), invalid AS (
+     SELECT project,alias FROM project_current_terms WHERE disputed OR stale OR state='draft'
+     UNION
+     SELECT v.project,v.alias FROM project_current_terms v JOIN project_term_inputs i
+       ON v.project=i.project AND v.term=i.term AND v.version=i.version
+       WHERE NOT EXISTS(SELECT 1 FROM project_current_terms u WHERE u.project=i.project AND u.term=i.dependency
+         AND u.version=i.dependency_version AND u.state='approved')
+     UNION
+     SELECT e.project,e.alias FROM edges e JOIN project_current_terms u
+       ON u.project=e.project AND u.alias=e.dependency AND u.state='approved' AND u.decided>e.decided
+       WHERE EXISTS(SELECT 1 FROM project_term_versions prior WHERE prior.project=u.project AND prior.term=u.term
+         AND prior.state='approved' AND prior.version<u.version)
+   ), blocked AS (
+     SELECT project,alias FROM invalid
+     UNION
+     SELECT e.project,e.alias FROM edges e JOIN blocked b ON b.project=e.project AND b.alias=e.dependency
+   )
+   SELECT v.* FROM project_current_terms v WHERE state='approved'
+   AND NOT EXISTS(SELECT 1 FROM blocked b WHERE b.project=v.project AND b.alias=v.alias);
   CREATE OR REPLACE FUNCTION preserve_definition() RETURNS trigger LANGUAGE plpgsql AS $$
   BEGIN
    IF (OLD.project,OLD.term,OLD.version,OLD.body,OLD.digest,OLD.source_revision,OLD.location)
@@ -57,6 +93,12 @@ export async function migrateDefinitions(db: Store) {
   CREATE TRIGGER preserve_definition_body BEFORE UPDATE ON project_term_versions FOR EACH ROW EXECUTE FUNCTION preserve_definition();
   CREATE OR REPLACE FUNCTION check_connected_release() RETURNS trigger LANGUAGE plpgsql AS $$
   BEGIN
+    IF EXISTS(SELECT 1 FROM project_sites x JOIN project_designs d ON d.project=x.project AND d.revision=x.revision
+       CROSS JOIN LATERAL jsonb_array_elements(d.model->'metrics') AS m
+       JOIN project_terms k ON k.project=x.project AND k.alias=upper(m->>'id') AND k.kind='metric'
+       WHERE x.site=NEW.id AND x.required AND NOT EXISTS(SELECT 1 FROM project_active_terms t
+        WHERE t.project=x.project AND t.term=k.id AND t.source=d.workbook AND t.body->'executable'->>'design'=d.revision::text))
+    THEN RAISE EXCEPTION 'PROJECT_VERIFICATION_REQUIRED'; END IF;
     IF EXISTS(SELECT 1 FROM project_bindings b
       LEFT JOIN project_active_terms t ON t.project=b.project AND t.term=b.term AND t.version=b.version
       WHERE b.kind='site' AND b.target=NEW.id AND (t.term IS NULL OR b.revision IS DISTINCT FROM NEW.draft_revision

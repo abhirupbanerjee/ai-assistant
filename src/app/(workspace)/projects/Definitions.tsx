@@ -220,6 +220,11 @@ export default function Definitions({
               Bind file revision
             </button>
           </form>
+          {current.body.executable && <div className="w-full text-sm">
+          <p>{current.alias} v{current.version} · {current.body.rule} · {current.body.unit} · {current.body.grain}</p>
+          <p>{current.body.business?.rule} {current.body.business?.location}</p>
+          <p>Dev must confirm the field IDs. Numerator {current.body.executable.fields?.[0]||'unmapped'} · Denominator {current.body.executable.fields?.[1]||'N/A'}</p>
+          <p>Connecting a widget refreshes only that sector metric. Embedded charts, answers and exports keep their previous values.</p></div>}
           {current.kind === 'metric' &&
             info.reviews
               .filter((x) => x.linked)

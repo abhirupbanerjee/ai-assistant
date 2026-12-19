@@ -12,9 +12,20 @@ function solutionEngine(model) {
   const select = (list, scope, period) =>
     list.filter((x) => x.period === period && (scope === 'Sector' || x.entity === scope));
   const days = (a) => Math.max(0, (Date.parse(a.asOf) - Date.parse(a.due)) / 86400000);
-  function calculate(key, scope = 'Sector', period = last, loss = 0) {
+  function calculate(key, scope = 'Sector', period = last, loss = 0, precise = false) {
+    const round = (n) => (precise ? n : Math.round(n * 10000) / 10000);
     const m = metrics.find((x) => x.id === key);
     if (!m || !periods.includes(period) || !(scope === 'Sector' || entities.includes(scope))) return null;
+    const batch = model.batches?.find((b) => b.period === period);
+    if ((m.fields.join('/') === 'timely/expected' || m.fields.join('/') === 'received/expected') && !batch)
+      return null;
+    if (
+      model.batches &&
+      (!batch?.complete ||
+        !Number.isFinite(Date.parse(batch.observed)) ||
+        (m.fields.includes('timely') && !batch.cutoff))
+    )
+      return null;
     const rows = select(model.rows, scope, period);
     if (rows.length !== (scope === 'Sector' ? entities.length : 1)) return null;
     const [a, b] = m.fields;
@@ -58,8 +69,18 @@ function solutionEngine(model) {
   }
   function ask(question, scope = 'Sector', period = last, previous) {
     let q = question.toLowerCase().trim().replace(/\s+/g, ' ');
-    const mentioned = entities.filter((x) => q.includes(x.toLowerCase()));
+    const tokens = new Set(q.match(/\b[a-z][a-z0-9_]*\b/g) || []);
+    const explicit = metrics.filter((m) => tokens.has(m.id.toLowerCase()));
+    const named = explicit[0] || metrics.find((m) => q.includes(m.name.toLowerCase()));
+    const mentioned = entities.filter((x) =>
+      (' ' + q.replace(/[?,.!]/g, ' ') + ' ').includes(' ' + x.toLowerCase() + ' '),
+    );
     const requested = periods.filter((p) => q.includes(p.toLowerCase()));
+    const short = (q.match(/\bq[1-4]\b(?!\s+\d{4})/g) || []).map((x) =>
+      periods.filter((p) => p.toLowerCase().startsWith(x + ' ')),
+    );
+    for (const choices of short)
+      if (choices.length === 1 && !requested.includes(choices[0])) requested.push(choices[0]);
     const ranking =
       /highest|lowest|worst|best|largest|smallest|most |least |rank|top |weakest|strongest/.test(q);
     const compare =
@@ -70,7 +91,8 @@ function solutionEngine(model) {
       ranking ||
       compare ||
       mentioned.length > 1 ||
-      /sector|system.wide|all (banks|returns|institutions)|which (bank|institution)/.test(q);
+      (!mentioned.length && /sector/.test(q)) ||
+      /system.wide|all (banks|returns|institutions)|which (bank|institution)/.test(q);
     const entity = global ? 'Sector' : mentioned[0] || scope;
     const p = requested.at(-1) || period;
     const rows = select(model.rows, entity, p);
@@ -89,8 +111,29 @@ function solutionEngine(model) {
     const missing = (why) => reply('Missing data. ' + why, undefined, 'Catalogue', 'missing');
     if (!entities.includes(scope) && scope !== 'Sector')
       return reply('This comparison is outside the authorized scope.', undefined, 'Overview', 'restricted');
-    if (/\b(by (island|country|region|geography|province|city)|geographic(?:al)?|nassau|grand bahama|freeport|new providence)\b/.test(q) && !mentioned.length)
-      return reply('Geographic breakdown is unavailable for this scope.', undefined, 'Overview', 'unsupported');
+    if (
+      /\b(by (island|country|region|geography|province|city)|geographic(?:al)?|nassau|grand bahama|freeport|new providence|abaco|eleuthera|andros|exuma|bimini|cat island|long island)\b/.test(
+        q,
+      )
+    )
+      return reply(
+        'Geographic breakdown is unavailable for this scope.',
+        undefined,
+        'Overview',
+        'unsupported',
+      );
+    if (short.some((list) => list.length !== 1))
+      return missing('Specify a unique quarter and year from the available periods.');
+    if ([...tokens].some((x) => /^k\d+$/.test(x) && !metrics.some((m) => m.id.toLowerCase() === x)))
+      return missing('Unknown metric ID.');
+    if (explicit.length > 1) {
+      if (requested.length > 1 || mentioned.length > 1)
+        return missing('Select one period and population for this comparison.');
+      return reply(
+        explicit.map((m) => m.id + ' ' + m.name + ' ' + show(m.id)).join(' · ') + ' · ' + entity + ' · ' + p,
+        explicit[0].id,
+      );
+    }
     const pairs = entities.map((e) => [e, e.toLowerCase()]);
     if (
       (q.match(/\bbank [a-z]\b/g) || []).some((x) => !pairs.some((a) => x === a[1])) ||
@@ -99,16 +142,16 @@ function solutionEngine(model) {
       return reply('This comparison is outside the authorized scope.', undefined, 'Overview', 'restricted');
     if ((q.match(/\bq[1-4] \d{4}\b/g) || []).some((x) => !periods.some((y) => x === y.toLowerCase())))
       return missing('No observations for that period.');
-    if (/liquidity coverage|\blcr\b/.test(q))
+    if (!named && /liquidity coverage|\blcr\b/.test(q))
       return missing(
         'High-quality liquid assets and 30-day net cash outflows are required for LCR. Liquid assets as a share of assets is a different measure.',
       );
-    if (/provision|reserve coverage/.test(q))
+    if (!named && /provision|reserve coverage/.test(q))
       return missing(
         'Comparable loan loss provisions and non-performing loans are required for both periods.',
       );
     const actions = select(model.actions, entity, p);
-    if (/aml|money laundering|reviews? backlog/.test(q)) {
+    if (!named && /aml|money laundering|reviews? backlog/.test(q)) {
       const reviews = actions.filter((a) => a.kind === 'AML' && days(a) > 0);
       return actions.length
         ? reply(
@@ -120,7 +163,7 @@ function solutionEngine(model) {
           )
         : missing('No review register for ' + p);
     }
-    if (/supervis|action|remediat|restoration|follow.up|doing about/.test(q)) {
+    if (!named && /supervis|action|remediat|restoration|follow.up|doing about/.test(q)) {
       return actions.length
         ? reply(
             actions
@@ -146,7 +189,7 @@ function solutionEngine(model) {
           )
         : missing('No action register for ' + p);
     }
-    if (/filing|returns?|submiss|on.time|punctual/.test(q)) {
+    if (!named && /filing|returns?|submiss|on.time|punctual/.test(q)) {
       const files = select(model.filings, entity, p),
         rate = value('K094');
       if (rate == null)
@@ -170,7 +213,6 @@ function solutionEngine(model) {
       );
     }
     const bank = metric('K021')?.fields[0] === 'capital';
-    const named = metrics.find((m) => q.includes(m.id.toLowerCase()) || q.includes(m.name.toLowerCase()));
     // A peer comparison changes the entity scope. Keep the preceding measure
     // unless the user explicitly names another one.
     const follow =

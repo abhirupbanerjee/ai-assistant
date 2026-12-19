@@ -1,20 +1,23 @@
 'use client';
 import {useMemo,useState} from 'react';
 import {compare,type Detail,type Finding,type Project} from '@/lib/dev/review';
+import {checkSummary} from '@/lib/site-hosting/checks';
+import {CheckDetails} from './RecordedCheck';
 import {button,panel} from './shared';
 const heading='text-xs font-semibold uppercase tracking-widest text-slate-500';
 export function Checks({project}:{project:Project}) {
-  const {items,partial,unavailable}=project.checks;
+  const {items,partial}=project.checks;
   return <section className={panel+' space-y-3 p-4'}>
     <h3 className="font-semibold">Recorded checks</h3>
-    <p className="break-all text-xs text-slate-500">Results for {project.head}. Dev has not run any tests.</p>
-    {items.map((check,i)=><div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2" key={i}>
-      <span className="min-w-0 break-words">{check.name}</span>
-      <span className={'rounded-md px-2 py-1 text-xs font-medium '+(['success','passed'].includes(check.status)?'bg-emerald-50 text-emerald-800':
-        ['failure','failed','timed_out'].includes(check.status)?'bg-rose-50 text-rose-800':'bg-slate-100')}>{check.status.replaceAll('_',' ')}</span>
-    </div>)}
-    {unavailable?<p>Check history unavailable. Verify provider permissions.</p>:!items.length?<p>No recorded checks for this revision.</p>:null}
+    <p className="break-all text-xs text-slate-500">Results for {project.head}. {checkSummary(project.checks)}</p>
+    {items.map((check,i)=><CheckDetails key={project.head+i} check={check}/>)}
     {partial && <p>Showing the first 50 checks.</p>}
+    {!!project.documents?.length&&<h4 className="font-semibold">Linked project file reviews</h4>}
+    {project.documents?.map(({name,revision,report},i)=><details key={report.digest+i}>
+      <summary>{name} v{revision} · {report.results.filter(r=>r.status==='passed').length} of {report.results.length} passed</summary>
+      <code className="break-all">{report.digest}</code>
+      {report.results.map((r,j)=><p key={j}>{r.name} · {r.status} · {r.detail}</p>)}
+    </details>)}
   </section>;
 }
 

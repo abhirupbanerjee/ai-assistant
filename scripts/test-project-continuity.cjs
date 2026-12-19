@@ -1,5 +1,5 @@
 // Explicit disposable local database only. Run with node -r tsx/cjs.
-const { migrateProjectSearch } = require('../src/lib/db/project-search-migration');
+const { migrateProjectSearch,migrateProjectDelivery } = require('../src/lib/db/project-search-migration');
 const { processIndex, maintainIndex } = require('../src/lib/projects/indexer');
 const { Pool } = require('pg');
 const { Kysely, PostgresDialect, sql } = require('kysely');
@@ -87,6 +87,7 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
       db,
     );
     await migrateProjectSearch(db);
+    await migrateProjectDelivery(db);
     await migrateProjectSearch(db);
     const a = await actorScope(db, 1);
     const p = await create(db, a, 'Test', 'a');
@@ -305,6 +306,10 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
       'Using only this private project, identify K052 and calculate it for each bank and the sector in Q3 2026';
     const readFacts = (dev) => collect(db, a, 'b', question, resolve, undefined, { dev, sites: true });
     assert.equal((await readFacts(false)).workbookFacts, undefined);
+    const draftFacts=await readFacts(true);
+    assert.equal(draftFacts.workbookFacts,undefined);
+    assert.ok(!draftFacts.evidence.some(e=>e.quote?.includes('K052')));
+    await sql`UPDATE project_designs SET approved=now() WHERE project=${p.id} AND revision=1`.execute(db);
     const found = await readFacts(true);
     assert.equal(found.workbookFacts?.documentId, 'project:' + file.id);
     assert.equal(found.workbookFacts.checks[0].expected, 4.8);
@@ -570,6 +575,7 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
       }
     }
     await require('./check-project-definitions.cjs')(db,a);
+    await require('./check-bfiu.cjs')(db,a);
     await sql`UPDATE organization_memberships SET status='removed' WHERE user_id=1`.execute(db);
     await assert.rejects(authorize(db, await actorScope(db, 1), p.id));
     console.log(

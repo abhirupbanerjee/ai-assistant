@@ -4,7 +4,7 @@ import type { Store } from './context';
 import { integrated } from './flags';
 import { BrowserPolicyError } from '../browser/routing';
 import engine from '../../../public/solution-engine';
-import type { Solution } from './model';
+import { orderedPeriods, type Solution } from './model';
 
 // Recheck the project and source at scheduling, claim and completion. Web page text is never a metric input.
 export async function monitorCheck(db: Store, id: string) {
@@ -38,11 +38,21 @@ export async function monitorCheck(db: Store, id: string) {
   const invalid = () =>
     new BrowserPolicyError('Review the project definition and reapprove the CHAMP binding.');
   if (rows.length !== 1 || !item.valid || !item.model) throw invalid();
-  const period = item.model.periods.at(-1)!;
+  const period = orderedPeriods(item.model.periods).at(-1)!;
+  const batch = item.model.batches?.find((b) => b.period === period);
+  if (batch && (!batch.complete || Date.parse(batch.observed) > Date.now())) throw invalid();
+  const expected = item.model.tests.find(
+    (t) => t.metric === item.metric && t.entity === 'Sector' && t.period === period,
+  );
+  if (!expected || expected.expected !== engine(item.model).calculate(item.metric, 'Sector', period))
+    throw invalid();
   const value = engine(item.model).calculate(item.metric, 'Sector', period);
   if (value === null || !Number.isFinite(value)) throw invalid();
-  const breach = item.operator === 'above' ? value > item.threshold : value < item.threshold;
+  const precise = engine(item.model).calculate(item.metric, 'Sector', period, 0, true);
+  if (precise == null || !Number.isFinite(precise)) throw invalid();
+  const breach = item.operator === 'above' ? precise > item.threshold : precise < item.threshold;
   return {
+    observed: item.model.batches?.find((b) => b.period === period)?.observed,
     alias: item.alias,
     version: item.version,
     period,

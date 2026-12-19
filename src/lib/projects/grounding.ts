@@ -10,7 +10,10 @@ export function metricFacts(model: Solution, query: string) {
   const matched = model.metrics.filter(
     (m) => tokens.has(m.id.toLowerCase()) || (m.name.length >= 5 && text.includes(m.name.toLowerCase())),
   );
-  const periods = model.periods.filter((p) => text.includes(p.toLowerCase()));
+  const short = text.match(/\bq[1-4]\b(?!\s+\d{4})/g) ?? [];
+  const periods = model.periods.filter(
+    (p) => text.includes(p.toLowerCase()) || short.some((q) => p.toLowerCase().startsWith(q + ' ')),
+  );
   if (!matched.length || matched.length > 3 || periods.length !== 1) return;
   const fields = [...new Set(matched.flatMap((m) => m.fields))];
   if (!fields.length || matched.some((m) => !['ratio', 'sum', 'max', 'mean', 'gap'].includes(m.op))) return;
@@ -22,6 +25,7 @@ export function metricFacts(model: Solution, query: string) {
   if (rows.length !== model.entities.length) return;
   const facts = {
     period: periods[0],
+    batch: model.batches?.find((b) => b.period === periods[0]),
     metrics: matched.map((m) => {
       const n = model.metrics.indexOf(m) + 2;
       return { range: `Metrics!A${n}:E${n}`, id: m.id, name: m.name, unit: m.unit, calculation: formula(m) };

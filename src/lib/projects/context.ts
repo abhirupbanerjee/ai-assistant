@@ -1,4 +1,5 @@
-import {definitionContext} from './definitions';
+import {verify} from './acceptance';
+import {integrated,definitionContext} from './definitions';
 import { compactCells, metricFacts } from './grounding';
 import type { Solution } from './model';
 import { linkedWork, type WorkAccess } from './provenance';
@@ -49,6 +50,7 @@ export type Item = {
   digest?: string;
   pinned?: boolean;
   alternatives?: number;
+  designSource?:boolean;
 };
 const unrestricted = (alias: string) =>
   sql`NOT EXISTS (SELECT 1 FROM thread_source_policies sp WHERE sp.thread_id=${sql.ref(alias + '.id')} AND (sp.policy::jsonb->>'mode') IS DISTINCT FROM 'auto')`;
@@ -94,6 +96,7 @@ export async function inventory(db: Store, a: Actor, thread: string) {
   if (project) {
     const saved =
       await sql<Item>`SELECT 'project:'||id AS "documentId",name AS filename,size,revision,created,digest,
+ (f.design_revision IS NOT NULL OR EXISTS(SELECT 1 FROM project_designs d WHERE d.project=f.project AND d.workbook=f.id)) AS "designSource",
  (SELECT state FROM project_index_jobs WHERE file_id=f.id) AS "indexState",
  EXISTS(SELECT 1 FROM project_preferences WHERE file=f.id) AS pinned
  FROM current_project_files f WHERE project=${project.id} AND lower(name) ~ '[.](xlsx|docx|pptx|pdf|txt|csv|md|json)$' ORDER BY created DESC,name LIMIT 1000`.execute(
@@ -115,7 +118,13 @@ export async function chatFiles(ctx: RequestContext) {
   const db = await (await import('../db/kysely')).getReadyDb();
   const a = await actorScope(db, ctx.projectOwner);
   if (a.org !== (ctx.organizationId ?? null)) return { items: [] as Item[] };
-  return inventory(db, a, ctx.threadId);
+  const scope=await inventory(db,a,ctx.threadId);
+  if(scope.project&&scope.items.some(i=>i.designSource)&&!/\b(?:review|inspect|check)\b.*\bdraft\b/i.test(ctx.userMessage||'')){
+    const work=await linkedWork(db,scope.project);
+    if(!work?.design?.approved||work.design.stale||integrated()&&!ctx.projectEvidence?.workbookFacts)
+      scope.items=scope.items.filter(i=>!i.designSource);
+  }
+  return scope;
 }
 
 export async function extractLocal(data: Buffer, name: string) {
@@ -518,16 +527,23 @@ export async function collect(
   const source = evidence.find(
     (e) => e.sourceVersion && e.sourceVersion === design?.digest && e.documentId.startsWith('project:'),
   );
-  if (project && source && design && !design.stale && /\d/.test(query)) {
+  if (project && source && design && design.approved && !design.stale && /\d/.test(query)) {
     const {
       rows: [current],
     } = await sql<{ model: Solution }>`SELECT d.model FROM project_designs d
       JOIN current_project_files f ON f.id=d.workbook AND f.project=d.project AND f.digest=d.digest
-      WHERE d.project=${project.id} AND d.revision=${design.revision} AND d.digest=${source.sourceVersion}
+      WHERE d.approved IS NOT NULL AND d.project=${project.id} AND d.revision=${design.revision} AND d.digest=${source.sourceVersion}
       AND f.id=${source.documentId.slice(8)}::uuid`.execute(db);
     if (current) {
       const facts = metricFacts(current.model, query);
-      if (facts && !definitions.some(r=>r.status!=='approved')) workbookFacts = { documentId: source.documentId, ...facts };
+      if (facts && verify(current.model).passed && (!integrated() || facts.metrics.every(m=>definitions.some(r=>r.alias===m.id.toUpperCase() && r.status==='approved' && r.digest===design.digest)))) workbookFacts = { documentId: source.documentId, ...facts };
+    }
+  }
+  if(project && (!design?.approved || design.stale || (integrated()&&!workbookFacts))){
+    for(const item of evidence)if(chosen.some(i=>i.documentId===item.documentId&&i.designSource)){
+      item.quote=/\b(?:review|inspect|check)\b.*\bdraft\b/i.test(query)
+        ? 'Unverified draft. Do not use for scoring. '+(item.quote||'')
+        : 'No current verified calculation. Review the design, tests and definition mappings.';
     }
   }
   // Drop even cached results if a link, selected-source policy, membership,

@@ -1,0 +1,11 @@
+K05 in Q2 Sector · TPR window coverage · Q3 2026 80% · K05
+K05 in Q4 Sector · TPR window coverage · Q3 2026 80% · K05
+K05 in Q4 2026 Missing data. No observations for that period.
+K05 for Gaming by geography Gaming · TPR window coverage · Q3 2026 50% · K05
+K050 Sector · TPR window coverage · Q3 2026 80% · K05
+K05 and K06 Sector · TPR window coverage · Q3 2026 80% · K05
+K05 for Gaming in Q2 2026 Gaming · TPR window coverage · Q2 2026 75% · K05
+K05 for the gaming sector in Q2 2026 Sector · TPR window coverage · Q2 2026 90% · K05
+K05 for Abaco? Sector · TPR window coverage · Q3 2026 80% · K05
+K05 on time? Missing data. Timing requires expected filings, due dates and undisputed receipt records.
+SQLite preview CRUD, re-open, separate users, next revision and live isolation passed.

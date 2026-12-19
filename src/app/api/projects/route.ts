@@ -1,4 +1,4 @@
-import {integrated,propose,decide,impactReport,bindReview,defaults,terms,active,bind} from '@/lib/projects/definitions';
+import {integrated,inspectCatalogue,propose,decide,impactReport,bindReview,defaults,terms,active,bind} from '@/lib/projects/definitions';
 import {schedules,bindMonitor} from '@/lib/projects/monitor';
 import { sql } from 'kysely';
 import { randomUUID } from 'node:crypto';
@@ -118,7 +118,7 @@ async function handle(request: Request) {
         models:(await (await import('@/lib/chat-models')).getChatModels()).map(m=>m.id),
         schedules: await schedules(db,p)
       }:undefined;
-      return json({ ...(await details(db, a, id, dev, !!scope?.sites)), integration, available, dev, prototypes, draftBlock });
+      return json({ ...(await details(db, a, id, dev, !!scope?.sites)), integration, available, dev, prototypes, draftBlock, handover:process.env.PROJECT_HANDOVER_ENABLED==='true', github:process.env.PROJECT_HANDOVER_GITHUB==='true'&&!!(scope?.git||scope?.createOwners.length),drive:process.env.PROJECT_HANDOVER_DRIVE==='true',onedrive:process.env.PROJECT_HANDOVER_ONEDRIVE==='true' });
     }
     const action = label.parse(args.action);
     if (action === 'check') {
@@ -136,6 +136,17 @@ async function handle(request: Request) {
     }
     const version = number.parse(args.version);
     if (version !== p.version) throw stale();
+    if(action==='packagePreview'||action==='packageDeliver'){
+      if(process.env.PROJECT_HANDOVER_ENABLED!=='true')throw missing();
+      const {delivery}=await import('@/lib/projects/delivery');
+      return await delivery(db,p,args,request,scope,headers);
+    }
+    if(action==='reviewFile'){
+      const {runReview}=await import('@/lib/projects/file-review');
+      const file=await getFile(db,p,uuid.parse(args.file));
+      return json(await runReview(db,file,request.signal));
+    }
+    if(integrated() && action==='inspectCatalogue')return json(await inspectCatalogue(db,p,args.file));
     const created: { site: string; revision: string }[] = [];
     const result = await change(db, a, id, version, action, async (tx) => {
       if(integrated()){
@@ -144,6 +155,7 @@ async function handle(request: Request) {
         switch(action){
           case 'proposeDefinitions':
             if(args.design&&!dev)throw missing();
+            if(!args.design && (await inspectCatalogue(tx,p,args.file)).digest!==args.reviewedDigest)throw stale();
             return propose(tx,p,args);
           case 'resolveConflict':
           case 'approveDefinitions':return decide(tx,p,args);
@@ -276,6 +288,7 @@ async function handle(request: Request) {
             const raw =
               args.example === 'pilot'
                 ? pilot(seed)
+                : args.example==='bfiu' ? (await import('@/lib/projects/bfiu')).bfiu()
                 : args.example === 'operations'
                   ? operations(seed)
                   : args.model;
@@ -339,7 +352,7 @@ async function handle(request: Request) {
             head: string;
             subdomain: string;
             refresh_deck: boolean;
-            report: { purpose?:'pitch'|'review';passed: boolean; screens: { width: number; file: string }[] } | null;
+            report: { purpose?:import('@/lib/projects/deck').Purpose;passed: boolean; screens: { width: number; file: string }[] } | null;
           }>`SELECT x.head,s.subdomain,x.report,x.refresh_deck FROM project_sites x JOIN site_projects s ON x.site=s.id
  WHERE x.project=${id} AND x.site=${site} AND x.revision=${d.revision} AND x.required AND x.head=s.draft_revision AND s.owner_id=${user} AND NOT s.deleting`.execute(
             tx,
@@ -373,7 +386,7 @@ async function handle(request: Request) {
           }
           if (action === 'deck' && target.report?.passed) {
             const { buildDeck } = await import('@/lib/projects/refresh');
-            return buildDeck(tx, p, d, site, target.head, request.signal,z.enum(['pitch','review']).optional().parse(args.purpose));
+            return buildDeck(tx, p, d, site, target.head, request.signal,z.enum(['pitch','review','solution','performance']).optional().parse(args.purpose));
           }
           throw missing();
         }

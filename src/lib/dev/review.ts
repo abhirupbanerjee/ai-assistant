@@ -24,7 +24,8 @@ export type Entry={path:string;sha:string;size:number;mode?:string};
 export type ProjectData=Pin & {
   version?:number;
   name:string;title:string;before:Entry[];after:Entry[];
-  checks:{items:{name:string;status:string}[];unavailable?:boolean;partial?:boolean};
+  documents?:{name:string;revision:number;report:import('../projects/file-review').FileReview}[];
+  checks:{items:import('../site-hosting/checks').RecordedCheck[];unavailable?:boolean;partial?:boolean};
   pulls:{number:number;title:string}[]|null;
 };
 export type FileData=Pin & {path:string;previous:string|null;current:string|null};

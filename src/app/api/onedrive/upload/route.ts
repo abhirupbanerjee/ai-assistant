@@ -270,6 +270,7 @@ export async function POST(request: NextRequest) {
     mimeType,
     contentBase64,
   };
+  payload.conflictBehavior=body.conflictBehavior==='rename'?'rename':body.conflictBehavior==='replace'&&body.confirmReplace===true?'replace':'fail';
   if (folderName !== undefined) payload.folderName = folderName;
 
   const url = `${CONNECTOR_BASE_URL}/ms_drive_upload_file`;

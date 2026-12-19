@@ -142,20 +142,26 @@ export async function buildDeck(
       review.issues.push(...final.issues);
     }
   }
+  const title=purpose==='solution'?'Solution design and architecture':purpose==='performance'?'Performance and KPI architecture':'Executive review';
   const deck = await saveFile(
     tx,
     p,
-    review.passed ? 'Executive review.pptx' : 'Executive review draft.pptx',
+    title+(review.passed?'.pptx':' draft.pptx'),
     bytes,
     origin,
     d.revision,
   );
-  if (review.passed && pdf) await saveFile(tx, p, 'Executive review.pdf', pdf, origin, d.revision);
+  const {saveReview}=await import('./file-review');
+  await saveReview(tx,deck.id,{digest:deck.digest,policy:1,head,source:d.digest,verified:review.passed&&review.verified==='render'&&!!pdf,results:[
+    {name:'Presentation and source review',status:review.passed?'passed':'failed',detail:review.passed?review.pages+' pages · '+review.verified:review.issues.slice(0,10).join(' · ')},
+    ...review.repairs.map((detail,i)=>({name:'Repair '+(i+1),status:'passed' as const,detail}))
+  ]});
+  if (review.passed && pdf) await saveFile(tx, p, title+'.pdf', pdf, origin, d.revision);
 
   await saveFile(
     tx,
     p,
-    'Presentation review.json',
+    title==='Executive review'?'Presentation review.json':title+' review.json',
     Buffer.from(
       JSON.stringify(
         { deck: deck.digest, source: d.source, site: head, purpose, screenshot: shotFile.digest, ...review },
