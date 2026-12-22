@@ -1,5 +1,6 @@
 'use client';
 
+import { useDesktopChat } from './DesktopChat';
 import { usePhoneChat } from '@/components/mobile/PhoneChat';
 import BotIcon from '@/components/ui/BotIcon';
 import { Copy, Check, Ellipsis } from 'lucide-react';
@@ -288,6 +289,8 @@ interface MessageBubbleProps {
 
 const MessageBubble = memo(function MessageBubble({ message, isStreaming = false, onRegenerate, onRegenerateWithModel, onFork, onEdit, threadId, showSources = true, showCitationTrajectory = true, query, workspaceId, onOpenCanvas }: MessageBubbleProps) {
   const phone = usePhoneChat();
+  const desktop = useDesktopChat();
+  const identity = phone || desktop;
   const [copied, setCopied] = useState(false);
   const [more, setMore] = useState(false);
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
@@ -383,7 +386,7 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
   return (
     <div data-message className={`flex ${isUser ? 'justify-end' : 'justify-start'} mb-4 group message-enter`}>
       <div
-        className={phone ? (isUser
+        className={identity ? (isUser
           ? 'max-w-[90%] rounded-[20px] rounded-br-md bg-blue-50 px-4 py-3 text-slate-900'
           : 'w-full min-w-0 py-1 text-slate-900') : `max-w-full sm:max-w-[80%] rounded-2xl px-4 py-3 ${
           isUser
@@ -391,8 +394,8 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
             : 'bg-gray-100 text-gray-900'
         }`}
       >
-        {phone && !isUser && <div className="mb-2 flex items-center gap-1.5 font-semibold">
-          <BotIcon iconKey={phone.icon} size={23} className="text-blue-600"/>{phone.brand}
+        {identity && !isUser && <div className="mb-2 flex items-center gap-1.5 font-semibold">
+          <BotIcon iconKey={identity.icon} size={23} className="text-blue-600"/>{identity.brand}
         </div>}
         {/* Thinking/reasoning block from think-tag models (Qwen3, QwQ, DeepSeek-R1) */}
         {effectiveThinking && (
@@ -551,8 +554,9 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
         {/* Generated Documents */}
         {message.generatedDocuments && message.generatedDocuments.length > 0 && (
           <div className="mt-2 space-y-2">
-            {message.generatedDocuments.map((doc, i) => phone && onOpenCanvas && ['docx','pptx'].includes(buildDocCanvasItem(doc).artifactType) ? (
-              <PhoneFileRow key={doc.id} doc={doc} open={()=>onOpenCanvas(buildDocCanvasItem(doc))}/>
+            {message.generatedDocuments.map((doc, i) => identity && onOpenCanvas && ['docx','pptx'].includes(buildDocCanvasItem(doc).artifactType) ? (
+              phone ? <PhoneFileRow key={doc.id} doc={doc} open={()=>onOpenCanvas(buildDocCanvasItem(doc))}/>
+                : <DocumentResultCard key={doc.id} compact document={doc} onOpenCanvas={onOpenCanvas}/>
             ) : (
               <CollapsibleArtifactCard
                 key={doc.id}
@@ -736,7 +740,7 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
         {phone && isUser && !isStreaming && threadId && !workspaceId && message.id &&
           <SendToDev id={message.id} text={message.content}/>}
         {(!phone || more) && <>
-        <div className={`flex items-center justify-between gap-2 mt-2 ${isUser ? 'text-white/70' : 'text-gray-500'}`}>
+        <div className={`flex items-center justify-between gap-2 mt-2 ${isUser && !desktop ? 'text-white/70' : 'text-gray-500'}`}>
           <span className="text-xs">{formatTime(message.timestamp)}</span>
           {threadId && !workspaceId && message.id && !isStreaming && <SendToDev id={message.id} text={message.content}/>}
           {!isUser && !isStreaming && message.metadata && (

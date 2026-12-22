@@ -4,6 +4,7 @@ import { MessageSquare, Image as ImageIcon, X, Send } from 'lucide-react';
 import type { ArtifactComment } from '@/types';
 
 interface CommentSidebarProps {
+  slides?: boolean;
   comments: ArtifactComment[];
   onRemove: (commentId: string) => void;
   onSendAll: () => void;
@@ -16,7 +17,7 @@ function truncate(text: string, maxLength: number) {
 }
 
 export default function CommentSidebar({
-  comments,
+  comments, slides,
   onRemove,
   onSendAll,
   onClose,
@@ -58,7 +59,7 @@ export default function CommentSidebar({
                   )}
                   {comment.persisted && <p className="text-xs text-gray-500">Saved · {comment.kind}</p>}
                   {comment.pageNumber && (
-                    <p className="mt-1 text-xs text-gray-400">Page {comment.pageNumber}</p>
+                    <p className="mt-1 text-xs text-gray-400">{slides ? 'Slide' : 'Page'} {comment.pageNumber}</p>
                   )}
                 </div>
                 <button

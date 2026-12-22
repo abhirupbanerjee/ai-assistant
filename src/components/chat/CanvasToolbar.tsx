@@ -12,6 +12,7 @@ interface CanvasToolbarProps {
   hasPrev?: boolean;
   hasNext?: boolean;
   indexText?: string;
+  filePicker?: { items: ArtifactCanvasItem[]; index: number; navigate: (index: number) => void };
   onPrev?: () => void;
   onNext?: () => void;
   commentCount?: number;
@@ -36,6 +37,7 @@ export default function CanvasToolbar({
   hasPrev = false,
   hasNext = false,
   indexText,
+  filePicker,
   onPrev,
   onNext,
   commentCount = 0,
@@ -132,9 +134,15 @@ export default function CanvasToolbar({
             </button>
           </div>
         )}
-        <h3 className="text-sm font-medium text-gray-900 truncate" title={title}>
-          {title}
-        </h3>
+        {filePicker ? (
+          <select aria-label="Switch file" title={title} value={filePicker.index}
+            className="min-w-0 flex-1 truncate rounded-lg bg-slate-50 p-1.5 text-sm font-medium text-gray-900 hover:bg-slate-100"
+            onChange={event => filePicker.navigate(Number(event.target.value))}>
+            {filePicker.items.map((item, i) => <option key={i} value={i}>{item.title}</option>)}
+          </select>
+        ) : (
+          <h3 className="text-sm font-medium text-gray-900 truncate" title={title}>{title}</h3>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-1">

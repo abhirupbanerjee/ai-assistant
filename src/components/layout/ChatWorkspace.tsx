@@ -1,5 +1,6 @@
 'use client';
 
+import { useDesktopChat } from '@/components/chat/DesktopChat';
 import { useState, useEffect, useCallback, useRef, useMemo, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import type { ReaderPosition } from '@/components/mobile/PhoneReader';
@@ -73,6 +74,7 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
   const [globalWelcome, setGlobalWelcome] = useState<WelcomeConfig>({});
   const [globalStarterPrompts, setGlobalStarterPrompts] = useState<StarterPrompt[]>([]);
   const phone = usePhoneChat();
+  const desktop = !!useDesktopChat();
   const isMobile = useIsMobile();
   const mobileMenu = useMobileMenuOptional();
   const closeMenus = mobileMenu?.closeAllMenus;
@@ -92,7 +94,7 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
   },[visible,searchParams,openCanvas]);
 
   const [pendingArtifactComments, setPendingArtifactComments] = useState<ArtifactComment[]>([]);
-  // A phone comment can remain attached while the viewport changes. Keep
+  // A draft comment can remain attached while the viewport changes. Keep
   // ownership with that thread until sent or removed, even after rotation.
   const [commentThread, setCommentThread] = useState<string>();
 
@@ -109,8 +111,10 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
   const previousThread = useRef(activeThread?.id);
   useEffect(() => {
     if (previousThread.current !== activeThread?.id && canvasState.mode === 'browser') closeBrowserSession();
+    if (desktop && previousThread.current !== activeThread?.id && canvasState.mode === 'canvas'
+        && ['docx','pptx'].includes(canvasState.artifact?.artifactType ?? '')) canvasState.closeCanvas();
     previousThread.current = activeThread?.id;
-  }, [activeThread?.id, canvasState.mode, closeBrowserSession]);
+  }, [activeThread?.id, desktop, canvasState.mode, canvasState.artifact, canvasState.closeCanvas, closeBrowserSession]);
 
   // Swipe gestures for mobile navigation
   useSwipeGesture({
@@ -270,6 +274,11 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
     return items;
   }, [artifactsData.generatedDocs, artifactsData.generatedImages, artifactsData.generatedPodcasts, artifactsData.generatedDiagrams, artifactsData.uploads]);
 
+  // Update the picker as files arrive without replacing the open reader.
+  const current = canvasState.artifact;
+  const liveFiles = desktop && current && ['docx', 'pptx'].includes(current.artifactType)
+    && viewableCanvasSiblings.some(item => item.artifactId === current.artifactId && item.source?.kind === current.source?.kind);
+
   // Keep a ref to the latest siblings so handleOpenCanvas identity stays stable
   // and MessageBubble memoization isn't invalidated every time a new artifact is generated.
   const viewableCanvasSiblingsRef = useRef(viewableCanvasSiblings);
@@ -288,9 +297,9 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
   }, [openCanvas]);
 
   const handleSendComments = useCallback((comments: ArtifactComment[]) => {
-    if (phoneActive) setCommentThread(activeThread?.id);
+    if (phoneActive || desktop) setCommentThread(activeThread?.id);
     setPendingArtifactComments(prev => [...prev, ...comments.filter(comment => !prev.some(existing => existing.commentId === comment.commentId))]);
-  }, [phoneActive, activeThread?.id]);
+  }, [phoneActive, desktop, activeThread?.id]);
 
   const handleRemoveArtifactComment = useCallback((commentId: string) => {
     setPendingArtifactComments(prev => prev.filter(c => c.commentId !== commentId));
@@ -456,15 +465,16 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
                 <ArtifactCanvas
                   artifact={canvasState.artifact}
                   onClose={canvasState.closeCanvas}
-                  positions={phone ? positions : undefined}
+                  positions={phone || desktop ? positions : undefined}
                   onSwitchFile={phone ? () => {
                     canvasState.closeCanvas();
                     mobileMenu?.openArtifactsMenu();
                   } : undefined}
                   threadId={artifactsData.threadId}
-                  siblings={canvasState.siblings}
-                  onNavigate={canvasState.navigateTo}
+                  siblings={liveFiles ? viewableCanvasSiblings : canvasState.siblings}
+                  onNavigate={liveFiles ? i => handleOpenCanvas(viewableCanvasSiblings[i]) : canvasState.navigateTo}
                   onSendComments={handleSendComments}
+                  onDetachComment={desktop ? handleRemoveArtifactComment : undefined}
                 />
               ) : canvasState.mode === 'browser' && canvasState.browserSessionId ? (
                 <BrowserSessionViewer

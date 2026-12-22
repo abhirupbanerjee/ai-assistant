@@ -1,4 +1,5 @@
 'use client';
+import { useDesktopChat } from '@/components/chat/DesktopChat';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
 import type { PDFDocumentProxy, RenderTask, TextLayer } from 'pdfjs-dist';
@@ -8,6 +9,7 @@ import type { ReaderPosition } from '@/components/mobile/PhoneReader';
 import dynamic from 'next/dynamic';
 import './pdf-preview.css';
 
+const SlideThumbnails = dynamic(()=>import('@/components/mobile/PhoneSlides').then(m=>m.SlideThumbnails), {ssr:false});
 const PhoneSlides = dynamic(()=>import('@/components/mobile/PhoneSlides'), {ssr:false});
 
 interface Props {
@@ -17,6 +19,9 @@ interface Props {
   onPage?: (page: number) => void;
 }
 export default function PdfViewer({artifact,onReady,onPage,position}:Props){
+  const deck = !!useDesktopChat() && !!position;
+  const phoneSlides = !!position && !deck;
+  const [thumbnails, setThumbnails] = useState(false);
   const reader = useRef(position);
   reader.current = position;
   const version = useRef('');
@@ -93,30 +98,32 @@ export default function PdfViewer({artifact,onReady,onPage,position}:Props){
   },[document,page,zoom,width]);
   const navigate=(n:number)=>{window.getSelection()?.removeAllRanges();setPage(n);pageCallback.current?.(n);host.current?.scrollTo({top:0});};
   return <div className="h-full flex flex-col min-h-0">
-    {document && !position && <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b px-2 py-1 text-sm text-slate-700" role="group" aria-label="PDF controls">
+    {document && !phoneSlides && <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b px-2 py-1 text-sm text-slate-700" role="group" aria-label={deck ? 'Slide controls' : 'PDF controls'}>
       <div className="flex items-center gap-1">
-        <button className="rounded p-2 hover:bg-slate-100 disabled:opacity-40" aria-label="Previous PDF page" disabled={page<=1} onClick={()=>navigate(page-1)}><ChevronLeft size={16}/></button>
+        <button className="rounded p-2 hover:bg-slate-100 disabled:opacity-40" aria-label={deck ? 'Previous slide' : 'Previous PDF page'} disabled={page<=1} onClick={()=>navigate(page-1)}><ChevronLeft size={16}/></button>
         <label className="whitespace-nowrap tabular-nums">
-          <input aria-label="PDF page number" className="w-12 border rounded px-1 text-center" type="number" min={1} max={document.numPages} value={page} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=1&&n<=document.numPages)navigate(n);}}/> / {document.numPages}
+          {deck && 'Slide '}<input aria-label={deck ? 'Slide number' : 'PDF page number'} className="w-12 border rounded px-1 text-center" type="number" min={1} max={document.numPages} value={page} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=1&&n<=document.numPages)navigate(n);}}/>{deck ? ' of ' : ' / '}{document.numPages}
         </label>
-        <button className="rounded p-2 hover:bg-slate-100 disabled:opacity-40" aria-label="Next PDF page" disabled={page>=document.numPages} onClick={()=>navigate(page+1)}><ChevronRight size={16}/></button>
+        <button className="rounded p-2 hover:bg-slate-100 disabled:opacity-40" aria-label={deck ? 'Next slide' : 'Next PDF page'} disabled={page>=document.numPages} onClick={()=>navigate(page+1)}><ChevronRight size={16}/></button>
       </div>
       <div className="flex items-center gap-1">
         <button className="rounded p-2 hover:bg-slate-100 disabled:opacity-40" aria-label="Zoom out" disabled={zoom<=0.5} onClick={()=>setZoom(z=>Math.max(.5,z-.25))}><Minus size={16}/></button>
         <button className="rounded px-1 py-1 hover:bg-slate-100" onClick={()=>setZoom(1)}>Fit width</button>
         <button className="rounded p-2 hover:bg-slate-100 disabled:opacity-40" aria-label="Zoom in" disabled={zoom>=2} onClick={()=>setZoom(z=>Math.min(2,z+.25))}><Plus size={16}/></button>
       </div>
+      {deck && <button type="button" aria-pressed={thumbnails} onClick={()=>setThumbnails(value=>!value)}
+        className="rounded px-2 py-1 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-700">Thumbnails</button>}
     </div>}
     {busy&&<p role="status" className="p-2 text-sm">Preparing private preview…</p>}
     {error&&<div role="alert" className="p-4 text-sm text-red-700">{error} <button className="underline" onClick={()=>setAttempt(n=>n+1)}>Retry preview</button></div>}
     {textless&&<p className="p-2 text-xs">No selectable text on this page. General and page comments are available; OCR is not performed.</p>}
     <div ref={host} className="flex-1 min-h-0 overflow-auto bg-gray-100 p-2"
-      style={position && zoom===1 ? {touchAction:'pan-y pinch-zoom'} : undefined}
-      onTouchStart={position ? e=>{
+      style={phoneSlides && zoom===1 ? {touchAction:'pan-y pinch-zoom'} : undefined}
+      onTouchStart={phoneSlides ? e=>{
         const t=e.touches[0];
         swipe.current = e.touches.length===1 && zoom===1 ? {x:t.clientX,y:t.clientY} : undefined;
       } : undefined}
-      onTouchEnd={position ? e=>{
+      onTouchEnd={phoneSlides ? e=>{
         const start=swipe.current;
         swipe.current=undefined;
         if(!start || !document || window.getSelection()?.toString()) return;
@@ -129,13 +136,14 @@ export default function PdfViewer({artifact,onReady,onPage,position}:Props){
         <canvas ref={canvas} aria-label={position ? 'Slide '+page : 'PDF page '+page} role="img"/>
         <div ref={text} className="artifact-pdf-text"/>
       </div>
-      {position && zoom===1 && !busy && transcript && !error &&
+      {phoneSlides && zoom===1 && !busy && transcript && !error &&
         <details key={page} className="mx-2 mt-4 text-sm text-slate-700">
           <summary className="min-h-11 cursor-pointer py-3 font-medium">Slide text</summary>
           <p className="whitespace-pre-line break-words pb-3 text-base">{transcript}</p>
         </details>}
     </div>
-    {document && position && <PhoneSlides doc={document} page={page} navigate={navigate}
+    {document && deck && thumbnails && <SlideThumbnails doc={document} page={page} navigate={navigate}/>}
+    {document && phoneSlides && <PhoneSlides doc={document} page={page} navigate={navigate}
       expanded={zoom!==1} toggle={()=>{setZoom(zoom===1?2:1);host.current?.scrollTo(0,0);}}/>}
   </div>;
 }

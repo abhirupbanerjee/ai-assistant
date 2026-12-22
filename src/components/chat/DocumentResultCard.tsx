@@ -1,7 +1,8 @@
 'use client';
 
+import { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { FileText, FileSpreadsheet, FileCode, Globe, FileArchive, Download, ExternalLink, Eye, Clock, AlertTriangle } from 'lucide-react';
+import { Ellipsis, Presentation, FileText, FileSpreadsheet, FileCode, Globe, FileArchive, Download, ExternalLink, Eye, Clock, AlertTriangle } from 'lucide-react';
 import type { ArtifactCanvasItem, GeneratedDocumentInfo } from '@/types';
 import { buildDocCanvasItem } from '@/lib/artifact-builders';
 
@@ -11,6 +12,7 @@ const SaveToCloudButtons = dynamic(() => import('./SaveToDriveButton').then((m) 
 
 interface DocumentResultCardProps {
   document: GeneratedDocumentInfo;
+  compact?: boolean;
   /**
    * Which outputs table the document id belongs to. Currently always
    * 'thread' — this card is only rendered by MessageBubble (main chat).
@@ -86,7 +88,8 @@ function formatExpiration(expiresAt: string | null): { text: string | null; vari
   return { text: `Expires ${expDate.toLocaleDateString()}`, variant: 'none' };
 }
 
-export default function DocumentResultCard({ document, context = 'thread', onOpenCanvas }: DocumentResultCardProps) {
+export default function DocumentResultCard({ document, context = 'thread', onOpenCanvas, compact }: DocumentResultCardProps) {
+  const [details, setDetails] = useState(false);
   const { text: expirationText, variant: expirationVariant } = formatExpiration(document.expiresAt);
   const isExpired = expirationVariant === 'expired';
   const isWarning = expirationVariant === 'warning';
@@ -109,6 +112,57 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
 
   const outputId = document.id ? Number(document.id) : undefined;
   const isConvertible = document.fileType === 'pptx' || document.fileType === 'docx' || document.fileType === 'xlsx';
+
+  const cloud = !isExpired && outputId !== undefined && !Number.isNaN(outputId) && (
+    <SaveToCloudButtons outputId={outputId} context={context} convertToGoogleFormat={isConvertible}
+      label="Drive" tooltip="Save to Google Drive"/>
+  );
+
+  if (compact) {
+    const deck = buildDocCanvasItem(document).artifactType === 'pptx';
+    const check = document.presentationCheck;
+    const review = document.artifactCheck;
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-2 text-sm">
+        <div className="flex items-center gap-1">
+          <button type="button" disabled={isExpired} onClick={handleOpen} title={document.filename}
+            className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-1 text-left enabled:hover:bg-slate-50 disabled:opacity-60">
+            <span className={'grid size-10 shrink-0 place-items-center rounded-xl '+(deck?'bg-orange-50 text-orange-700':'bg-blue-50 text-blue-700')}>
+              {deck ? <Presentation size={21}/> : <FileText size={21}/>}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate font-semibold text-slate-900">{document.filename}</span>
+              <span className="block text-xs text-slate-600">{deck ? 'PPTX' : 'DOCX'} · {document.fileSizeFormatted}</span>
+            </span>
+          </button>
+          {!isExpired && <button type="button" aria-label={'File actions for '+document.filename} aria-expanded={details}
+            className="grid size-9 shrink-0 place-items-center rounded-full text-slate-600 hover:bg-slate-100 aria-expanded:bg-blue-50"
+            onClick={()=>setDetails(value=>!value)}><Ellipsis size={18}/></button>}
+        </div>
+        {(isExpired || isWarning) && <p className="px-1 text-xs text-amber-800">{expirationText}</p>}
+        {review && <p className="px-1 text-xs text-slate-700 [overflow-wrap:anywhere]">
+          {review.verified ? 'Review passed' : 'Draft · review before sharing'} {review.issue}
+        </p>}
+        {check && <p className="px-1 text-xs text-slate-700 [overflow-wrap:anywhere]">
+          {check.verified ? 'Rendering checked' : 'Draft · review before sharing'}
+          {check.design === 'unavailable' && ' · design review pending'} {check.issue}
+        </p>}
+        {details && !isExpired && <div className="mt-2 space-y-2 border-t p-2 text-xs text-slate-700 [overflow-wrap:anywhere]">
+          {review?.reviewer && <p>Review · {review.reviewer}</p>}
+          {!!review?.corrections && <p>Corrections applied · {review.corrections}</p>}
+          {check?.reviewer && <p>Final review · {check.reviewer} · {check.design}</p>}
+          {!!check?.corrections && <p>Corrections rechecked ({check.corrections})</p>}
+          {!isWarning && expirationText && <p>{expirationText}</p>}
+          <div className="flex flex-wrap items-center gap-2">
+            <a href={document.downloadUrl} download className="flex items-center gap-2 rounded-lg bg-blue-50 px-3 py-2 text-blue-800">
+              <Download size={15}/> Download original
+            </a>
+            {cloud}
+          </div>
+        </div>}
+      </div>
+    );
+  }
 
   return (
     <div className={`document-result rounded-lg border mt-3 ${isExpired ? 'bg-gray-50 border-gray-200 opacity-60' : 'bg-green-50 border-green-200'}`}>
@@ -157,15 +211,7 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
 
         {/* Action buttons */}
         <div className="document-result-actions flex max-w-full flex-wrap items-center gap-2 [&>div]:contents">
-          {!isExpired && outputId !== undefined && !Number.isNaN(outputId) && (
-            <SaveToCloudButtons
-              outputId={outputId}
-              context={context}
-              convertToGoogleFormat={isConvertible}
-              label="Drive"
-              tooltip="Save to Google Drive"
-            />
-          )}
+          {cloud}
           {isExpired ? (
             <span className="text-xs text-gray-400 italic px-3 py-2">Deleted</span>
           ) : onOpenCanvas ? (

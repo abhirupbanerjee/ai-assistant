@@ -11,6 +11,9 @@ import TaskCenter from '@/components/chat/TaskCenter';
 import ChatSplitter, { clampWidth, DIVIDER, MIN_ARTIFACTS, MIN_CHAT, useLayoutWidth, usePanelPreference } from './ChatSplitter';
 import { PhoneChatContext, usePhoneLayout } from '@/components/mobile/PhoneChat';
 import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
+import { DesktopChatContext } from '@/components/chat/DesktopChat';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { DESKTOP_CHAT_V2 } from '@/lib/feature-flags';
 import WorkspaceNav from './WorkspaceNav';
 
 const ChatWorkspace = dynamic(() => import('./ChatWorkspace'));
@@ -26,6 +29,7 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
   const [thread, setThread] = useState<string>();
   const chat = pathname === '/chat';
   const phone = usePhoneLayout(chat);
+  const desktop = useMediaQuery('(min-width: 768px) and (pointer: fine) and (hover: hover) and (not (any-pointer: coarse))');
   const [layoutRef, width] = useLayoutWidth();
   const navigation = usePanelPreference('navigation');
   const maxNavigation = Math.max(168, Math.min(352, width - MIN_CHAT - MIN_ARTIFACTS - 2 * DIVIDER));
@@ -109,8 +113,10 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
       <div className="min-w-0 flex-1">
         {/* Keep the thread, streaming response and canvas alive across workspace routes. */}
         {(visited || chat) && <div hidden={!chat}>
-          <ChatWorkspace scope={scope} visible={chat} onThreadChange={setThread}
-            defaultPanelArea={navHidden ? width : width - defaultNavigation - DIVIDER}/>
+          <DesktopChatContext.Provider value={DESKTOP_CHAT_V2 && desktop && chat ? { brand, icon } : null}>
+            <ChatWorkspace scope={scope} visible={chat} onThreadChange={setThread}
+              defaultPanelArea={navHidden ? width : width - defaultNavigation - DIVIDER}/>
+          </DesktopChatContext.Provider>
         </div>}
         {children}
       </div>

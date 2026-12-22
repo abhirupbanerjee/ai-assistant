@@ -1,5 +1,6 @@
 'use client';
 
+import { useDesktopChat } from '@/components/chat/DesktopChat';
 import { useEffect, useRef, useState } from 'react';
 import type { ReaderPosition } from '@/components/mobile/PhoneReader';
 import { BookOpen, FileText } from 'lucide-react';
@@ -59,7 +60,8 @@ function MarkdownTable({ children }: React.PropsWithChildren) {
 }
 
 export default function DocumentViewer({ artifact, position, sourceVersion }: DocumentViewerProps) {
-  const [pageLayout, setPageLayout] = useState(false);
+  const desktop = !!useDesktopChat() && !!position;
+  const [pageLayout, setPageLayout] = useState(desktop);
   const [readable, setReadable] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const reading = !!position && readable && !pageLayout;
@@ -68,7 +70,7 @@ export default function DocumentViewer({ artifact, position, sourceVersion }: Do
   const [error, setError] = useState<string | null>(null);
   const [docxLoading, setDocxLoading] = useState(artifact.artifactType === 'docx');
   const [docxLayout, setDocxLayout] = useState<{ width: number; height: number; scale: number } | null>(null);
-  const isMobile = useIsMobile();
+  const fitPage = useIsMobile() || desktop;
   const docxViewportRef = useRef<HTMLDivElement>(null);
   const docxContainerRef = useRef<HTMLDivElement>(null);
 
@@ -131,7 +133,7 @@ export default function DocumentViewer({ artifact, position, sourceVersion }: Do
 
           // docx-preview keeps the original Word page dimensions on the
           // section elements. Measure their layout width (not the transformed
-          // painted width) so mobile can scale the complete paper page without
+          // painted width) so we can scale the complete paper page without
           // reflowing tables, columns, or page breaks.
           const pageWidth = Math.ceil(Math.max(
             ...Array.from(pages, (page) => (page as HTMLElement).offsetWidth),
@@ -139,7 +141,7 @@ export default function DocumentViewer({ artifact, position, sourceVersion }: Do
           ));
           const pageHeight = Math.ceil(container.scrollHeight);
           const availableWidth = Math.max(1, viewport.clientWidth - 16);
-          const scale = isMobile && pageWidth > availableWidth
+          const scale = fitPage && pageWidth > availableWidth
             ? availableWidth / pageWidth
             : 1;
 
@@ -153,7 +155,7 @@ export default function DocumentViewer({ artifact, position, sourceVersion }: Do
               return current;
             }
             if (DEBUG_ARTIFACT_RENDERING) {
-              console.debug('[ArtifactCanvas][DOCX] Mobile fit-to-width', {
+              console.debug('[ArtifactCanvas][DOCX] Fit to width', {
                 artifactId: artifact.artifactId,
                 viewportWidth: viewport.clientWidth,
                 pageWidth,
@@ -196,7 +198,7 @@ export default function DocumentViewer({ artifact, position, sourceVersion }: Do
       cancelled = true;
       resizeObserver?.disconnect();
     };
-  }, [artifact.downloadUrl, artifact.artifactType, artifact.artifactId, isMobile, attempt, position]);
+  }, [artifact.downloadUrl, artifact.artifactType, artifact.artifactId, fitPage, attempt, position]);
 
   // Keep a single docx-preview tree for layout, reading and text selection.
   useEffect(() => {
@@ -204,10 +206,10 @@ export default function DocumentViewer({ artifact, position, sourceVersion }: Do
     if (position.version !== sourceVersion) {
       position.version = sourceVersion;
       position.readTop = position.pageTop = 0;
-      position.layout = !readable || !!docxContainerRef.current?.querySelector('table,svg,img,[style*="column-count"]');
+      position.layout = desktop || !readable || !!docxContainerRef.current?.querySelector('table,svg,img,[style*="column-count"]');
     }
     setPageLayout(!!position.layout);
-  }, [position, sourceVersion, docxLoading, readable]);
+  }, [position, sourceVersion, docxLoading, readable, desktop]);
 
   useEffect(() => {
     const viewport = docxViewportRef.current;
@@ -259,17 +261,17 @@ export default function DocumentViewer({ artifact, position, sourceVersion }: Do
 
   // ── DOCX: native render container (docx-preview injects paper pages)
   if (artifact.artifactType === 'docx') {
-    const mobileScale = isMobile ? docxLayout?.scale ?? 1 : 1;
-    const mobileFrameStyle = isMobile && docxLayout
+    const pageScale = fitPage ? docxLayout?.scale ?? 1 : 1;
+    const frameStyle = fitPage && docxLayout
       ? {
-          width: `${Math.ceil(docxLayout.width * mobileScale)}px`,
-          minHeight: `${Math.ceil(docxLayout.height * mobileScale)}px`,
+          width: `${Math.ceil(docxLayout.width * pageScale)}px`,
+          minHeight: `${Math.ceil(docxLayout.height * pageScale)}px`,
         }
       : undefined;
-    const mobileDocumentStyle = isMobile && docxLayout
+    const documentStyle = fitPage && docxLayout
       ? {
           width: `${docxLayout.width}px`,
-          transform: `scale(${mobileScale})`,
+          transform: `scale(${pageScale})`,
           transformOrigin: 'top left',
         }
       : undefined;
@@ -304,11 +306,11 @@ export default function DocumentViewer({ artifact, position, sourceVersion }: Do
             <div className="animate-pulse text-sm text-gray-400">Loading document…</div>
           </div>
         )}
-        <div className={position && !reading ? 'mx-auto' : 'mx-auto min-w-full'} style={reading ? undefined : mobileFrameStyle}>
+        <div className={position && !reading ? 'mx-auto' : 'mx-auto min-w-full'} style={reading ? undefined : frameStyle}>
           <div
             ref={docxContainerRef}
             className="docx-viewer-container min-h-full"
-            style={reading ? undefined : mobileDocumentStyle}
+            style={reading ? undefined : documentStyle}
           />
         </div>
       </div>

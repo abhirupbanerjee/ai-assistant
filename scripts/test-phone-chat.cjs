@@ -31,7 +31,7 @@ async function slidePreview() {
   return finished;
 }
 
-async function run() {
+async function run(desktopScenario) {
   const fixtures = {
     'next/navigation':
       'const router={};export const useRouter=()=>router, usePathname=()=>location.pathname, useSearchParams=()=>new URLSearchParams(location.search);',
@@ -86,9 +86,10 @@ async function run() {
   const browser = await chromium.launch({ args:['--disable-gpu','--disable-threaded-animation','--disable-threaded-scrolling'], executablePath: process.env.TEST_CHROMIUM_PATH });
   try {
 
-    for (const [width, height,hasTouch=false] of [[390,844,true],[320,568,true],[360,740,true],[767,850,true],[430,932,true]]) {
+    const sizes = desktopScenario ? [[1280,850,false]] : [[390,844,true],[320,568,true],[360,740,true],[767,850,true],[430,932,true]];
+    for (const [width, height,hasTouch=false] of sizes) {
 
-      const page = await browser.newPage({ viewport:{width,height}, deviceScaleFactor:1,isMobile:true,hasTouch,timezoneId:"UTC",locale:"en-US",reducedMotion:"reduce",serviceWorkers:"block" });
+      const page = await browser.newPage({ viewport:{width,height}, deviceScaleFactor:1,isMobile:!desktopScenario,hasTouch,timezoneId:"UTC",locale:"en-US",reducedMotion:"reduce",serviceWorkers:"block" });
       const errors = [];
       page.on('pageerror', (e) => {
         errors.push(e.message);
@@ -108,6 +109,7 @@ async function run() {
       };
       const models = [{ id: 'local', displayName: 'Local', enabled: true, isDefault: true }];
       const responses = {
+        ...(desktopScenario ? {'/api/admin/settings':{uploadLimits:{allowedTypes:['text/plain'],maxFileSizeMB:2}}} : {}),
         '/api/chat/languages': { languages: [{ code: 'en', name: 'English', nativeName: 'English' }] },
         '/api/auth/me': { role: 'user', membershipRole: 'org_admin' },
         '/api/branding': { botName: 'ABAI' },
@@ -216,7 +218,7 @@ async function run() {
               const send = (event) =>
                 controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(event) + '\n\n'));
               window.chunk = (text) => send({ type: 'chunk', content: text });
-              window.deck = () =>
+              window.deck = (extra = {}) =>
                 send({
                   type: 'artifact',
                   subtype: 'document',
@@ -228,6 +230,7 @@ async function run() {
                     fileSizeFormatted: '12 KB',
                     downloadUrl: '/download',
                     expiresAt: null,
+                    ...extra,
                   },
                 });
               window.done = () => {
@@ -249,6 +252,12 @@ async function run() {
           return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
         };
       }, filename);
+      if (desktopScenario) {
+        await desktopScenario({page, message, click, comments, docComments, previewRequests:()=>previewRequests});
+        assert.deepEqual(errors,[]);
+        await page.close();
+        continue;
+      }
       const phase = Number(process.env.PHASE || 4);
       const expectPhone=async()=>page.locator('[data-phone-chat]').waitFor();
       const snapPhone=async name=>{
@@ -270,6 +279,7 @@ async function run() {
       await page.setViewportSize({width:768,height});
       await page.getByText(/due for deletion soon/).first().waitFor();
       assert.equal(await message.inputValue(),'My draft');
+      assert.equal(await page.locator('[data-desktop-composer]').count(),0);
       await page.setViewportSize({width,height});await expectPhone();
       assert.equal(await message.inputValue(),'My draft');await message.fill('');
       if(phase>=2){
@@ -420,4 +430,5 @@ async function run() {
     }
   } finally {await browser.close()}
 }
-run().catch(e=>{console.error(e);process.exitCode=1})
+module.exports = run;
+if (require.main === module) run().catch(e=>{console.error(e);process.exitCode=1})

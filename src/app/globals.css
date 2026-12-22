@@ -513,3 +513,25 @@ input, textarea, select {
     border-left: 1px solid #e2e8f0;
   }
 }
+
+/* Measure the chat pane, including when a wide desktop has a narrow split. */
+[data-desktop-composer] { container: desktop-composer / inline-size; }
+.desktop-prompt button[aria-label^="Attach content"],
+.desktop-model > button { border: 0; padding: 8px; }
+.desktop-prompt > .absolute.bottom-full { min-width: min(100%, 320px); max-width: 100%; }
+.desktop-prompt > textarea { min-width: 90px; }
+.desktop-prompt .desktop-model:has([role="alert"]) {
+  order: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@container desktop-composer (max-width: 480px) {
+  .desktop-prompt button[aria-label^="Attach content"] { display: none; }
+  .desktop-model:not([data-model-override]) > button > span,
+  .desktop-model > button > svg:last-child { display: none; }
+  .desktop-model[data-model-override] > button > span > span { max-width: 3.5rem; }
+  .desktop-prompt { padding: 6px; gap: 2px; }
+}

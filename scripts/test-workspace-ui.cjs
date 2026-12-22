@@ -33,7 +33,7 @@ async function check() {
         });
         fixtures['other-admin-tabs']='export default function Stub(){return null} export {Stub as AgentBotsManagement,Stub as AgentBotDetail}';
         b.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents:fixtures[a.path],resolveDir:process.cwd(),loader:'tsx'}));
-      }}],bundle:true,write:false,jsx:'automatic',define:{'process.env':'{}','process.env.NODE_ENV':'"production"'},loader:{'.css':'empty'}}),
+      }}],bundle:true,write:false,jsx:'automatic',define:{'process.env.NEXT_PUBLIC_DESKTOP_CHAT_V2': '"false"', 'process.env':'{}','process.env.NODE_ENV':'"production"'},loader:{'.css':'empty'}}),
     postcss([tailwind('./tailwind.config.ts')]).process(readFileSync('src/app/globals.css','utf8'),{from:'src/app/globals.css'}),
   ]);
   const browser=await chromium.launch({executablePath:process.env.TEST_CHROMIUM_PATH});

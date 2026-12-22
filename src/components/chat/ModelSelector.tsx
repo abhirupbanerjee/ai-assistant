@@ -20,6 +20,7 @@ interface EnabledModel {
 }
 
 interface ModelSelectorProps {
+  compactDisplay?: boolean;
   threadId: string | null;
   disabled?: boolean;
   pendingModelId?: string | null;
@@ -32,6 +33,7 @@ interface ModelSelectorProps {
 }
 
 export default function ModelSelector({
+  compactDisplay,
   threadId,
   disabled,
   pendingModelId,
@@ -275,7 +277,8 @@ export default function ModelSelector({
     availableModels.some(model => model.id === effectiveModel && model.strictSourceCompatible === true));
 
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div className={compactDisplay ? 'desktop-model relative' : 'relative'} ref={dropdownRef}
+      data-model-override={compactDisplay && selectedModel && (isAutoSelected || selectedModel !== globalDefault) ? 'true' : undefined}>
       {hasModelError && <div role="alert" className="mb-1 max-w-xs text-xs text-red-700">
         {loadFailed ? 'Model settings failed to load.' : !availableModels.length
           ? 'No models available. Ask an administrator to enable a route.'
@@ -287,6 +290,8 @@ export default function ModelSelector({
       {strictError && !isLoading && !loadFailed && <p role="alert" className="mb-2 max-w-sm text-xs text-amber-800">{strictError}</p>}
       <button
         type="button"
+        title={compactDisplay ? 'Model · '+getCurrentModelDisplay() : undefined}
+        aria-label={compactDisplay ? 'Model · '+getCurrentModelDisplay() : undefined}
         onClick={() => setShowDropdown(!showDropdown)}
         disabled={disabled || isLoading || isChanging}
         onMouseEnter={() => !showDropdown && setShowTooltip(true)}
@@ -312,7 +317,7 @@ export default function ModelSelector({
         )}
         <span className="flex flex-col leading-tight">
           <span className="max-w-[120px] truncate">
-            Model · {getCurrentModelDisplay()}
+            {!compactDisplay && 'Model · '}{getCurrentModelDisplay()}
           </span>
           {isAutoSelected && lastAutoPick && (
             <span className="text-[10px] text-purple-500 max-w-[120px] truncate leading-none">
@@ -324,7 +329,7 @@ export default function ModelSelector({
       </button>
 
       {/* Tooltip */}
-      {showTooltip && !showDropdown && (
+      {!compactDisplay && showTooltip && !showDropdown && (
         <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-gray-900 text-white text-xs rounded-lg whitespace-nowrap z-50 shadow-lg">
           <span className="font-medium">Select model</span>
           <p className="text-gray-400 mt-0.5">

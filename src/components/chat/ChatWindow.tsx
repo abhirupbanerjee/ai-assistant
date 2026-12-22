@@ -15,6 +15,7 @@ import MessageInput from './MessageInput';
 import type { ChatMode } from './ModeToggle';
 import { PendingFile } from '@/components/mobile/PhoneFileRow';
 import BotIcon from '@/components/ui/BotIcon';
+import { useDesktopChat } from './DesktopChat';
 import { usePhoneChat } from '@/components/mobile/PhoneChat';
 import CategoryChip from './CategoryChip';
 import AttachmentChipsRow from './AttachmentChipsRow';
@@ -144,6 +145,8 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   onBrowserSessionStarted,
 }, ref) {
   const phone = usePhoneChat();
+  const desktop = useDesktopChat();
+  const identity = phone || desktop;
   const [messages, setMessages] = useState<Message[]>([]);
   const [uploads, setUploads] = useState<ThreadUploadItem[]>([]);
   const [pendingUploads, setPendingUploads] = useState<string[]>([]);
@@ -428,9 +431,9 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   streamAliveRef.current = isStreamAlive;
 
   // Determine if we're in autonomous mode
-  const runningFileTool = phone && streamingState.isStreaming
+  const runningFileTool = identity && streamingState.isStreaming
     ? streamingState.processingDetails.toolsExecuted.find(tool =>
-        tool.status === 'running' && ['pptx_gen','doc_gen','xlsx_gen'].includes(tool.name))
+        tool.status === 'running' && (phone ? ['pptx_gen','doc_gen','xlsx_gen'] : ['pptx_gen','doc_gen']).includes(tool.name))
     : undefined;
   const pendingFile = !runningFileTool ? undefined : runningFileTool.name === 'pptx_gen'
     ? 'presentation' : runningFileTool.name === 'xlsx_gen' ? 'spreadsheet' : 'document';
@@ -1213,13 +1216,13 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   return (
 
     <div className={'flex min-h-0 min-w-0 flex-1 flex-col '+(hasFirstContent?'':'overflow-y-auto')}>
-      {phone && !hasFirstContent && <div className="flex flex-[4_0_auto] items-end justify-center px-5 pb-5 pt-4 [@media(max-height:380px)]:hidden">
+      {identity && !hasFirstContent && <div className="flex flex-[4_0_auto] items-end justify-center px-5 pb-5 pt-4 [@media(max-height:380px)]:hidden">
         <h1 className="flex min-w-0 items-center gap-2 text-[42px] font-bold leading-tight tracking-tight text-slate-900">
-          <BotIcon iconKey={phone.icon} size={46} className="shrink-0 text-blue-600"/>
-          <span className="truncate">{phone.brand}</span>
+          <BotIcon iconKey={identity.icon} size={46} className="shrink-0 text-blue-600"/>
+          <span className="truncate">{identity.brand}</span>
         </h1>
       </div>}
-      {!phone && !hasFirstContent && <div className="mx-auto w-full max-w-4xl px-4 pb-5 pt-5 md:px-9 md:pt-9">
+      {!identity && !hasFirstContent && <div className="mx-auto w-full max-w-4xl px-4 pb-5 pt-5 md:px-9 md:pt-9">
         <h1 className="text-balance text-3xl font-bold tracking-tight text-slate-900 lg:text-4xl">
           {fetchedCategoryWelcome?.title || categoryWelcome?.title || 'What would you like to work on?'}
         </h1>
@@ -1239,7 +1242,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       <div
         ref={messagesContainerRef}
         onScroll={handleMessagesScroll}
-        className={`${hasFirstContent ? "flex-1 overflow-y-auto p-4" : "hidden"} min-h-0 scroll-container relative group${streamingState.isStreaming ? ' is-streaming' : ''}`}
+        className={`${desktop ? "mx-auto w-full max-w-[800px] " : ""}${hasFirstContent ? "flex-1 overflow-y-auto p-4" : "hidden"} min-h-0 scroll-container relative group${streamingState.isStreaming ? ' is-streaming' : ''}`}
       >
         {/* Mobile scroll-start clearance reserves only the device status-bar/notch
             inset. Messages intentionally scroll underneath the fixed FABs. */}
@@ -1308,7 +1311,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
         )}
 
         {/* Compact skeleton — shown while streaming has started but first tokens haven't arrived */}
-        {streamingState.isStreaming && !streamingState.currentContent && !streamingState.currentThinkingContent && !(phone && (pendingFile || streamingState.documents.length)) && (
+        {streamingState.isStreaming && !streamingState.currentContent && !streamingState.currentThinkingContent && !(identity && (pendingFile || streamingState.documents.length)) && (
           <CompactSkeletonMessage />
         )}
 
@@ -1316,7 +1319,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
             so the user can scroll freely while the response grows (single-container model).
             .streaming-live overrides contain-intrinsic-size so the growing bubble
             doesn't get a fixed 200px placeholder that causes scroll-anchor micro-jitter. */}
-        {streamingState.isStreaming && (streamingState.currentContent || streamingState.currentThinkingContent || streamingState.diagrams.length > 0 || (phone && streamingState.documents.length > 0)) && (
+        {streamingState.isStreaming && (streamingState.currentContent || streamingState.currentThinkingContent || streamingState.diagrams.length > 0 || (identity && streamingState.documents.length > 0)) && (
           <div className="streaming-live" ref={streamingLiveRef}>
             <MessageBubble
               message={{
@@ -1601,13 +1604,14 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       </div>
 
        {/* Input (wrapped in ErrorBoundary for resilience) */}
-       <div className={phone ? 'mx-auto w-full max-w-lg shrink-0 px-4 pb-3' : 'mx-auto w-full shrink-0 '+(hasFirstContent?'max-w-5xl px-2 md:px-4 has-[details[open]]:max-h-[65%] has-[details[open]]:overflow-y-auto':'max-w-4xl px-4 md:px-9')}>
+       <div className={desktop && hasFirstContent ? 'mx-auto w-full max-w-[792px] shrink-0 px-3 pb-3' : desktop ? 'mx-auto w-full max-w-[728px] shrink-0 px-6 pb-3' : phone ? 'mx-auto w-full max-w-lg shrink-0 px-4 pb-3' : 'mx-auto w-full shrink-0 '+(hasFirstContent?'max-w-5xl px-2 md:px-4 has-[details[open]]:max-h-[65%] has-[details[open]]:overflow-y-auto':'max-w-4xl px-4 md:px-9')}>
        <ErrorBoundary moduleName="MessageInput" fallback={<InputFallback />}>
          <MessageInput onOpenBrowser={onBrowserSessionStarted}
            visible={visible}
            draftScope={draftScope}
            starter={starter}
            phoneIdeas={phone ? ideas : undefined}
+           desktopIdeas={desktop ? ideas : undefined}
            categoryName={categoryName}
            welcome={!hasFirstContent}
            onStartThread={createThread}
@@ -1645,10 +1649,10 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
            }
          />
        </ErrorBoundary>
-       {!phone && !hasFirstContent && ideas}
-       {!phone && !responding && <p className="pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 text-xs text-slate-500">Check important information. &nbsp; / tools &nbsp; · &nbsp; @ agents</p>}
+       {!identity && !hasFirstContent && ideas}
+       {!identity && !responding && <p className="pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 text-xs text-slate-500">Check important information. &nbsp; / tools &nbsp; · &nbsp; @ agents</p>}
        </div>
-       {phone && !hasFirstContent && <div className="flex-[6_0_0%]"/>}
+       {identity && !hasFirstContent && <div className="flex-[6_0_0%]"/>}
     </div>
   );
 });

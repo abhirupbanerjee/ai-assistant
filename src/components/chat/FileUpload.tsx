@@ -96,6 +96,7 @@ interface ImageCapabilities {
 }
 
 interface FileUploadProps {
+  triggerRef?: React.Ref<HTMLButtonElement>;
   onPrepare?: () => Promise<boolean>;
   threadId: string | null;
   currentUploads: string[];
@@ -149,6 +150,7 @@ function generateId(): string {
 }
 
 export default function FileUpload({
+  triggerRef,
   onPrepare,
   threadId,
   currentUploads,
@@ -592,6 +594,7 @@ export default function FileUpload({
   return (
     <>
       <button
+        ref={triggerRef}
         onClick={async () => { if (threadId || await onPrepare?.()) setIsModalOpen(true); }}
         disabled={disabled || (!threadId && !onPrepare)}
         className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -606,7 +609,7 @@ export default function FileUpload({
           e.currentTarget.style.color = '';
         }}
       >
-        <Paperclip size={16} />{onPrepare && "Attach"}
+        <Paperclip size={16} />{onPrepare && !triggerRef && "Attach"}
       </button>
 
       <Modal

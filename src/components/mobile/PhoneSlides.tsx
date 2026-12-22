@@ -52,6 +52,16 @@ function Thumbnail({doc, page, active, select}: {
   </button>;
 }
 
+export function SlideThumbnails({doc,page,navigate}: {
+  doc: PDFDocumentProxy;
+  page: number;
+  navigate: (page:number)=>void;
+}) {
+  return <div className="flex gap-3 overflow-x-auto px-4 pb-3 pt-1 [@media(max-height:460px)]:hidden">
+      {Array.from({length:doc.numPages}, (_,i)=><Thumbnail key={i} doc={doc} page={i+1} active={i+1===page} select={()=>navigate(i+1)}/>)}
+    </div>;
+}
+
 export default function PhoneSlides({doc,page,navigate,expanded,toggle}: {
   doc: PDFDocumentProxy;
   page: number;
@@ -68,8 +78,6 @@ export default function PhoneSlides({doc,page,navigate,expanded,toggle}: {
         {expanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}
       </button>
     </div>
-    {!expanded && <div className="flex gap-3 overflow-x-auto px-4 pb-3 pt-1 [@media(max-height:460px)]:hidden">
-      {Array.from({length:doc.numPages}, (_,i)=><Thumbnail key={i} doc={doc} page={i+1} active={i+1===page} select={()=>navigate(i+1)}/>)}
-    </div>}
+    {!expanded && <SlideThumbnails doc={doc} page={page} navigate={navigate}/> }
   </div>;
 }

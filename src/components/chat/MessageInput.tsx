@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo } from 'react';
 
+import { useDesktopChat } from './DesktopChat';
 import { usePhoneChat } from '@/components/mobile/PhoneChat';
 import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
 import Portal from '@/components/ui/Portal';
@@ -44,6 +45,7 @@ interface MessageInputProps {
   draftScope: string;
   starter?: { prompt: string };
   phoneIdeas?: React.ReactNode;
+  desktopIdeas?: React.ReactNode;
   categoryName?: string;
   welcome: boolean;
   sourceControls: React.ReactNode;
@@ -107,7 +109,7 @@ function replaceTriggerToken(
 }
 
 const MessageInput = memo(function MessageInput({
-  visible, draftScope, starter, welcome, phoneIdeas, categoryName, sourceControls, requireSources, onStartThread,
+  visible, draftScope, starter, welcome, phoneIdeas, desktopIdeas, categoryName, sourceControls, requireSources, onStartThread,
   onOpenBrowser,
   onSend,
   disabled,
@@ -164,9 +166,28 @@ const MessageInput = memo(function MessageInput({
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMobile = useIsMobile();
   const phone = !!usePhoneChat();
+  const desktop = !!useDesktopChat();
+  const streamlined = phone || desktop;
+  const uploadTrigger = useRef<HTMLButtonElement>(null);
+  const [pinned, setPinned] = useState(false);
+  const [ideasOpen, setIdeasOpen] = useState(false);
+  const pinKey = 'desktop-chat-tools:' + draftScope;
+  useEffect(() => {
+    if (!desktop) return;
+    try { setPinned(localStorage.getItem(pinKey) === 'true'); } catch { setPinned(false); }
+  }, [desktop, pinKey]);
+  function togglePin() {
+    try { localStorage.setItem(pinKey, String(!pinned)); } catch { /* Session only. */ }
+    setPinned(!pinned);
+    setOptions(false);
+  }
   const [options, setOptions] = useState(false);
   const closeOptions = useCallback(() => setOptions(false), []);
-  useEffect(() => { if (!phone || !visible || starter) setOptions(false); }, [phone, visible, starter]);
+  useEffect(() => {
+    // A phone upload can create a thread while its options sheet is open.
+    if (!phone || !visible || starter) setOptions(false);
+    setIdeasOpen(false);
+  }, [phone, desktop, visible, starter, threadId]);
 
   // Toast notifications
   const { addToast } = useToast();
@@ -243,7 +264,7 @@ const MessageInput = memo(function MessageInput({
   useEffect(() => { if (!isStreaming) setShowStreamTools(false); }, [isStreaming]);
   const canFold = !welcome && !requireSources && !preferences.desktopGrant && !artifactComments.length && !isUploading;
   const compact = canFold && (isStreaming ? !showStreamTools : !isFocused && !message && !currentUploads.length);
-  const inputState = compact ? 'compact' : adaptiveState === 'focused-write' ? 'focused-write' : 'expanded';
+  const inputState = desktop ? (options || pinned ? 'expanded' : 'compact') : compact ? 'compact' : adaptiveState === 'focused-write' ? 'focused-write' : 'expanded';
 
   const webSearchRestriction = preferences.sourcePolicy?.mode === 'selected'
     ? 'Selected sources only. Switch to automatic sources to enable web search.'
@@ -388,6 +409,10 @@ const MessageInput = memo(function MessageInput({
     void onSend(finalMessage, mode, { ...preferences, toolHints, agentMention, pipeline, pipelineMode }, onSendOptions)
       .finally(() => { startingThread.current = false; });
     setMessage('');
+    if (desktop) {
+      setOptions(false);
+      setIdeasOpen(false);
+    }
     setIsFocused(false);
     setActiveSlashCommands([]);
     clearDraft();
@@ -396,6 +421,7 @@ const MessageInput = memo(function MessageInput({
   }, [
     message,
     isSubmitDisabled,
+    desktop,
     threadId,
     onSend,
     mode,
@@ -578,10 +604,10 @@ const MessageInput = memo(function MessageInput({
     }
   }, [threadId, uploadFile]);
 
-  // Mount the selectors even when the phone sheet is closed. The model
+  // Keep the selectors mounted even when options are closed. The model
   // selector owns readiness checks and the uploader can start a new thread.
-  const selectors = <>
-            <FileUpload threadId={threadId} currentUploads={currentUploads} onUploadComplete={onUploadComplete}
+  const upload = (
+            <FileUpload triggerRef={desktop ? uploadTrigger : undefined} threadId={threadId} currentUploads={currentUploads} onUploadComplete={onUploadComplete}
               onUrlSourceAdded={onUrlSourceAdded} disabled={creating || disabled || preferences.sourcePolicy?.mode==='selected'}
               onPrepare={async()=>{
                 if (startingThread.current) return false;
@@ -596,7 +622,9 @@ const MessageInput = memo(function MessageInput({
                   return !!thread;
                 } finally { setCreating(false); }
               }}/>
-            {(phone || inputState!=='focused-write') && categoryChipSlot}
+  );
+  const controls = <>
+            {(streamlined || inputState!=='focused-write') && categoryChipSlot}
             {currentModelInfo && (
               <label className="inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300" title={effortHint}>
                 <Brain size={16} />{phone && 'Effort'}
@@ -632,8 +660,9 @@ const MessageInput = memo(function MessageInput({
               );
             })()}
 
-            {/* Center: Model selector */}
-            <ModelSelector
+  </>;
+  const model = (
+            <ModelSelector compactDisplay={desktop}
               threadId={threadId}
               pendingModelId={pendingModelId}
               onPendingModelChange={onPendingModelChange}
@@ -643,9 +672,10 @@ const MessageInput = memo(function MessageInput({
               requireStrictSourceModel={preferences.sourcePolicy?.mode === 'selected'}
             />
 
-  </>;
+  );
+  const selectors = <>{upload}{!desktop && controls}{model}</>;
   const tools = (
-        <div className={phone ? 'relative space-y-2' : compact ? 'hidden' : 'relative mt-1'}>
+        <div className={streamlined ? 'relative space-y-2' : compact ? 'hidden' : 'relative mt-1'}>
           <span className="block text-xs text-slate-600 empty:hidden">
             {preferences.sourcePolicy?.mode === 'selected'
               ? 'Selected sources only · Web search off'
@@ -656,7 +686,7 @@ const MessageInput = memo(function MessageInput({
               ' · Interactive browser ' + preferences.browserMode}
             {mode==='autonomous' && ' · Advanced mode'}
           </span>
-          <div className={phone ? 'float-right [&>button>span]:inline' : 'float-right'}>
+          <div className={streamlined ? 'float-right [&>button>span]:inline' : 'float-right'}>
             <PlusMenu
               mode={mode}
               onModeChange={setMode}
@@ -695,12 +725,31 @@ const MessageInput = memo(function MessageInput({
 
   // Unified layout for both mobile and desktop
   return (
-    <div ref={composerRef} className={phone ? 'bg-white pt-2' : isStreaming ? 'bg-white pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'bg-white pt-2'}
+    <div ref={composerRef} data-desktop-composer={desktop ? 'true' : undefined}
+      className={streamlined ? 'bg-white pt-2' : isStreaming ? 'bg-white pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'bg-white pt-2'}
       onBlur={handleBlur} data-state={inputState}>
       {/* Screen reader state announcements */}
       <span role="status" aria-live="polite" className="sr-only">
         {stateAnnouncement}
       </span>
+      {desktop && <div className="mb-1 flex max-h-[22dvh] flex-wrap items-center gap-2 overflow-y-auto text-xs empty:hidden">
+        {categoryName && !pinned && <button type="button" className="max-w-full truncate rounded-full bg-blue-50 px-3 py-1.5 text-blue-800"
+          onClick={()=>setOptions(true)}>{categoryName}</button>}
+        {(requireSources || preferences.desktopGrant || !preferences.webSearchEnabled || mode==='autonomous' ||
+          (preferences.browserMode && preferences.browserMode!=='auto') || (preferences.effortMode && preferences.effortMode!=='auto')) &&
+          <button type="button" onClick={()=>setOptions(true)} className="rounded-lg bg-slate-100 px-2 py-1.5 text-left text-slate-800">
+            {[
+              preferences.desktopGrant && 'Tab sharing active · Public search paused',
+              requireSources && (preferences.sourcePolicy?.mode==='selected' ? 'Selected sources only · Web search off' : 'Check sources'),
+              !requireSources && !preferences.webSearchEnabled && 'Web search off',
+              preferences.browserMode && preferences.browserMode!=='auto' && 'Interactive browser '+preferences.browserMode,
+              mode==='autonomous' && 'Advanced mode',
+              preferences.effortMode && preferences.effortMode!=='auto' && 'Effort · '+preferences.effortMode,
+            ].filter(Boolean).join(' · ')}
+          </button>}
+        {attachmentChipsSlot}
+        {artifactCommentsSlot}
+      </div>}
       {phone && <>
         <Portal>
           <MobileMenuDrawer sheet side="right" title="Chat options" isOpen={options} onClose={closeOptions}>
@@ -731,7 +780,9 @@ const MessageInput = memo(function MessageInput({
           {artifactCommentsSlot}
         </div>
       </>}
-      <div className={phone
+      <div className={desktop
+        ? 'desktop-prompt relative flex flex-wrap items-center gap-1 rounded-[32px] border border-slate-200 bg-white px-3 py-2 shadow-[0_5px_22px_rgba(30,55,90,0.08)] focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-50'
+        : phone
         ? 'relative flex items-center gap-1 rounded-[30px] border border-slate-200 bg-white p-1.5 shadow-[0_4px_22px_rgba(30,55,90,0.08)] focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-50'
         : `relative rounded-2xl border border-slate-200 bg-white shadow-[0_4px_22px_rgba(30,55,90,0.06)] focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-50 ${
         compact ? 'flex items-center gap-1 py-1.5 pl-3 pr-2' : welcome ? 'p-3 md:p-4' : 'p-3'
@@ -739,7 +790,7 @@ const MessageInput = memo(function MessageInput({
 
         {/* Chip slots: CategoryChip + AttachmentChipsRow + ArtifactComments (visible in EXPANDED state) */}
         {/* On mobile FOCUSED-WRITE, chips are shown in the ChipSheet instead */}
-        {!phone && (categoryChipSlot || attachmentChipsSlot || artifactCommentsSlot) && (!compact || artifactComments.length > 0) && (
+        {!streamlined && (categoryChipSlot || attachmentChipsSlot || artifactCommentsSlot) && (!compact || artifactComments.length > 0) && (
           <div className="flex flex-wrap items-center gap-2 empty:hidden">
             {/* On mobile focused-write, show ChipSheet collapsed pill instead of inline chips */}
             {isMobile && inputState === 'focused-write' ? (
@@ -868,8 +919,8 @@ const MessageInput = memo(function MessageInput({
           />
         )}
 
-        {phone && <button type="button" aria-label="Chat options" aria-haspopup="dialog" aria-expanded={options}
-          className="grid size-11 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-700" onClick={()=>setOptions(true)}>
+        {streamlined && <button type="button" aria-label="Chat options" aria-haspopup={phone ? 'dialog' : undefined} aria-expanded={options}
+          className="grid size-11 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-700" onClick={()=>desktop ? setOptions(current=>!current) : setOptions(true)}>
           <Plus size={22}/>
         </button>}
         {/* Textarea - responsive sizing */}
@@ -914,21 +965,21 @@ const MessageInput = memo(function MessageInput({
           onFocus={handleFocus}
           onClick={() => { if (!isFocused) handleFocus(); }}
           aria-label="Message"
-          placeholder={phone ? (isStreaming ? 'Draft a reply' : welcome ? 'Ask anything' : 'Ask a follow-up') : isStreaming ? 'Draft a follow-up…' : compact ? 'Message…' : 'Ask a question or describe what you need…'}
+          placeholder={streamlined ? (isStreaming ? 'Draft a reply' : welcome ? 'Ask anything' : 'Ask a follow-up') : isStreaming ? 'Draft a follow-up…' : compact ? 'Message…' : 'Ask a question or describe what you need…'}
           disabled={isUploading}
           rows={1}
           enterKeyHint={isMobile || isStreaming ? 'enter' : 'send'}
           className={`block min-w-0 w-full bg-transparent resize-none focus:outline-none text-gray-900 placeholder-slate-500 ${
-            phone ? 'min-h-11 flex-1 px-1 py-2.5 text-base leading-6' : compact ? 'flex-1 leading-7 max-h-[30dvh]' : welcome ? 'min-h-[72px] text-base md:min-h-[92px] md:text-lg' : isMobile ? 'min-h-[28px] max-h-[84px] leading-7' : 'min-h-[28px] leading-7 max-h-[30dvh]'
+            streamlined ? 'min-h-11 flex-1 px-1 py-2.5 text-base leading-6' : compact ? 'flex-1 leading-7 max-h-[30dvh]' : welcome ? 'min-h-[72px] text-base md:min-h-[92px] md:text-lg' : isMobile ? 'min-h-[28px] max-h-[84px] leading-7' : 'min-h-[28px] leading-7 max-h-[30dvh]'
           }`}
         />
 
-        <div className={phone || compact ? 'contents' : 'mt-2 flex flex-wrap items-center gap-2'}>
-          <div className={compact ? 'hidden' : 'contents'}>
+        <div className={streamlined || compact ? 'contents' : 'mt-2 flex flex-wrap items-center gap-2'}>
+          <div className={!desktop && compact ? 'hidden' : 'contents'}>
             {!phone && selectors}
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            {!phone && (compact || (canFold && isStreaming)) && <button type="button" title="Message options" aria-label="Message options"
+            {!streamlined && (compact || (canFold && isStreaming)) && <button type="button" title="Message options" aria-label="Message options"
               aria-expanded={!compact}
               className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
               onClick={() => {
@@ -938,24 +989,24 @@ const MessageInput = memo(function MessageInput({
               }}>
               <SlidersHorizontal size={18} />
             </button>}
-            {phone ? <div className={message.trim() || isStreaming ? '[&>button[title]]:hidden' : '[&>button]:min-h-11 [&>button]:min-w-11 [&>button]:text-blue-600'}>
+            {streamlined ? <div className={message.trim() || isStreaming ? '[&>button[title]]:hidden' : '[&>button]:min-h-11 [&>button]:min-w-11 [&>button]:text-blue-600'}>
               <VoiceInput onTranscript={handleVoiceTranscript}/>
             </div> : <VoiceInput onTranscript={handleVoiceTranscript}/>}
             {/* Right action: Send or Stop (during streaming) */}
             {isStreaming ? (
               <button
                 onClick={onAbort}
-                className={phone ? 'grid size-11 place-items-center rounded-full bg-slate-900 text-white' : 'p-2.5 rounded-full text-white transition-all bg-red-500 hover:bg-red-600 flex-shrink-0'}
+                className={streamlined ? 'grid size-11 place-items-center rounded-full bg-slate-900 text-white' : 'p-2.5 rounded-full text-white transition-all bg-red-500 hover:bg-red-600 flex-shrink-0'}
                 title="Stop generation"
                 aria-label="Stop generation"
               >
                 <Square size={18} fill="currentColor" />
               </button>
-            ) : phone && !message.trim() ? null : (
+            ) : streamlined && !message.trim() ? null : (
               <button
                 onClick={handleSubmit}
                 disabled={creating || isSubmitDisabled || !message.trim()}
-                className={(phone ? 'grid size-11 place-items-center ' : '')+'p-2.5 rounded-full text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0'}
+                className={(streamlined ? 'grid size-11 place-items-center ' : '')+'p-2.5 rounded-full text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0'}
                 style={{
                   backgroundColor: 'var(--accent-color)',
                 }}
@@ -975,8 +1026,37 @@ const MessageInput = memo(function MessageInput({
             )}
           </div>
         </div>
-        {!phone && tools}
+        {!streamlined && tools}
       </div>
+      {desktop && <>
+        <div hidden={!options && !pinned} className="mt-2 max-h-[35dvh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 text-sm text-slate-700"
+          onKeyDown={event=>{
+            if (event.key==='Escape' && !document.querySelector('[data-category-dropdown],[data-modal-root]')) {
+              setOptions(false);
+              textareaRef.current?.focus();
+            }
+          }}>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            {options && <button type="button" className="flex items-center gap-1 rounded-lg px-2 py-2 hover:bg-slate-50 disabled:opacity-50"
+              disabled={creating || disabled || preferences.sourcePolicy?.mode==='selected'} onClick={()=>uploadTrigger.current?.click()}>
+              <Paperclip size={16}/> Attach
+            </button>}
+            {controls}
+            <button type="button" className="ml-auto rounded-lg px-2 py-2 text-xs text-blue-700 hover:bg-blue-50"
+              aria-pressed={pinned} onClick={togglePin}>{pinned ? 'Unpin tools' : 'Always show tools'}</button>
+          </div>
+          {tools}
+          {options && !welcome && <>
+            <button type="button" className="mt-2 text-sm" aria-expanded={ideasOpen} onClick={()=>setIdeasOpen(!ideasOpen)}>Prompt ideas</button>
+            {ideasOpen && desktopIdeas}
+          </>}
+        </div>
+        {welcome && <div className="mt-2 flex justify-center">
+          <button type="button" aria-expanded={ideasOpen} onClick={()=>setIdeasOpen(!ideasOpen)}
+            className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"><Lightbulb size={15}/> Prompt ideas</button>
+        </div>}
+        {welcome && ideasOpen && desktopIdeas}
+      </>}
     </div>
   );
 });

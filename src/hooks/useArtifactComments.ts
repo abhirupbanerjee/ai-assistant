@@ -59,7 +59,9 @@ export function useArtifactComments(artifact: ArtifactCanvasItem, preview?: Arti
     const current=generation.current;
     try{
       if(endpoint){if(!sourceVersion)return;await artifactJson(`${endpoint}/comments?version=${sourceVersion}&commentId=${encodeURIComponent(commentId)}`,{method:'DELETE'});}
-      if(current===generation.current)setComments(prev=>prev.filter(c=>c.commentId!==commentId));
+      if(current!==generation.current)return;
+      setComments(prev=>prev.filter(c=>c.commentId!==commentId));
+      return true;
     }catch(e){if(current===generation.current)setError(e instanceof Error?e.message:'Comment could not be deleted.');}
   },[endpoint,sourceVersion]);
   return {comments,addTextComment:save,addImageComment:save,removeComment,commentCount:comments.length,error,loading,saving,sourceVersion};
