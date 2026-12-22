@@ -132,6 +132,10 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
             {document.fileType==='pptx'&&document.presentationCheck&&(
               <div className="mt-1 text-xs text-gray-700">
                 <p>{document.presentationCheck.verified?'Rendering checked':'Draft · review before sharing'}{document.presentationCheck.design==='unavailable'?' · design review pending':''}</p>
+                {document.presentationCheck.reviewer && <p className="break-words">
+                  Final review · {document.presentationCheck.reviewer} · {document.presentationCheck.design}
+                  {!!document.presentationCheck.corrections && ' · Corrections rechecked ('+document.presentationCheck.corrections+')'}
+                </p>}
                 {document.presentationCheck.issue&&<p>{document.presentationCheck.issue}</p>}
               </div>
             )}

@@ -1,3 +1,6 @@
+import { CitationHealth } from './tools/citation-health';
+import { ResearchEvidence, ResearchTurn, readEvidenceTool } from './tools/research-turn';
+import { runWithContextAsync } from './request-context';
 import { releasable } from './pptxgen/policy';
 import { architectureGuidance, architectureIntent } from './pptxgen/architecture';
 import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
@@ -81,6 +84,7 @@ const compiled = ts.transpileModule([evictionDeclaration.getText(parsed),
 
 function harness(overrides: Record<string, unknown> = {}) {
   const dependencies = {
+    CitationHealth, ResearchEvidence, ResearchTurn, readEvidenceTool, runWithContextAsync,
     ...native, ...thinking, getModelCompatibility, copyToolCompletionState, guardFallbackAfterOutput,
     projectTrace:noop,recordProjectUsage:noop,console: { log: noop, warn: noop }, logger: { info: noop, warn: noop, debug: noop },
     FIRST_CHUNK_TIMEOUT_MS: 1000, SUBAGENT_INTER_CHUNK_TIMEOUT_MS: 1000,
@@ -555,6 +559,7 @@ test('direct PDF reports success only with a new matching receipt and emits one 
 const verifiedReview = {
   passed: true, verified: 'render', issues: [], pages: 5, digest: 'a'.repeat(64),
   checks: { content: 'passed', editability: 'passed', render: 'passed', layout: 'passed', design: 'passed' },
+  finalReview: {status:'passed',model:'fixture-reviewer',digest:'a'.repeat(64),pages:5,calls:1,tokens:10,elapsedMs:1,corrections:[]},
 };
 
 test('PowerPoint corrects pre-write failures once and never repeats uncertain writes', async () => {
@@ -841,4 +846,128 @@ test('only successful web_search URLs count as researcher evidence, never browse
     assert.equal(result.toolExecutionResults[1].success,false);
     assert.deepEqual([...researchUrls],payload.results.length===2 ? ['https://example.org/'] : []);
   }
+});
+
+test('Cloud research uses compact evidence, restores full tool results and reads a saved passage offline', async () => {
+  const mock = responsesMock();
+  mock.outputs[0][2].name = 'web_search';
+  mock.outputs[1][2].name = 'read_web_evidence';
+  mock.outputs[1][2].arguments = '{"id":"W1"}';
+  const userMessage = researchPrompts[0];
+  const source = JSON.stringify({
+    query: 'public query',
+    results: [{ url: 'https://example.org/source', content: 'text '.repeat(650) + 'recoverable' }],
+    _toolOutcome: { provider: 'tavily', httpStatus: 200, requestId: 'NO_WIRE' },
+    answer: 'provider answer',
+  });
+  const dispatched: string[] = [];
+  const logs: unknown[] = [];
+  const api = harness({
+    getRequestContext: () => ({ browserMode: 'cloud', userMessage, webSearchEnabled: true }),
+    getToolDefinitions: async () => retrievalTools,
+    logger: {
+      info: (name: string, data: unknown) => {
+        if (name.startsWith('[Research]')) logs.push(data);
+      },
+      debug: noop,
+      warn: noop,
+    },
+    streamOpenAICompletion: mock.stream,
+    executeTool: async (name: string) => {
+      dispatched.push(name);
+      return source;
+    },
+  });
+  const result = await api.generateResponseWithTools(
+    'system',
+    [],
+    '',
+    userMessage,
+    true,
+    [],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    'gpt-6.2-sol',
+  );
+  assert.deepEqual(dispatched, ['web_search']);
+  assert.doesNotMatch(JSON.stringify(mock.requests[1].input), /NO_WIRE|recoverable|provider answer/);
+  assert.match(JSON.stringify(mock.requests[2].input), /recoverable/);
+  assert.equal(result.fullHistory.find((m) => m.role === 'tool')?.content, source);
+  assert.equal(logs.length, 4);
+  assert.doesNotMatch(JSON.stringify(logs), /NO_WIRE|public query|example.org/);
+});
+
+test('mixed research requests and selected categories retain authorized specialist tools', async () => {
+  for (const [userMessage, categories] of [
+    ['Research a topic and create a spreadsheet', []],
+    [researchPrompts[0], [1]],
+  ] as const) {
+    const mock = responsesMock();
+    mock.outputs.length = 1;
+    mock.outputs[0][2].name = 'web_search';
+    const api = harness({
+      getRequestContext: () => ({ browserMode: 'cloud', userMessage, webSearchEnabled: true }),
+      getToolDefinitions: async () => retrievalTools,
+      streamOpenAICompletion: mock.stream,
+    });
+    await api.generateResponseWithTools(
+      'system',
+      [],
+      '',
+      userMessage,
+      true,
+      [...categories],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'gpt-6.2-sol',
+    );
+    assert.match(JSON.stringify(mock.requests[0].tools), /tpl-researcher/);
+  }
+});
+
+test('Cloud research removes stale links from chunks, history and answer without another search', async () => {
+  const url = 'https://public.example.org/services';
+  const raw = 'Service [reference](' + url + ').';
+  const streamed: string[] = [];
+  const dispatched: string[] = [];
+  const userMessage = researchPrompts[0];
+  const mock = responsesMock();
+  mock.outputs.length = 1;
+  mock.outputs[0][2].name = 'web_search';
+  const api = harness({
+    CitationHealth: class extends CitationHealth {
+      constructor(scope: string, emit: (text: string) => void) {
+        super(scope, emit, async () => ({status: 410}));
+      }
+    },
+    getRequestContext: () => ({browserMode:'cloud', userMessage,webSearchEnabled:true}),
+    getToolDefinitions: async () => retrievalTools,
+    executeTool: async (name: string) => {
+      dispatched.push(name);
+      return JSON.stringify({results:[{url,content:'Evidence'}]});
+    },
+    streamOpenAICompletion: async (...args: Parameters<typeof mock.stream>) => {
+      const result = await mock.stream(...args);
+      if (result.tool_calls?.length) return result;
+      for (const chunk of ['Service [ref','erence](',url,').']) args[2]?.onChunk?.(chunk);
+      return {...result, content:raw};
+    },
+  });
+  const result = await api.generateResponseWithTools('system', [], '', userMessage, true, [],
+    {onChunk: text=>streamed.push(text)},undefined,undefined,undefined,undefined,undefined,undefined,'gpt-6.2-sol');
+  assert.deepEqual(dispatched,['web_search']);
+  assert.equal(result.content,'Service reference (source unavailable).');
+  assert.ok(streamed.join('').endsWith(result.content));
+  assert.ok(!streamed.join('').includes(url));
+  assert.ok(!JSON.stringify(result.fullHistory.filter(m=>m.role==='tool')).includes(url));
 });

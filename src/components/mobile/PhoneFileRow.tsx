@@ -25,7 +25,9 @@ export function PhoneFileRow({doc, open}: {doc: GeneratedDocumentInfo; open: () 
       </span>
       {check && <span className="block text-xs text-slate-600">
         {check.verified ? 'Rendering checked' : 'Draft · review before sharing'}
-        {check.design==='unavailable' && ' · design review pending'} {check.issue}
+        {check.reviewer && ' · Final review '+check.design+' · '+check.reviewer}
+        {!!check.corrections && ' · Corrections rechecked ('+check.corrections+')'}
+        {!check.reviewer && check.design==='unavailable' && ' · design review pending'} {check.issue}
       </span>}
     </span>
     <ChevronRight size={18} className="shrink-0 text-slate-500"/>

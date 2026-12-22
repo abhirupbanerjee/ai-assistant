@@ -19,6 +19,7 @@ import { diagramGenTool } from './tools/diagram-gen';
 import { complianceCheckerTool } from './tools/compliance-checker';
 import { xlsxGenTool } from './tools/xlsx-gen';
 import { pptxGenTool } from './tools/pptx-gen';
+import { figureInstructions } from './pptxgen/editorial';
 import { podcastGenTool } from './tools/podcast-gen';
 import { websiteAnalysisTool } from './tools/pagespeed';
 import { codeAnalysisTool } from './tools/sonarcloud';
@@ -437,7 +438,9 @@ export async function getToolDefinitions(categoryIds?: number[]): Promise<OpenAI
         // Admin override takes precedence; still append date note for html_gen
         const finalDescription = tool.name === 'html_gen'
           ? descriptionOverride + `\n\nToday's date is ${new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} (${new Date().toISOString().slice(0, 10)}).`
-          : descriptionOverride;
+          : tool.name === 'pptx_gen' && !descriptionOverride.includes('{{fact:')
+            ? descriptionOverride + '\n' + figureInstructions
+            : descriptionOverride;
         const overriddenTool: OpenAI.Chat.ChatCompletionFunctionTool = {
           ...tool.definition,
           function: {

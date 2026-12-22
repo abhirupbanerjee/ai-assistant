@@ -1,0 +1,227 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+import { readFileSync } from 'node:fs';
+import { getRequestContext, runWithContextAsync, type RequestContext } from '../request-context';
+import * as policy from '../browser/routing';
+import * as ranking from './search-ranking';
+import * as turn from './research-turn';
+
+// Run the actual executor with deterministic network/DB adapters. Redis uses
+// cacheQuery's automatic write prefix and getCachedQuery's explicit read key.
+function fixture(config: Record<string, unknown> = {}) {
+  const requests: Array<{ payload: Record<string, unknown>; signal?: AbortSignal }> = [];
+  const cache = new Map<string, string>();
+  const dependencies: Record<string, unknown> = {
+    '../browser/routing': policy,
+    '../request-context': { getRequestContext },
+    './search-ranking': ranking,
+    './research-turn': turn,
+    '../db/compat/tool-config': {
+      getWebSearchConfig: async () => ({
+        enabled: true,
+        config: { apiKey: 'dummy', maxResults: 3, cacheTTLSeconds: 120, ...config },
+      }),
+    },
+    '../provider-credential': { resolveProviderCredentialForRequest: async () => ({ credentialId: 'platform' }) },
+    '../redis': {
+      getCachedQuery: async (key: string) => cache.get(key),
+      cacheQuery: async (key: string, value: string) => cache.set('query:' + key, value),
+    },
+    '../ssrf-guard': {},
+    '../tools': { numInRange: (x: number, min: number, max: number) => x >= min && x <= max },
+  };
+  const fetch = async (url: string, init: { body: string; signal?: AbortSignal }) => {
+    const payload = JSON.parse(init.body);
+    requests.push({ payload, signal: init.signal });
+    if (url.endsWith('extract'))
+      return Response.json({
+        results: [{ url: payload.urls[0], raw_content: 'full evidence' }],
+        failed_results: [],
+      });
+    return Response.json({
+      query: payload.query,
+      answer: 'provider answer',
+      results: Array.from({ length: 23 }, (_, i) => ({
+        title: 'Example',
+        url: 'https://example.org/' + i,
+        content: 'source ' + i,
+      })),
+    });
+  };
+  const source = readFileSync('src/lib/tools/tavily.ts', 'utf8');
+  const code = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const tools = new Function('exports', 'require', 'fetch', code + ';return exports;')(
+    {},
+    (n: string) => dependencies[n],
+    fetch,
+  ) as typeof import('./tavily');
+  const search = async (args: Record<string, unknown>, override?: Record<string, unknown>) =>
+    JSON.parse(await tools.tavilyWebSearch.execute({ query: 'test', ...args }, { configOverride: override }));
+  return { search, requests, cache, tools };
+}
+const scope: RequestContext = {
+  browserMode: 'cloud',
+  webSearchEnabled: true,
+  organizationId: 1,
+  userId: 'a',
+  userMessage: 'Research across countries',
+};
+test('administrator ceiling wins over skills, arguments and excess provider rows', async () => {
+  const { search, requests, tools } = fixture({ resultCeiling: 3, searchTurnLimit: 2 });
+  await runWithContextAsync(scope, async () => {
+    const result = await search({ max_results: 20 }, { resultCeiling: 20, maxResults: 20, searchTurnLimit: 10 });
+    assert.equal(requests[0].payload.max_results, 3);
+    assert.equal(result.results.length, 3);
+    assert.equal((await search({ query: 'other' })).results.length, 3);
+    assert.equal((await search({ query: 'third' })).errorCode, 'SEARCH_BUDGET');
+  });
+  assert.equal(requests.length, 2);
+  assert.equal(tools.tavilyWebSearch.validateConfig({ resultCeiling: 2.5 }).valid, false);
+  assert.equal(tools.tavilyWebSearch.validateConfig({ searchTurnLimit: 13 }).valid, false);
+});
+test('parallel search, retries and a delegated conflicting source check share reservations', async () => {
+  const { search, requests } = fixture({ searchTurnLimit: 10 });
+  await runWithContextAsync(scope, async () => {
+    const research = getRequestContext().researchTurn!;
+    const batch = research.batch();
+    const results = await runWithContextAsync({ researchBatch: batch }, () =>
+      Promise.all(
+        Array.from({ length: 12 }, (_, i) => search({ query: 'country ' + i, gap_reason: 'missing_coverage' })),
+      ),
+    );
+    assert.equal(results.filter((r) => r.errorCode === 'SEARCH_BUDGET').length, 4);
+    assert.equal((await search({ query: 'country 1' }))._toolOutcome.cache, 'turn');
+    assert.equal((await search({ query: 'gap', gap_reason: 'invalid' })).errorCode, 'SEARCH_BUDGET');
+    await runWithContextAsync({ researchUrls: new Set() }, async () => {
+      assert.equal(getRequestContext().researchTurn, research);
+      const data = await search({ query: 'conflict', gap_reason: 'conflicting_sources' });
+      assert.equal(data._toolOutcome.budget.reason, 'conflicting_sources');
+    });
+    await search({ query: 'weak', gap_reason: 'weak_source' });
+    assert.equal((await search({ query: 'another', gap_reason: 'missing_coverage' })).errorCode, 'SEARCH_BUDGET');
+    assert.equal(requests.length, 10);
+  });
+});
+test('in-flight deduplication, Redis read/write parity and isolation by access, filters, configuration and freshness', async () => {
+  const { search, requests, cache } = fixture();
+  const run = (extra: RequestContext = {}, args: Record<string, unknown> = {}) =>
+    runWithContextAsync({ ...scope, ...extra }, () => search(args));
+  await runWithContextAsync(scope, async () => {
+    const two = await Promise.all([search({}), search({})]);
+    assert.deepEqual(
+      two.map((r) => r._toolOutcome.cache),
+      ['miss', 'turn'],
+    );
+  });
+  assert.equal((await run())._toolOutcome.cache, 'redis');
+  assert.equal(requests.length, 1);
+  assert.match([...cache.keys()][0], /^query:tavily:v2:[a-f0-9]{64}$/);
+  for (const extra of [
+    { organizationId: 2 },
+    { categoryIds: [1] },
+    { userId: 'b' },
+    { userMessage: 'refresh the research' },
+  ])
+    await run(extra);
+  for (const args of [
+    { auto_parameters: true },
+    { start_date: '2026-01-01' },
+    { topic: 'finance' },
+    { include_domains: ['example.org'] },
+    { query: 'TEST' },
+  ])
+    await run({}, args);
+  assert.equal(requests.length, 10);
+  for (const extra of [
+    { webSearchEnabled: false },
+    { desktopGrant: 'share' },
+    { userMessage: 'Selected sources only' },
+  ])
+    assert.equal((await run(extra)).errorCode, 'SEARCH_DISABLED');
+  assert.equal(requests.length, 10);
+});
+test('quick lookup gets its own lower ceiling and a failed fetch can be retried', async () => {
+  const quick = new turn.ResearchTurn('search the web for one fact');
+  const fail = async () => JSON.stringify({ error: 'timed out' });
+  await quick.search('a', quick.batch(), null, fail);
+  const next = await quick.search('a', quick.batch(), null, async () => '{"results":[]}');
+  assert.equal(JSON.parse(next).error, undefined);
+  assert.equal(quick.used, 2);
+  assert.equal(quick.limit, 3);
+  assert.equal(new turn.ResearchTurn('compare conflicting sources').limit, 7);
+});
+test('parallel focused extraction deduplicates, limits time and allows a complete source', async () => {
+  const { tools, requests } = fixture();
+  await runWithContextAsync(scope, async () => {
+    const urls = ['https://example.org/record'];
+    const read = (full_text = false) =>
+      tools.tavilyWebExtract.execute({ urls, query: 'what happened?', full_text });
+    const [a, b] = await Promise.all([read(), read()]);
+    assert.equal(a, b);
+    assert.equal(requests.length, 1);
+    assert.ok(requests[0].signal);
+    assert.equal(requests[0].payload.query, 'what happened?');
+    assert.equal(requests[0].payload.chunks_per_source, 3);
+    assert.equal(turn.webRows('web_extract', JSON.parse(a))?.[0].content, 'full evidence');
+    assert.equal(turn.webRows('kb_search', JSON.parse(a)), undefined);
+    await read(true);
+    assert.equal(requests[1].payload.query, undefined);
+    assert.equal(requests[1].payload.chunks_per_source, undefined);
+  });
+});
+test('evidence projections retain URLs, isolate raw content, survive compaction and distinguish links from citations', () => {
+  const ev = new turn.ResearchEvidence();
+  const raw = JSON.stringify({
+    query: 'private query',
+    answer: 'provider answer',
+    _toolOutcome: { requestId: 'unique request' },
+    results: [
+      { url: 'https://example.org/a', content: 'fact '.repeat(600) + 'last', published_date: '2026-01-01' },
+    ],
+  });
+  const v = ev.project('web_search', raw, 1, 50)!;
+  const msg = { content: v.content },
+    native = { content: v.content };
+  ev.save(msg, native, raw, v.digest);
+  ev.compact();
+  assert.equal(msg.content, native.content);
+  assert.ok(msg.content.length < v.content.length);
+  assert.match(msg.content, /2026-01-01/);
+  assert.doesNotMatch(msg.content, /provider answer|unique request|private query/);
+  assert.equal(ev.restore(msg).content, raw);
+  assert.match(ev.read({ id: 'W1' }), /last/);
+  assert.match(new turn.ResearchEvidence().read({ id: 'W1' }), /Unknown/);
+  const summary = ev.summary('[A](https://example.org/a) [B](https://example.org/b)');
+  assert.equal(summary.linked, 2);
+  assert.equal(summary.cited, 1);
+  assert.doesNotMatch(JSON.stringify(summary), /example.org|private query|unique request/);
+});
+
+test('comparisons pause after eight and accept only two reasoned extensions per round', async () => {
+  const t = new turn.ResearchTurn('compare across countries');
+  const run = async () => '{"results":[]}';
+  const batch = t.batch();
+  for (let i = 0; i < 8; i++) await t.search(String(i), batch, undefined, run);
+  assert.equal(JSON.parse(await t.search('new', batch, 'weak_source', run)).errorCode, 'SEARCH_BUDGET');
+  const next = t.batch();
+  for (let i = 8; i < 10; i++) await t.search(String(i), next, 'missing_coverage', run);
+  assert.equal(JSON.parse(await t.search('new', next, 'weak_source', run)).errorCode, 'SEARCH_BUDGET');
+  for (let i = 10; i < 12; i++) await t.search(String(i), t.batch(), 'conflicting_sources', run);
+  assert.equal(JSON.parse(await t.search('new', t.batch(), 'weak_source', run)).errorCode, 'SEARCH_BUDGET');
+  assert.equal(t.used, 12);
+  assert.equal(new turn.ResearchTurn('avoid browser and use search tool').limit, 2);
+});
+
+test('search projections include bold links and omit private metadata even on empty results', () => {
+  const e = new turn.ResearchEvidence();
+  e.project('web_search', '{"results":[{"url":"https://example.org/uk","content":"example"}]}', 1, 0);
+  assert.equal(e.summary('**[UK](https://example.org/uk)**').cited, 1);
+  assert.equal(
+    e.project('web_search', '{"results":[],"answer":"unverified","_toolOutcome":{"requestId":"private"}}', 1, 0)
+      ?.content,
+    '{"results":[]}',
+  );
+});

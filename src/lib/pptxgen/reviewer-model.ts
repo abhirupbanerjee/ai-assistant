@@ -1,0 +1,122 @@
+import { normalizeModelId } from '../model-compatibility';
+import type { PptxGenConfig } from '@/types/pptx-gen';
+import type { ReviewOptions } from './review-agent';
+
+// The fallback catalog is already scoped to the request's organization,
+// routes and credentials, filtered for health and vision, and ranked by cost.
+export function chooseReviewer<T extends { id: string; priced: boolean }>(
+  eligible: T[],
+  explicit: string | undefined,
+  fallback: string | null,
+  author?: string,
+  independent = false,
+) {
+  const different = (m: T) => !author || normalizeModelId(m.id) !== normalizeModelId(author);
+  if (explicit) return eligible.find((m) => m.id === explicit && (!independent || different(m)));
+  const pinned = eligible.find((m) => m.id === fallback);
+  if (pinned && different(pinned)) return pinned;
+  return (
+    eligible.find((m) => m.priced && different(m)) ??
+    (independent ? undefined : (pinned ?? eligible.find((m) => m.priced)))
+  );
+}
+
+export function presentationReviewer(
+  config: Partial<PptxGenConfig>,
+  author?: string,
+  independent = false,
+): ReviewOptions | undefined {
+  if (config.reviewEnabled === false) return;
+  return {
+    autoCorrect: config.autoCorrect !== false,
+    async resolve() {
+      const { getEligibleFallbackModels, fallbackCost } = await import('../llm-fallback');
+      const { getLlmFallbackSettings } = await import('../db/compat/config');
+      const [eligible, settings] = await Promise.all([getEligibleFallbackModels(), getLlmFallbackSettings()]);
+      const selected = chooseReviewer(
+        eligible.map((m) => ({
+          id: m.id,
+          priced: fallbackCost(m) !== null,
+          maxInputTokens: m.maxInputTokens ?? 32768,
+          maxOutputTokens: m.maxOutputTokens ?? 4096,
+        })),
+        config.reviewerModel,
+        settings.universalFallback,
+        author,
+        independent,
+      );
+      return selected;
+    },
+    async backup(previous) {
+      if (config.reviewerModel && !config.reviewerFallback) return;
+      const { getEligibleFallbackModels, fallbackCost } = await import('../llm-fallback');
+      const { getLlmFallbackSettings } = await import('../db/compat/config');
+      const [catalog, settings] = await Promise.all([getEligibleFallbackModels(), getLlmFallbackSettings()]);
+      if ((settings.maxRetryAttempts ?? 2) < 2) return;
+      const excluded = new Set(
+        [previous?.id, config.reviewerModel, author].filter((s): s is string => !!s).map(normalizeModelId),
+      );
+      const eligible = catalog.filter((m) => !excluded.has(normalizeModelId(m.id)));
+      const backup =
+        eligible.find((m) => m.id === settings.universalFallback) ??
+        eligible.find((m) => fallbackCost(m) !== null);
+      if (!backup) return;
+      return {
+        id: backup.id,
+        maxInputTokens: backup.maxInputTokens ?? 32768,
+        maxOutputTokens: backup.maxOutputTokens ?? 4096,
+      };
+    },
+    async complete(model, input) {
+      const { generateToolCompletion } = await import('../openai');
+      const { detectProvider } = await import('../agent/llm-router');
+      const { recordTokenUsage } = await import('../token-logger');
+      const { resolveProviderCredentialForRequest } = await import('../provider-credential');
+      const { runWithContextAsync } = await import('../request-context');
+      const provider = detectProvider(model.id);
+      const credential = await resolveProviderCredentialForRequest(provider);
+      if (!credential.available)
+        throw Object.assign(Error('Reviewer credential unavailable'), { code: 'REVIEW_CREDENTIAL' });
+      input.signal.throwIfAborted();
+      const result = await runWithContextAsync({ effort: { mode: 'standard', stage: 'critic' } }, () =>
+        generateToolCompletion(
+          { provider, model: model.id, temperature: undefined },
+          [
+            { role: 'system', content: input.system },
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: input.data },
+                ...input.images.map((jpeg) => ({
+                  type: 'image_url' as const,
+                  image_url: { url: 'data:image/jpeg;base64,' + jpeg },
+                })),
+              ],
+            },
+          ],
+          undefined,
+          undefined,
+          undefined,
+          Math.min(4096, model.maxOutputTokens),
+          45000,
+        ),
+      );
+      recordTokenUsage({
+        category: 'autonomous',
+        model: model.id,
+        totalTokens: result.tokens_used,
+        credentialId: credential.credentialId,
+        metadata: { stage: 'presentation-review' },
+      });
+      return result;
+    },
+  };
+}
+
+export async function configuredPresentationReviewer() {
+  const { getToolConfig } = await import('../db/compat/tool-config');
+  const { getRequestContext } = await import('../request-context');
+  const context = getRequestContext();
+  const tool = await getToolConfig('pptx_gen');
+  return presentationReviewer(tool?.config ?? {}, context.browserModel ?? context.projectModel);
+}

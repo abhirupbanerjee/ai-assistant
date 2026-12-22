@@ -159,10 +159,18 @@ test('Astra graph errors identify the original slide and field without echoing a
   for (const branch of [true, false]) {
     const slides: Frame[] = Array.from({length:10}, (_,i) => ({type:'content', title:'Topic '+i, content:'Example'}));
     slides[3] = {type:'exhibit', title:'Exchange', exhibit:{version:1, blocks:[{
-      kind:'graph', nodes:[{id:'a',label:'Return',detail:branch ? undefined : 'Private return of a seat to the box office. '.repeat(16)},
+      kind:'graph', direction:'right', nodes:[{id:'a',label:'Return',detail:branch ? undefined : 'Private return of a seat to the box office. '.repeat(16)},
         {id:'b',label:'Issue ticket'}],
       edges:[{from:'a',to:'b',label:branch ? 'Private payment and seat transfer have both been confirmed by staff' : undefined}],
     }]}};
+    if (!branch) {
+      const result=await produce({title:'Test',slides});
+      assert.equal(result.plan.pages.length,10);
+      assert.match(result.plan.pages[3].speakerNotes!,/Private return of a seat/);
+      assert.equal(result.plan.pages[3].diagram!.wires.length,1);
+      // Required visible details must still reject a layout that cannot fit.
+      slides[3].exhibit!.required=['Private return of a seat'];
+    }
     await assert.rejects(produce({title:'Test', slides}), error => {
       const result = exportFailure(error, 'render', 'ref', false);
       assert.equal(result.errorCode, 'SLIDE_LAYOUT');

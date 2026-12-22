@@ -264,7 +264,10 @@ const { inflateRawSync } = require('node:zlib');
   try {
     if (!doc.numPages || doc.numPages > 200 || await doc.getJSActions() || await doc.getAttachments()) throw Error();
     let totalOps = 0, characters = 0;
-    const text = [];
+    const text = [], thumbnails = [];
+    let imageBytes = 0;
+    if (workerData.thumbnails && doc.numPages > 50) throw Error();
+    const canvasFactory = workerData.thumbnails ? runtimeRequire('@napi-rs/canvas') : null;
     for(let n=1;n<=doc.numPages;n++) {
       const page = await doc.getPage(n);
       const view = page.getViewport({scale:1});
@@ -300,28 +303,44 @@ const { inflateRawSync } = require('node:zlib');
         } : undefined;
         text.push({ pageNumber: n, text: value, layout, ...(ops.fnArray.length===0 && annotations.length===0 && !value.trim()?{blank:true}:{}) });
       }
+      if (canvasFactory) {
+        const viewport = page.getViewport({scale: 1200 / Math.max(view.width, view.height)});
+        const canvas = canvasFactory.createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
+        await page.render({canvasContext:canvas.getContext('2d'),viewport,canvas}).promise;
+        const image = canvas.toBuffer('image/jpeg', 85);
+        imageBytes += image.length;
+        if (imageBytes > 16000000) throw Error();
+        thumbnails.push(image.toString('base64'));
+        canvas.width = canvas.height = 1;
+      }
       page.cleanup();
     }
-    parentPort.postMessage({pages:doc.numPages, text});
+    parentPort.postMessage({pages:doc.numPages, text, thumbnails});
   } finally { await task.destroy(); }
 })().catch(()=>parentPort.postMessage({error:true}));
 `;
 
 type Layout={width:number;height:number;images:number;boxes:{text:string;x:number;y:number;width:number;height:number}[]}
-type Inspection = { pages: number; text?: {pageNumber: number; text: string;blank?:boolean;layout?:Layout}[] };
+type Inspection = { pages: number; thumbnails?: string[]; text?: {pageNumber: number; text: string;blank?:boolean;layout?:Layout}[] };
 export async function inspect(bytes: Buffer, format: string, signal?: AbortSignal): Promise<number> {
   return (await inspectDocument(bytes, format, false, signal)).pages;
 }
 export async function extractPdfPages(bytes: Buffer, layout=false) {
   return (await inspectDocument(bytes, 'pdf', true, undefined, layout)).text ?? [];
 }
-async function inspectDocument(bytes: Buffer, format: string, extractText: boolean, signal?: AbortSignal, layout=false) {
+// Keep untrusted PDF parsing and rasterization in the same resource-limited worker.
+export async function reviewPageImages(pdf: Buffer, signal: AbortSignal) {
+  const result = await inspectDocument(pdf, 'pdf', false, signal, false, true);
+  if (!result.thumbnails || result.thumbnails.length !== result.pages) throw Error('Incomplete slide preview');
+  return result.thumbnails;
+}
+async function inspectDocument(bytes: Buffer, format: string, extractText: boolean, signal?: AbortSignal, layout=false, thumbnails=false) {
   if (bytes.length > (format === 'pdf' ? OUTPUT_LIMIT : INPUT_LIMIT)) throw new PreviewError('INPUT_TOO_LARGE', 413);
   if (bytes.length < 5 || (format === 'pdf' ? !bytes.subarray(0, 5).equals(Buffer.from('%PDF-')) : !['pptx', 'xlsx'].includes(format) || bytes.readUInt32LE(0) !== 0x04034b50)) throw new PreviewError('UNSUPPORTED_FORMAT', 415);
   if (signal?.aborted) throw new PreviewError('REQUEST_CANCELLED', 499);
   return await new Promise<Inspection>((resolve, reject) => {
     const worker = new Worker(inspectionWorker, { eval: true,
-      workerData: { bytes, format, extractText, layout, moduleBase: `${process.cwd()}/package.json` },
+      workerData: { bytes, format, extractText, layout, thumbnails, moduleBase: `${process.cwd()}/package.json` },
       resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 } });
     const end = (error?: PreviewError, result: Inspection = {pages: 0}) => {
       clearTimeout(timer); signal?.removeEventListener('abort', abort);
@@ -329,7 +348,7 @@ async function inspectDocument(bytes: Buffer, format: string, extractText: boole
       if (error) reject(error); else resolve(result);
     };
     const abort = () => end(new PreviewError('REQUEST_CANCELLED', 499));
-    const timer = setTimeout(() => end(new PreviewError('VALIDATION_LIMIT', 422)), 10_000);
+    const timer = setTimeout(() => end(new PreviewError('VALIDATION_LIMIT', 422)), thumbnails ? 30_000 : 10_000);
     signal?.addEventListener('abort', abort, { once: true });
     worker.once('message', result => end(result.error ? new PreviewError('UNSAFE_OR_INVALID_DOCUMENT', 422) : undefined, result));
     worker.once('error', () => end(new PreviewError('UNSAFE_OR_INVALID_DOCUMENT', 422)));

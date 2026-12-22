@@ -177,7 +177,11 @@ export function prepare(s: Frame, index: number, story: Story) {
   if (s.type !== 'exhibit') return;
   if (s.chartData || s.tableData || s.content || s.capture || s.agendaData || s.stats || s.iconGridData)
     throw Error('Move exhibit content into blocks.');
-  const e = (s.exhibit = exhibitSchema.parse(s.exhibit));
+  // Providers sometimes serialize the v1 literal as text or omit it.
+  // Keep unknown versions invalid and still parse every block strictly.
+  const raw = s.exhibit as Record<string, unknown> | undefined;
+  const e = (s.exhibit = exhibitSchema.parse(raw && (raw.version === '1' || raw.version === undefined)
+    ? { ...raw, version: 1 } : raw));
   e.id ??= 'slide-' + (index + 1);
   const ids = new Set<string>();
   const citations = new Set<string>();
@@ -267,7 +271,8 @@ export function prepare(s: Frame, index: number, story: Story) {
             out.some((w) => !w.label) ||
             new Set(out.map((w) => w.label)).size !== out.length)
         )
-          throw invalid('nodes[' + k + ']', 'Give decisions at least two distinct labeled outcomes.');
+          throw invalid('nodes[' + k + ']', 'Give decisions at least two distinct labeled outcomes. This node has ' + out.length +
+            ' outgoing edges. Supply the missing outcomes or use role task for a non-branching step. Do not invent branches.');
       }
     }
   }
@@ -300,7 +305,10 @@ export function validateInventory(story: Story) {
       .replace('−', '-');
     if (row.value != null && /^-?\d+(?:\.\d+)?%?$/.test(normalized)) {
       const numeric = Number(normalized.replace('%', ''));
-      if (numeric !== row.value && !(normalized.endsWith('%') && Math.abs(numeric / 100 - row.value) < 1e-8))
+      const displayPrecision = normalized.split('.')[1]?.replace('%', '').length ?? 0;
+      const roundedRatio = row.status === 'calculated' && row.operation === 'ratio' && normalized.endsWith('%') &&
+        Math.abs(numeric - row.value * 100) <= 0.5 * 10 ** -displayPrecision + 1e-10;
+      if (!roundedRatio && numeric !== row.value && !(normalized.endsWith('%') && Math.abs(numeric / 100 - row.value) < 1e-8))
         throw invalid('Display disagrees with the numeric value. Check units and percentage scaling.');
     }
     if (row.status === 'calculated') {

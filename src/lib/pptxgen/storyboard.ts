@@ -13,6 +13,10 @@ import type { PresentationBrief, SlideDefinition } from '@/types/pptx-gen';
 export type Frame = SlideDefinition & {
   // Only the trusted project path can attach verified captures. Never deserialize binary data from a tool call.
   capture?: Buffer;
+  reviewStyle?: {
+    heading?:{align:'left'|'center';size:'compact'|'standard'|'large'};
+    table?:Record<number,'left'|'center'|'right'>;
+  };
   hero?: { value: string; label: string };
   diagram?: Diagram;
   replaceableIcons?: boolean;
@@ -22,6 +26,7 @@ export type Frame = SlideDefinition & {
   agendaColumns?: number;
 };
 export interface Story {
+  figures?: import('./figures').Figure[];
   evidenceMap?: Evidence[];
   decisionData?: Decision;
   title: string;
@@ -106,6 +111,23 @@ function tables(slide: Frame, font: string, compact: boolean) {
   return pages;
 }
 
+export function gridGeometry(s: Frame, font: string) {
+  const items = s.iconGridData?.items;
+  if (!items?.length || items.length > 8) return;
+  const available = 5 - (s.description ? 2.03 : 1.56) - headerExtra(s.title, font);
+  const columns = Math.max(2, Math.ceil(items.length / 2));
+  const pitch = 9.2 / columns;
+  const height = available / Math.ceil(items.length / columns);
+  const width = pitch - 0.78;
+  for (const heading of [0.59, 0.43, 0.31]) {
+    const detail = Math.min(1.14, height - heading - 0.05);
+    if (items.every(v => fit(v.title, font, width, heading, 16, 12, true) &&
+        (!v.desc || fit(v.desc, font, width, detail, 13, 11)))) {
+      return { columns, pitch, height, width, heading, detail };
+    }
+  }
+}
+
 function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame[] {
   if (s.exhibit) {
     const e = s.exhibit;
@@ -113,7 +135,7 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
     if (e.blocks.length === 1 && !e.required?.length && !block.refs?.length) {
       // On an exact-count repair, splitting a previously valid six-row
       // table creates a new page before the renderer can remeasure it.
-      const tableCap = compact && pack !== 2 ? 5 : 9;
+      const tableCap = pack === 2 ? 12 : compact ? 5 : 9;
       const cap = block.kind === 'chart' ? 10 : block.kind === 'table' ? tableCap : 0;
       const length =
         block.kind === 'chart' ? block.categories.length : block.kind === 'table' ? block.rows.length : 0;
@@ -226,7 +248,10 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
           fit(v.value, font, 2.13, 1.05, 35, 20, true) &&
           (!v.caption || fit(v.caption, font, 2.13, captionHeight, 14, 11)),
       );
-    const n = s.type === 'stats' ? (four ? 4 : 3) : compact ? 2 : 4;
+    // Use the renderer's measured grid before expanding an exact-count deck.
+    // A compact render must not turn a readable four-item grid into two pages.
+    if (pack === 2 && s.type === 'icon-grid' && gridGeometry(s, font)) return [s];
+    const n = s.type === 'stats' ? (four ? 4 : 3) : compact && pack !== 2 ? 2 : 4;
     for (let i = 0; i < items.length; i += n) {
       if (s.type === 'stats') result.push({ ...s, stats: s.stats!.slice(i, i + n) });
       else
@@ -271,11 +296,13 @@ export function storyboard(story: Story, compact = false) {
         'plan', failures.map(f => f.slide!));
     }
   }
-  const plan = buildPlan(story, compact, 0);
+  // Do not repaginate an unrelated frame just because the renderer is
+  // repairing one exhibit. Preserve page numbers and explicit slide bounds.
+  const plan = buildPlan(story, compact && bounds.max > story.slides.length, 0);
   const displaced = (pages: Frame[]) => bounds.pinned.find((i) => pages[i - 1]?.sourceIndex !== i - 1);
   let final = plan;
   if (plan.pages.length > bounds.max || displaced(plan.pages)) {
-    final = buildPlan(story, compact, 2);
+    final = buildPlan(story, false, 2);
     if (final.pages.length < bounds.min) final = buildPlan(story, compact, 1);
   }
   if (final.pages.length > bounds.max) {

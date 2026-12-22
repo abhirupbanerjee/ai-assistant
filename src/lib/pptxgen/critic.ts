@@ -91,12 +91,12 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
       )
     )
       issues.push(prefix + 'Inactive slide link.');
-    if (frame.exhibit) {
+    if (frame.exhibit || frame.speakerNotes) {
       const notesPath = 'ppt/notesSlides/' + notes;
       const note = zip.getEntry(notesPath) ? compact(content(xml(notesPath).documentElement)) : '';
       if ([frame.speakerNotes, frame.evidence].some((s) => s && !note.includes(compact(s))))
         issues.push(prefix + 'Missing source evidence in notes.');
-      if (!frame.diagram) issues.push(prefix + 'Missing object plan for editability review.');
+      if (frame.exhibit && !frame.diagram) issues.push(prefix + 'Missing object plan for editability review.');
     }
     const page = pages[i],
       layout = page?.layout;

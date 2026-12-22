@@ -1,3 +1,5 @@
+import { balanceIssues } from './balance';
+import { illustrativeOnly } from './turn';
 import { planFailure } from './problem';
 import { reference, slideSource } from './evidence';
 import { z } from 'zod';
@@ -46,13 +48,15 @@ export const claimSchema = z
 export type Decision = z.infer<typeof decisionSchema>;
 export type Claim = z.infer<typeof claimSchema>;
 
+const percentUnit = (unit: string) => /%|\b(?:percent(?:age)?|per cent|pct)\b/i.test(unit);
+
 export function claimValue(c: Claim) {
   const a = c.inputs;
   if (!a?.length || !c.operation) return;
   if (c.operation === 'sum') return a.reduce((v, i) => v + i, 0);
   if (a.length !== 2) return;
   if (c.operation === 'difference') return a[1] - a[0];
-  if (c.operation === 'ratio') return a[1] === 0 ? undefined : a[0] / a[1];
+  if (c.operation === 'ratio') return a[1] === 0 ? undefined : (a[0] / a[1]) * (percentUnit(c.unit) ? 100 : 1);
   return a[0] === 0 ? undefined : (100 * (a[1] - a[0])) / a[0];
 }
 
@@ -89,10 +93,14 @@ export function reviewDecision(story: Story, pages: Frame[]) {
   const issues: string[] = [],
     warnings: string[] = [];
   const seen = new Map<string, number>();
+  // A synthetic example is its own provenance only when both the request and
+  // this page say so. Never manufacture a source for a real or mixed brief.
+  const example = illustrativeOnly(story.request ?? '') && !story.evidenceMap?.length &&
+    !/\b(?:attached|uploaded|attachment|spreadsheet|workbook|document|dataset|provided|historical)\b/i.test(story.request ?? '');
   const decision = decisionSchema.optional().safeParse(story.decisionData);
   if (!decision.success) throw planFailure(decision.error, undefined, 'decisionData');
   const d = decision.data;
-  const content = pages.map((p) =>
+  const visibleCopy = (p:Frame) =>
     [
       p.title,
       p.description,
@@ -100,6 +108,7 @@ export function reviewDecision(story: Story, pages: Frame[]) {
       p.leftContent,
       p.rightContent,
       p.exhibit?.callout,
+      ...(p.tableData ? [...p.tableData.headers, ...p.tableData.rows.flat()] : []),
       ...(p.exhibit?.blocks.flatMap((b) => [
         b.title,
         ...(b.kind === 'statement'
@@ -117,9 +126,12 @@ export function reviewDecision(story: Story, pages: Frame[]) {
       ...(p.stats ?? []).flatMap((v) => [v.label, v.value, v.caption]),
     ]
       .filter(Boolean)
-      .join(' '),
-  );
+      .join(' ');
+  const content=pages.map(visibleCopy);
   const copy = content.map((text, i) => [text, pages[i].speakerNotes].join(' '));
+  // Validate whole authored tables and charts. A continuation page may
+  // contain a grand total for rows on several different physical pages.
+  issues.push(...balanceIssues(story.slides,story.slides.map(visibleCopy)));
   const caps = new Set<number>();
   for (const text of copy) {
     const match = text.match(/\b(?:cap|limit|maximum|max)\b[^.\n]{0,35}?\bdiscounts?\b[^\d.\n]{0,14}(\d+(?:\.\d+)?)\s*%/i);
@@ -239,6 +251,8 @@ export function reviewDecision(story: Story, pages: Frame[]) {
   for (const [index, p] of pages.entries()) {
     const at = 'Page ' + (index + 1) + ' · ';
     const source = slideSource(p);
+    const labeledExample = example && /\b(?:illustrative|fictional|synthetic|simulated|hypothetical|invented|mock)\b/i
+      .test([copy[index], p.exhibit?.section, p.chartData?.series.map(s => s.name).join(' ')].join(' '));
     const claims = z.array(claimSchema).max(60).safeParse(p.claims ?? []);
     if (!claims.success) throw planFailure(claims.error, (p.sourceIndex ?? index) + 1, 'claims');
     for (const claim of claims.data) {
@@ -254,17 +268,26 @@ export function reviewDecision(story: Story, pages: Frame[]) {
           issues.push(prefix + 'Conflicting figures for the same unit and period.');
         seen.set(id, claim.value);
       }
-      if (['observed', 'calculated'].includes(claim.status) && !reference(claim.source) && !source)
+      if (['observed', 'calculated'].includes(claim.status) && !reference(claim.source) && !source && !labeledExample)
         issues.push(prefix + 'Missing source.');
       if (claim.status === 'calculated') {
         const v = claimValue(claim);
+        // Percentage values are in display units. Infer omitted precision only
+        // for a ratio actually displayed with a percent sign on this page.
+        const shown = claim.operation === 'ratio' && percentUnit(claim.unit)
+          ? [...content[index].matchAll(/(?<![\d.−-])(-?\d+(?:\.(\d+))?)\s*%/g)]
+              .find(m => Number(m[1]) === claim.value)
+          : undefined;
+        const decimals = claim.decimals ?? (shown ? (shown[2]?.length ?? 0) : 6);
         if (
           v === undefined ||
           !Number.isFinite(v) ||
           claim.value === undefined ||
-          Math.abs(v - claim.value) > 0.5 * 10 ** -(claim.decimals ?? 6) + 1e-10
+          Math.abs(v - claim.value) > 0.5 * 10 ** -decimals + 1e-10
         )
-          issues.push(prefix + 'Calculation disagrees with its inputs or cannot be verified.');
+          issues.push(prefix + (v === undefined || !Number.isFinite(v)
+            ? 'Calculation disagrees with its inputs or cannot be verified. Check the operation, input count and divisor.'
+            : 'Calculation disagrees with its inputs. Check units, order and rounding.'));
       }
     }
     if (p.chartData && /\b(latest|most recent|last summer)\b/i.test(content[index])) {

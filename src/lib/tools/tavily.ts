@@ -2,7 +2,8 @@ import { webAccess } from '../browser/routing';
 import { getRequestContext } from '../request-context';
 import { preferredHosts, rankSearchResults } from './search-ranking';
 import { getWebSearchConfig } from '../db/compat/tool-config';
-import { hashQuery, getCachedQuery, cacheQuery } from '../redis';
+import { bounded, gapReasons, requiresFresh, searchKey } from './research-turn';
+import { getCachedQuery, cacheQuery } from '../redis';
 import { validateUrlIsPublic } from '../ssrf-guard';
 import type { ToolDefinition, ValidationResult, ToolExecutionOptions } from '../tools';
 import { numInRange } from '../tools';
@@ -82,6 +83,7 @@ export interface ExtractOptions {
   extractDepth?: 'basic' | 'advanced';
   format?: 'markdown' | 'text';
   query?: string;  // rerank chunks by relevance to this query
+  timeoutMs?: number;
   chunksPerSource?: number;  // 1-5, only when query is provided
 }
 
@@ -154,6 +156,7 @@ export async function extractWebContent(urls: string[], options?: ExtractOptions
     }
 
     const response = await fetch('https://api.tavily.com/extract', {
+      signal: options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined,
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -205,7 +208,7 @@ export async function extractWebContent(urls: string[], options?: ExtractOptions
 
     return results;
   } catch (error) {
-    console.error('Tavily Extract error:', error);
+    console.error('Tavily Extract error', error instanceof Error ? error.name : 'unknown');
 
     // Return error for all valid URLs
     for (const url of validUrls) {
@@ -687,11 +690,17 @@ const webSearchConfigSchema = {
     },
     maxResults: {
       type: 'number',
-      title: 'Max Results',
-      description: 'Maximum results per query (1-20)',
+      title: 'Default results per query',
+      description: 'Default when omitted, subject to the hard ceiling',
       minimum: 1,
       maximum: 20,
-      default: 10,
+      default: 3,
+    },
+    resultCeiling: {
+      type:'number', title:'Maximum results per query', minimum:1, maximum:20, default:6,
+    },
+    searchTurnLimit: {
+      type:'number', title:'Maximum searches per chat turn', minimum:1, maximum:12, default:12,
     },
     includeDomains: {
       type: 'array',
@@ -881,10 +890,10 @@ function validateWebSearchConfig(config: Record<string, unknown>): ValidationRes
     errors.push('defaultSearchDepth must be one of: basic, advanced, fast, ultra-fast');
   }
 
-  // Validate maxResults
-  if (config.maxResults !== undefined) {
-    if (!numInRange(config.maxResults, 1, 20)) {
-      errors.push('maxResults must be a number between 1 and 20');
+  for (const field of ['maxResults', 'resultCeiling', 'searchTurnLimit']) {
+    const max = field === 'searchTurnLimit' ? 12 : 20;
+    if (config[field] !== undefined && (!Number.isInteger(config[field]) || !numInRange(config[field], 1, max))) {
+      errors.push(field + ' must be an integer between 1 and ' + max);
     }
   }
 
@@ -938,7 +947,10 @@ export const tavilyWebSearch: ToolDefinition = {
           },
           max_results: {
             type: 'number',
-            description: 'Number of results (1-20). Use higher values for comprehensive research, lower for quick facts. Defaults to admin setting if not specified.',
+            description: 'Omit for the default. Request extra results only for broad discovery or weak coverage. Server caps apply.',
+          },
+          gap_reason: {
+            type:'string', enum:[...gapReasons], description:'Required after coverage review for each additional focused query.',
           },
           search_depth: {
             type: 'string',
@@ -1023,7 +1035,9 @@ export const tavilyWebSearch: ToolDefinition = {
     apiKey: '',
     defaultTopic: 'general',
     defaultSearchDepth: 'advanced',
-    maxResults: 10,
+    maxResults: 3,
+    resultCeiling: 6,
+    searchTurnLimit: 12,
     includeDomains: [],
     excludeDomains: [],
     cacheTTLSeconds: 3600,
@@ -1059,6 +1073,7 @@ export const tavilyWebSearch: ToolDefinition = {
     args: {
       query: string;
       max_results?: number;
+      gap_reason?: string;
       search_depth?: 'basic' | 'advanced' | 'fast' | 'ultra-fast';
       include_answer?: 'none' | 'basic' | 'advanced';
       topic?: 'general' | 'news' | 'finance';
@@ -1109,18 +1124,32 @@ export const tavilyWebSearch: ToolDefinition = {
       });
     }
 
-    // Resolve parameters: LLM args > admin default > hardcoded fallback
-    const maxResults = Math.min(
-      args.max_results ?? settings.maxResults ?? 10,
-      20  // Tavily API hard cap
+    const ctx = getRequestContext();
+    const turn = ctx.researchTurn;
+    const batch = ctx.researchBatch ?? turn?.batch();
+    if (turn) turn.limit = Math.min(turn.limit, bounded(globalSettings.searchTurnLimit, 12, 12));
+    const ceiling = Math.min(
+      bounded(globalSettings.resultCeiling, 6),
+      bounded(settings.resultCeiling, 20),
+      turn?.profile.rows ?? 20,
     );
+    const defaultRows = bounded(settings.maxResults, 3);
+    const maxResults = Math.min(bounded(args.max_results, defaultRows), ceiling);
+    const budget = {
+      requested: typeof args.max_results === 'number' ? args.max_results : null,
+      defaultRows,
+      ceiling,
+      allowed: maxResults,
+      limit: turn?.limit,
+      reason: gapReasons.find((r) => r === args.gap_reason),
+    };
     const searchDepth = args.search_depth ?? settings.defaultSearchDepth ?? 'basic';
 
     // Handle include_answer: 'none' maps to false for API, 'basic'/'advanced' pass through
     let includeAnswer: false | 'basic' | 'advanced' = false;
     if (args.include_answer !== undefined) {
       includeAnswer = args.include_answer === 'none' ? false : args.include_answer;
-    } else if (settings.includeAnswer !== undefined) {
+    } else if (!ctx.researchBatch && settings.includeAnswer !== undefined) {
       includeAnswer = settings.includeAnswer === 'none' ? false : (settings.includeAnswer as 'basic' | 'advanced');
     }
 
@@ -1133,7 +1162,7 @@ export const tavilyWebSearch: ToolDefinition = {
 
     // Resolve other parameters: LLM arg > admin setting
     const includeRawContent = args.include_raw_content ?? (settings.includeRawContent as string) ?? 'none';
-    const autoParameters = args.auto_parameters ?? (settings.autoParameters as boolean) ?? false;
+    const autoParameters = args.auto_parameters ?? (ctx.researchBatch ? false : (settings.autoParameters as boolean) ?? false);
     const timeRange = args.time_range ?? (settings.timeRange as string) ?? 'none';
     const country = args.country ?? (settings.country as string) ?? '';
     const includeImages = args.include_images ?? (settings.includeImages as boolean) ?? false;
@@ -1142,43 +1171,8 @@ export const tavilyWebSearch: ToolDefinition = {
     const exactMatch = args.exact_match ?? (settings.exactMatch as boolean) ?? false;
     const chunksPerSource = args.chunks_per_source;
 
-    // Check Redis cache first
-    const domainKey = includeDomains.length > 0 || excludeDomains.length > 0
-      ? `:inc=${includeDomains.join(',')}:exc=${excludeDomains.join(',')}`
-      : '';
-    const hosts = preferredHosts(args.query + ' ' + (getRequestContext().userMessage ?? ''));
-    const cacheKey = hashQuery(`rank-v1:${hosts.join(',')}:${args.query}:${maxResults}:${searchDepth}:${includeAnswer}${domainKey}:${includeRawContent}:${timeRange}:${country}:${includeImages}:${exactMatch}`);
-    const cached = await getCachedQuery(`tavily:${cacheKey}`);
-
-    if (cached) {
-      console.log('Web search cache hit:', args.query);
-      return cached;
-    }
-
-    // Cache miss - call Tavily API
-    console.log('Web search cache miss - calling Tavily:', args.query, {
-      maxResults,
-      searchDepth,
-      includeAnswer,
-      topic,
-      includeRawContent,
-      autoParameters,
-      timeRange,
-      country,
-      includeImages,
-      includeFavicon,
-      exactMatch,
-      includeDomains: includeDomains.length > 0 ? includeDomains : undefined,
-      excludeDomains: excludeDomains.length > 0 ? excludeDomains : undefined,
-    });
-
-    // Tavily rejects queries longer than 400 characters
-    let query = args.query;
-    if (query.length > TAVILY_MAX_QUERY_LENGTH) {
-      console.warn(`[Tavily] Query truncated from ${query.length} to ${TAVILY_MAX_QUERY_LENGTH} chars. Original: ${query.slice(0, 80)}...`);
-      query = query.slice(0, TAVILY_MAX_QUERY_LENGTH);
-    }
-
+    const query = args.query.slice(0,TAVILY_MAX_QUERY_LENGTH);
+    const hosts = preferredHosts(query + ' ' + (ctx.userMessage ?? ''));
     // Build Tavily request payload
     const payload: Record<string, unknown> = {
       api_key: apiKey,
@@ -1204,66 +1198,100 @@ export const tavilyWebSearch: ToolDefinition = {
     if (args.end_date) payload.end_date = args.end_date;
     if (chunksPerSource && searchDepth === 'advanced') payload.chunks_per_source = chunksPerSource;
 
-    const startedAt = Date.now();
-    try {
-      const response = await fetch('https://api.tavily.com/search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+    const fresh =
+      requiresFresh(ctx.userMessage ?? '') || requiresFresh(query) || topic === 'news' || timeRange !== 'none';
+    const key = searchKey(ctx, payload, hosts, [
+      globalSettings.includeDomains,
+      globalSettings.excludeDomains,
+      settings.cacheTTLSeconds,
+      fresh,
+    ]);
+    const cacheable = !fresh && settings.cacheTTLSeconds > 0;
+    const retrieve = async () => {
+      // cacheQuery prefixes writes with query:, but getCachedQuery takes a qualified key.
+      const cached = cacheable && (await getCachedQuery('query:' + key));
+      if (cached) {
+        try {
+          const data = JSON.parse(cached);
+          if (Array.isArray(data.results) && data._toolOutcome?.ok) {
+            data.results = data.results.slice(0, maxResults);
+            data._toolOutcome = { provider: 'tavily', ok: true, cache: 'redis', resultCount: data.results.length };
+            return JSON.stringify(data);
+          }
+        } catch {
+          /* Corrupt entries are misses. */
+        }
+      }
+      const startedAt = Date.now();
+      try {
+        const response = await fetch('https://api.tavily.com/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
 
-      if (!response.ok) {
-        const requestId = response.headers.get('x-request-id') ?? response.headers.get('request-id');
+        if (!response.ok) {
+          const requestId = response.headers.get('x-request-id') ?? response.headers.get('request-id');
+          return JSON.stringify({
+            error: 'Web search provider rejected the request',
+            errorCode: response.status === 401 || response.status === 403 ? 'AUTH_ERROR' : 'UPSTREAM_ERROR',
+            results: [],
+            _toolOutcome: {
+              provider: 'tavily',
+              ok: false,
+              httpStatus: response.status,
+              requestId,
+              latencyMs: Date.now() - startedAt,
+            },
+          });
+        }
+
+        const data = (await response.json()) as Record<string, unknown>;
+        if (Array.isArray(data.results)) {
+          data.results = rankSearchResults(data.results, hosts).slice(0, maxResults);
+        }
+        // This outcome describes the upstream tool call only. Tool-loop/LLM
+        // failures are recorded separately by the orchestration layer and must
+        // not be presented as a Tavily credential failure.
+        data._toolOutcome = {
+          provider: 'tavily',
+          ok: true,
+          httpStatus: response.status,
+          requestId: response.headers.get('x-request-id') ?? response.headers.get('request-id'),
+          latencyMs: Date.now() - startedAt,
+          resultCount: Array.isArray(data.results) ? data.results.length : 0,
+        };
+        const resultString = JSON.stringify(data);
+
+        // Cache the result
+        if (cacheable && Array.isArray(data.results) && data.results.length)
+          await cacheQuery(key, resultString, settings.cacheTTLSeconds);
+
+        return resultString;
+      } catch (error) {
+        console.error('Tavily transport error', error instanceof Error ? error.name : 'unknown');
         return JSON.stringify({
-          error: 'Web search provider rejected the request',
-          errorCode: response.status === 401 || response.status === 403 ? 'AUTH_ERROR' : 'UPSTREAM_ERROR',
+          error: 'Web search temporarily unavailable',
+          errorCode: 'TRANSPORT_ERROR',
           results: [],
           _toolOutcome: {
             provider: 'tavily',
             ok: false,
-            httpStatus: response.status,
-            requestId,
+            httpStatus: null,
+            requestId: null,
             latencyMs: Date.now() - startedAt,
           },
         });
       }
-
-      const data = await response.json() as Record<string, unknown>;
-      if (hosts.length && Array.isArray(data.results)) {
-        data.results = rankSearchResults(data.results, hosts).slice(0, maxResults);
-      }
-      // This outcome describes the upstream tool call only. Tool-loop/LLM
-      // failures are recorded separately by the orchestration layer and must
-      // not be presented as a Tavily credential failure.
-      data._toolOutcome = {
-        provider: 'tavily',
-        ok: true,
-        httpStatus: response.status,
-        requestId: response.headers.get('x-request-id') ?? response.headers.get('request-id'),
-        latencyMs: Date.now() - startedAt,
-        resultCount: Array.isArray(data.results) ? data.results.length : 0,
-      };
-      const resultString = JSON.stringify(data, null, 2);
-
-      // Cache the result
-      await cacheQuery(`tavily:${cacheKey}`, resultString, settings.cacheTTLSeconds);
-
-      return resultString;
-    } catch (error) {
-      console.error('Tavily transport error:', error instanceof Error ? error.message : String(error));
-      return JSON.stringify({
-        error: 'Web search temporarily unavailable',
-        errorCode: 'TRANSPORT_ERROR',
-        results: [],
-        _toolOutcome: {
-          provider: 'tavily',
-          ok: false,
-          httpStatus: null,
-          requestId: null,
-          latencyMs: Date.now() - startedAt,
-        },
-      });
-    }
+    };
+    const raw = turn && batch ? await turn.search(key, batch, args.gap_reason, retrieve) : await retrieve();
+    const data = JSON.parse(raw);
+    data._toolOutcome = {
+      cache: data.errorCode === 'SEARCH_BUDGET' ? 'blocked' : cacheable ? 'miss' : 'bypass',
+      ...data._toolOutcome,
+      budget,
+    };
+    return JSON.stringify(data);
   },
 };
 
@@ -1299,7 +1327,10 @@ export const tavilyWebExtract: ToolDefinition = {
           },
           query: {
             type: 'string',
-            description: 'Optional: rerank extracted content chunks by relevance to this query for more focused results.',
+            description: 'Question to prioritize relevant passages. Include when verifying claims.',
+          },
+          full_text: {
+            type:'boolean', description:'Request the complete text if targeted passages are insufficient.',
           },
           format: {
             type: 'string',
@@ -1320,17 +1351,26 @@ export const tavilyWebExtract: ToolDefinition = {
 
   execute: async (args: {
     urls: string[];
+    full_text?: boolean;
     extract_depth?: 'basic' | 'advanced';
     query?: string;
     format?: 'markdown' | 'text';
   }) => {
-    // Reuses existing extractWebContent() function, passing LLM args through
-    const results = await extractWebContent(args.urls, {
-      extractDepth: args.extract_depth,
+    const ctx = getRequestContext();
+    if (!webAccess(ctx).search)
+      return JSON.stringify({ error: 'Public extraction unavailable.', errorCode: 'SEARCH_DISABLED' });
+    const turn = ctx.researchTurn;
+    const urls = [...new Set(args.urls)];
+    const query = args.full_text ? undefined : args.query;
+    const options = {
+      extractDepth: args.extract_depth ?? (turn && query ? ('basic' as const) : undefined),
       format: args.format,
-      query: args.query,
-    });
-    return JSON.stringify(results);
+      query,
+      chunksPerSource: turn && query ? 3 : undefined,
+      timeoutMs: turn ? (args.full_text ? 18000 : 9500) : undefined,
+    };
+    const run = async () => JSON.stringify(await extractWebContent(urls, options));
+    return turn ? turn.extract('extract:' + searchKey(ctx, { urls, options }, [], {}), run) : run();
   },
 };
 

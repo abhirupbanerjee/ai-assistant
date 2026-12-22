@@ -180,7 +180,7 @@ export async function POST(request: NextRequest) {
 
     // Build models to try based on capabilities
     // Non-streaming route doesn't handle images, so no vision requirement
-    const scope = { organizationId: organizationId ?? undefined, modelCredentialTags: new Map<string, string>() };
+    const scope = { userMessage: message, organizationId: organizationId ?? undefined, modelCredentialTags: new Map<string, string>() };
     const { models: modelsToTry, capabilitySwitch } = await runWithContextAsync(scope, () => buildModelsToTry(
       effectiveModel,  // Resolved model
       false,           // No vision requirement (images handled by streaming route)

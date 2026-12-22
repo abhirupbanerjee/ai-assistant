@@ -395,6 +395,11 @@ export const TOOL_DEFAULTS: Record<string, { enabled: boolean; config: Record<st
   pptx_gen: {
     enabled: true,
     config: {
+      reviewEnabled: true,
+      reviewerModel: '',
+      reviewerFallback: false,
+      captureFailedDecks: false,
+      autoCorrect: true,
       maxSlides: 12,
       maxImageSlides: 3,
       defaultTheme: 'corporate',

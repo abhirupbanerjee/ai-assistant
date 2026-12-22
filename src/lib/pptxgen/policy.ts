@@ -22,9 +22,13 @@ export function releasable(review: PresentationReview | undefined, digest?: stri
     c.editability === 'passed' &&
     c.render === 'passed' &&
     c.layout === 'passed' &&
-    (c.design === 'passed' || (!review.brief?.reviewRequired && c.design === 'not_requested'))
+    (c.design === 'passed'
+      ? review.finalReview?.status === 'passed' && review.finalReview.digest === digest &&
+        review.finalReview.pages === review.pages && !!review.finalReview.model
+      : !review.finalReview && !review.brief?.reviewRequired && c.design === 'not_requested')
   );
 }
+export const designPending = 'Independent design review requested. Review the rendered slides before release.';
 export function conclude(
   review: PresentationReview,
   structure: string[],
@@ -47,7 +51,7 @@ export function conclude(
     design: review.brief?.reviewRequired ? 'unavailable' : 'not_requested',
   };
   if (review.brief?.reviewRequired)
-    issues.push('Independent design review requested. Review the rendered slides before release.');
+    issues.push(designPending);
   if (!releasable(review, review.digest)) {
     review.passed = false;
     review.verified = 'draft';

@@ -1,3 +1,4 @@
+import { webRows, ResearchTurn } from '@/lib/tools/research-turn';
 import {deckTask, directDeckRequest} from '@/lib/pptxgen/turn';
 import { readEffort } from '@/lib/effort';
 import { chatBrowser } from '@/lib/browser/policy';
@@ -337,11 +338,12 @@ export async function POST(request: NextRequest) {
         const inherited = await (await import('@/lib/db/compat/threads')).projectDefaults(threadId);
         const projectModel = inherited?.model && !isAutoSentinel(effectiveModel) ? effectiveModel : undefined;
         const effort = { mode: requested==='auto' ? inherited?.effort ?? requested : requested, task: message };
+        const researchTurn = new ResearchTurn(message);
         const invokeWithEffort = (name:string, task:string, context:string, hints: Parameters<typeof executeAgentTool>[2]) =>
           runWithContextAsync({
             threadId, organizationId: organizationId ?? undefined, effort, agentTask:task, projectModel,
             projectOwner: dbUser?.id, categoryIds: thread.categories?.map(c => c.id),
-            webSearchEnabled, browserMode: selectedBrowser, desktopGrant, userMessage: message,
+            researchTurn, webSearchEnabled, browserMode: selectedBrowser, desktopGrant, userMessage: message,
           },
             async () => executeAgentTool(name, JSON.stringify({task,context:[context,await referencesFor(task)].filter(Boolean).join('\n\n')}), hints,threadId));
         let agentResultContext = '';
@@ -597,7 +599,7 @@ export async function POST(request: NextRequest) {
               projectOwner: dbUser?.id,
               categoryIds: categoryIds,
               userId: user.id,
-              userMessage: message, webSearchEnabled, browserMode: selectedBrowser, desktopGrant,
+              userMessage: message, researchTurn, webSearchEnabled, browserMode: selectedBrowser, desktopGrant,
               organizationId: organizationId ?? undefined,
             },
             async () => {
@@ -843,7 +845,7 @@ export async function POST(request: NextRequest) {
             effort,
             projectModel,
             browserMode: selectedBrowser,
-            webSearchEnabled,
+            researchTurn, webSearchEnabled,
             browserSessionId,
             projectOwner: dbUser?.id,
             browserUserId: dbUser?.id,
@@ -1375,8 +1377,7 @@ export async function POST(request: NextRequest) {
                 const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
                 const parsed = JSON.parse(content);
 
-                const webResults = toolName === 'web_crawl' ? parsed.pages :
-                  toolName === 'web_search' || toolName === 'web_extract' ? parsed.results : undefined;
+                const webResults = webRows(toolName, parsed);
                 if (Array.isArray(webResults)) {
                   for (const result of webResults) {
                     if (!result?.url || result.error || result.success === false) continue;

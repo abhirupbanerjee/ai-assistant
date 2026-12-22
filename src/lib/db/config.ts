@@ -61,6 +61,8 @@ export interface TavilySettings {
   defaultTopic: 'general' | 'news' | 'finance';
   defaultSearchDepth: 'basic' | 'advanced' | 'fast' | 'ultra-fast';
   maxResults: number;  // Admin default (1-20)
+  resultCeiling?: number;
+  searchTurnLimit?: number;
   includeDomains: string[];
   excludeDomains: string[];
   cacheTTLSeconds: number;

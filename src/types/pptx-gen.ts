@@ -16,6 +16,17 @@ export interface PresentationBrief {
   decision: string;
 }
 export interface PresentationReview {
+  finalReview?: {
+    model?: string;
+    status: 'passed' | 'failed' | 'unavailable';
+    digest: string;
+    pages: number;
+    calls: number;
+    tokens: number;
+    elapsedMs: number;
+    corrections: string[];
+    fallback?: {from?:string;to:string;reason:string};
+  };
   checks?:Record<'content'|'editability'|'layout'|'render'|'design','passed'|'failed'|'not_requested'|'unavailable'>;
   manifest?:{page:number;id:string;source:number;layout:string;regions:import('../lib/pptxgen/regions').Placement['regions'];rejected:string[];objects:{id:number;name:string;kind:string;region?:string}[]}[];
   production?:{version:1;mode:string;pages:number;components:number;elapsedMs:number;pdfDigest?:string};
@@ -32,6 +43,7 @@ export interface PresentationReview {
   verified: 'structure' | 'render' | 'draft';
 }
 export interface PptxGenToolArgs {
+  figures?: import('../lib/pptxgen/figures').Figure[];
   evidenceMap?: import('../lib/pptxgen/planning').Evidence[];
   decisionData?: import('../lib/pptxgen/decision').Decision;
   brief?: PresentationBrief;
@@ -82,6 +94,7 @@ export type SlideType =
 
 export interface SlideDefinition {
   exhibit?: import('../lib/pptxgen/planning').Exhibit;
+  chartLinks?: import('../lib/pptxgen/figures').ChartLink[];
   claims?: import('../lib/pptxgen/decision').Claim[];
   takeaway?: string;
   evidence?: string;
@@ -444,6 +457,11 @@ export interface ThemeConfig {
 // ============ Tool Configuration ============
 
 export interface PptxGenConfig {
+  reviewEnabled?: boolean;
+  reviewerModel?: string;
+  autoCorrect?: boolean;
+  reviewerFallback?: boolean;
+  captureFailedDecks?: boolean;
   /** Default theme */
   defaultTheme: ThemeName;
   /** Maximum slides per presentation */
@@ -467,6 +485,8 @@ export interface PptxGenConfig {
 // ============ Generation Result ============
 
 export interface PptxResult {
+  /** Internal only. Re-evaluate author warnings against accepted changes. */
+  revisedSlides?: SlideDefinition[];
   review?: PresentationReview;
   /** Generated file buffer */
   buffer: Buffer;

@@ -293,6 +293,14 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         }
       }
 
+      if (toolName === 'pptx_gen' && mergedConfig.reviewerModel &&
+          mergedConfig.reviewerModel !== currentConfig?.config?.reviewerModel) {
+        const { isEligibleFallbackModel } = await import('@/lib/llm-fallback');
+        if (typeof mergedConfig.reviewerModel !== 'string' || !(await isEligibleFallbackModel(mergedConfig.reviewerModel))) {
+          return NextResponse.json({ error: 'Choose an active, available vision and tool model for presentation review.' }, { status: 400 });
+        }
+      }
+
       // Validate the configuration
       const validation = validateToolConfig(toolName, mergedConfig);
       if (!validation.valid) {
@@ -318,7 +326,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         const created = await createToolConfig(
           toolName,
           mergedConfig,
-          enabled ?? false,
+          enabled ?? (toolName === 'pptx_gen' && TOOL_DEFAULTS.pptx_gen.enabled),
           user.email
         );
         if (!created) {

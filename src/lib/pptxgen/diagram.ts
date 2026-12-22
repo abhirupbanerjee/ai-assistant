@@ -124,7 +124,20 @@ function ranks(d: ProcessSlideData, edges: ProcessEdge[]) {
   return result;
 }
 
+// The independent OOXML reviewer must reproduce the same measured
+// layout from the authored workflow, including the expanded row heights.
 export function layoutDiagram(s: SlideDefinition, font: string): Diagram {
+  try {
+    return measureDiagram(s, font, false);
+  } catch (error) {
+    const flow = s.swimlaneData ?? s.processData;
+    if (!(flow?.edges || flow?.lanes) ||
+        !(error instanceof Error && /needs more room|No clear route/.test(error.message))) throw error;
+    return measureDiagram(s, font, true);
+  }
+}
+
+function measureDiagram(s: SlideDefinition, font: string, expand: boolean): Diagram {
   const parts: Part[] = [],
     groups = new Map<string, Box>();
   const diagram: Diagram = { font, parts, groups, wires: [] };
@@ -329,9 +342,9 @@ export function layoutDiagram(s: SlideDefinition, font: string): Diagram {
       const peers = d.steps.filter((v) => level.get(v.number) === rank);
       const lane = lanes ? lanes.indexOf(step.lane!) : peers.indexOf(step);
       const pitch = (vertical ? area.w : area.h) / (lanes?.length ?? peers.length);
-      const w = Math.min(2.65, (vertical ? pitch : stride) - 0.38);
+      const w = Math.min(expand && step.description ? 4.4 : 2.65, (vertical ? pitch : stride) - 0.38);
       const h = Math.min(
-        step.description ? 1.08 : 0.7,
+        step.description ? (expand ? 2.05 : 1.08) : 0.7,
         (vertical ? stride : pitch) - (vertical ? 0.19 : 0.29),
       );
       const x = area.x + (vertical ? (lane + 0.5) * pitch : (rank + 0.5) * stride) - w / 2;
@@ -416,7 +429,7 @@ export function diagramPages(s: Frame, font: string, compact: boolean, pack = fa
   const pages: Frame[] = [];
   const total = t?.events.length ?? d!.steps.length;
   const graph = !!(d?.lanes || d?.edges);
-  const cap = graph ? total : pack && t ? 6 : compact ? 3 : 4;
+  const cap = graph ? total : pack ? 6 : compact ? 3 : 4;
   for (let i = 0; i < total;) {
     let length = Math.min(cap, total - i);
     if (!graph && total - i > length) length = Math.ceil((total - i) / Math.ceil((total - i) / length));
@@ -431,8 +444,18 @@ export function diagramPages(s: Frame, font: string, compact: boolean, pack = fa
         i += length;
         break;
       } catch (err) {
-        if (graph || length === 1 || !(err instanceof Error && err.message.includes('needs more room')))
-          throw err;
+        if (!(err instanceof Error && /needs more room|No clear route/.test(err.message))) throw err;
+        // Explicit edges cannot be split across pages. Try a different
+        // direction only when no orientation or named lanes were specified.
+        if (graph) {
+          if (d!.lanes || s.processData?.orientation) throw err;
+          frame.processData = { ...frame.processData!, orientation: 'vertical' };
+          frame.diagram = layoutDiagram(frame, font);
+          pages.push(frame);
+          i += length;
+          break;
+        }
+        if (length === 1) throw err;
         length--;
       }
     }

@@ -98,16 +98,36 @@ export async function compose(
   const dense = e.blocks.findIndex(b => b.kind === 'table' || b.kind === 'graph');
   if (dense >= 0 && e.blocks.length === 2) {
     for (const vertical of [false, true]) {
-      for (const share of [0.62, 0.72]) {
+      for (const share of [0.62, 0.72, 0.82]) {
         const weights = dense ? [1 - share, share] : [share, 1 - share];
         options.push({layout: vertical ? 'stack' : 'columns', boxes: split(area, 2, gap, vertical, weights)});
       }
     }
   }
+  // For three and four regions, let a dense region span the long
+  // dimension regardless of its authored position. Keep reading order
+  // and object IDs stable in the exported shape tree.
+  if (dense >= 0 && e.blocks.length > 2) {
+    for (const vertical of [true, false]) {
+      for (const weights of [[2, 1], [3, 1]]) {
+        const [main, rest] = split(area, 2, gap, vertical, weights);
+        const boxes = split(rest, e.blocks.length - 1, gap, !vertical);
+        boxes.splice(dense, 0, main);
+        options.push({ layout: vertical ? 'top' : 'left', boxes });
+      }
+    }
+  }
   const fold = e.blocks.some(b => b.kind === 'graph' && b.nodes.length >= 4);
-  const plans = options.map(option => ({...option, folded: false}));
-  if (fold) plans.push(...options.map(option => ({...option, folded: true})));
-  for (const { layout, boxes, folded } of plans) {
+  const plans = options.map(option => ({...option, folded: false, rotate: false}));
+  if (fold) plans.push(...options.map(option => ({...option, folded: true, rotate: false})));
+  const rotated = new Map<Block, import('./planning').Graph>();
+  for (const block of e.blocks) {
+    if (block.kind === 'graph' && !block.direction) rotated.set(block, { ...block, direction: 'down' });
+  }
+  if (rotated.size) plans.push(...options.map(option => ({...option, folded: false, rotate: true})));
+  let field = '';
+  let crowdedField = '';
+  for (const { layout, boxes, folded, rotate } of plans) {
     signal.throwIfAborted();
     const draws: Draw[] = [];
     const d: Diagram = { font, groups: new Map(), wires: [], parts: [] };
@@ -147,6 +167,11 @@ export async function compose(
       r = 'label',
       link?: number,
     ) {
+      if(r==='headline'&&frame.reviewStyle?.heading) {
+        const heading=frame.reviewStyle.heading;
+        size+=heading.size==='compact'?-3:heading.size==='large'?4:0;
+        align=heading.align;
+      }
       const live =
         mode === 'live' && ['label', 'detail', 'statement', 'value', 'node title', 'node detail'].includes(r);
       const floor = Math.max(10, Math.round((live ? Math.max(min, 15) : min) * u));
@@ -189,6 +214,7 @@ export async function compose(
     }
     async function draw(block: Block, b: Box, index: number) {
       prefix = 'Region ' + (index + 1);
+      field = 'exhibit.blocks[' + index + '].' + block.kind;
       if (b.w < 1.15 || b.h < 0.42) throw new Crowded(prefix + ' minimum bounds');
       const device = block.kind === 'screen' || block.kind === 'phone';
       if (block.kind === 'phone' && b.w > 3.9 * u) b = box(b.x + (b.w - 3.9 * u) / 2, b.y, 3.9 * u, b.h);
@@ -267,7 +293,7 @@ export async function compose(
                   bold: i === 0 || j === 0 || block.highlight === i - 1,
                   color: !i ? bg : ink,
                   fill: { color: !i ? ink : block.highlight === i - 1 ? tint : i % 2 ? panel : bg },
-                  align: numeric[j] ? ('right' as const) : ('left' as const),
+                  align: frame.reviewStyle?.table?.[index*16+j] ?? (numeric[j] ? ('right' as const) : ('left' as const)),
                 },
               })),
             ),
@@ -344,7 +370,7 @@ export async function compose(
         const root = 'exhibit.blocks[' + index + ']';
         graphField = root + '.nodes';
         const nodeBoxes = folded && block.nodes.length >= 4
-          ? foldedPositions(block, b, u) : await positions(block, b, signal, cache);
+          ? foldedPositions(block, b, u) : await positions((rotate && rotated.get(block)) || block, b, signal, cache);
         const nodes = new Map<number, Box>(),
           ids = new Map<string, number>();
         block.nodes.forEach((node, j) => {
@@ -359,7 +385,7 @@ export async function compose(
           const focus = node.role === 'decision' || node.role === 'join';
           rect(r, focus ? accent : panel, 'node');
           rect({ ...r, h: 0.046 * u }, focus ? ink : accent, 'rule');
-          const key = node.icon ?? (capabilities.icons && !folded ? concept(node.label) : undefined);
+          const key = node.icon ?? (capabilities.icons && !folded && !rotate && !compact ? concept(node.label) : undefined);
           let a = pad(r, 0.095 * u, 0.065 * u);
           if (key && a.h > 0.94 * u) {
             a = below(a, 0.055 * u);
@@ -458,7 +484,14 @@ export async function compose(
             if (item.progress) rect({ ...track, w: track.w * item.progress }, accent, 'progress');
             c = { ...c, h: c.h - 0.14 * u };
           }
-          const h = item.detail ? Math.min(c.h * 0.48, 0.72 * u) : c.h;
+          let h = item.detail ? Math.min(c.h * 0.48, 0.72 * u) : c.h;
+          if (item.detail) {
+            const labelMin = Math.max(10, Math.round((mode === 'live' ? 15 : 12) * u));
+            const bodyMin = Math.max(10, Math.round((mode === 'live' ? 15 : 11) * u));
+            h = [h, ...[0.32, 0.58, 0.24, 0.67, 0.4].map(r => r * c.h)].find(value =>
+              fit(item.label, font, c.w, value, labelMin, labelMin, true) &&
+              fit(item.detail!, font, c.w, c.h - value, bodyMin, bodyMin)) ?? h;
+          }
           txt({ ...c, h }, item.label, device ? 15 : 18, 12, ink, true, 'left', 'label', item.slide);
           if (item.detail)
             txt(below(c, h), item.detail, device ? 14 : 16, 11, muted, false, 'left', 'detail');
@@ -470,6 +503,7 @@ export async function compose(
       return 'Region ' + (i + 1);
     }
     try {
+      field = 'title';
       const brand = e.section || story.organizationName;
       if (brand)
         txt(box(margin, 0.12 * u, width - 1.2 * u, 0.29 * u), brand, 12, 10, accent, true, 'left', 'section');
@@ -506,6 +540,7 @@ export async function compose(
           'subtitle',
         );
       for (const [i, block] of e.blocks.entries()) await draw(block, boxes[i], i);
+      field = 'footer';
       prefix = 'Footer';
       if (e.callout) {
         const a = box(margin, H - 1.12 * u, width, 0.59 * u);
@@ -541,12 +576,18 @@ export async function compose(
       );
     } catch (err) {
       const slide = (frame.sourceIndex ?? n - 1) + 1;
-      if (err instanceof BranchLabelError) throw new SlideProblem('SLIDE_LAYOUT', slide,
-        graphField + '[' + err.index + '].label', err.message, 'render');
+      if (err instanceof BranchLabelError) {
+        graphFailure = new SlideProblem('SLIDE_LAYOUT', slide,
+          graphField + '[' + err.index + '].label', err.message, 'render');
+        graphField = '';
+        rejected.push(layout + ' · branch label');
+        continue;
+      }
       if (!(err instanceof Crowded) && !(err instanceof Error && err.message.startsWith('No clear route')))
         throw err;
-      if (graphField) graphFailure = new SlideProblem('SLIDE_LAYOUT', slide, graphField,
+      if (graphField && !graphFailure?.field.endsWith('].label')) graphFailure = new SlideProblem('SLIDE_LAYOUT', slide, graphField,
         'Shorten the node or branch text. Keep all steps and connections.', 'render');
+      crowdedField = field;
       graphField = '';
       rejected.push(layout + ' · ' + (err instanceof Crowded ? 'insufficient room' : 'no clear route'));
       continue;
@@ -570,5 +611,6 @@ export async function compose(
   }
   if (tableFailure) throw tableFailure;
   if (graphFailure) throw graphFailure;
-  throw Error('Composition needs more room. ' + rejected.join(' / '));
+  throw new SlideProblem('SLIDE_LAYOUT', (frame.sourceIndex ?? n - 1) + 1, crowdedField || 'exhibit',
+    'No measured arrangement fits. Shorten the affected heading or move nonessential explanations to speaker notes. Preserve values and citations.', 'render');
 }

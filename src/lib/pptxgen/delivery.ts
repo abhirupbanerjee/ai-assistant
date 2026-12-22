@@ -12,8 +12,9 @@ export async function registerDeck(
   filename: string,
   filepath: string,
   bytes: Buffer,
+  finalReview?: import('@/types/pptx-gen').PresentationReview['finalReview'],
 ) {
-  const config = JSON.stringify({ requestId });
+  const config = JSON.stringify({ requestId, finalReview });
   const db = await getDb();
   const size = bytes.length;
   const workspace = ctx.isWorkspace;
@@ -78,7 +79,7 @@ export function exportFailure(error: unknown, stage: Stage, requestId: string, h
   const message = error instanceof Error ? error.message : '';
   const slide = Number(message.match(/\bslide (\d+)\b/i)?.[1]) || undefined;
   const crowded =
-    /overlapping text|intersects text|beyond its shape|outside the canvas|clipped content|crosses the page|needs more room|pagination exceeds|wider layout|widen column|break long words/i.test(
+    /overlapping text|intersects text|beyond its shape|outside the canvas|clipped content|crosses the page|needs more room|pagination exceeds|wider layout|widen column|break long words|no clear route/i.test(
       message,
     );
   const invalid =
@@ -88,7 +89,7 @@ export function exportFailure(error: unknown, stage: Stage, requestId: string, h
   const object = /intersects text/.test(message)
     ? 'line or connector'
     : message.match(/needs more room for ([\w -]{1,32})\./)?.[1] ||
-      (/table|column/i.test(message) ? 'table' : /chart/i.test(message) ? 'chart' : 'slide');
+      (/\b(?:tables?|columns?)\b/i.test(message) ? 'table' : /chart/i.test(message) ? 'chart' : 'slide');
   const errorCode =
     stage === 'register'
       ? 'WRITE_UNCONFIRMED'

@@ -6,6 +6,7 @@
  * and categoryId to autonomous tools during execution.
  */
 
+import { ResearchTurn } from './tools/research-turn';
 import { AsyncLocalStorage } from 'async_hooks';
 
 /**
@@ -23,6 +24,8 @@ export interface RequestContext {
   browserMode?: import('@/types/browser').BrowserMode;
   desktopGrant?: string;
   webSearchEnabled?: boolean;
+  researchTurn?: ResearchTurn;
+  researchBatch?: ReturnType<ResearchTurn['batch']>;
   /** Only set inside a delegated public research invocation. */
   researchUrls?: Set<string>;
   browserEvidence?: Map<string, import('./browser/evidence').BrowserEvidence>;
@@ -83,7 +86,9 @@ export function runWithContext<T>(context: RequestContext, fn: () => T): T {
   // scopes (agent executor, tools) inherit fields set by the outer route — most
   // importantly `organizationId` — unless they explicitly override them.
   const parent = requestContextStorage.getStore();
-  return requestContextStorage.run({ ...parent, ...context }, fn);
+  const scope = { ...parent, ...context };
+  if (scope.userMessage) scope.researchTurn ??= new ResearchTurn(scope.userMessage);
+  return requestContextStorage.run(scope, fn);
 }
 
 /**
@@ -97,6 +102,5 @@ export async function runWithContextAsync<T>(
   context: RequestContext,
   fn: () => Promise<T>
 ): Promise<T> {
-  const parent = requestContextStorage.getStore();
-  return requestContextStorage.run({ ...parent, ...context }, fn);
+  return runWithContext(context,fn);
 }

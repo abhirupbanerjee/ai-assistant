@@ -9,6 +9,8 @@ import { type Store, type Project } from './context';
 import { current, getFile, saveFile, stale } from './store';
 import { dashboard } from './dashboard';
 import { SiteError } from '../site-hosting/policy';
+import { configuredPresentationReviewer } from '../pptxgen/reviewer-model';
+import { runWithContextAsync } from '../request-context';
 import { produceBriefing, type Purpose } from './deck';
 import { evaluateRender } from './render-review';
 
@@ -133,7 +135,10 @@ export async function buildDeck(
     pdf,
     review,
     plan,
-  } = await produceBriefing(d.model, d.source, head, shotFile.data, purpose, { signal });
+  } = await runWithContextAsync({organizationId:p.org ?? undefined, userId:String(p.owner)}, async () =>
+    produceBriefing(d.model, d.source, head, shotFile.data, purpose, {
+      signal, reviewer: await configuredPresentationReviewer(),
+    }));
   const origin = 'Design ' + d.revision + ' · Site ' + head;
   if (review.passed && pdf) {
     const final = await evaluateRender(d.model, bytes, pdf, d.source, head, purpose, plan.pages);

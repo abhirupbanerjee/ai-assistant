@@ -387,6 +387,9 @@ async function executeTasksInOrder(
       const taskSummary = generateTaskOutputSummary(updatedTask, result);
       callbacks?.onTaskSummary?.(updatedTask, taskSummary);
 
+      // The presentation already has a registered artifact and a final review.
+      // Leave the draft in needs_review and account for this wave normally.
+      if (result.needsReview && result.presentationSaved) continue;
       // === Retry Logic ===
       if (result.needsReview && (updatedTask.retry_count || 0) < 2) {
         const retrySuggestion = result.retry_suggestion || 'more_specific_prompt';

@@ -1,7 +1,8 @@
+import { preflight, layoutTargets, recoverLayout } from './preflight';
 import { SlideProblem } from './problem';
 import { capabilities } from './features';
 import { manifest } from './manifest';
-import { conclude } from './policy';
+import { conclude, designPending } from './policy';
 import { canvas, compose, mastersFor } from './exhibits';
 import { createHash } from 'node:crypto';
 import Pptx from 'pptxgenjs';
@@ -10,21 +11,61 @@ import { renderFrame, type Asset } from './composition';
 import { finishNative } from './native';
 import { reviewExport } from './critic';
 
+import { reviewCandidate, type ReviewOptions } from './review-agent';
+
 export interface ProductionOptions {
+  reviewer?: ReviewOptions;
   signal?: AbortSignal;
   convert?: (b: Buffer) => Promise<Buffer>;
   image?: (slide: Frame) => Promise<Buffer | undefined>;
 }
-export async function produce(story: Story, options: ProductionOptions = {}) {
+export type Candidate = {
+  revisedSlides?: Frame[];
+  resolvedFigures?: Story['figures'];
+  buffer: Buffer;
+  pdf?: Buffer;
+  review: import('@/types/pptx-gen').PresentationReview;
+  plan: ReturnType<typeof storyboard>;
+};
+
+export async function produce(story: Story, options: ProductionOptions = {}): Promise<Candidate> {
+  // The reviewer can rebuild once. Reuse the image cache across both
+  // candidates and never call an image provider or register an output twice.
+  const images = new Map<number, Buffer | undefined>();
+  const build = async (input: Story):Promise<Candidate> => {
+    options.signal?.throwIfAborted();
+    const prepared=preflight(input,options.reviewer?.autoCorrect);
+    let result:Candidate;
+    try {
+      result=await buildCandidate(prepared.story,options,images,prepared.plan);
+    }catch(error){
+      options.signal?.throwIfAborted();
+      const recovered=capabilities.repair && recoverLayout(prepared.story,layoutTargets(error),prepared.repairs);
+      if(!recovered)throw error;
+      prepared.story=recovered;
+      result=await buildCandidate(recovered,options,images,storyboard(recovered));
+    }
+    result.review.repairs.unshift(...prepared.repairs);
+    result.revisedSlides=prepared.story.slides;
+    result.resolvedFigures=prepared.story.figures;
+    return result;
+  };
+  const original = await build(story);
+  const preparedStory = {...story,figures:original.resolvedFigures,slides:original.revisedSlides!};
+  return options.reviewer
+    ? reviewCandidate(preparedStory, original, options.reviewer, build, options.signal ?? new AbortController().signal)
+    : original;
+}
+
+async function buildCandidate(story: Story, options: ProductionOptions, images: Map<number, Buffer | undefined>, initial:Candidate["plan"]) {
   const started = Date.now();
   const signal = options.signal ?? new AbortController().signal;
   const repairs: string[] = [];
   const attempts: NonNullable<import('@/types/pptx-gen').PresentationReview['attempts']> = [];
-  const images = new Map<number, Buffer | undefined>();
   let affected: Set<number> | undefined;
   async function attempt(compact: boolean) {
     signal.throwIfAborted();
-    const plan = storyboard(story, compact);
+    const plan = compact ? storyboard(story, true) : initial;
     const hasExhibits = plan.pages.some((page) => page.exhibit);
     if (hasExhibits && !capabilities.regions) throw Error('Exhibit rendering is disabled.');
     if (hasExhibits && plan.pages.some((page) => page.type === 'image'))
@@ -172,6 +213,12 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
       signal.throwIfAborted();
       // Extra pages can exceed the cap. Preserve the original slide and object.
       if (retry instanceof Error && retry.message.includes('pagination exceeds')) throw error;
+      if (error instanceof SlideProblem && retry instanceof SlideProblem &&
+          error.code === 'SLIDE_LAYOUT' && retry.code === error.code && error.slide !== retry.slide) {
+        throw new SlideProblem(error.code, error.slide, error.field,
+          error.advice + ' Also check slide ' + retry.slide + ' ' + retry.field + '.',
+          'render', [...new Set([...error.affected, ...retry.affected])]);
+      }
       throw retry;
     }
   }
@@ -182,7 +229,7 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
     capabilities.repair &&
     !first.review.passed &&
     fixable.length &&
-    fixable.length === first.review.issues.length
+    first.review.issues.every(issue => fixable.includes(issue) || first.plan.issues.includes(issue) || issue === designPending)
   ) {
     affected = new Set(
       fixable.map((v) => first.plan.pages[Number(/^Slide (\d+)/.exec(v)?.[1]) - 1]?.sourceIndex ?? -1),
@@ -197,7 +244,7 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
     if (
       next.review.passed ||
       (next.review.issues.length < first.review.issues.length &&
-        next.review.issues.every((issue) => fixable.includes(issue)))
+        next.review.issues.every((issue) => first.review.issues.includes(issue)))
     )
       return next;
   }

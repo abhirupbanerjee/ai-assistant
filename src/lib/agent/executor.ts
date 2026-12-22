@@ -159,6 +159,7 @@ type ExecutorToolType = 'doc_gen' | 'image_gen' | 'web_search' | 'web_extract' |
 type ExecutorProfileUsed = NonNullable<AgentTask['executor_profile']>;
 type ExecutorRouting = { model: ModelSpec; profileUsed: ExecutorProfileUsed };
 type TaskExecutionPayload = {
+  presentationSaved?: boolean;
   content: string;
   tokens_used?: number;
   llm_calls?: number;
@@ -547,6 +548,7 @@ export async function executeTask(
       return {
         success: false,
         needsReview: true,
+        presentationSaved: result.presentationSaved,
         result: result.content,
         confidence: checkResult.confidence_score,
         retry_suggestion: checkResult.retry_suggestion,
@@ -1275,9 +1277,9 @@ Available slide types and required fields:
 
 All slide types support optional "description" and "speakerNotes".
 
-Supply evidence, takeaway and optional jump {label,slide} per slide. For each figure provide claims as [{label,unit,period,status,value,source}], where status is observed, assumption, calculated or unknown. Calculated figures need inputs, operation (sum, difference, percentChange or ratio) and decimals. Include decisionData with owner, approver, action, fundingRequested and spendingCap when applicable.
+Supply evidence, takeaway and optional jump {label,slide} per slide. For material figures outside the shared calculation graph, provide claims as [{label,unit,period,status,value,source}], where status is observed, assumption, calculated or unknown. Calculated figures need inputs, operation (sum, difference, percentChange or ratio) and decimals. Include decisionData with owner, approver, action, fundingRequested and spendingCap when applicable.
 
-Respond with JSON: { "brief":{"audience":"...","purpose":"pitch","decision":"..."}, "title": "...", "slides": [ { "type": "...", "title": "...", ...per-type fields... } ] }`;
+Respond with JSON: { "brief":{"audience":"...","purpose":"pitch","decision":"..."}, "title": "...", "figures": [], "slides": [ { "type": "...", "title": "...", ...per-type fields... } ] }`;
   const response = await generateWithModelFallback(executorModel, prompt, { temperature: 0.4,effort:{mode:getRequestContext().effort?.mode??'auto',stage:'plan'} });
   console.info('[Presentation] provider usage',{model:response.model,stage:'plan',requested:getRequestContext().effort?.mode??'auto',effective:response.effectiveEffort,...providerCounts(response.usage,0)});
 
@@ -1296,7 +1298,7 @@ Respond with JSON: { "brief":{"audience":"...","purpose":"pitch","decision":"...
     const userId = (plan as any).user_id || (plan as any).userId;
 
     const result = await runWithContextAsync(
-      { threadId, userId,browserModel: response.provider === executorModel.provider && executorModel.model.endsWith(response.model) ? executorModel.model : undefined },
+      { threadId, userId,browserModel: response.provider === executorModel.provider && executorModel.model.endsWith(response.model) ? executorModel.model : response.model },
       () => pptxGenTool.execute(data)
     );
 
@@ -1304,9 +1306,10 @@ Respond with JSON: { "brief":{"audience":"...","purpose":"pitch","decision":"...
     if (parsed.success && parsed.document) {
       callbacks?.onArtifact?.({ type: 'artifact', subtype: 'document', data: parsed.document });
       return {
+        presentationSaved: Boolean(parsed.document.id && parsed.review?.finalReview),
         content: JSON.stringify({document:parsed.document,review:parsed.review}),
-        tokens_used: response.tokens_used + (parsed.review?.critic?.tokens ?? 0),
-        llm_calls: parsed.review?.critic ? 2 : 1,
+        tokens_used: response.tokens_used + (parsed.review?.critic?.tokens ?? 0) + (parsed.review?.finalReview?.tokens ?? 0),
+        llm_calls: (parsed.review?.critic ? 2 : 1) + (parsed.review?.finalReview?.calls ?? 0),
         model_used: response.model || executorModel.model,
       };
     }

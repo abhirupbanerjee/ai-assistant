@@ -29,11 +29,67 @@ function canonical(value: unknown): string {
 function preservesFigures(original: unknown, corrected: unknown) {
   // Geometry, links to other slides and schema versions are not business data.
   const figures = (slide: unknown): string[] => {
-    const copy = JSON.stringify(slide, (key, value) =>
-      ['columnWidths', 'weights', 'highlight', 'version', 'jump', 'slide', 'id', 'from', 'to', 'refs'].includes(key) ? undefined : value);
-    return copy?.match(/https?:[^"\s]+|[$£€]?[-+]?\d+(?:[.,]\d+)*%?/g) ?? [];
+    const copy = JSON.stringify(slide, (key, value) => {
+      if (['columnWidths', 'weights', 'highlight', 'version', 'jump', 'slide', 'id', 'from', 'to', 'refs'].includes(key))
+        return undefined;
+      return value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value;
+    });
+    return copy?.match(/\{\{fact:[\w-]+\}\}|https?:[^"\s]+|[$£€]?[-+]?\d+(?:[.,]\d+)*%?/g) ?? [];
   };
-  return canonical(figures(original).sort()) === canonical(figures(corrected).sort());
+  // Reordering values can silently swap two rows while leaving the same
+  // multiset. Check their authored order as well as counts.
+  return canonical(figures(original)) === canonical(figures(corrected));
+}
+
+// If a proposed layout edit corrupts values, discard the entire edit.
+// Reflow only the original, without losing labels, data, links or sources.
+export function reflowOriginal(original: import('./storyboard').Frame) {
+  const slide = structuredClone(original);
+  const exhibit = slide.exhibit;
+  const notes: string[] = [];
+  const prose = (v?: string) => !!v && !/[\d%$£€]|https?:|\{\{fact:/i.test(v);
+  if (exhibit && !exhibit.required?.length && Array.isArray(exhibit.blocks) &&
+      exhibit.blocks.some(b => b.kind === 'graph' || b.kind === 'table')) {
+    const blocks = exhibit.blocks.filter(block => {
+      if (slide.chartLinks?.length || block.kind !== 'statement' || block.refs?.length || block.id ||
+          !prose([block.title, block.text, block.detail].join(' '))) return true;
+      notes.push([block.title, block.text, block.detail].filter(Boolean).join(' '));
+      return false;
+    });
+    if (blocks.length !== exhibit.blocks.length) {
+      exhibit.blocks = blocks;
+      delete exhibit.weights;
+      exhibit.layout = 'auto';
+    }
+    for (const block of blocks) {
+      if (block.kind !== 'graph' || block.refs?.length) continue;
+      for (const node of block.nodes) {
+        if (!prose(node.detail)) continue;
+        notes.push(node.label + ' — ' + node.detail);
+        delete node.detail;
+      }
+    }
+  } else if (!exhibit && (slide.processData || slide.swimlaneData)) {
+    for (const step of (slide.processData ?? slide.swimlaneData)!.steps) {
+      if (!prose(step.description)) continue;
+      notes.push(step.title + ' — ' + step.description);
+      delete step.description;
+    }
+  } else if (slide.type === 'table' && slide.tableData && prose(slide.description)) {
+    notes.push(slide.description!);
+    delete slide.description;
+  }
+  if (slide.type==='icon-grid' && slide.iconGridData) {
+    for (const item of slide.iconGridData.items) {
+      if(!prose(item.desc))continue;
+      notes.push(item.title+' — '+item.desc);
+      item.desc='';
+    }
+  }
+  if (!notes.length) return;
+  slide.speakerNotes = [slide.speakerNotes, ...notes].filter(Boolean).join('\n');
+  return slide;
 }
 
 // Compare authored slides, never the renderer's paginated or edited copy.
@@ -45,13 +101,17 @@ export function deckResearch() {
       const { prior, affected, requestId, layout } = correction;
       const before = prior.slides;
       const after = args?.slides;
-      const reject = (reason: string) => JSON.stringify({ success: false, requestId, stage: 'plan', retryable: false,
-        errorCode: 'REPAIR_REJECTED', error: reason + ' No new file was written.' });
+      const reject = (reason: string) => {
+        console.warn('[Presentation] correction rejected', { requestId, affected, reason });
+        return JSON.stringify({ success: false, requestId, stage: 'plan', retryable: false,
+          errorCode: 'REPAIR_REJECTED', error: reason + ' No new file was written.' });
+      };
       if (!args || typeof args !== 'object' || Array.isArray(args)) return reject('Invalid correction.');
-      if (layout && ['evidenceMap', 'decisionData'].some(key =>
+      if (layout && ['evidenceMap', 'decisionData','figures'].some(key =>
         key in args && canonical(prior[key]) !== canonical(args[key]))) return reject('Protected evidence changed.');
       if (affected.length && Array.isArray(before)) {
-        if (!Array.isArray(after) || before.length !== after.length ||
+        const single = Array.isArray(after) && after.length === 1 && affected.length === 1 && before.length > 1;
+        if (!Array.isArray(after) || (!single && before.length !== after.length) ||
             affected.some(n => !Number.isInteger(n) || n < 1 || n > before.length)) {
           return reject('The correction changed the slide count or positions.');
         }
@@ -60,22 +120,36 @@ export function deckResearch() {
         const slides = before.slice();
         for (const number of affected) {
           const i = number - 1;
-          const candidate = after[i];
+          let candidate = after[single ? 0 : i];
           if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate) ||
               before[i]?.id !== candidate.id ||
+              (single && before[i]?.title && candidate.title !== before[i].title) ||
               before.some((slide,j) => i !== j && slide?.title && slide.title === candidate.title && candidate.title !== before[i]?.title))
             return reject('The correction moved or omitted an affected slide.');
           // A layout-only response may omit protected metadata. Restore it
           // from the authored slide before comparing numbers, never accept
           // a replacement source or a change to the numeric content.
-          if (layout) {
-            for (const field of ['evidence', 'claims', 'source', 'jump', 'speakerNotes']) {
+          // A one-slide schema correction can omit metadata too. The prior
+          // title and position bind it to the affected authored page.
+          if (layout || single) {
+            for (const field of ['evidence', 'claims', 'chartLinks', 'source', 'jump', 'speakerNotes']) {
               if (!(field in candidate) && Object.hasOwn(before[i] ?? {}, field)) candidate[field] = before[i][field];
             }
           }
-          if (layout && (!preservesFigures(before[i],candidate) ||
-              ['evidence', 'claims', 'source', 'jump'].some(k => canonical(before[i]?.[k]) !== canonical(candidate[k]))))
-            return reject('The correction changed protected figures or sources.');
+          if (layout) {
+            const references = (v: typeof candidate) => Array.isArray(v.exhibit?.blocks)
+              ? v.exhibit.blocks.flatMap((b: { refs?: string[] }) => b?.refs ?? []) : [];
+            const changed = !preservesFigures(before[i], candidate) ||
+              canonical(references(before[i])) !== canonical(references(candidate)) ||
+              canonical(before[i].exhibit?.required) !== canonical(candidate.exhibit?.required) ||
+              ['evidence', 'claims', 'chartLinks', 'source', 'jump'].some(k => canonical(before[i]?.[k]) !== canonical(candidate[k])) ||
+              (before[i].speakerNotes && !String(candidate.speakerNotes).includes(before[i].speakerNotes));
+            if (changed || canonical(before[i]) === canonical(candidate)) {
+              const safe = reflowOriginal(before[i]);
+              if (safe) candidate = safe;
+              else if (changed) return reject('The correction changed protected figures or sources.');
+            }
+          }
           slides[i] = candidate;
         }
         args = { ...prior, slides };
@@ -264,8 +338,12 @@ export function deckStatus(data: Record<string, unknown>) {
   const concerns = [...(Array.isArray(review?.issues)?review.issues:[]), ...(Array.isArray(review?.warnings)?review.warnings:[])].filter(
     (s) => typeof s === 'string',
   );
+  const count = review?.finalReview?.corrections?.length ?? 0;
   return (
     (verified ? 'PowerPoint rendering checked.' : 'Draft PowerPoint. Review before presenting.') +
+    (verified && review?.finalReview?.status === 'passed'
+      ? ' Final review passed.' + (count ? ' Applied and rechecked ' + count + (count === 1 ? ' correction.' : ' corrections.') : '')
+      : '') +
     (concerns.length
       ? ' ' +
         concerns

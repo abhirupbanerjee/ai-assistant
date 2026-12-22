@@ -1,9 +1,11 @@
+import { CitationHealth } from './tools/citation-health';
+import { ResearchEvidence, ResearchTurn, readEvidenceTool } from './tools/research-turn';
 import {architectureGuidance,architectureIntent} from './pptxgen/architecture';
 import {releasable} from './pptxgen/policy';
 import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
-import { getRequestContext } from './request-context';
+import { getRequestContext, runWithContextAsync } from './request-context';
 import { activeBrowserInstructions, browserFollowUp, desktopTools, preferredBrowserTool, webAccess } from './browser/routing';
 import { citationContext, priorBrowserSources, visionParts } from './browser/evidence';
 import { isModelVisionCapable } from './db/compat/enabled-models';
@@ -1915,6 +1917,26 @@ export async function generateResponseWithTools(
   const access = webAccess({...browserContext, userMessage: browserContext.userMessage ?? userMessage});
   const searchFirst = enableTools && !illustrative && !retryDeck && access.research && (browserContext.userMessage === userMessage ||
     !browserContext.userMessage || !!browserContext.researchUrls);
+  const research =
+    searchFirst && access.search && !isDeck
+      ? (browserContext.researchTurn ??= new ResearchTurn(userMessage))
+      : undefined;
+  // Check public chat citations only. Agent responses have their own structured
+  // contract and private/disabled search never enters this branch.
+  const citationHealth = research && !browserContext.researchUrls && !browserContext.agentTask && !directDeck
+    ? new CitationHealth(JSON.stringify([browserContext.organizationId, browserContext.userId ?? browserContext.browserUserId ?? browserContext.threadId, categoryIds]),callbacks?.onChunk)
+    : undefined;
+  if (citationHealth) {
+    for (const previous of conversationHistory.slice(-4)) {
+      if (previous.role !== 'assistant') continue;
+      for (const source of previous.sources ?? []) {
+        if (source.url && source.documentName?.startsWith('[WEB]')) citationHealth.register({url:source.url});
+      }
+    }
+  }
+  const webEvidence = research && new ResearchEvidence(citationHealth);
+  if (research) systemPrompt += '\n' + research.guidance;
+  if (citationHealth) systemPrompt += '\nAmong equally supportive primary sources prefer reachable links. Reachability alone does not verify a claim. For follow-ups retain earlier supporting links alongside new evidence, including two distinct countries when comparing implementations.';
   if (searchFirst) {
     systemPrompt += '\nUse web_search first for public research. For follow-ups, search the original topic from the conversation. Use concise public search terms, excluding private information. Cite actual result URLs. If search fails or finds nothing, report the gap.';
   }
@@ -2163,7 +2185,7 @@ export async function generateResponseWithTools(
         const parameters = JSON.parse(JSON.stringify(tool.function.parameters ?? {}), (key, value) =>
           key === 'evidenceMap' || key === 'refs' ? undefined : value);
         const description = (tool.function.description ?? '') +
-          '\nFor this self-contained fictional example, omit evidenceMap and block refs. Label illustrative figures on the slide. Show inputs, units and arithmetic in the same exhibit or notes. Keep claims for material figures. Do not invent sources.';
+          '\nFor this self-contained fictional example, omit evidenceMap and block refs. Label illustrative figures on the slide. Show inputs, units and arithmetic in the same exhibit or notes. Use shared figures and {{fact:id}} for repeated amounts. Use status assumption for invented inputs and calculated for other derived claims. Supply operation, inputs and decimals. A ratio in % uses percentage points, e.g. 2 of 3 gives 67 with decimals 0. Check price times quantity and reconcile every chart total. Do not invent sources.';
         return {...tool, function: {...tool.function, parameters, description}};
       });
     }
@@ -2183,6 +2205,24 @@ export async function generateResponseWithTools(
       browserContext.projectEvidence?.project && browserContext.userMessage === userMessage &&
       projectLookupOnly(userMessage)) {
     tools = lookupTools(tools);
+  }
+  if (research && tools?.some((t) => t.function.name === 'web_search')) {
+    // Large document and media schemas dominate repeated input for public-only comparisons.
+    // Keep the full authorized set for mixed requests, projects and routed agents.
+    const publicOnly =
+      !categoryIds?.length &&
+      !browserContext.projectEvidence?.project &&
+      !browserContext.agentTask &&
+      !images?.length &&
+      !enableClarification &&
+      !directPdf &&
+      !browserContext.researchUrls &&
+      !/\b(?:my|our files|kb|knowledge base|internal|attachments?|upload\w*|documents?|files?|create|generate|build|draft|make|save|send|export|download|report|presentation|slides?|deck|pptx?|xlsx?|docx?|pdf|html|spreadsheet|chart|diagram|images?|videos?|youtube|map|crawl|agents?|translate|code|website|project|email|podcast|audio|share|send|publish|markdown|database|workspace|workbook|visuali[sz]e|dashboard)\b|@/i.test(
+        userMessage,
+      );
+    if (publicOnly)
+      tools = tools.filter((t) => ['web_search', 'web_extract', 'request_clarification'].includes(t.function.name));
+    if (!excludeTools?.includes('read_web_evidence')) tools = [...tools, readEvidenceTool];
   }
   let effectiveToolChoice = toolChoice;
   if (isOllama) {
@@ -2415,13 +2455,24 @@ export async function generateResponseWithTools(
     return { content, fullHistory: messages, cacheKey: ctx.cache.key, cacheable: false, toolExecutionResults: [], totalTokens: 0 };
   }
   if ((directPdf || directDeck) && emitChunk) callbacks = {...callbacks, onChunk: undefined};
+  if (citationHealth && !directPdf) callbacks = {...callbacks, onChunk: text=>citationHealth.push(text)};
   let responseMessage: StreamCompletionResult & ToolCompletionStateCarrier;
   let accumulatedTokens = 0;
   const deckTurn = !!(isDeck && tools?.some((t) => t.function.name === 'pptx_gen'));
   let pendingDeckError = '';
   let deckCalls = 0;
   const started = Date.now();
+  let modelStarted = started;
   const recordCall = (round: number) => {
+    if (research)
+      logger.info('[Research] model', {
+        messageId: browserContext.messageId,
+        model: effectiveModel,
+        round,
+        modelMs: Date.now() - modelStarted,
+        elapsedMs: Date.now() - started,
+        ...providerCounts(responseMessage.usage, responseMessage.totalTokens),
+      });
     if (!deckTurn) return;
     const names = responseMessage.tool_calls?.map((c) => c.function.name) ?? [];
     logger.info('[Presentation] provider usage', {
@@ -2584,6 +2635,8 @@ export async function generateResponseWithTools(
 
   while (responseMessage.tool_calls && (!deckTurn || iterations < maxTotalToolCalls) && totalToolCalls < maxTotalToolCalls && !terminalToolSucceeded) {
     iterations++;
+    const researchBatch = research?.batch();
+    webEvidence?.compact();
     logger.debug(`Tool call iteration ${iterations}, total calls ${totalToolCalls}/${maxTotalToolCalls}`);
 
     // Validate the full batch before replay or execution, including native adapters.
@@ -2692,7 +2745,11 @@ export async function generateResponseWithTools(
               result = JSON.stringify({
                 ...parsed,
                 suggestion:
-                  'Correct the reported defect once. Return the full pptx_gen payload in original order. Copy unaffected slides verbatim. Keep every number including times, units, sources, IDs, claims, notes and citations identical for layout fixes. Fit a table by giving it the full width, or a graph by changing its layout. Never rewrite the data. Use short branch labels and concise node text. Do not research again.',
+                  'Correct the reported defect once. ' +
+                  (parsed.slide && (parsed.affected?.length ?? 1) === 1
+                    ? 'Return the deck title and just the corrected slide in slides. Keep its title and ID. The server restores the other slides.'
+                    : 'Return the full pptx_gen payload in original order. Copy unaffected slides verbatim.') +
+                  ' Use numeric exhibit.version 1. For layout fixes keep every number, time, unit, source, ID, claim and citation. Omit unchanged notes and claims. Use a single full-width block for a table or graph. Keep all outcomes, label branches briefly and put explanations in notes. Do not research again.',
               });
             } else {
               deliveryError = pendingDeckError && pendingDeckError !== message
@@ -2772,7 +2829,9 @@ export async function generateResponseWithTools(
                   ...(toolName==='pptx_gen'&&parsed.review?{presentationCheck:{
                     verified:releasable(parsed.review,parsed.document.digest),
                     issue:parsed.review.issues?.[0]??parsed.review.warnings?.[0],
-                    design:parsed.review.checks?.design
+                    design:parsed.review.checks?.design,
+                    reviewer:parsed.review.finalReview?.model,
+                    corrections:parsed.review.finalReview?.corrections?.length
                   }}:{}),
                   filename: parsed.document.filename,
                   fileType: (derivedFileType as GeneratedDocumentInfo['fileType']) || 'md',
@@ -2973,16 +3032,19 @@ export async function generateResponseWithTools(
       }
       toolExecutionResults.push(executionRecord);
 
-      // Push to message arrays
-      messages.push({ role: 'tool', tool_call_id: toolCallId, content: result });
-      if (useAnthropicDirect) {
-        anthropicToolResults.push({
-          type: 'tool_result',
-          tool_use_id: toolCallId,
-          content: result,
-          ...(success ? {} : { is_error: true }),
-        });
-      }
+      const view = webEvidence?.project(toolName, result, researchBatch?.id ?? iterations, duration);
+      const message = { role: 'tool' as const, tool_call_id: toolCallId, content: view?.content ?? result };
+      messages.push(message);
+      const native = useAnthropicDirect
+        ? {
+            type: 'tool_result' as const,
+            tool_use_id: toolCallId,
+            content: message.content,
+            ...(success ? {} : { is_error: true }),
+          }
+        : undefined;
+      if (native) anthropicToolResults.push(native);
+      if (view) webEvidence?.save(message, native, result, view.digest);
 
       return { success, errorMsg, duration };
     };
@@ -3031,11 +3093,22 @@ export async function generateResponseWithTools(
           !tools?.some(t => t.function.name === name)) {
         return JSON.stringify({success:false, errorCode:'TOOL_DISABLED', error:'This retrieval tool is unavailable for this request.'});
       }
+      if (name === 'read_web_evidence') {
+        if (!webEvidence || !tools?.some((t) => t.function.name === name) || !webAccess(browserContext).search)
+          return JSON.stringify({ error: 'No saved evidence available.' });
+        return webEvidence.read(JSON.parse(raw));
+      }
       const invoke = (args: string) => executeTool(name, args, toolConfigOverrides.get(name), threadId);
+      if (research && (name === 'web_search' || name === 'web_extract')) {
+        const result = await runWithContextAsync({ researchTurn: research, researchBatch }, () => invoke(raw));
+        if (name === 'web_search') citationHealth?.preview(result, research.limit === 2);
+        return result;
+      }
       if (name === 'pptx_gen') {
         deckCalls++;
         logger.info('[Presentation] export attempt', {
           model: effectiveModel,
+          threadId,
           attempt: deckCalls,
           round: iterations,
         });
@@ -3259,6 +3332,17 @@ export async function generateResponseWithTools(
       tools=tools?.filter(t=>!researchTool(t.function.name));
       completionParams.tools=tools;
     }
+    if (research && !useAnthropicDirect && (research.used >= research.limit || research.extracts >= 3)) {
+      tools = tools?.filter(
+        (t) =>
+          !(research.used >= research.limit && t.function.name === 'web_search') &&
+          !(research.extracts >= 3 && t.function.name === 'web_extract'),
+      );
+      completionParams.tools = tools;
+    }
+    if (citationHealth && research && research.used >= research.limit) await citationHealth.review();
+    webEvidence?.compact(false);
+    modelStarted = Date.now();
     // Phase A (A3): re-budget before EVERY subsequent provider call. Tool
     // results appended above grow the request after the initial check —
     // evict the oldest reloadable tool results (keeping their stubs) when
@@ -3568,10 +3652,26 @@ export async function generateResponseWithTools(
     };
   }
 
+  if (citationHealth) {
+    responseMessage.content = await citationHealth.finish(responseMessage.content ?? '');
+  }
+  if (research && webEvidence)
+    logger.info('[Research] turn', {
+      links: citationHealth?.summary(),
+      messageId: browserContext.messageId,
+      kind: research.kind,
+      searches: research.used,
+      limit: research.limit,
+      elapsedMs: Date.now() - started,
+      totalTokens: accumulatedTokens,
+      stop: toolLimitReached ? 'tool_limit' : research.used >= research.limit ? 'search_limit' : 'model',
+      ...webEvidence.summary(responseMessage.content ?? ''),
+    });
+
   return {
     content: responseMessage.content || '',
     toolCalls: responseMessage.tool_calls as ToolCall[] | undefined,
-    fullHistory: messages.filter(message => !privateVisuals.has(message)),
+    fullHistory: messages.filter(message => !privateVisuals.has(message)).map(message=>webEvidence?.restore(message) ?? message),
     cacheKey: ctx.cache.key,
     cacheable: ctx.cache.isCacheable && !searchFirst && !activeBrowser && !prior.length && !deliveryError && !terminalToolSucceeded && !cloudInteractive && !desktopOnly && !browserContext.browserEvidence?.size,
     toolExecutionResults,

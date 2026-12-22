@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import { normalizeModelId } from '../model-compatibility';
+import { numInRange } from '../tool-number';
+
+// Run the production modules with isolated credentials, persistence and LLM calls.
+function load<T>(path: string, mocks: Record<string, unknown>): T {
+  const code = ts.transpileModule(readFileSync(path, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exports = {};
+  new Function('exports', 'require', code)(exports, (key: string) => mocks[key] ?? {});
+  return exports as T;
+}
+
+test('admin saves an eligible reviewer, preserves legacy settings, and can switch back to fallback', async () => {
+  const { pptxGenTool: tool } = load<typeof import('../tools/pptx-gen')>('src/lib/tools/pptx-gen.ts', {
+    '../tool-number': { numInRange },
+    '../pptxgen/planning': { toolSchema: () => ({}) },
+  });
+  let admin = true;
+  let row = { config: { defaultTheme: 'corporate' } as Record<string, unknown>, isEnabled: true };
+  const { PATCH } = load<typeof import('../../app/api/admin/tools/[toolName]/route')>(
+    'src/app/api/admin/tools/[toolName]/route.ts',
+    {
+      'next/server': { NextResponse: Response },
+      '@/lib/auth': { getCurrentUser: async () => ({ isAdmin: admin }) },
+      '@/lib/db/compat/tool-config': {
+        getToolConfig: async () => row,
+        updateToolConfig: async (_: string, { config }: { config: Record<string, unknown> }) =>
+          (row = { ...row, config }),
+      },
+      '@/lib/db/compat': { upsertToolConfigAsync: async () => {} },
+      '@/lib/tools': {
+        getTool: () => tool,
+        initializeTools: async () => {},
+        validateToolConfig: (_: string, config: Record<string, unknown>) => tool.validateConfig!(config),
+      },
+      '@/lib/llm-fallback': { isEligibleFallbackModel: async (id: string) => id === 'available' },
+    },
+  );
+  const save = async (config: Record<string, unknown>) =>
+    (
+      await PATCH({ json: async () => ({ config }) } as unknown as Parameters<typeof PATCH>[0], {
+        params: Promise.resolve({ toolName: 'pptx_gen' }),
+      })
+    ).status;
+  assert.equal(await save({ reviewerModel: 'available', autoCorrect: false }), 200);
+  assert.deepEqual(row.config, { defaultTheme: 'corporate', reviewerModel: 'available', autoCorrect: false });
+  assert.equal(await save({ reviewerModel: 'retired' }), 400);
+  assert.equal(await save({ reviewEnabled: 'false' }), 400);
+  assert.equal(row.config.reviewerModel, 'available');
+  assert.equal(await save({ reviewerModel: '' }), 200);
+  assert.equal(row.config.reviewerModel, '');
+  admin = false;
+  assert.equal(await save({ reviewerModel: 'available' }), 403);
+});
+
+test('live preference is resolved at review time and sends tool-free JPEG messages to the selected model', async () => {
+  let pin = 'first';
+  let logged = 0;
+  const { presentationReviewer } = load<typeof import('./reviewer-model')>(
+    'src/lib/pptxgen/reviewer-model.ts',
+    {
+      '../model-compatibility': { normalizeModelId },
+      '../llm-fallback': {
+        getEligibleFallbackModels: async () => [{ id: 'first' }, { id: 'second' }],
+        fallbackCost: () => 2,
+      },
+      '../db/compat/config': { getLlmFallbackSettings: async () => ({ universalFallback: pin }) },
+      '../provider-credential': {
+        resolveProviderCredentialForRequest: async () => ({ available: true, credentialId: 'scope' }),
+      },
+      '../agent/llm-router': { detectProvider: () => 'provider' },
+      '../request-context': { runWithContextAsync: (_: unknown, fn: () => unknown) => fn() },
+      '../token-logger': {
+        recordTokenUsage: (entry: { totalTokens: number; credentialId: string }) => {
+          assert.equal(entry.credentialId, 'scope');
+          logged += entry.totalTokens;
+        },
+      },
+      '../openai': {
+        generateToolCompletion: async (
+          spec: { model: string },
+          messages: { content: unknown }[],
+          tools: unknown,
+        ) => {
+          assert.equal(spec.model, 'second');
+          assert.equal(tools, undefined);
+          assert.deepEqual(messages[1].content, [
+            { type: 'text', text: 'deck' },
+            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AA==' } },
+          ]);
+          return { content: '{}', tokens_used: 23 };
+        },
+      },
+    },
+  );
+  const reviewer = presentationReviewer({})!;
+  assert.equal((await reviewer.resolve())?.id, 'first');
+  pin = 'second';
+  const model = await reviewer.resolve();
+  assert.ok(model);
+  await reviewer.complete(model, {
+    system: 'Review',
+    data: 'deck',
+    images: ['AA=='],
+    signal: new AbortController().signal,
+  });
+  assert.equal(logged, 23);
+});
+
+test('reviewer backup respects named pins, price ranking, independent authorship and retry limit', async () => {
+  let limit = 2;
+  const { presentationReviewer } = load<typeof import('./reviewer-model')>(
+    'src/lib/pptxgen/reviewer-model.ts',
+    {
+      '../model-compatibility': { normalizeModelId },
+      '../llm-fallback': {
+        getEligibleFallbackModels: async () => ['author', 'named', 'other', 'unknown'].map((id) => ({ id })),
+        fallbackCost: ({ id }: { id: string }) => (id === 'unknown' ? null : 1),
+      },
+      '../db/compat/config': {
+        getLlmFallbackSettings: async () => ({ maxRetryAttempts: limit, universalFallback: 'author' }),
+      },
+    },
+  );
+  const fixed = presentationReviewer({ reviewerModel: 'named' }, 'author')!;
+  assert.equal(await fixed.backup!(await fixed.resolve()), undefined);
+  const optIn = presentationReviewer({ reviewerModel: 'named', reviewerFallback: true }, 'author')!;
+  assert.equal((await optIn.backup!(await optIn.resolve()))?.id, 'other');
+  const auto = presentationReviewer({}, 'provider/author')!;
+  assert.equal((await auto.backup!(await auto.resolve()))?.id, 'other');
+  limit = 1;
+  assert.equal(await auto.backup!(await auto.resolve()), undefined);
+});

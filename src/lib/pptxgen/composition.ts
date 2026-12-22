@@ -3,7 +3,7 @@ import Pptx from 'pptxgenjs';
 import sharp from 'sharp';
 import { geometry } from './symbols';
 import { icons } from './icons';
-import { fit, widths, type Story, type Frame } from './storyboard';
+import { gridGeometry, fit, widths, type Story, type Frame } from './storyboard';
 import { normalizeAccent } from './palette';
 
 import { layouts, renderBody } from './layouts';
@@ -39,6 +39,8 @@ export function renderFrame(
     target?: number,
   ) {
     if (!str) return;
+    const heading=name==='Headline'?s.reviewStyle?.heading:undefined;
+    if(heading)pt+=heading.size==='compact'?-3:heading.size==='large'?4:0;
     const result = fit(str, font, w, h, pt - (compact && pt > min ? 1 : 0), min, bold);
     if (!result)
       throw Error(
@@ -57,6 +59,7 @@ export function renderFrame(
       margin: 0,
       fontFace: font,
       fontSize: result.size,
+      ...(heading?{align:heading.align}:{}),
       bold,
       color,
       valign: name?.startsWith('Column detail') || name === 'Detail' ? 'top' : 'middle',
@@ -231,7 +234,7 @@ export function renderFrame(
               fill: { color: i === 0 ? accent : i % 2 ? tint : background },
               color: i === 0 ? background : ink,
               fontSize: i === 0 ? 12 : 11,
-              align: j === 0 ? ('left' as const) : ('center' as const),
+              align: s.reviewStyle?.table?.[j-16] ?? (j === 0 ? ('left' as const) : ('center' as const)),
             },
           })),
         );
@@ -358,13 +361,17 @@ export function renderFrame(
         });
       } else if (s.type === 'icon-grid') {
         const items = s.iconGridData!.items;
-        const h = available / Math.ceil(items.length / 2);
+        const grid = gridGeometry(s, font);
+        const { columns, pitch, height: h, width, heading, detail } = grid ?? {
+          columns: 2, pitch: 4.6, height: available / Math.ceil(items.length / 2),
+          width: 3.8, heading: 0.59, detail: Math.min(1.14, available / Math.ceil(items.length / 2) - 0.64),
+        };
         for (const [i, v] of items.entries()) {
-          const x = 0.5 + (i % 2) * 4.6,
-            y = top + Math.floor(i / 2) * h;
+          const x = 0.5 + (i % columns) * pitch,
+            y = top + Math.floor(i / columns) * h;
           if (v.icon) await icon(v.icon, x, y + 0.15, 0.36, 'Symbol ' + i);
-          text(v.title, x + 0.52, y, 3.82, 0.59, 16, 12, ink, true, 'Item');
-          text(v.desc, x + 0.52, y + 0.61, 3.8, Math.min(1.14, h - 0.64), 13, 11, muted, false, 'Detail');
+          text(v.title, x + 0.52, y, width, heading, 16, 12, ink, true, 'Item');
+          text(v.desc, x + 0.52, y + heading + 0.02, width, detail, 13, 11, muted, false, 'Detail');
         }
       } else if (s.type === 'closing') {
         const entries = (s.content || story.brief?.decision || '').split('\n').filter(Boolean);

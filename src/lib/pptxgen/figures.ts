@@ -1,0 +1,191 @@
+import { z } from 'zod/v4';
+import type { Story, Frame } from './storyboard';
+import { SlideProblem } from './problem';
+import { validateInventory } from './planning';
+
+// A small expression graph, never executable model output. IDs are scoped to
+// the deck. Chart links target native points, not serialized XML or JSON paths.
+const id = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/);
+export const figureSchema = z.strictObject({
+  id,
+  unit: z.string().trim().min(1).max(40),
+  value: z.number().finite().optional(),
+  evidenceId: z.string().min(1).max(100).optional(),
+  operation: z.enum(['sum', 'difference', 'product', 'ratio', 'percentOf']).optional(),
+  inputs: z.array(id).min(2).max(100).optional(),
+  decimals: z.number().int().min(0).max(8).optional(),
+  scenario: z.string().min(1).max(100).optional(),
+  period: z.string().min(1).max(100).optional(),
+});
+export type Figure = z.infer<typeof figureSchema>;
+const position = z.number().int().min(0).max(1000);
+export const chartLinkSchema = z.strictObject({
+  id,
+  block: position.optional(),
+  series: position,
+  point: position,
+});
+export type ChartLink = z.infer<typeof chartLinkSchema>;
+function invalid(field: string, advice: string, slide?: number): never {
+  throw new SlideProblem('INVALID_INPUT', slide, field, advice);
+}
+
+export function resolveFigures(story: Story): Story {
+  const parsed = z
+    .array(figureSchema)
+    .max(500)
+    .safeParse(story.figures ?? []);
+  if (!parsed.success) invalid('figures', 'Check IDs, units, precision and operations.');
+  const rows = parsed.data;
+  const evidence = rows.some((f) => f.evidenceId) ? validateInventory(story) : [];
+  const ids = new Map<string, number>();
+  const values = new Map<string, { amount: number; display: string }>();
+  const visiting = new Set<string>();
+  rows.forEach((f, i) => {
+    if (ids.has(f.id)) invalid('figures[' + i + '].id', 'Duplicate figure ID.');
+    ids.set(f.id, i);
+  });
+  function evaluate(key: string): { amount: number; display: string } {
+    const cached = values.get(key);
+    if (cached) return cached;
+    const i = ids.get(key);
+    if (i === undefined) invalid('figures.inputs', 'Unknown figure reference.');
+    const row = rows[i],
+      field = 'figures[' + i + ']';
+    if (visiting.has(key)) invalid(field, 'Remove circular calculations.');
+    visiting.add(key);
+    let amount = row.value;
+    if (row.evidenceId) {
+      const ev = evidence.find((e) => e.id === row.evidenceId);
+      if (
+        !ev ||
+        ev.status === 'unknown' ||
+        ev.value === undefined ||
+        row.unit !== ev.unit ||
+        row.period !== ev.period ||
+        row.scenario !== ev.scenario ||
+        (amount != null && amount !== ev.value)
+      )
+        invalid(field, 'Use the matching evidence value, period, scenario and unit.');
+      amount = ev.value;
+    }
+    if (row.operation) {
+      if (!row.inputs || row.evidenceId || (row.operation !== 'sum' && row.inputs.length !== 2))
+        invalid(
+          field,
+          'Use two inputs for a calculation or at least two for a sum. Bind evidence to its inputs.',
+        );
+      const args = row.inputs.map(evaluate);
+      const sources = row.inputs.map((k) => rows[ids.get(k)!]);
+      if (sources.some((f) => f.scenario !== row.scenario || f.period !== row.period))
+        invalid(field, 'Do not mix periods or scenarios.');
+      const [a, b] = args.map((v) => v.amount);
+      const [x, y] = sources.map((v) => v.unit);
+      const mismatch = () => invalid(field, 'Check the source and result units for this calculation.');
+      switch (row.operation) {
+        case 'sum':
+        case 'difference':
+          if (sources.some((v) => v.unit !== row.unit)) mismatch();
+          amount = row.operation === 'sum' ? args.reduce((n, v) => n + v.amount, 0) : a - b;
+          break;
+        case 'ratio':
+          if (x !== y || !['%', 'ratio'].includes(row.unit)) mismatch();
+          amount = (a / b) * (row.unit === '%' ? 100 : 1);
+          break;
+        case 'percentOf':
+          if (x !== row.unit || y !== '%') mismatch();
+          amount = (a * b) / 100;
+          break;
+        case 'product':
+          if ([x, y].includes('%') || (x !== row.unit && y !== row.unit && row.unit !== x + '*' + y))
+            mismatch();
+          amount = a * b;
+          break;
+      }
+    } else if (row.inputs) invalid(field, 'Specify an operation for inputs.');
+    if (amount === undefined || !Number.isFinite(amount) || Math.abs(amount) > Number.MAX_SAFE_INTEGER)
+      invalid(field, 'Use finite inputs and nonzero divisors.');
+    const digits = row.decimals ?? (row.operation ? 2 : undefined);
+    const display =
+      digits === undefined
+        ? String(amount)
+        : amount.toLocaleString('en-US', {
+            useGrouping: false,
+            minimumFractionDigits: digits,
+            maximumFractionDigits: digits,
+          });
+    const result = { amount: Number(display), display };
+    if (!row.operation && result.amount !== amount)
+      invalid(field, 'Precision would change a supplied input.');
+    visiting.delete(key);
+    values.set(key, result);
+    return result;
+  }
+  rows.forEach((row) => evaluate(row.id));
+
+  const slides = story.slides.map((source, i) => {
+    const { capture, ...raw } = source;
+    const read = (name: string) => {
+      if (!values.has(name)) invalid('figures', 'Unknown figure reference on slide.', i + 1);
+
+      return values.get(name)!;
+    };
+    // Only interpolate visible copy and speaker notes, never IDs, references,
+    // image prompts, URLs, or source metadata.
+    const slide = structuredClone(raw) as Frame;
+    function interpolate(key: string, value: string) {
+      if (typeof value !== 'string' || !value.includes('{{fact:')) return value;
+      if (
+        !/^(title|text|label|content|detail|description|desc|speakerNotes|takeaway|value|callout|section|rows|headers|categories|caption|leftContent|rightContent)$/.test(
+          key,
+        )
+      )
+        invalid('figures', 'Use references in presentation text or table cells only.', i + 1);
+      const filled = value.replace(/\{\{fact:([A-Za-z][\w-]{0,47})\}\}/g, (_, name) => read(name).display);
+      if (filled.includes('{{fact:') || filled.length > 50000)
+        invalid('figures', 'Malformed or oversized figure reference.', i + 1);
+      return filled;
+    }
+    function walk(obj: object, parent = '', depth = 0) {
+      if (depth > 20) invalid('figures', 'Nested slide data exceeds the limit.', i + 1);
+      for (const [key, value] of Object.entries(obj)) {
+        const field = Array.isArray(obj) ? parent : key;
+        if (typeof value === 'string' && value.includes('{{fact:')) {
+          if (['refs', 'required', 'inputs'].includes(field))
+            invalid('figures', 'Keep references in visible copy only.', i + 1);
+          (obj as Record<string, unknown>)[key] = interpolate(field, value);
+        } else if (value && typeof value === 'object') walk(value, field, depth + 1);
+      }
+    }
+    walk(slide);
+    const targets = new Set<string>();
+    const links = z
+      .array(chartLinkSchema)
+      .max(500)
+      .safeParse(slide.chartLinks ?? []);
+    if (!links.success) invalid('chartLinks', 'Use a figure ID and zero-based chart indices.', i + 1);
+    for (const link of links.data) {
+      const block = link.block === undefined ? undefined : slide.exhibit?.blocks?.[link.block];
+      const chart = link.block === undefined ? slide.chartData : block?.kind === 'chart' ? block : undefined;
+      const data = chart?.series?.[link.series]?.values;
+      const key = [link.block, link.series, link.point].join('/');
+      if (
+        !Array.isArray(data) ||
+        link.point >= data.length ||
+        targets.has(key) ||
+        (link.block === undefined && slide.type !== 'chart') ||
+        (link.block !== undefined && slide.type !== 'exhibit')
+      )
+        invalid('chartLinks', 'Each link must target one existing, unique chart point.', i + 1);
+      targets.add(key);
+      data[link.point] = read(link.id).amount;
+    }
+    if (capture) slide.capture = capture;
+    return slide;
+  });
+  return {
+    ...story,
+    slides,
+    figures: rows.length ? rows.map((f) => ({ ...f, value: values.get(f.id)!.amount })) : undefined,
+  };
+}

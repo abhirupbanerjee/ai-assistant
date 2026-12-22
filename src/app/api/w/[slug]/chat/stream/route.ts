@@ -1,3 +1,4 @@
+import { webRows } from '@/lib/tools/research-turn';
 /**
  * Workspace Chat Stream API
  *
@@ -467,8 +468,7 @@ export async function POST(
                 const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
                 const parsed = JSON.parse(content);
 
-                const webResults = toolName === 'web_crawl' ? parsed.pages :
-                  toolName === 'web_search' || toolName === 'web_extract' ? parsed.results : undefined;
+                const webResults = webRows(toolName, parsed);
                 if (Array.isArray(webResults)) {
                   for (const result of webResults) {
                     if (!result?.url || result.error || result.success === false) continue;

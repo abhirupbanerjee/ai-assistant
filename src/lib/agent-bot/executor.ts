@@ -255,6 +255,9 @@ async function executeLlm(
     excludedTools.push('doc_gen');
   }
 
+  // The output generator owns the single PowerPoint attachment and review.
+  if (ctx.outputType === 'pptx' && !excludedTools.includes('pptx_gen')) excludedTools.push('pptx_gen');
+
   // Execute LLM with tools
   const result = await generateResponseWithTools(
     systemPrompt,

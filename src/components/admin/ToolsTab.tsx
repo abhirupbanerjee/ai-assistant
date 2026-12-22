@@ -406,26 +406,9 @@ function WebSearchConfig({
           className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           disabled={disabled}
         >
-          <option value="basic">Basic (faster, 3-5 results)</option>
-          <option value="advanced">Advanced (comprehensive, 10+ results)</option>
+          <option value="basic">Basic (balanced)</option>
+          <option value="advanced">Advanced (higher relevance)</option>
         </select>
-      </div>
-
-      {/* Max Results */}
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">
-          Max Results per Query
-        </label>
-        <input
-          type="number"
-          min={1}
-          max={10}
-          value={(config.maxResults as number) || 5}
-          onChange={(e) => handleChange('maxResults', parseInt(e.target.value) || 5)}
-          className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-          disabled={disabled}
-        />
-        <p className="text-xs text-gray-500 mt-1">Between 1 and 10</p>
       </div>
 
       {/* Include Domains */}
@@ -494,7 +477,7 @@ function WebSearchConfig({
           <option value="basic">Basic (quick summary)</option>
           <option value="advanced">Advanced (comprehensive)</option>
         </select>
-        <p className="text-xs text-gray-500 mt-1">Include AI-generated answer with search results</p>
+        <p className="text-xs text-gray-500 mt-1">Include a provider answer by default outside focused research. Research uses source passages.</p>
       </div>
 
       {/* Include Raw Content */}
@@ -530,7 +513,7 @@ function WebSearchConfig({
         </label>
       </div>
       <p className="text-xs text-gray-500 -mt-2 ml-6">
-        Let Tavily auto-configure search parameters (may increase cost/latency)
+        Allow automatic parameters by default outside focused research. This can increase cost and latency.
       </p>
 
       {/* Time Range */}
@@ -569,22 +552,22 @@ function WebSearchConfig({
         <p className="text-xs text-gray-500 mt-1">ISO country code to boost local results</p>
       </div>
 
-      {/* Max Results - updated to 20 */}
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">
-          Max Results per Query
-        </label>
-        <input
-          type="number"
-          min={1}
-          max={20}
-          value={(config.maxResults as number) || 10}
-          onChange={(e) => handleChange('maxResults', parseInt(e.target.value) || 10)}
-          className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-          disabled={disabled}
-        />
-        <p className="text-xs text-gray-500 mt-1">Between 1 and 20</p>
-      </div>
+      {([
+        ['maxResults', 'Default results per query', 3, 20, 'Used when the model omits a result count.'],
+        ['resultCeiling', 'Maximum results per query', 6, 20, 'Hard ceiling including skill overrides. Quick, standard and comparative searches also limit results to 4, 5 and 6.'],
+        ['searchTurnLimit', 'Maximum searches per chat turn', 12, 12, 'Shared by retries and agents. Quick, standard and comparative requests allow up to 3, 7 and 12 searches. Review starts after 2, 5 and 8.'],
+      ] as const).map(([key, label, fallback, max, help]) => (
+        <div key={key}>
+          <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor={key}>{label}</label>
+          <input id={key} type="number" min={1} max={max}
+            value={(config[key] as number) ?? fallback}
+            onChange={(e) => handleChange(key, Math.min(max, Math.max(1, parseInt(e.target.value) || 1)))}
+            className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            disabled={disabled}
+          />
+          <p className="text-xs text-gray-500 mt-1">{help}</p>
+        </div>
+      ))}
     </div>
   );
 }
@@ -997,6 +980,38 @@ interface GenericSchemaProp {
  * Recursively renders a single config field. Handles enum, boolean, number,
  * string (with prompt/template detection), and nested object properties.
  */
+function PresentationReviewerSelect({value, onChange, disabled}: {
+  value: string; onChange: (id: string) => void; disabled: boolean;
+}) {
+  const [models, setModels] = useState<{id: string; displayName: string}[]>([]);
+  const [fallback, setFallback] = useState('');
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/admin/settings/llm-fallback', {cache:'no-store', signal:controller.signal})
+      .then(async r => {
+        if (!r.ok) throw Error();
+        const data = await r.json();
+        setModels(data.eligibleFallbackModels);
+        setFallback(data.settings.universalFallback ?? '');
+        setState('ready');
+      })
+      .catch(() => { if (!controller.signal.aborted) setState('error'); });
+    return () => controller.abort();
+  }, []);
+  const selected = models.find(m => m.id === fallback);
+  return <>
+    <select aria-label="Presentation reviewer" value={value} disabled={disabled || state === 'loading'}
+      onChange={e => onChange(e.target.value)} className="w-full px-3 py-2 border rounded-lg bg-white">
+      <option value="">Use global fallback{state === 'ready' ? ' — ' + (selected?.displayName || 'Automatic') : ''}</option>
+      {value && !models.some(m => m.id === value) && <option value={value} disabled>{value} (unavailable)</option>}
+      {models.map(m => <option key={m.id} value={m.id}>{m.displayName} · {m.id}</option>)}
+    </select>
+    {state === 'error' && <p role="alert">Could not load reviewer models. Reopen settings to retry.</p>}
+    <p className="mt-1 text-xs text-gray-500">If the fallback created the deck, the app looks for a different eligible reviewer. A named reviewer stays fixed unless backups are enabled.</p>
+  </>;
+}
+
 function GenericToolField({
   propKey,
   prop,
@@ -1010,6 +1025,9 @@ function GenericToolField({
   onChange: (value: unknown) => void;
   disabled: boolean;
 }) {
+  if (propKey === 'reviewerModel') return <PresentationReviewerSelect
+    value={String(value ?? '')} onChange={onChange} disabled={disabled} />;
+
   // Nested object: recurse into its properties
   if (prop.type === 'object' && prop.properties) {
     const nested = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
@@ -1165,7 +1183,7 @@ function GenericToolConfig({
           <GenericToolField
             propKey={key}
             prop={prop}
-            value={config[key]}
+            value={config[key] ?? (key === 'reviewEnabled' || key === 'autoCorrect' ? prop.default : undefined)}
             onChange={(fieldValue) => onChange({ ...config, [key]: fieldValue })}
             disabled={disabled}
           />

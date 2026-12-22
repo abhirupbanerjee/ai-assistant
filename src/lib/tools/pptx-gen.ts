@@ -1,11 +1,14 @@
 import Ajv, { type ValidateFunction } from 'ajv';
 import { SlideProblem } from '../pptxgen/problem';
-import { storyboard } from '../pptxgen/storyboard';
+import { failureInfo,saveReplay } from '../pptxgen/diagnostics';
+import { preflight } from '../pptxgen/preflight';
+import { chartLinkSchema, figureSchema } from '../pptxgen/figures';
 import { exhibitSchema, evidenceSchema, toolSchema } from '../pptxgen/planning';
 import { slideBounds } from '../pptxgen/constraints';
 import {randomUUID} from 'node:crypto';
 import { registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
-import { diagramConcerns, editorialReview, storyInstructions } from '../pptxgen/editorial';
+import { presentationReviewer } from '../pptxgen/reviewer-model';
+import { diagramConcerns, editorialReview, numericalConcerns, storyInstructions } from '../pptxgen/editorial';
 /**
  * PPTX Generation Tool
  *
@@ -46,6 +49,11 @@ const MAX_PAYLOAD_MB = 5;
 // ============ Default Configuration ============
 
 export const PPTX_GEN_DEFAULTS: PptxGenConfig = {
+  reviewEnabled: true,
+  reviewerModel: '',
+  reviewerFallback: false,
+  captureFailedDecks: false,
+  autoCorrect: true,
   defaultTheme: 'light',
   maxSlides: 12,
   maxImageSlides: 3,
@@ -61,13 +69,35 @@ export const PPTX_GEN_DEFAULTS: PptxGenConfig = {
 
 // ============ Config Schema ============
 
+// Persisted configurations include legacy themes supported by mapLegacyTheme.
+const presentationThemes = ['light', 'dark', 'corporate', 'modern', 'minimal', 'bold'];
 const pptxGenConfigSchema = {
   type: 'object',
   properties: {
+    reviewEnabled: {
+      type: 'boolean', title: 'Review rendered presentations', default: true,
+      description: 'Send the slide images and presentation data to the reviewer before saving. Unresolved or unavailable reviews produce drafts.',
+    },
+    reviewerModel: {
+      type: 'string', title: 'Presentation reviewer', default: '',
+      description: 'Follow the global fallback or choose an eligible vision model for presentations only.',
+    },
+    reviewerFallback: {
+      type: 'boolean', title: 'Allow backup for a selected reviewer', default: false,
+      description: 'Automatic review can use one eligible backup. Enable this to allow a backup for a named reviewer too. Findings never trigger a model switch.',
+    },
+    captureFailedDecks: {
+      type:'boolean',title:'Capture failed presentations for debugging',default:false,
+      description:'Keep encrypted failed or draft presentation inputs and the request in Redis for one hour. Requires configured encryption. Maximum 1 MB. Leave off for sensitive work.',
+    },
+    autoCorrect: {
+      type: 'boolean', title: 'Automatically correct and recheck slides', default: true,
+      description: 'Allow one round of validated edits. Keep the original if the revision fails review.',
+    },
     defaultTheme: {
       type: 'string',
       title: 'Default Theme',
-      enum: ['light', 'dark'],
+      enum: presentationThemes,
       default: 'light',
     },
     maxSlides: {
@@ -125,6 +155,13 @@ const pptxGenConfigSchema = {
 function validatePptxGenConfig(config: Record<string, unknown>): ValidationResult {
   const errors: string[] = [];
 
+  for (const key of ['reviewEnabled', 'autoCorrect','reviewerFallback','captureFailedDecks']) {
+    if (config[key] !== undefined && typeof config[key] !== 'boolean') errors.push(key + ' must be a boolean.');
+  }
+  if (config.reviewerModel !== undefined && (typeof config.reviewerModel !== 'string' ||
+      config.reviewerModel.length > 256 || config.reviewerModel.trim() !== config.reviewerModel))
+    errors.push('Select an eligible presentation reviewer or use the global fallback.');
+
   if (config.maxSlides !== undefined) {
     if (!numInRange(config.maxSlides, 5, ABSOLUTE_MAX_SLIDES)) {
       errors.push(`maxSlides must be between 5 and ${ABSOLUTE_MAX_SLIDES}`);
@@ -149,7 +186,7 @@ function validatePptxGenConfig(config: Record<string, unknown>): ValidationResul
     }
   }
 
-  const validThemes = ['light', 'dark'];
+  const validThemes = presentationThemes;
   if (config.defaultTheme && !validThemes.includes(config.defaultTheme as string)) {
     errors.push(`defaultTheme must be one of: ${validThemes.join(', ')}`);
   }
@@ -296,6 +333,7 @@ For image slides, provide an imagePrompt describing the visual.`,
             owner:{type:'string'},approver:{type:'string'},action:{type:'string'},fundingRequested:{type:'boolean'},spendingCap:{type:'string'},
             capacity:{type:'object',properties:{unit:{type:'string'},unitsPerRun:{type:'number'},targetPerDay:{type:'number'},loadPercent:{type:'number'},runsPerDay:{type:'integer'},minutesPerRun:{type:'number'},minutesPerDay:{type:'number'}},required:['unit','unitsPerRun','targetPerDay','loadPercent']},
           }},
+          figures:{type:'array',items:toolSchema(figureSchema),maxItems:500},
           evidenceMap:{type:'array',items:toolSchema(evidenceSchema)},
           brief:{type:'object',properties:{mode:{type:'string',enum:['live','reading','workshop']},language:{type:'string'},canvas:{type:'string',enum:['wide','standard','compact']},reviewRequired:{type:'boolean'},audience:{type:'string'},purpose:{type:'string',enum:['pitch','review','walkthrough','training','solution','performance']},decision:{type:'string'}},required:['audience','purpose','decision']},
           font:{type:'string',description:'Requested brand font. Use only when supplied.'},
@@ -314,9 +352,10 @@ For image slides, provide an imagePrompt describing the visual.`,
                   enum: ['exhibit', 'title', 'content', 'two-column', 'comparison', 'stats', 'image', 'closing', 'chart', 'table', 'timeline', 'metric-cards', 'swot', 'funnel', 'before-after', 'process', 'swimlane', 'kanban', 'pyramid', 'radial-progress', 'icon-grid', 'comparison-matrix', 'quote', 'agenda', 'team', 'geo'],
                   description: 'Choose exhibit for editable compositions. Other visual types include (chart, table, timeline, metric-cards, swot, funnel, before-after, process, swimlane, kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats, comparison, two-column, quote, agenda, team, geo). Use "image" (Tier 2) only when no visual type fits. Use "content" (Tier 3) only as a last-resort narrative fallback.',
                 },
+                chartLinks:{type:'array',items:toolSchema(chartLinkSchema),maxItems:500},
                 claims:{type:'array',items:{type:'object',properties:{
                   label:{type:'string'},period:{type:'string'},unit:{type:'string'},source:{type:'string'},status:{type:'string',enum:['observed','calculated','assumption','unknown']},value:{type:'number'},
-                  operation:{type:'string',enum:['sum','difference','percentChange','ratio'],description:'For differences and changes supply [old,new]. For ratios supply [numerator,denominator].'},
+                  operation:{type:'string',enum:['sum','difference','percentChange','ratio'],description:'For differences and changes supply [old,new]. For ratios supply [numerator,denominator]. With unit % use 0–100 values and set decimals to the displayed precision. Otherwise use a fraction.'},
                   inputs:{type:'array',items:{type:'number'}},decimals:{type:'integer'}
                 },required:['label','period','unit','status']}},
                 takeaway:{type:'string',description:'One supported finding.'},
@@ -624,9 +663,22 @@ For image slides, provide an imagePrompt describing the visual.`,
     const requestId=randomUUID();
     let stage:Stage="plan";
     let hasImages=false;
+    const started=Date.now();
+    const context = getRequestContext();
+    let snapshot:Parameters<typeof saveReplay>[0]|undefined;
+    const record=async(failure:Parameters<typeof failureInfo>[1],location?:string)=>{
+      try {
+        const replay=snapshot?await saveReplay(snapshot):'off';
+        console.warn('[PptxGen] failed',{...failureInfo(args,failure,requestId),
+          author:context.browserModel,location,replay,elapsedMs:Date.now()-started});
+      }catch{console.warn('[PptxGen] diagnostics unavailable',{requestId})}
+    };
+    const reject=async(failure:PptxGenResponse)=>{
+      await record(failure);
+      return JSON.stringify(failure);
+    };
     try {
       // Get context from AsyncLocalStorage
-      const context = getRequestContext();
       const { threadId } = context;
 
       // Validate we have required context
@@ -672,10 +724,13 @@ For image slides, provide an imagePrompt describing the visual.`,
       const {max:maxSlides} = slideBounds(request,adminMax);
       const maxImageSlides = config.maxImageSlides ?? PPTX_GEN_DEFAULTS.maxImageSlides;
 
+      if(config.captureFailedDecks===true) snapshot={args,request,maxSlides,requestId,threadId,
+        organizationId:context.organizationId,author:context.browserModel};
+
       // Step 2: Validate inputs
       validatePresentationArguments(args);
       if (typeof args?.title !== 'string' || !args.title.trim() || !args.slides || args.slides.length === 0) {
-        return JSON.stringify({
+        return reject({
           success: false,stage,requestId,
           error: 'A deck title and at least one slide are required.',retryable:true,
           errorCode: 'INVALID_INPUT',
@@ -683,13 +738,13 @@ For image slides, provide an imagePrompt describing the visual.`,
       }
 
       // Reject partial tool calls. Dropping a page invalidates both the narrative and slide links.
-      if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || typeof s.type !== 'string' || !s.type || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
-        return JSON.stringify({success:false,stage,requestId,retryable:true,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
+      if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || typeof s.type !== 'string' || !s.type || 'reviewStyle' in s || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
+        return reject({success:false,stage,requestId,retryable:true,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
       // Validate slide limit
       if (args.slides.length > maxSlides) {
-        return JSON.stringify({
+        return reject({
           success: false,stage,requestId,
           error: `Slide limit exceeded: ${args.slides.length} slides, maximum is ${maxSlides}`,
           errorCode: 'INVALID_INPUT',retryable:true,
@@ -699,11 +754,11 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       // Validate image slide limit
       if(args.slides.some(s=>s.type==='exhibit')&&args.slides.some(s=>s.type==='image')){
-        return JSON.stringify({success:false,stage,requestId,retryable:true,errorCode:'INVALID_INPUT',error:'Exhibit decks use local objects. Replace generated images with editable blocks.'})
+        return reject({success:false,stage,requestId,retryable:true,errorCode:'INVALID_INPUT',error:'Exhibit decks use local objects. Replace generated images with editable blocks.'})
       }
       const imageSlides = args.slides.filter((s) => s.type === 'image');
       if (imageSlides.length > maxImageSlides) {
-        return JSON.stringify({
+        return reject({
           success: false,stage,requestId,
           error: `Image slide limit exceeded: ${imageSlides.length} image slides, maximum is ${maxImageSlides}`,
           errorCode: 'LIMIT_EXCEEDED',
@@ -715,7 +770,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       const memCheck = checkMemoryForPptx(args.slides);
       if (!memCheck.canProceed) {
         console.warn('[PptxGen] Memory check failed:', memCheck.reason);
-        return JSON.stringify({
+        return reject({
           success: false,stage,requestId,
           error: memCheck.reason,
           errorCode: 'MEMORY_LIMIT',
@@ -788,7 +843,9 @@ For image slides, provide an imagePrompt describing the visual.`,
       );
 
       // Check pagination and exhibit data before any paid model review.
-      storyboard({ ...args, slides: slidesToProcess, request, maxSlides });
+      const prepared = preflight({ ...args, slides: slidesToProcess, request, maxSlides },
+        config.reviewEnabled !== false && config.autoCorrect !== false);
+      slidesToProcess = prepared.story.slides;
       const diagramIssues = diagramConcerns(slidesToProcess, request);
       const editorial = await editorialReview({...args,slides:slidesToProcess},context);
       const logo=config.branding?.enabled && config.branding.logoUrl;
@@ -798,6 +855,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       stage='render';
       hasImages=slidesToProcess.some(slide=>slide.type==='image');
       const result = await generatePptx({
+        reviewer: presentationReviewer(config, context.browserModel, args.brief?.reviewRequired),
+        figures:prepared.story.figures,
         logo:localLogo,evidenceMap:args.evidenceMap,decisionData:args.decisionData,brief:args.brief,font:args.font,maxSlides,request,
         title: args.title,
         slides: slidesToProcess as SlideDefinition[],
@@ -808,14 +867,15 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       if(result.review){
         if('critic' in editorial) result.review.critic=editorial.critic;
-        result.review.warnings.push(...editorial.warnings);
-        if (diagramIssues.length) {
-          result.review.issues.push(...diagramIssues);
+        const mathIssues = numericalConcerns(result.revisedSlides ?? slidesToProcess, editorial.warnings);
+        result.review.warnings.push(...editorial.warnings.filter(w => !mathIssues.some(i => i.endsWith(w))));
+        if (diagramIssues.length || mathIssues.length) {
+          result.review.issues.push(...diagramIssues, ...mathIssues);
           if(result.review.checks)result.review.checks.content='failed';
           result.review.passed = false;
           result.review.verified = 'draft';
         }
-        result.review.repairs.push(...editorial.repairs);
+        result.review.repairs.push(...prepared.repairs, ...editorial.repairs);
       }
       stage='write';
       const filename = generateDocumentFilename((result.review?.passed?'':'Draft - ')+args.title, 'pptx', threadId)
@@ -823,9 +883,14 @@ For image slides, provide an imagePrompt describing the visual.`,
       const filepath = path.join(getOutputDirectory(),filename);
       fs.writeFileSync(filepath,result.buffer,{flag:'wx'});
       stage='register';
-      const docId = await registerDeck(threadContext,threadId,requestId,filename,filepath,result.buffer);
+      const docId = await registerDeck(threadContext,threadId,requestId,filename,filepath,result.buffer,result.review?.finalReview);
       const downloadUrlPrefix=threadContext.isWorkspace?'/api/workspace-documents':'/api/documents';
-      console.info('[PptxGen] verified', { requestId, bytes:result.buffer.length, status:result.review?.verified });
+      const review=result.review;
+      if(review&&!review.passed) await record({stage:'review',errorCode:'DRAFT',retryable:false});
+      console.info('[PptxGen] verified', { requestId, bytes:result.buffer.length, status:review?.verified,
+        author:context.browserModel,reviewer:review?.finalReview?.model,reviewStatus:review?.finalReview?.status,
+        renders:review?.attempts?.length,repairs:review?.repairs.length,corrections:review?.finalReview?.corrections.length,
+        elapsedMs:Date.now()-started });
 
       // Build response
       const response: PptxGenResponse = {
@@ -860,7 +925,12 @@ For image slides, provide an imagePrompt describing the visual.`,
       return JSON.stringify(response);
     } catch (error) {
       const failure=exportFailure(error,stage,requestId,hasImages);
-      console.warn('[PptxGen] failed',failure);
+      // Retain a code location for unexpected renderer failures without
+      // logging the exception message, author text, sources or tool arguments.
+      const location = error instanceof Error && failure.errorCode === 'RENDER_FAILED'
+        ? error.stack?.split('\n').find(line => /^\s+at /.test(line))
+          ?.match(/[\w.-]+\.[jt]s:\d+:\d+/)?.[0] : undefined;
+      await record(failure,location);
       return JSON.stringify(failure);
     }
   },

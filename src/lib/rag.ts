@@ -1,3 +1,4 @@
+import { webRows } from './tools/research-turn';
 import {deckTask} from './pptxgen/turn';
 /**
  * RAG (Retrieval Augmented Generation) Module
@@ -1437,8 +1438,10 @@ function extractWebSourcesFromHistory(
         const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
         const toolResult = JSON.parse(content);
 
-        if (toolResult.results && Array.isArray(toolResult.results)) {
-          for (const result of toolResult.results) {
+        const rows = webRows(toolNames.get(msg.tool_call_id),toolResult);
+        if (Array.isArray(rows)) {
+          for (const result of rows) {
+            if (!result?.url || result.error || result.success === false) continue;
             webSources.push({
               documentName: `[WEB] ${result.title || result.url}`,
               pageNumber: 0, // N/A for web results
@@ -1475,9 +1478,10 @@ function extractWebSourcesAsChunks(
         const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
         const toolResult = JSON.parse(content);
 
-        if (toolResult.results && Array.isArray(toolResult.results)) {
-          for (let i = 0; i < toolResult.results.length; i++) {
-            const result = toolResult.results[i];
+        const rows = webRows(toolNames.get(msg.tool_call_id),toolResult);
+        if (Array.isArray(rows)) {
+          for (const result of rows) {
+            if (!result?.url || result.error || result.success === false) continue;
             webChunks.push({
               id: `web-${webChunks.length}`,
               url: result.url,

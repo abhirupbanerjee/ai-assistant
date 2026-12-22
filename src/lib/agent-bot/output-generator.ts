@@ -16,6 +16,7 @@ import { generateMd } from '@/lib/docgen/md-builder';
 import { generateXlsx } from '@/lib/xlsxgen/xlsx-builder';
 import {structuredSection} from '../pptxgen/markdown'
 import {releasable} from '../pptxgen/policy'
+import { configuredPresentationReviewer } from '../pptxgen/reviewer-model';
 import { generatePptx } from '@/lib/pptxgen/pptx-builder';
 import type { SheetDefinition } from '@/types/xlsx-gen';
 import type { SlideDefinition } from '@/types/pptx-gen';
@@ -532,6 +533,7 @@ async function generatePptxOutput(params: {
   const slides = parseMarkdownToSlides(content);
 
   const result = await generatePptx({
+    reviewer: await configuredPresentationReviewer(),
     title: title || 'Presentation',
     slides,
     theme: 'light',
