@@ -231,6 +231,7 @@ export function validatePresentationArguments(args: unknown) {
   if (issue.keyword === 'required') path.push(issue.params.missingProperty);
   const field = path.map(v => /^\d+$/.test(v) ? '[' + v + ']' : '.' + v).join('').replace(/^\./, '');
   throw new SlideProblem('INVALID_INPUT', slide, field || 'presentation',
+    field === 'brief.mode' ? 'Use live, reading or workshop for mode. Set the audience and purpose separately.' :
     'Check the ' + issue.keyword + ' constraint in the PowerPoint tool schema.');
 }
 

@@ -5,7 +5,7 @@ import type { Story, Frame } from './storyboard';
 import type { Diagram } from './diagram';
 import { fit, lines, tableWidths } from './measure';
 import type { Block } from './planning';
-import { positions } from './graph-layout';
+import { foldedPositions, graphCache, positions } from './graph-layout';
 import { geometry, concept } from './symbols';
 import { normalizeAccent } from './palette';
 import { BranchLabelError, route, type Box } from './routing';
@@ -90,7 +90,24 @@ export async function compose(
   let tableFailure: SlideProblem | undefined;
   let graphFailure: SlideProblem | undefined;
   let graphField = '';
-  for (const { layout, boxes } of candidates(e, area, (mode === 'workshop' ? 0.4 : 0.31) * u)) {
+  const gap = (mode === 'workshop' ? 0.4 : 0.31) * u;
+  const options = candidates(e, area, gap);
+  const cache = graphCache();
+  // A six-column table or a long graph often cannot share the canvas
+  // equally. Try measured asymmetric splits before requesting new data.
+  const dense = e.blocks.findIndex(b => b.kind === 'table' || b.kind === 'graph');
+  if (dense >= 0 && e.blocks.length === 2) {
+    for (const vertical of [false, true]) {
+      for (const share of [0.62, 0.72]) {
+        const weights = dense ? [1 - share, share] : [share, 1 - share];
+        options.push({layout: vertical ? 'stack' : 'columns', boxes: split(area, 2, gap, vertical, weights)});
+      }
+    }
+  }
+  const fold = e.blocks.some(b => b.kind === 'graph' && b.nodes.length >= 4);
+  const plans = options.map(option => ({...option, folded: false}));
+  if (fold) plans.push(...options.map(option => ({...option, folded: true})));
+  for (const { layout, boxes, folded } of plans) {
     signal.throwIfAborted();
     const draws: Draw[] = [];
     const d: Diagram = { font, groups: new Map(), wires: [], parts: [] };
@@ -208,12 +225,15 @@ export async function compose(
         const initial = split(b, block.headers.length, 0, false, block.columnWidths).map(c => c.w);
         const bold = (i: number, j: number) => !i || !j || block.highlight === i - 1;
         let heights: number[] = [], colW = initial, used = Infinity;
+        // A render retry must change table geometry too. Reserve a
+        // wider safety margin for font substitution in the PDF renderer.
+        const padding = (compact ? 0.25 : 0.19) * u;
         const floor = Math.max(10, Math.round((mode === 'live' ? 14 : 11) * u));
-        let pt = Math.max(floor, Math.floor(15 * u));
+        let pt = Math.max(floor, Math.floor(15 * u) - (compact ? 1 : 0));
         for (; pt >= floor; pt--) {
           const measure = (widths: number[]) => {
             const rows = data.map((row, i) => Math.max(0.36 * u, ...row.map((v, j) => {
-              const parts = lines(v, font, pt, widths[j] - 0.19 * u, bold(i, j));
+              const parts = lines(v, font, pt, widths[j] - padding, bold(i, j));
               return parts ? (parts.length * pt * 1.25) / 72 + 0.12 * u : Infinity;
             })));
             const total = rows.reduce((a, b) => a + b);
@@ -221,7 +241,7 @@ export async function compose(
           };
           measure(initial);
           if (used > b.h) {
-            for (const candidate of tableWidths(data, font, b.w, 0.19 * u, () => pt, bold)) measure(candidate);
+            for (const candidate of tableWidths(data, font, b.w, padding, () => pt, bold)) measure(candidate);
           }
           if (used <= b.h) break;
         }
@@ -323,7 +343,8 @@ export async function compose(
       } else if (block.kind === 'graph') {
         const root = 'exhibit.blocks[' + index + ']';
         graphField = root + '.nodes';
-        const nodeBoxes = await positions(block, b, signal);
+        const nodeBoxes = folded && block.nodes.length >= 4
+          ? foldedPositions(block, b, u) : await positions(block, b, signal, cache);
         const nodes = new Map<number, Box>(),
           ids = new Map<string, number>();
         block.nodes.forEach((node, j) => {
@@ -338,7 +359,7 @@ export async function compose(
           const focus = node.role === 'decision' || node.role === 'join';
           rect(r, focus ? accent : panel, 'node');
           rect({ ...r, h: 0.046 * u }, focus ? ink : accent, 'rule');
-          const key = node.icon ?? (capabilities.icons ? concept(node.label) : undefined);
+          const key = node.icon ?? (capabilities.icons && !folded ? concept(node.label) : undefined);
           let a = pad(r, 0.095 * u, 0.065 * u);
           if (key && a.h > 0.94 * u) {
             a = below(a, 0.055 * u);

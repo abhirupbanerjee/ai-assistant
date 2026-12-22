@@ -49,7 +49,13 @@ async function layout(spec: Graph, signal: AbortSignal) {
     });
   }).finally(() => worker.terminate());
 }
-export async function positions(g: Graph, b: Box, signal: AbortSignal) {
+// The ELK topology is independent of region size. Reuse it only inside
+// one composition while trying alternate splits for the same block.
+export function graphCache() {
+  return new Map<Graph, Result>();
+}
+export async function positions(g: Graph, b: Box, signal: AbortSignal, cache = graphCache()) {
+  signal.throwIfAborted();
   const vertical = g.direction === 'down';
   const count = g.nodes.length;
   if (
@@ -66,7 +72,8 @@ export async function positions(g: Graph, b: Box, signal: AbortSignal) {
       h,
     }));
   }
-  const res = await layout(g, signal);
+  const res = cache.get(g) ?? await layout(g, signal);
+  cache.set(g, res);
   const dx = b.w / res.width,
     dy = Math.min(b.h / res.height, 2 / 66);
   return g.nodes.map((_, i) => {
@@ -76,6 +83,29 @@ export async function positions(g: Graph, b: Box, signal: AbortSignal) {
       y: b.y + (b.h - res.height * dy) / 2 + v.y * dy,
       w: v.width * dx,
       h: v.height * dy,
+    };
+  });
+}
+
+// A long run of layers can compress even the first node below the minimum
+// width. Fold the authored order into rows, alternating direction so the
+// last node of one row is above the first node of the next. The normal
+// router still checks every original edge, label and endpoint.
+export function foldedPositions(g: Graph, area: Box, scale: number) {
+  const count = g.nodes.length;
+  const columns = Math.min(Math.ceil(count / 2), Math.max(2, Math.floor(area.w / (2.35 * scale))));
+  const rows = Math.ceil(count / columns);
+  const labelled = g.edges.some(edge => edge.label);
+  const dx = (labelled ? 1.12 : 0.45) * scale;
+  const dy = (labelled ? 0.58 : 0.36) * scale;
+  const w = (area.w - (columns - 1) * dx - 0.36 * scale) / columns;
+  const h = (area.h - (rows - 1) * dy - 0.36 * scale) / rows;
+  return g.nodes.map((_, i) => {
+    const row = Math.floor(i / columns), col = i % columns;
+    return {
+      x: area.x + 0.18 * scale + (row % 2 ? columns - 1 - col : col) * (w + dx),
+      y: area.y + 0.18 * scale + row * (h + dy),
+      w, h,
     };
   });
 }

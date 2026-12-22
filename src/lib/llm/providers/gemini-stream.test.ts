@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import * as schema from './gemini-schema';
 
 // Run the adapter against deterministic provider chunks without SDK credentials or network access.
 const compiled = ts.transpileModule(readFileSync(new URL('./gemini.ts', import.meta.url), 'utf8'), {
@@ -11,7 +12,7 @@ function harness(chunks: object[]) {
   const adapter = {} as typeof import('./gemini');
   const client = { models: { generateContentStream: () => (async function* () { yield* chunks; })() } };
   const dependencies: Record<string,unknown> = {
-    './gemini-schema': {},
+    './gemini-schema': schema,
     '../../provider-credential': {
       resolveProviderCredentialForRequest: async () => ({ apiKey: 'mock' }),
       sharedProviderClientFactory: { getClient: () => ({ kind: 'google-genai', client }) },
@@ -58,4 +59,16 @@ test('Gemini refuses truncated, blocked, empty, thought-only and malformed turns
     const api = harness(chunks);
     await assert.rejects(api.streamGeminiCompletion('gemini-test',[]), /incomplete|Invalid Gemini/);
   }
+});
+
+test('Neon dispatches decoded slides but replays the signed wire envelope verbatim', async () => {
+  const slide = {type:'title',title:'Trial'};
+  const args = {title:'Trial', slidesJson:[JSON.stringify(slide)]};
+  const parts = [{...call,functionCall:{name:'pptx_gen',args}}];
+  const api = harness([chunk(parts,'STOP')]);
+  const response = await api.streamGeminiCompletion('gemini-4-neon',[],{});
+  assert.deepEqual(JSON.parse(response.tool_calls![0].function.arguments), {title:'Trial',slides:[slide]});
+  assert.deepEqual(api.convertMessagesToGemini([{role:'assistant',tool_calls:response.tool_calls}]).contents[0].parts,parts);
+  const invalid = harness([chunk([{functionCall:{name:'pptx_gen',args:{...args,slidesJson:['{']}}}],'STOP')]);
+  await assert.rejects(invalid.streamGeminiCompletion('gemini-4-neon',[],{}), /Invalid Gemini presentation JSON/);
 });

@@ -111,7 +111,10 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
     const e = s.exhibit;
     const block = e.blocks[0];
     if (e.blocks.length === 1 && !e.required?.length && !block.refs?.length) {
-      const cap = block.kind === 'chart' ? 10 : block.kind === 'table' ? (compact ? 5 : 9) : 0;
+      // On an exact-count repair, splitting a previously valid six-row
+      // table creates a new page before the renderer can remeasure it.
+      const tableCap = compact && pack !== 2 ? 5 : 9;
+      const cap = block.kind === 'chart' ? 10 : block.kind === 'table' ? tableCap : 0;
       const length =
         block.kind === 'chart' ? block.categories.length : block.kind === 'table' ? block.rows.length : 0;
       if (cap && length > cap) {
@@ -247,6 +250,27 @@ export function storyboard(story: Story, compact = false) {
   const bounds = slideBounds(story.request ?? '', story.maxSlides);
   if (bounds.min > bounds.max)
     throw Error('Invalid slide count. The requested minimum exceeds the slide limit.');
+  // A single corrective turn can only replace the authored pages in
+  // affected. Surface all broken reference locations before that turn.
+  if (story.evidenceMap?.length && story.slides.length <= 50) {
+    const failures: SlideProblem[] = [];
+    story.slides.forEach((slide, i) => {
+      if (slide?.type !== 'exhibit') return;
+      try { prepare({ ...slide }, i, story); }
+      catch (error) {
+        if (error instanceof SlideProblem && error.field.includes('.refs[')) failures.push(error);
+        else throw planFailure(error, i + 1);
+      }
+    });
+    if (failures.length) {
+      const [first, ...others] = failures;
+      if (!others.length) throw first;
+      const locations = others.map(f => 'slide ' + f.slide + ' ' + f.field);
+      throw new SlideProblem(first.code, first.slide, first.field,
+        first.advice + ' Also check ' + locations.slice(0, 8).join(', ') + '.',
+        'plan', failures.map(f => f.slide!));
+    }
+  }
   const plan = buildPlan(story, compact, 0);
   const displaced = (pages: Frame[]) => bounds.pinned.find((i) => pages[i - 1]?.sourceIndex !== i - 1);
   let final = plan;

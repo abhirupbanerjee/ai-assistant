@@ -746,3 +746,25 @@ for (const model of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
     }
   });
 }
+
+test('Moonshot K2 with thinking sees only pptx_gen in auto mode even if forced tools are advertised', async () => {
+  const schema = {type:'object',properties:{title:{},slides:{items:{properties:{refs:{}}}},evidenceMap:{}}};
+  let called = false;
+  const api = harness({
+    getToolDefinitions:async()=>[{type:'function',function:{name:'pptx_gen',parameters:schema}}],
+    isMoonshotModel:()=>true, getMoonshotClient:async()=>({}), getMoonshotModelId:()=> 'kimi-k2.7-code',
+    isModelForcedToolCapable:async()=>true, isModelThinkingCapable:async()=>true,
+    getRequestContext:()=>({effort:{mode:'standard'}}),
+    streamOneCompletionWithThinkingRetry:async (_client:unknown, params:OpenAI.Chat.ChatCompletionCreateParamsStreaming)=>{
+      called=true;
+      assert.equal(params.tool_choice,'auto');
+      assert.equal(params.tools?.length,1);
+      assert.doesNotMatch(JSON.stringify(params.tools?.[0].type==='function' && params.tools[0].function.parameters),/evidenceMap|refs/);
+      assert.ok(schema.properties.evidenceMap);
+      return {content:'Outline',totalTokens:2};
+    },
+  });
+  await api.generateResponseWithTools('system',[],'No relevant documents found in the knowledge base.','Create a 10-slide PowerPoint about a fictional theatre. Use illustrative data.',true,[],
+    undefined,undefined,undefined,undefined,undefined,undefined,undefined,'moonshot/kimi-k2.7-code');
+  assert.ok(called);
+});

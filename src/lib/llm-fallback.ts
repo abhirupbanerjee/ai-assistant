@@ -18,6 +18,7 @@ export type FallbackReason =
   | 'rate_limit'
   | 'quota_exceeded'
   | 'model_unavailable'
+  | 'unavailable_for_this_account'
   | 'api_error'
   | 'auth_error'
   | 'vision_required'
@@ -63,7 +64,7 @@ export class LlmFallbackError extends Error {
 
 // ============ Health Cache (in-memory) ============
 
-const unhealthyModels = new Map<string, { until: number; credential?: string }>();
+const unhealthyModels = new Map<string, { until: number; credential?: string; reason?: FallbackReason }>();
 function healthScope() {
   return String(getRequestContext().organizationId ?? 'default') + '/';
 }
@@ -71,7 +72,7 @@ function healthScope() {
 /**
  * Mark a model as unhealthy for the configured duration
  */
-export async function markModelUnhealthy(modelId: string): Promise<void> {
+export async function markModelUnhealthy(modelId: string, reason?: FallbackReason): Promise<void> {
   const settings = await getLlmFallbackSettings();
   const duration =
     settings.healthCacheDuration === 'hourly' ? 3600000 :
@@ -79,7 +80,7 @@ export async function markModelUnhealthy(modelId: string): Promise<void> {
 
   if (duration > 0) {
     unhealthyModels.set(healthScope() + modelId, {
-      until: Date.now() + duration, credential: getRequestContext().modelCredentialTags?.get(modelId),
+      until: Date.now() + duration, reason, credential: getRequestContext().modelCredentialTags?.get(modelId),
     });
     console.log(`[LLM-Fallback] Marked ${modelId} as unhealthy until ${new Date(Date.now() + duration).toISOString()}`);
   }
@@ -134,7 +135,11 @@ export function getUnhealthyModels(): Array<{ modelId: string; expiresAt: Date }
  * Returns null for non-recoverable errors
  */
 export function isRecoverableApiError(error: unknown): FallbackReason | null {
-  return classifyFallbackError(error);
+  const reason = classifyFallbackError(error);
+  // Never activate a replacement suggested by a provider. Resolve from
+  // the same eligible, credential-scoped catalog as other availability errors.
+  return reason === 'model_unavailable' && /no longer available to new users/i.test(fallbackErrorMessage(error))
+    ? 'unavailable_for_this_account' : reason;
 }
 
 /**
@@ -256,7 +261,8 @@ export async function buildModelsToTry(
   requiresTools: boolean
 ): Promise<ModelResolution> {
   const { selected, backups, cap } = await resolveCandidates(selectedModel);
-  const reason = !selected ? 'model_unavailable' :
+  const restricted = selectedModel && unhealthyModels.get(healthScope() + selectedModel)?.reason === 'unavailable_for_this_account';
+  const reason = !selected ? (restricted ? 'unavailable_for_this_account' : 'model_unavailable') :
     requiresVision && !selected.visionCapable ? 'vision_required' :
     requiresTools && !selected.toolCapable ? 'tools_required' : undefined;
 
@@ -372,7 +378,7 @@ export async function withModelFallback<T>(options: {
         recordModelLatency({ modelId: model, latencyMs: Date.now() - t0, success: false, errorType: reason });
       }).catch(() => { /* ignore */ });
       // A diagnostic/config failure must not replace the provider's error.
-      await markModelUnhealthy(model).catch(() => {
+      await markModelUnhealthy(model, reason).catch(() => {
         console.warn(`[LLM-Fallback] Could not update health for ${model}`);
       });
 

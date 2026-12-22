@@ -188,9 +188,9 @@ export function prepare(s: Frame, index: number, story: Story) {
       new SlideProblem('INVALID_INPUT', index + 1, path + '.' + field, advice);
     if (ids.has(b.id)) throw invalid('id', 'Duplicate region ID. Use unique block IDs.');
     ids.add(b.id);
-    for (const key of b.refs ?? []) {
+    for (const [refIndex, key] of (b.refs ?? []).entries()) {
       const ev = story.evidenceMap?.find((v) => v.id === key);
-      if (!ev) throw invalid('refs', 'Missing evidence. Reference an existing evidenceMap ID.');
+      if (!ev) throw invalid('refs[' + refIndex + ']', 'Missing evidence. Reference an existing evidenceMap ID.');
       const clean = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
       const matches = (value: string) => {
         const v = clean(value),
@@ -218,7 +218,8 @@ export function prepare(s: Frame, index: number, story: Story) {
                   ? [b.title, b.text, b.detail]
                   : [b.title, ...b.items.flatMap((it) => [it.label, it.detail, it.value])];
       if (!supplied.some((value) => value && matches(value)))
-        throw invalid('refs', 'Missing visible evidence. Display each referenced value in this block.');
+        throw invalid('refs[' + refIndex + ']', 'Missing visible evidence. Put the exact display string from evidenceMap[' +
+          story.evidenceMap!.indexOf(ev) + '] in this block. Check every block on every slide.');
       citations.add(
         [
           ev.source,
@@ -277,9 +278,20 @@ export function validateInventory(story: Story) {
     .array(evidenceSchema)
     .max(500)
     .parse(story.evidenceMap ?? []);
-  const seen = new Map<string, Evidence>();
-  for (const row of rows) {
-    if (seen.has(row.id)) throw Error('Duplicate evidence ' + row.id);
+  // Validate the dependency graph, not the serialization order. Forward
+  // references are valid only after their own calculations have been checked.
+  const byId = new Map<string, number>();
+  for (const [index, row] of rows.entries()) {
+    if (byId.has(row.id)) throw new SlideProblem('INVALID_INPUT', undefined, 'evidenceMap[' + index + '].id', 'Duplicate evidence ID.');
+    byId.set(row.id, index);
+  }
+  const visiting = new Set<number>(), checked = new Set<number>();
+  function check(index: number): Evidence {
+    const row = rows[index];
+    const invalid = (advice: string) => new SlideProblem('INVALID_INPUT', undefined, 'evidenceMap[' + index + ']', advice);
+    if (visiting.has(index)) throw invalid('Circular evidence calculation. Use independent inputs.');
+    if (checked.has(index)) return row;
+    visiting.add(index);
     // A formatted currency or percentage cannot contradict its numeric input.
     const normalized = row.display
       .trim()
@@ -289,17 +301,20 @@ export function validateInventory(story: Story) {
     if (row.value != null && /^-?\d+(?:\.\d+)?%?$/.test(normalized)) {
       const numeric = Number(normalized.replace('%', ''));
       if (numeric !== row.value && !(normalized.endsWith('%') && Math.abs(numeric / 100 - row.value) < 1e-8))
-        throw Error('Display disagrees with evidence value for ' + row.id);
+        throw invalid('Display disagrees with the numeric value. Check units and percentage scaling.');
     }
     if (row.status === 'calculated') {
-      const inputs = (row.inputs ?? []).map((id) => seen.get(id));
+      const inputs = (row.inputs ?? []).map((id, i) => {
+        const dependency = byId.get(id);
+        if (dependency === undefined) throw invalid('Missing evidence for inputs[' + i + ']. Reference an existing evidence ID.');
+        return check(dependency);
+      });
       if (
         !row.operation ||
         inputs.length < 2 ||
         (row.operation !== 'sum' && inputs.length !== 2) ||
         inputs.some(
           (v) =>
-            !v ||
             v.value == null ||
             v.entity !== row.entity ||
             v.period !== row.period ||
@@ -308,8 +323,8 @@ export function validateInventory(story: Story) {
             (row.operation !== 'ratio' && v.unit !== row.unit),
         )
       )
-        throw Error('Missing or incomparable evidence for ' + row.id);
-      const values = inputs.map((v) => v!.value!);
+        throw invalid('Missing or incomparable evidence. Use numeric inputs with identical entity, period, scenario and units. Sum needs at least two inputs. Difference and ratio need exactly two. Only ratios may change the output unit.');
+      const values = inputs.map((v) => v.value!);
       const result =
         row.operation === 'sum'
           ? values.reduce((a, b) => a + b)
@@ -317,9 +332,12 @@ export function validateInventory(story: Story) {
             ? values[0] - values[1]
             : values[0] / values[1];
       if (!Number.isFinite(result) || row.value == null || Math.abs(result - row.value) > 1e-8)
-        throw Error('Incorrect calculation for ' + row.id);
+        throw invalid('Incorrect calculation. Check the operation and input order. Use a fraction for ratio.');
     }
-    seen.set(row.id, row);
+    visiting.delete(index);
+    checked.add(index);
+    return row;
   }
+  rows.forEach((_, index) => check(index));
   return rows;
 }

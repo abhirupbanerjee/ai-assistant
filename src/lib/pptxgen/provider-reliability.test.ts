@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { GoogleGenAI } from '@google/genai';
 import { pptxGenTool, validatePresentationArguments } from '../tools/pptx-gen';
 import { convertToolsToGemini } from '../llm/providers/gemini';
-import { geminiSchema } from '../llm/providers/gemini-schema';
+import { decodeGeminiDeck } from '../llm/providers/gemini-schema';
 import { deckResearch, directDeckRequest, illustrativeOnly } from './turn';
 import { diagramConcerns } from './editorial';
 import { storyboard, type Frame } from './storyboard';
@@ -26,11 +26,18 @@ test('Gemini SDK sends the slide schema without unsupported nested keywords or m
   assert.equal(declaration.parameters, undefined);
   const payload = JSON.stringify(declaration.parametersJsonSchema);
   assert.doesNotMatch(payload, /"(const|exclusiveMinimum)":/);
-  assert.match(payload, /"enum":\["chart"\]/);
-  assert.match(payload, /strictly greater than 0/);
+  assert.ok(payload.length < 1000);
+  assert.deepEqual(declaration.parametersJsonSchema.required, ['title','slidesJson']);
+  const slide = {type:'exhibit', title:'Test', exhibit:{version:1, blocks:[{kind:'statement',text:'Hello'}]}};
+  const args = {title:'Trial', slidesJson:[JSON.stringify(slide)], optionsJson:'{"theme":"light"}'};
+  const decoded = decodeGeminiDeck(args);
+  assert.deepEqual(decoded, {title:'Trial', theme:'light', slides:[slide]});
+  validatePresentationArguments(decoded);
+  assert.throws(() => decodeGeminiDeck({...args, optionsJson:'{"slides":[]}'}));
+  assert.throws(() => decodeGeminiDeck({...args, slidesJson:['{']}));
+  assert.throws(() => validatePresentationArguments(decodeGeminiDeck({...args,slidesJson:['{}']})));
   assert.match(original, /"const":/);
   assert.equal(JSON.stringify(pptxGenTool.definition), original);
-  assert.deepEqual(geminiSchema({properties:{const:{const:'yes'}}}), {properties:{const:{enum:['yes']}}});
 });
 
 const title: Frame = { type: 'title', title: 'Example' };
@@ -166,4 +173,53 @@ test('Astra graph errors identify the original slide and field without echoing a
       return true;
     });
   }
+});
+
+test('Sol, Kimi and Sonnet reflow dense trial diagrams and tables on the authored pages', async () => {
+  const slides: Frame[] = Array.from({length:10}, (_, i) => ({type:'exhibit',title:'Topic '+i,
+    exhibit:{version:1,blocks:[{kind:'statement',text:'Check the trial'}]}}));
+  const labels = ['Receive return','Check queue','Send offer','Take payment','Withdraw ticket','Issue ticket','Scan seat','Reconcile'];
+  const nodes = labels.map((label,i) => ({id:String(i),label}));
+  const edges = nodes.slice(1).map((n,i)=>({from:String(i),to:n.id,label:'OK'}));
+  const table = {kind:'table' as const, headers:['Performance','Returned','Contacted','Confirmed','Reissued','Admission'],
+    rows:['Thursday','Friday','Saturday','Sunday','Total'].map((name,i)=>[name,...(i===4?[40,34,30,26,22]:[10,i+7,i+6,i+5,i+4]).map(String)])};
+  slides[2].exhibit!.blocks = [{kind:'graph',nodes,edges}];
+  slides[3].exhibit!.blocks = [{kind:'graph',nodes:nodes.slice(0,2),edges:[{...edges[0],label:'Payment confirmed before cutoff'}]}];
+  slides[7].exhibit!.blocks = [{kind:'statement',text:'Count scans once.'},table];
+  for (const s of slides) { s.description = 'Illustrative'; s.exhibit!.callout = 'Review with the team.'; }
+  const original = structuredClone(slides);
+  const {plan,review} = await produce({title:'Trial',slides,request:'Exactly 10 slides',
+    brief:{mode:'live',audience:'Team',purpose:'walkthrough',decision:'Continue'}});
+  assert.deepEqual(slides,original);
+  assert.equal(plan.pages.length,10);
+  assert.equal(plan.pages[2].diagram!.wires.length,7);
+  assert.ok(plan.pages[2].placement!.rejected.length);
+  assert.ok(plan.pages[3].diagram!.wires[0].labelBox!.h > 0.21);
+  assert.deepEqual((plan.pages[7].exhibit!.blocks[1] as typeof table).rows,table.rows);
+  assert.ok(plan.pages[7].placement!.regions[1].w > 8);
+  assert.deepEqual(review.issues.filter(i=>!i.includes('Render service disabled')),[]);
+});
+
+test('layout-only repairs can omit notes and evidence but cannot replace them or add figures', async () => {
+  const turn = deckResearch();
+  const prior = {title:'Trial',slides:[{title:'Verify results', content:'30 seats',speakerNotes:'40 returns',evidence:'Ledger 2026'}]};
+  await turn.run('pptx_gen',JSON.stringify(prior),async()=>JSON.stringify({success:false,stage:'render',
+    errorCode:'SLIDE_LAYOUT',slide:1,retryable:true,requestId:'test'}));
+  const next = {title:'Trial', slides:[{title:'Results',content:'30 seats'}]};
+  const result = await turn.run('pptx_gen',JSON.stringify(next),async raw=>{
+    assert.deepEqual(JSON.parse(raw).slides[0],{...prior.slides[0],title:'Results'});
+    return '{"success":true}';
+  });
+  assert.equal(JSON.parse(result).success, true);
+});
+
+test('a render retry keeps a six-row results table on slide 8 when the user requires ten slides', () => {
+  const slides:Frame[] = Array.from({length:10},(_,i)=>({type:'content',title:'Subject '+i,content:'Test'}));
+  const rows = Array.from({length:6},(_,i)=>['Record '+i,String(i)]);
+  slides[7] = {type:'exhibit',title:'Trial results',exhibit:{version:1,blocks:[{kind:'table',headers:['Item','Count'],rows}]}};
+  const result = storyboard({title:'Trial',slides,request:'Exactly 10 slides'},true);
+  assert.equal(result.pages.length,10);
+  const table = result.pages[7].exhibit!.blocks[0];
+  assert.ok(table.kind==='table');
+  assert.deepEqual(table.rows,rows);
 });

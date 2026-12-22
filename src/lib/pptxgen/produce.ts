@@ -176,7 +176,7 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
     }
   }
   const fixable = first.review.issues.filter((v) =>
-    /overlap|outside|clipped|placement|intersects|beyond|spillover|boundary/i.test(v),
+    /overlap|outside|clipped|placement|intersects|beyond|spillover|boundary|missing rendered text/i.test(v),
   );
   if (
     capabilities.repair &&

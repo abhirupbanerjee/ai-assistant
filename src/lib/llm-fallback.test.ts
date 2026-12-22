@@ -426,3 +426,19 @@ test('fallback API rejects invalid pins, accepts automatic mode and preserves un
   assert.equal((await put({universalFallback:null})).status,200);
   assert.deepEqual(settings,{universalFallback:null,maxRetryAttempts:3,healthCacheDuration:'daily'});
 });
+
+test('Google account restrictions survive cached selection and clear on credential rotation', async () => {
+  const { api, context } = harness(false, {rows:[candidate('gemini-4-argon', 1),candidate('eligible',2)]});
+  const plan = await api.buildModelsToTry('gemini-4-argon',false,true);
+  const result = await api.withModelFallback({modelsToTry:plan.models,execute:async id=>{
+    if(id==='gemini-4-argon') throw sdkError(404,'This model models/gemini-4-argon is no longer available to new users. Use models/gemini-4-carbon.');
+    return id;
+  }});
+  assert.equal(result.usedModel,'eligible');
+  assert.equal(result.switches[0].reason,'unavailable_for_this_account');
+  const cached = await api.buildModelsToTry('gemini-4-argon',false,true);
+  assert.equal(cached.capabilitySwitch?.reason,'unavailable_for_this_account');
+  assert.deepEqual(cached.models,['eligible']);
+  context.version++;
+  assert.equal((await api.buildModelsToTry('gemini-4-argon',false,true)).models[0],'gemini-4-argon');
+});

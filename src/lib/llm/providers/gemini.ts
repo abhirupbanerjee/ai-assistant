@@ -1,4 +1,4 @@
-import { geminiSchema } from './gemini-schema';
+import { geminiDeckSchema, decodeGeminiDeck } from './gemini-schema';
 /**
  * Google Gemini Direct Provider (Route 2)
  *
@@ -220,10 +220,11 @@ export function convertToolsToGemini(tools: any[] | undefined): any[] | undefine
     if (tool.type === 'function' && tool.function) {
       functionDeclarations.push({
         name: tool.function.name,
-        description: tool.function.description || '',
         ...(tool.function.name === 'pptx_gen'
-          ? { parametersJsonSchema: geminiSchema(tool.function.parameters) }
-          : { parameters: tool.function.parameters }),
+          ? { parametersJsonSchema: geminiDeckSchema,
+              description: (tool.function.description || '') +
+                '\nSend slidesJson as an array of JSON strings and optional optionsJson as one JSON string. Use the slide fields described above inside each string.' }
+          : { description: tool.function.description || '', parameters: tool.function.parameters }),
       });
     }
   }
@@ -475,7 +476,7 @@ export async function streamGeminiCompletion(
             toolCallMap.set(idx, {
               id: fc.id || 'call_' + crypto.randomUUID(),
               name: fc.name || '',
-              arguments: fc.args ? JSON.stringify(fc.args) : '{}',
+              arguments: JSON.stringify(fc.name === 'pptx_gen' ? decodeGeminiDeck(fc.args ?? {}) : fc.args ?? {}),
             });
           }
         }

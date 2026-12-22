@@ -71,10 +71,12 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
       to = nodes.get(edge.to)!;
     let best: { score: number; wire: Wire } | undefined;
     const label = edge.label?.trim();
-    const lw = label
-      ? [0.55, 0.75, 0.95, 1.15, 1.4, 1.7, 2].find((w) => fit(label, font, w - 0.04, 0.21, 11, 10, true))
-      : 0;
-    if (lw === undefined) throw new BranchLabelError(index);
+    const sizes = label ? [0.21, 0.4].flatMap(h => {
+      const w = [0.55, 0.75, 0.95, 1.15, 1.4, 1.7, 2].find(width =>
+        fit(label, font, width - 0.04, h, 11, 10, true));
+      return w ? [{w,h}] : [];
+    }) : [];
+    if (label && !sizes.length) throw new BranchLabelError(index);
     function consider(start: number, end: number, points: Point[]) {
       if (!exits(start, points[0], points[1]) || !exits(end, points.at(-1)!, points.at(-2)!)) return;
       // An elbow adjustment is a percentage of the endpoint span. Zero
@@ -103,22 +105,23 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
         }
       if (best && score >= best.score) return;
       let labelBox: Box | undefined;
-      if (lw) {
+      if (label) {
         // Keep labels adjacent to their own segment, clear of all wires and text.
-        for (const p of [...path].sort((a, b) => b.w - a.w)) {
-          for (const side of [-1, 1]) {
-            const b = {
-              x: p.w > 0.001 ? p.x + (p.w - lw) / 2 : p.x + (side === 1 ? 0.055 : -lw - 0.055),
-              y: p.w > 0.001 ? p.y + (side === 1 ? 0.035 : -0.245) : p.y + (p.h - 0.21) / 2,
-              w: lw,
-              h: 0.21,
-            };
-            if (inside(b) && ![...boxes, ...occupied, ...path, ...labels].some((q) => overlap(b, q, 0.025))) {
-              labelBox = b;
-              break;
+        placement: for (const {w: lw, h: lh} of sizes) {
+          for (const p of [...path].sort((a, b) => b.w - a.w)) {
+            for (const side of [-1, 1]) {
+              const b = {
+                x: p.w > 0.001 ? p.x + (p.w - lw) / 2 : p.x + (side === 1 ? 0.055 : -lw - 0.055),
+                y: p.w > 0.001 ? p.y + (side === 1 ? 0.035 : -lh - 0.035) : p.y + (p.h - lh) / 2,
+                w: lw,
+                h: lh,
+              };
+              if (inside(b) && ![...boxes, ...occupied, ...path, ...labels].some((q) => overlap(b, q, 0.025))) {
+                labelBox = b;
+                break placement;
+              }
             }
           }
-          if (labelBox) break;
         }
         if (!labelBox) return;
       }

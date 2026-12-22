@@ -84,7 +84,7 @@ export function classifyFallbackError(error: unknown): RecoverableFallbackReason
   // outage/rate limit. Only explicit model-not-found 404s are eligible below.
   if (statuses.some(status => status >= 400 && status < 500 && ![402, 404, 408, 429].includes(status))) return null;
   const modelUnavailable = codes.includes('model_not_found') || codes.includes('deployment_not_found')
-    || /\bmodel\b.*(?:not found|does not exist|unavailable|not available|not deployed)|deployment not found/.test(messages);
+    || /\bmodel\b.*(?:not found|does not exist|unavailable|not available|no longer available to new users|not deployed)|deployment not found/.test(messages);
   if (statuses.includes(404)) return modelUnavailable ? 'model_unavailable' : null;
 
   if (codes.includes('insufficient_quota') || codes.includes('quota_exceeded') || statuses.includes(402)

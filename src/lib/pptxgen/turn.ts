@@ -65,6 +65,14 @@ export function deckResearch() {
               before[i]?.id !== candidate.id ||
               before.some((slide,j) => i !== j && slide?.title && slide.title === candidate.title && candidate.title !== before[i]?.title))
             return reject('The correction moved or omitted an affected slide.');
+          // A layout-only response may omit protected metadata. Restore it
+          // from the authored slide before comparing numbers, never accept
+          // a replacement source or a change to the numeric content.
+          if (layout) {
+            for (const field of ['evidence', 'claims', 'source', 'jump', 'speakerNotes']) {
+              if (!(field in candidate) && Object.hasOwn(before[i] ?? {}, field)) candidate[field] = before[i][field];
+            }
+          }
           if (layout && (!preservesFigures(before[i],candidate) ||
               ['evidence', 'claims', 'source', 'jump'].some(k => canonical(before[i]?.[k]) !== canonical(candidate[k]))))
             return reject('The correction changed protected figures or sources.');

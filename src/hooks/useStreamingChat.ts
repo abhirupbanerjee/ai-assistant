@@ -944,6 +944,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
           rate_limit: 'Rate limit reached, switching to fallback model',
           quota_exceeded: 'Quota exceeded, switching to fallback model',
           model_unavailable: 'Model unavailable, switching to fallback',
+          unavailable_for_this_account: 'The provider does not offer this model to this account. Using the configured fallback.',
           api_error: 'API error, retrying with fallback model',
           auth_error: 'Authentication error, switching to fallback',
           vision_required: 'Switching to vision-capable model',

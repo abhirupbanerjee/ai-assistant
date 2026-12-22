@@ -260,3 +260,31 @@ test('verb phrases for issuing a document do not suggest a warning icon', () => 
   assert.equal(concept('Issue new certificate'), undefined);
   assert.equal(concept('Report an issue'), 'alert');
 });
+
+test('MiniMax and DeepSeek may reference later rows but cycles, missing inputs and incompatible units fail closed', () => {
+  const row: Evidence = {id:'returns',entity:'Venue',period:'Trial',source:'Illustrative',revision:'v1',
+    unit:'seats',scenario:'trial',locator:'B2',status:'illustrative',value:40,display:'40'};
+  const rate: Evidence = {...row,id:'rate',status:'calculated',unit:'ratio',value:0.75,display:'75%',
+    inputs:['scans','returns'],operation:'ratio'};
+  const scans: Evidence = {...row,id:'scans',value:30,display:'30'};
+  const input = {...story(page({kind:'statement',refs:['rate'],text:'75% used'})),evidenceMap:[rate,scans,row]};
+  assert.match(storyboard(input).pages[0].speakerNotes!,/Illustrative/);
+  scans.unit='people';
+  assert.throws(()=>storyboard(input),/evidenceMap\[0\].*incomparable/);
+  scans.unit='seats';
+  rate.inputs=['rate','returns'];
+  assert.throws(()=>storyboard(input),/Circular/);
+  rate.inputs=['secret','returns'];
+  assert.throws(()=>storyboard(input),/Missing evidence for inputs\[0\]/);
+  rate.inputs=['scans','returns'];
+  input.slides[0]=page({kind:'statement',refs:['rate'],text:'175% used'});
+  assert.throws(()=>storyboard(input),/refs\[0\].*visible evidence.*evidenceMap\[0\]/);
+});
+
+test('GLM gets one repair covering all slides with missing visible values', () => {
+  const row: Evidence = {id:'returns',entity:'Venue',period:'Trial',source:'Illustrative',revision:'v1',
+    unit:'seats',scenario:'trial',locator:'B2',status:'illustrative',value:40,display:'40'};
+  const bad = page({kind:'statement',refs:['returns'],text:'140 seats'});
+  const input = {...story(bad,page(table),bad),evidenceMap:[row]};
+  assert.throws(()=>storyboard(input),{affected:[1,3],message:/visible evidence.*slide 3/});
+});

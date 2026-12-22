@@ -1,37 +1,40 @@
-// Gemini's OpenAPI Schema decoder rejects draft-7 keywords in nested blocks.
-// Compile a provider copy only. The original validators still enforce strict bounds.
-export function geminiSchema(value: unknown): unknown {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-  const schema = value as Record<string, unknown>;
-  const result = { ...schema };
-  for (const key of ['properties', '$defs', 'definitions', 'patternProperties']) {
-    const map = schema[key];
-    if (map && typeof map === 'object') {
-      result[key] = Object.fromEntries(Object.entries(map).map(([name, child]) => [name, geminiSchema(child)]));
-    }
+// ANY mode compiles a grammar for each function. The full union of slide,
+// exhibit and block schemas exceeds Google's state budget. Use one JSON
+// string per slide on the wire. Only the dispatch copy is decoded, leaving
+// the original signed parts available for native multi-turn replay.
+export const geminiDeckSchema = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    slidesJson: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'In order, one JSON-encoded object per slide. Include type, title, and the matching slide fields. Example string value: {"type":"title","title":"Opening"}',
+    },
+    optionsJson: {
+      type: 'string',
+      description: 'Optional JSON object with theme, accentColor, font, brief, evidenceMap or decisionData. A brief requires audience, decision and purpose (pitch, review, walkthrough, training, solution or performance). Its optional mode is live, reading or workshop.',
+    },
+  },
+  required: ['title', 'slidesJson'],
+};
+
+export function decodeGeminiDeck(args: Record<string, unknown>) {
+  if (!('slidesJson' in args) && !('optionsJson' in args)) return args;
+  function object(value: unknown) {
+    if (typeof value !== 'string') throw Error();
+    const parsed = JSON.parse(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error();
+    return parsed as Record<string, unknown>;
   }
-  for (const key of ['anyOf', 'oneOf', 'allOf', 'items', 'additionalProperties', 'not']) {
-    const child = schema[key];
-    if (child !== undefined) result[key] = Array.isArray(child) ? child.map(geminiSchema) : geminiSchema(child);
+  try {
+    if (Object.keys(args).some(k => !['title','slidesJson','optionsJson'].includes(k)) ||
+        !Array.isArray(args.slidesJson) || !args.slidesJson.length || typeof args.title !== 'string') throw Error();
+    const options = args.optionsJson === undefined ? {} : object(args.optionsJson);
+    if (Object.keys(options).some(k => !['theme','accentColor','font','brief','evidenceMap','decisionData'].includes(k))) throw Error();
+    return { ...options, title: args.title, slides: args.slidesJson.map(object) };
+  } catch {
+    throw Object.assign(new Error('Invalid Gemini presentation JSON. No tool in this batch ran.'),
+      { code: 'INVALID_TOOL_STREAM', recoverable: false });
   }
-  if ('const' in schema) {
-    const literal = schema.const;
-    if (typeof literal === 'number') result.minimum = result.maximum = literal;
-    else result.enum = [literal];
-    delete result.const;
-  }
-  for (const bound of ['Minimum', 'Maximum']) {
-    const key = 'exclusive' + bound;
-    const limit = schema[key];
-    if (typeof limit !== 'number') continue;
-    const inclusive = bound.toLowerCase();
-    const prior = result[inclusive];
-    const min = bound === 'Minimum';
-    result[inclusive] = typeof prior === 'number' ? (min ? Math.max : Math.min)(prior, limit) : limit;
-    result.description = ((result.description || '') + ' Must be strictly ' +
-      (min ? 'greater' : 'less') + ' than ' + limit + '.').trim();
-    delete result[key];
-  }
-  delete result.$schema;
-  return result;
 }

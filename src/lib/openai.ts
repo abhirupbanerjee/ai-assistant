@@ -1258,6 +1258,16 @@ async function streamOneCompletion(
         `The model may be unresponsive or unable to handle the requested tool_choice.`
       ), outputStarted);
     }
+    // A dropped connection before an isolated export has no side effects.
+    // Never let a partial batch, cancellation or visible answer be replayed.
+    if (!wasAborted && error instanceof Error && error.message === 'terminated' &&
+        !content && (!thinkingContent || !onThinkingChunk) && !invalidDelta && !finishReason && !thinkState.tagBuf &&
+        params.tools?.length === 1 && params.tools[0].type === 'function' &&
+        params.tools[0].function.name === 'pptx_gen' && toolCallMap.size <= 1 &&
+        (!toolCallMap.size || toolCallMap.get(0)?.name === 'pptx_gen')) {
+      throw Object.assign(new Error('Presentation stream terminated before export.', {cause:error}),
+        {retryDeck:true, outputStarted:true, usage:streamUsage});
+    }
     throw guardFallbackAfterOutput(error, outputStarted);
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
@@ -1298,7 +1308,8 @@ async function streamOneCompletion(
     });
     throw Object.assign(new Error('Incomplete tool arguments. No tool in this batch ran. Reference ' + attemptId), {
       outputStarted: true, code: 'INVALID_TOOL_STREAM', finishReason, reason, usage: streamUsage,
-      retryDeck: !invalidDelta && !content && !thinkingContent && tool_calls?.length === 1 &&
+      retryDeck: !invalidDelta && !content && !thinkState.tagBuf && (!thinkingContent || !onThinkingChunk) &&
+        tool_calls?.length === 1 && toolCallMap.has(0) &&
         tool_calls[0].function.name === 'pptx_gen' && finishReason !== 'content_filter',
     });
   }
@@ -1317,7 +1328,14 @@ async function streamOneCompletionWithThinkingRetry(
   firstChunkTimeoutMsOverride?: number,
 ): Promise<StreamCompletionResult> {
   try {
-    return await streamOneCompletion(openai, params, onChunk, onThinkingChunk, interChunkTimeoutMsOverride, firstChunkTimeoutMsOverride);
+    // Buffer reasoning only for the first isolated export. A discarded
+    // partial call must not leak into the successful turn or its history.
+    const isolated = params.tools?.length === 1 && params.tools[0].type === 'function' &&
+      params.tools[0].function.name === 'pptx_gen' && !params.messages.some(m => m.role === 'tool');
+    const result = await streamOneCompletion(openai, params, onChunk, isolated ? undefined : onThinkingChunk,
+      interChunkTimeoutMsOverride, firstChunkTimeoutMsOverride);
+    if (isolated && result.thinkingContent) onThinkingChunk?.(result.thinkingContent);
+    return result;
   } catch (error) {
     // Only repeat a hidden, isolated export before any prior export in this loop.
     // Use the last budgeted prefix verbatim, without appending the rejected call.
@@ -1326,9 +1344,11 @@ async function streamOneCompletionWithThinkingRetry(
           c.type === 'function' && c.function.name === 'pptx_gen'))) {
       const deckTools = params.tools?.filter(t => t.type === 'function' && t.function.name === 'pptx_gen');
       if (deckTools?.length === 1) {
+        logger.warn('Regenerating an incomplete presentation before tool dispatch', { model: params.model });
         const next = await streamOneCompletion(openai, { ...params, tools: deckTools, tool_choice: 'auto' },
           onChunk, onThinkingChunk, interChunkTimeoutMsOverride, firstChunkTimeoutMsOverride);
-        return { ...next, regenerated: true };
+        const prior = (error as {usage?: {total_tokens?: number}}).usage?.total_tokens ?? 0;
+        return { ...next, totalTokens: next.totalTokens + prior, regenerated: true };
       }
     }
     if ((error && typeof error === 'object' && 'outputStarted' in error && error.outputStarted === true)
@@ -2123,6 +2143,22 @@ export async function generateResponseWithTools(
     (typeof toolChoice !== 'object' || researchTool(toolChoice.function.name) || toolChoice.function.name === 'pptx_gen');
   if ((exportOnly || simpleDeck) && tools?.some(t => t.function.name === 'pptx_gen')) {
     tools = tools.filter((t) => t.function.name === 'pptx_gen');
+    // A fictional example has no external inventory to reconcile. Narrow only
+    // the wire contract, never delete evidence from a submitted presentation.
+    const noReferences = !context.trim() || context.trim() === 'No relevant documents found in the knowledge base.';
+    if (simpleDeck && noReferences && !conversationHistory.length &&
+        !/\b(?:evidenceMap|refs|source data|provided data)\b/i.test(userMessage)) {
+      tools = tools.map(tool => {
+        const parameters = JSON.parse(JSON.stringify(tool.function.parameters ?? {}), (key, value) =>
+          key === 'evidenceMap' || key === 'refs' ? undefined : value);
+        const description = (tool.function.description ?? '') +
+          '\nFor this self-contained fictional example, omit evidenceMap and block refs. Label illustrative figures on the slide. Show inputs, units and arithmetic in the same exhibit or notes. Keep claims for material figures. Do not invent sources.';
+        return {...tool, function: {...tool.function, parameters, description}};
+      });
+    }
+    systemPrompt += '\nCall pptx_gen once within the requested slide count or range, counting the cover and closing unless instructed otherwise. Count the slide objects before sending. Use brief.mode reading unless live or workshop is requested. Prefer one full-width block for a branched graph or a table of five or more columns. Keep node labels to three words, edge labels to one or two words and put explanations next to the workflow or in notes.';
+    if (effectiveMaxTokens <= 16384)
+      systemPrompt += '\nKeep the complete tool call compact. Use short keys from the schema, one exhibit per slide and concise notes. Omit optional defaults, repeated claims and empty fields. Reserve output for every requested slide.';
     toolChoice = {type:'function',function:{name:'pptx_gen'}};
     toolChoiceAppliedByRouting = true;
   }
@@ -2158,8 +2194,10 @@ export async function generateResponseWithTools(
   }
 
   // Downgrade forced tool_choice for models that don't support it
-  const modelSupportsForcedTool = getModelCompatibility(effectiveModel)?.supportsForcedToolChoice
-    ?? await isModelForcedToolCapable(effectiveModel);
+  // Moonshot K2 reasoning rejects specified/required even when discovery
+  // advertises forced tools. Keep the narrowed tool list and allow auto.
+  const modelSupportsForcedTool = !(useMoonshotDirect && /^(?:moonshot\/)?kimi-k2[.p]/i.test(effectiveModel)) &&
+    (getModelCompatibility(effectiveModel)?.supportsForcedToolChoice ?? await isModelForcedToolCapable(effectiveModel));
   if (!modelSupportsForcedTool && (typeof effectiveToolChoice === 'object' || effectiveToolChoice === 'required')) {
     const originalToolChoice = typeof effectiveToolChoice === 'object' ? effectiveToolChoice.function.name : effectiveToolChoice;
     effectiveToolChoice = 'auto' as const;
@@ -2636,7 +2674,7 @@ export async function generateResponseWithTools(
               result = JSON.stringify({
                 ...parsed,
                 suggestion:
-                  'Correct the reported defect once. Return the full pptx_gen payload in original order. Only affected slides will be replaced. Keep all figures, units, sources and IDs. Use short branch labels and concise node text. Do not research again.',
+                  'Correct the reported defect once. Return the full pptx_gen payload in original order. Copy unaffected slides verbatim. Keep every number including times, units, sources, IDs, claims, notes and citations identical for layout fixes. Fit a table by giving it the full width, or a graph by changing its layout. Never rewrite the data. Use short branch labels and concise node text. Do not research again.',
               });
             } else {
               deliveryError = pendingDeckError && pendingDeckError !== message

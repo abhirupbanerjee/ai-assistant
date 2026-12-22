@@ -484,12 +484,26 @@ test('compatible tool stream validates fragments before execution and replay', a
     sent.length = 0;
     const client = { chat: { completions: { create: async (params: {messages: unknown[]}) => {
       sent.push(params);
-      return (async function* () { yield* batches.shift() ?? []; })();
+      return (async function* () {
+        for (const chunk of batches.shift() ?? []) {
+          if (chunk instanceof Error) throw chunk;
+          yield chunk;
+        }
+      })();
     } } } };
     return api.streamOneCompletionWithThinkingRetry(client, { model: 'accounts/fireworks/models/minimax-m4',
       messages, tools: [{type:'function', function:{name:'pptx_gen'}}] }, {requestParams:{}});
   };
   const valid = [call(0, '{"title":"A'), call(0, '\\"B"}'), end(), { choices: [], usage: { total_tokens: 21 } }];
+  const reasoning = {choices:[{delta:{reasoning_content:'thinking'}}]};
+  const answer = {choices:[{delta:{content:'visible'}}]};
+  const dropped = new TypeError('terminated');
+  assert.ok((await run([[reasoning,call(0,'{'),end('length')],valid])).regenerated);
+  assert.ok((await run([[reasoning,call(0,'{'),dropped],valid])).regenerated);
+  await assert.rejects(run([[answer,dropped],valid]), /terminated/);
+  assert.equal(sent.length,1);
+  await assert.rejects(run([[call(0,'{','id','other'),dropped],valid]), /terminated/);
+  assert.equal(sent.length,1);
   const result = await run([[call(1, '{}', 'other', 'inspect'), ...valid]]);
   assert.equal(result.finishReason, 'tool_calls');
   assert.equal(JSON.parse(result.tool_calls[0].function.arguments).title, 'A"B');
