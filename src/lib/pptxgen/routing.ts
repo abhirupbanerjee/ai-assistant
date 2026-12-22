@@ -169,6 +169,21 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
   return wires;
 }
 
+// Compare complete routings, since avoiding a crossing on one wire can
+// force a worse crossing on a later branch.
+export function crossingCount(wires: Wire[]) {
+  let total = 0;
+  const prior: Box[] = [];
+  for (const wire of wires) {
+    const current = segments(wire.points);
+    for (const segment of current)
+      for (const other of prior)
+        if (segment.w < 0.001 !== other.w < 0.001 && overlap(segment, other)) total++;
+    prior.push(...current);
+  }
+  return total;
+}
+
 // PowerPoint elbow presets begin horizontally. Rotate a vertical-first
 // path around its midpoint, accounting for the swapped axes before flipping.
 export function connectorGeometry(wire: Wire) {

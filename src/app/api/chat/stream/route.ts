@@ -1,6 +1,7 @@
 import { webRows, ResearchTurn } from '@/lib/tools/research-turn';
 import {deckTask, directDeckRequest} from '@/lib/pptxgen/turn';
 import { readEffort } from '@/lib/effort';
+import { requestsNoTools } from '@/lib/chat-tool-selection';
 import { chatBrowser } from '@/lib/browser/policy';
 import { browserInstructions } from '@/lib/browser/routing';
 import { resolveChatComments } from '@/lib/artifact-preview/chat';
@@ -986,7 +987,7 @@ export async function POST(request: NextRequest) {
             // These teach the main LLM how to use agent__* tools correctly —
             // when to pass context, when to stop re-invoking, and how to handle
             // suggestedNext feedback.
-            effectiveSystemPrompt += '\n\n[AGENT USAGE RULES]\n' +
+            if (!requestsNoTools(message)) effectiveSystemPrompt += '\n\n[AGENT USAGE RULES]\n' +
               '- When calling an agent via agent__* tools, always pass relevant conversation ' +
               'context and prior agent outputs as the "context" parameter.\n' +
               '- If an agent returns suggestedNext.action = "loop_back" with a reason, you MUST ' +

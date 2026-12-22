@@ -1,4 +1,6 @@
+import { reviewNotices } from './artifact-review/notices';
 import { artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet } from './artifact-review/batch';
+import { EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools } from './chat-tool-selection';
 import { withClaudeCache } from './anthropic-cache';
 import { providerUsage } from './provider-usage';
 import { CitationHealth } from './tools/citation-health';
@@ -26,7 +28,7 @@ import * as thinking from './llm-thinking';
 import { getModelCompatibility } from './model-compatibility';
 import { copyToolCompletionState } from './tool-completion-state';
 import { guardFallbackAfterOutput, classifyFallbackError } from './llm-fallback-policy';
-import { streamOpenAIResponses, type OpenAIResponsesClient } from './llm/providers/openai-responses';
+import { shouldUseOpenAIResponses, streamOpenAIResponses, type OpenAIResponsesClient } from './llm/providers/openai-responses';
 // Real pure budget helpers (Phase A): the extracted openai.ts function bodies
 // reference these directly; only DB-touching resolveRequestBudget is stubbed.
 import {
@@ -87,7 +89,8 @@ const compiled = ts.transpileModule([evictionDeclaration.getText(parsed),
 
 function harness(overrides: Record<string, unknown> = {}) {
   const dependencies = {
-    artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet, CitationHealth, ResearchEvidence, ResearchTurn, readEvidenceTool, runWithContextAsync,
+    EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools,
+    reviewNotices, artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet, CitationHealth, ResearchEvidence, ResearchTurn, readEvidenceTool, runWithContextAsync,
     ...native, ...thinking, withClaudeCache, providerUsage, recordTokenUsage: noop, clientCredentialId: () => null, getModelCompatibility, copyToolCompletionState, guardFallbackAfterOutput,
     projectTrace:noop,recordProjectUsage:noop,console: { log: noop, warn: noop }, logger: { info: noop, warn: noop, debug: noop },
     FIRST_CHUNK_TIMEOUT_MS: 1000, SUBAGENT_INTER_CHUNK_TIMEOUT_MS: 1000,
@@ -565,8 +568,18 @@ const verifiedReview = {
   finalReview: {status:'passed',model:'fixture-reviewer',digest:'a'.repeat(64),pages:5,calls:1,tokens:10,elapsedMs:1,corrections:[]},
 };
 
+test('approved deck status distinguishes advisory notes from a failed review', () => {
+  const review = { ...verifiedReview, warnings: ['Confirm the threshold.'] };
+  const status = deckStatus({ review, document: { digest: review.digest } });
+  const withNotes = { ...review, finalReview: { ...review.finalReview, minorNotes: ['Slide 2 · heading · uneven spacing'] } };
+  assert.match(deckStatus({ review: withNotes, document: { digest: review.digest } }), /Optional formatting notes[\s\S]*Slide 2 · heading · uneven spacing/);
+  assert.doesNotMatch(deckStatus({ review: withNotes, document: { digest: 'wrong' } }), /Optional formatting notes/);
+  assert.match(status, /Final review passed\. Advisory notes\. Confirm the threshold/);
+  assert.match(deckStatus({ review, document: { digest: 'wrong' } }), /^Draft PowerPoint/);
+});
+
 test('PowerPoint corrects pre-write failures once and never repeats uncertain writes', async () => {
-  for (const scenario of ['fix', 'uncertain', 'invalid', 'twice', 'draft', 'duplicate']) {
+  for (const scenario of ['fix', 'plan', 'uncertain', 'invalid', 'twice', 'draft', 'duplicate']) {
     const mock = responsesMock();
     for (const [index, output] of mock.outputs.entries()) {
       output[2].name = 'pptx_gen';
@@ -600,12 +613,12 @@ test('PowerPoint corrects pre-write failures once and never repeats uncertain wr
             stage: 'register',
             errorCode: 'WRITE_UNCONFIRMED',
           });
-        if ((scenario === 'fix' && calls === 1) || scenario === 'twice')
+        if ((['plan','fix'].includes(scenario) && calls === 1) || scenario === 'twice')
           return JSON.stringify({
             success: false,
             requestId: '123',
-            stage: 'render',
-            errorCode: 'SLIDE_LAYOUT',
+            stage: scenario === 'plan' ? 'plan' : 'render',
+            errorCode: scenario === 'plan' ? 'INVALID_INPUT' : 'SLIDE_LAYOUT',
             retryable: true,
             error: 'Slide 5. Shorten heading.',
           });
@@ -629,15 +642,17 @@ test('PowerPoint corrects pre-write failures once and never repeats uncertain wr
     const result = await api.generateResponseWithTools('system', [], '', 'Create a PowerPoint', true, [], {
       onArtifact: (_, doc) => artifacts.push(doc),
     });
-    assert.equal(calls, ['fix', 'twice'].includes(scenario) ? 2 : 1, scenario);
-    assert.equal(artifacts.length, ['fix', 'draft', 'duplicate'].includes(scenario) ? 1 : 0, scenario);
+    if (['fix','plan','twice'].includes(scenario))
+      assert.deepEqual(mock.requests[1].tool_choice, {type:'function',name:'pptx_gen'});
+    assert.equal(calls, ['plan','fix', 'twice'].includes(scenario) ? 2 : 1, scenario);
+    assert.equal(artifacts.length, ['plan','fix', 'draft', 'duplicate'].includes(scenario) ? 1 : 0, scenario);
     assert.match(
       result.content,
       scenario === 'twice'
         ? /Slide 5/
         : scenario === 'draft'
-          ? /Draft PowerPoint.*Slide 5/
-          : ['fix', 'duplicate'].includes(scenario)
+          ? /Draft PowerPoint[\s\S]*Slide 5/
+          : ['plan','fix', 'duplicate'].includes(scenario)
             ? /rendering checked/
             : /existing attachments/,
       scenario,
@@ -1019,12 +1034,288 @@ test('requested file sets run workbook first and recover only missing exports on
    executeTool:async(_:string,raw:string)=>{
     const {format}=JSON.parse(raw);
     const id=executed.push(format);
-    return JSON.stringify({success:true,document:{fileType:format,id,filename:'file.'+format,fileSize:99,downloadUrl:'/api/documents/'+id+'/download'}});
+    return JSON.stringify({
+      success:true, review:{format,digest:format,passed:true,minorNotes:['body · uneven spacing'],correctedIssues:['Income changed from 26 to 24']},
+      document:{digest:format==='md'?format:'unmatched',fileType:format,id,filename:'file.'+format,fileSize:99,downloadUrl:'/api/documents/'+id+'/download'}
+    });
    }
   });
-  const result=await api.generateResponseWithTools('system',[], '', 'Generate two files, an Excel workbook and a Markdown memo.',true,[]);
+  const chunks:string[]=[];
+  const result=await api.generateResponseWithTools('system',[], '', 'Generate two files, an Excel workbook and a Markdown memo.',true,[],{onChunk:c=>chunks.push(c)});
+  for (const output of [chunks.join(''),result.content]) {
+    if (mode!=='still missing') assert.match(output,/file\.md[\s\S]*Income changed from 26 to 24[\s\S]*Optional formatting notes[\s\S]*body · uneven spacing/);
+    assert.doesNotMatch(output,/file\.xlsx/);
+  }
   assert.deepEqual(executed,mode==='still missing'?['xlsx']:['xlsx','md']);
   assert.equal(mock.requests.length,mode==='batch'?1:2);
   assert.match(result.content,mode==='still missing'?/Missing requested formats · md/:/2 artifacts generated/);
  }
+});
+
+const selectionTools = [
+  'web_search',
+  'pptx_gen',
+  'kb_summary',
+  'kb_search',
+  'kb_read',
+  'chart_gen',
+  'agent__one',
+  'mcp_example',
+].map(name => ({ type: 'function' as const, function: { name, parameters: { type: 'object', properties: {} } } }));
+const clarification = { type: 'function', function: { name: 'request_clarification' } };
+const chatTurn = (
+  api: ReturnType<typeof harness>,
+  model: string,
+  prompt: string,
+  context = '',
+  categories: number[] = [],
+) =>
+  api.generateResponseWithTools(
+    'policy\n\nextra',
+    [],
+    context,
+    prompt,
+    true,
+    categories,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    ['web_search'],
+    undefined,
+    model,
+    false,
+    'user',
+    'thread',
+    false,
+    undefined,
+    { category: 'chat', stableSystem: 'policy' },
+  );
+
+test('no tools retains the Claude first-turn cache, stable prefix and actual grounding', async () => {
+  const mock = claudeMock([claudeMessage(1, 'end_turn'), claudeMessage(2, 'end_turn')]);
+  const api = harness({
+    getAnthropicClient: async () => ({ ...mock.client, baseURL: 'https://api.anthropic.com' }),
+    withClaudeCache: (req: Anthropic.MessageCreateParams, url: string, opts: object) =>
+      withClaudeCache(req, url, { ...opts, mode: 'auto' }),
+    getToolDefinitions: () => assert.fail('explicitly disabled'),
+    formatUserMessage: (_ctx: unknown, context: string, user: string) => context + ' ' + user,
+  });
+  const p = 'Read the list. Do not use tools or save anything. Reply with just the answer.';
+  await chatTurn(api, 'claude-opus-5-6', p, 'No relevant documents found in the knowledge base.');
+  await chatTurn(api, 'claude-opus-5-6', p, 'actual source');
+  for (const req of mock.requests) {
+    assert.equal(req.tools, undefined);
+    assert.equal(req.tool_choice, undefined);
+    assert.deepEqual(req.cache_control, { type: 'ephemeral' });
+    assert.ok(Array.isArray(req.system));
+    assert.deepEqual(req.system[0].cache_control, { type: 'ephemeral' });
+  }
+  assert.equal(mock.requests[0].messages[0].content, p);
+  assert.equal(mock.requests[1].messages[0].content, 'actual source ' + p);
+});
+
+test('Astra tool-free turn keeps Responses and rejects any invented tool before dispatch', async () => {
+  const mock = responsesMock();
+  const api = harness({
+    executeTool: () => assert.fail('unexpected dispatch'),
+    streamOpenAICompletion: (
+      model: string,
+      messages: Parameters<typeof mock.stream>[1],
+      opts: Parameters<typeof mock.stream>[2],
+    ) => {
+      assert.ok(shouldUseOpenAIResponses(model, messages, opts));
+      return mock.stream(model, messages, opts);
+    },
+  });
+  await assert.rejects(
+    chatTurn(api, 'gpt-6.3-astra', 'Answer. Do not use tools.'),
+    /outside the selected catalog/,
+  );
+  assert.equal(mock.requests.length, 1);
+  assert.ok(!mock.requests[0].tools);
+});
+
+for (const parallel of [true, false]) {
+  test(
+    'knowledge tools execute in order with stable schemas and no additional calls, parallel=' + parallel,
+    async () => {
+      const offered: string[][] = [],
+        executed: string[] = [];
+      let active = 0,
+        peak = 0;
+      const api = harness({
+        getToolDefinitions: async () => selectionTools,
+        REQUEST_CLARIFICATION_TOOL: clarification,
+        isModelParallelToolCapable: async () => parallel,
+        executeTool: async (name: string) => {
+          executed.push(name);
+          peak = Math.max(peak, ++active);
+          await new Promise(resolve => setTimeout(resolve, 2));
+          active--;
+          return '{"success":true}';
+        },
+        streamOpenAICompletion: async (
+          _model: string,
+          messages: OpenAI.Chat.ChatCompletionMessageParam[],
+          opts: { tools: typeof tools },
+        ) => {
+          offered.push(opts.tools.map(t => t.function.name));
+          const n = offered.length;
+          if (n === 3) {
+            assert.deepEqual(
+              messages.filter(m => m.role === 'tool').map(m => m.tool_call_id),
+              ['a', 'b', 'c'],
+            );
+            return { content: 'done', totalTokens: 10 };
+          }
+          return {
+            content: null,
+            totalTokens: 10,
+            tool_calls: (n === 1
+              ? [
+                  ['a', 'kb_summary'],
+                  ['b', 'kb_search'],
+                ]
+              : [['c', 'kb_read']]
+            ).map(([id, name]) => ({ id, type: 'function', function: { name, arguments: '{}' } })),
+          };
+        },
+      });
+      const result = await chatTurn(api, 'gpt-6.3-astra', 'Use the knowledge base');
+      assert.equal(result.totalTokens, 30);
+      assert.deepEqual(executed, ['kb_summary', 'kb_search', 'kb_read']);
+      assert.equal(peak, parallel ? 2 : 1);
+      assert.equal(offered.length, 3);
+      for (const names of offered)
+        assert.deepEqual(names, [
+          'kb_summary',
+          'kb_search',
+          'kb_read',
+          'request_clarification',
+          EXPAND_CHAT_TOOLS,
+        ]);
+    },
+  );
+}
+
+test('one fallback restores only permitted tools and preserves encrypted reasoning, call IDs and limits', async () => {
+  const mock = responsesMock();
+  mock.outputs[0][2].name = EXPAND_CHAT_TOOLS;
+  mock.outputs[1][2].name = 'mcp_example';
+  const executed: string[] = [];
+  const api = harness({
+    getToolDefinitions: async () => selectionTools,
+    REQUEST_CLARIFICATION_TOOL: clarification,
+    streamOpenAICompletion: mock.stream,
+    executeTool: async (name: string) => {
+      executed.push(name);
+      return '{"success":true}';
+    },
+  });
+  const result = await chatTurn(api, 'gpt-6.3-astra', 'Explain the result');
+  const names = mock.requests.map(r => (r.tools as Array<{ name: string }>).map(t => t.name));
+  assert.deepEqual(names[0], [EXPAND_CHAT_TOOLS]);
+  assert.ok(!names[1].includes('web_search') && !names[1].includes(EXPAND_CHAT_TOOLS));
+  assert.ok(names[1].includes('mcp_example') && names[1].includes('pptx_gen'));
+  assert.deepEqual(names[1], names[2]);
+  assert.equal(result.totalTokens, 27);
+  assert.deepEqual(executed, ['mcp_example']);
+  assert.match(JSON.stringify(mock.requests[1].input), /cipher-1/);
+  assert.match(JSON.stringify(mock.requests[1].input), /call_1/);
+});
+
+for (const model of ['claude-opus-5-6', 'claude-fable-5-2', 'claude-mythos-5-2']) {
+  test(model + ' restores authorized tools once without changing signed state or cache placement', async () => {
+    const first = claudeMessage(1),
+      second = claudeMessage(2);
+    for (const block of first.content) if (block.type === 'tool_use') block.name = EXPAND_CHAT_TOOLS;
+    for (const block of second.content) if (block.type === 'tool_use') block.name = 'mcp_example';
+    const mock = claudeMock([first, second, claudeMessage(3, 'end_turn')]);
+    const executed: string[] = [];
+    const api = harness({
+      getAnthropicClient: async () => ({ ...mock.client, baseURL: 'https://api.anthropic.com' }),
+      getToolDefinitions: async () => selectionTools,
+      REQUEST_CLARIFICATION_TOOL: clarification,
+      withClaudeCache: (req: Anthropic.MessageCreateParams, url: string, opts: object) =>
+        withClaudeCache(req, url, { ...opts, mode: 'auto' }),
+      executeTool: async (name: string) => {
+        executed.push(name);
+        return '{"success":true}';
+      },
+    });
+    await chatTurn(api, model, 'Make a chart');
+    assert.deepEqual(executed, ['mcp_example']);
+    assert.equal(mock.requests.length, 3);
+    assert.deepEqual(
+      mock.requests[0].tools?.map(t => t.name),
+      ['chart_gen', EXPAND_CHAT_TOOLS],
+    );
+    assert.deepEqual(mock.requests[1].messages[1].content, first.content);
+    assert.deepEqual(mock.requests[2].messages[3].content, second.content);
+    assert.deepEqual(mock.requests[1].tools, mock.requests[2].tools);
+    for (const r of mock.requests) {
+      assert.equal(
+        r.tools?.some(t => t.name === 'web_search'),
+        false,
+      );
+      assert.deepEqual(r.tools?.at(-1)?.cache_control, { type: 'ephemeral' });
+      assert.equal(r.tools?.filter(t => t.cache_control).length, 1);
+    }
+  });
+}
+
+for (const provider of ['Mistral', 'Gemini', 'Ollama', 'Moonshot', 'DeepSeek', 'Fireworks']) {
+  test(provider + ' receives the selected definitions on its native or compatible route', async () => {
+    const sent: string[][] = [];
+    function reply(opts: { tools?: typeof tools }) {
+      sent.push((opts.tools ?? []).map(t => t.function.name));
+      return { content: 'done', totalTokens: 5 };
+    }
+    const api = harness({
+      ['is' + provider + 'Model']: () => true,
+      ['get' + provider + 'Client']: async () => ({}),
+      ['get' + provider + 'ModelId']: (s: string) => s,
+      OLLAMA_ALLOWED_TOOLS: new Set(['chart_gen', 'pptx_gen', 'diagram_gen']),
+      getToolDefinitions: async () => [...selectionTools, { type: 'function', function: { name: 'diagram_gen' } }],
+      REQUEST_CLARIFICATION_TOOL: clarification,
+      streamOneCompletionWithThinkingRetry: async (_c: unknown, params: { tools?: typeof tools }) => reply(params),
+      ['stream' + provider + 'Completion']: async (_m: string, _msgs: unknown, params: { tools?: typeof tools }) =>
+        reply(params),
+    });
+    await chatTurn(api, provider.toLowerCase(), 'Make a chart');
+    await chatTurn(api, provider.toLowerCase(), 'No tools. Add 2 and 3.');
+    assert.deepEqual(sent, [['chart_gen', EXPAND_CHAT_TOOLS], []]);
+  });
+}
+
+test('forced, scoped, mixed and grounded tool requests stay on the authorized route', async () => {
+  const sent: Array<{ names: string[]; choice: unknown }> = [];
+  const api = harness({
+    SKILL_MAPPABLE_TOOLS: new Set(['chart_gen', 'web_search']),
+    getToolDefinitions: async () => selectionTools,
+    REQUEST_CLARIFICATION_TOOL: clarification,
+    resolveSkills: async (_cats: number[], msg: string) =>
+      msg.includes('forced')
+        ? { toolRouting: { matches: [{ toolName: 'mcp_example', forceMode: 'required' }] } }
+        : {},
+    determineToolChoice: () => ({ type: 'function', function: { name: 'mcp_example' } }),
+    streamOpenAICompletion: async (
+      _m: string,
+      _msgs: unknown,
+      opts: { tools: typeof tools; toolChoice: unknown },
+    ) => {
+      sent.push({ names: opts.tools.map(t => t.function.name), choice: opts.toolChoice });
+      return { content: 'done', totalTokens: 10 };
+    },
+  });
+  await chatTurn(api, 'gpt-6.3-astra', 'Draw a forced chart');
+  await chatTurn(api, 'gpt-6.3-astra', 'Draw a chart', '', [1]);
+  await chatTurn(api, 'gpt-6.3-astra', 'Draw a chart and a diagram');
+  await chatTurn(api, 'gpt-6.3-astra', 'Draw a chart', 'a retrieved passage');
+  assert.deepEqual(sent[0].choice, { type: 'function', function: { name: 'mcp_example' } });
+  assert.equal(sent.length, 4);
+  for (const { names } of sent)
+    assert.deepEqual(names, [...selectionTools.slice(1).map(t => t.function.name), 'request_clarification']);
 });

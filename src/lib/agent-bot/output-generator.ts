@@ -16,6 +16,7 @@ import { generateMd } from '@/lib/docgen/md-builder';
 import { generateXlsx } from '@/lib/xlsxgen/xlsx-builder';
 import {structuredSection} from '../pptxgen/markdown'
 import {releasable} from '../pptxgen/policy'
+import { deckStatus } from '../pptxgen/turn';
 import { configuredPresentationReviewer } from '../pptxgen/reviewer-model';
 import { generatePptx } from '@/lib/pptxgen/pptx-builder';
 import type { SheetDefinition } from '@/types/xlsx-gen';
@@ -547,7 +548,7 @@ async function generatePptxOutput(params: {
   fs.writeFileSync(filepath,result.buffer)
   if(!fs.readFileSync(filepath).equals(result.buffer))throw Error('Presentation download differs from reviewed bytes.')
   return {
-    content:verified?'PowerPoint rendering checked.':'Draft PowerPoint. Review the exported file.',
+    content: deckStatus({ review: result.review, document: { digest: result.review?.digest } }),
     type: 'pptx',
     filename,
     filepath,

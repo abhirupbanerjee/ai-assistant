@@ -14,7 +14,8 @@ export async function pages(
   const rendered = await extractPdfPages(pdf, true);
   const images = await reviewPageImages(pdf, signal);
   if (!rendered.length || images.length !== rendered.length) throw Error();
-  const issues: string[] = [];
+  const issues: string[] = [],
+    notes: string[] = [];
   for (const p of rendered) {
     const layout = p.layout;
     if (!p.text.trim() && !layout?.images) issues.push('Empty page ' + p.pageNumber);
@@ -29,9 +30,11 @@ export async function pages(
   if (format === 'docx') {
     const extracted = await (await import('mammoth')).extractRawText({ buffer });
     const report = reviewFile('output.docx', buffer, [{ pageNumber: 1, text: extracted.value }]);
-    issues.push(...report.results.filter((r) => r.status === 'failed').map((r) => r.detail));
+    for (const r of report.results) {
+      if (r.status === 'failed') (r.name === 'Table headers' ? notes : issues).push(r.detail);
+    }
   }
-  return { text: rendered.map((p) => p.text).join('\n'), images, issues };
+  return { text: rendered.map((p) => p.text).join('\n'), images, issues, notes };
 }
 
 // No remote navigation, credentials or downloads. HTML is viewed without author

@@ -217,7 +217,7 @@ async function isVisualizationRequested(
 
   // Check if any chart_gen skill would match the message
   // This is database-driven via skills with tool_name='chart_gen'
-  return await wouldToolSkillMatch('chart_gen', userMessage);
+  return await wouldToolSkillMatch('chart_gen', userMessage, getRequestContext().categoryIds ?? []);
 }
 
 /**

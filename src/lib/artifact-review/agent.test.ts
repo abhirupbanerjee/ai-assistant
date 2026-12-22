@@ -1,3 +1,4 @@
+import { imageInspection } from './media';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
@@ -60,7 +61,9 @@ test('rechecks changed bytes and accounts for both calls', async () => {
   let n = 0;
   const out = await review(job('Revnue report'), {
     policy,
-    reviewer: reviewer(async () => reply(n++ ? clean : fix)),
+    reviewer: reviewer(async () =>
+      reply(n++ ? { ...clean, resolutions: [{ id: 1, evidence: 'Revenue now spelled correctly.' }] } : fix),
+    ),
   });
   assert.equal(out.candidate.buffer.toString(), 'Revenue report');
   assert.equal(out.review.passed, true);
@@ -230,6 +233,7 @@ test('editable Excel formulas, caches, cross-sheet references and a missed total
   const item = await prepareWorkbook(buffer, sheets);
   assert.deepEqual(item.issues, []);
   assert.equal(item.repairs.length, 1);
+  assert.match(item.repairs[0], /B4.*SUM\(B2:B2\).*SUM\(B2:B3\)/);
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(item.buffer as unknown as ExcelJS.Buffer);
   assert.equal(wb.worksheets[0].getCell('B4').formula, 'SUM(B2:B3)');
@@ -310,12 +314,25 @@ test('correction across two generated files uses a verified cached calculation a
           policy,
           reviewer: reviewer(async (_, input) => {
             assert.match(input.data, /calculated/);
-            return reply(calls++ ? clean : { ...fix, edits: [{ op: 'sync', label: 'income' }] });
+            if (calls++) {
+              assert.match(input.data, /priorFindings/);
+              return reply({
+                ...clean,
+                resolutions: [{ id: 1, evidence: 'Income now matches the verified workbook at 24.' }],
+              });
+            }
+            return reply({
+              ...fix,
+              issues: ['Income differs from workbook.'],
+              edits: [{ op: 'sync', label: 'income' }],
+            });
           }),
         },
       );
       assert.equal(result.review.passed, true);
       assert.equal(result.candidate.buffer.toString(), 'Income: 24');
+      assert.match(result.review.correctedIssues!.join(' '), /from 26 to 24/);
+      assert.match(result.review.correctedIssues!.join(' '), /Income differs/);
       return JSON.stringify({ review: result.review, success: true });
     });
     assert.equal(peers(true).length, 2);
@@ -399,4 +416,179 @@ test('review is scoped to this file and its request, without shipping a manifest
         assert.deepEqual(received, crossFile ? ['xlsx', 'md'] : undefined);
       }),
     );
+});
+
+test('standalone images use the actual brief while embedded images retain slide context', async () => {
+  const sharp = (await import('sharp')).default;
+  const buffer = await sharp({ create: { width: 48, height: 48, channels: 3, background: 'red' } })
+    .png()
+    .toBuffer();
+  const item = {
+    success: true,
+    provider: 'gemini' as const,
+    model: 'example',
+    enhancedPrompt: '',
+    buffer,
+    metadata: { width: 48, height: 48, format: 'png', sizeBytes: buffer.length },
+  };
+  const args = { prompt: 'Print at 4K with white border', aspectRatio: '16:9' as const };
+  await runWithContextAsync({ userMessage: 'Draw a red square' }, async () => {
+    const view = await imageInspection(item, args);
+    assert.equal(view.source, undefined);
+    assert.deepEqual(view.issues, ['Incorrect aspect ratio.']);
+    assert.ok(view.images[0].length);
+    assert.match((await imageInspection(item, args, true)).source!, /white border/);
+  });
+  assert.match((await imageInspection(item, args)).source!, /white border/);
+});
+
+const cosmetic = { page: 1, kind: 'spacing', area: 'body' };
+test('cosmetic differences have no acceptance limit and cannot waive material problems', async () => {
+  const result = async (minor: unknown[], issues: string[] = []) =>
+    review(job('Example'), { policy, reviewer: reviewer(async () => reply({ ...clean, minor, issues })) });
+  const notes = Array(35).fill(cosmetic);
+  assert.equal((await result(notes)).review.minorCount, 35);
+  assert.equal((await result(notes)).review.passed, true);
+  assert.equal((await result(notes, ['Wrong price'])).review.passed, false);
+  for (const minor of [
+    { ...cosmetic, kind: 'accuracy' },
+    { ...cosmetic, page: 9 },
+    { ...cosmetic, message: 'wrong price' },
+  ]) {
+    const draft = await result([minor]);
+    assert.equal(draft.review.passed, false);
+    assert.equal(draft.review.backup, undefined);
+  }
+  const failed = await review(
+    { ...job('Example'), inspect: async () => ({ text: 'Example', issues: ['Table overflow'], images: [] }) },
+    { policy, reviewer: reviewer(async () => reply({ ...clean, minor: [cosmetic] })) },
+  );
+  assert.equal(failed.review.passed, false);
+  assert.ok(failed.review.issues.includes('Table overflow'));
+});
+
+test('cosmetic requests cannot trigger edits, reinspection or image regeneration in any format', async () => {
+  for (const format of ['md', 'docx', 'pdf', 'html', 'xlsx', 'chart', 'diagram', 'image'] as const) {
+    let builds = 0;
+    const out = await review(
+      {
+        ...job('sample'),
+        format,
+        inspect: async () => ({ text: 'sample', images: ['jpeg'], issues: [] }),
+        repair: async (v) => {
+          builds++;
+          return v;
+        },
+      },
+      {
+        policy,
+        reviewer: reviewer(async () =>
+          reply({
+            ...clean,
+            minor: [cosmetic, { page: 1, kind: 'precision' }],
+            edits: [{ op: 'regenerate', instruction: 'Align design' }],
+          }),
+        ),
+      },
+    );
+    assert.equal(out.review.passed, true, format);
+    assert.equal(out.review.calls, 1);
+    assert.equal(out.review.checks, 1);
+    assert.equal(out.review.edits, 0);
+    assert.equal(builds, 0);
+    const blocked = await review(
+      { ...job('sample'), format, inspect: async () => ({ text: 'sample', images: ['jpeg'], issues: [] }) },
+      {
+        policy,
+        reviewer: reviewer(async () =>
+          reply({ ...clean, minor: [cosmetic], issues: ['Wrong currency', 'Wrong date'] }),
+        ),
+      },
+    );
+    assert.equal(blocked.review.passed, false, format);
+    assert.deepEqual(blocked.review.issues, ['Wrong currency', 'Wrong date']);
+  }
+});
+
+test('a clean-looking second pass cannot erase a discrepancy or hide a new one', async () => {
+  for (const second of [
+    clean,
+    { ...clean, issues: ['Wrong period'] },
+    { ...clean, resolutions: [{ id: 9, evidence: 'Unknown id' }] },
+  ]) {
+    let n = 0;
+    const out = await review(job('Revnue'), {
+      policy,
+      reviewer: reviewer(async () => reply(n++ ? second : { ...fix, issues: ['Net income is incorrect'] })),
+    });
+    assert.equal(out.review.passed, false);
+    assert.equal(out.candidate.buffer.toString(), 'Revnue');
+    assert.ok(out.review.issues.includes('Net income is incorrect'));
+    if (second.issues.length) assert.ok(out.review.issues.includes('Wrong period'));
+    assert.deepEqual(out.review.correctedIssues, []);
+  }
+});
+
+test('cosmetic findings accumulate across batches and cannot be erased by backup', async () => {
+  for (const fail of [false, true]) {
+    const out = await review(
+      {
+        ...job('body'),
+        format: 'pdf',
+        inspect: async () => ({ text: 'body', issues: [], images: Array(11).fill('jpeg') }),
+      },
+      {
+        policy,
+        reviewer: reviewer(async (_, input) => {
+          const pages = input.data.split('\n')[0].match(/\d+/g)!.map(Number);
+          if (fail && pages[0] === 11) throw Object.assign(Error('busy'), { status: 429 });
+          return reply({ ...clean, checkedPages: pages, minor: [{ ...cosmetic, page: pages[0] }] });
+        }),
+      },
+    );
+    assert.equal(out.review.passed, !fail);
+    assert.equal(out.review.calls, 2);
+    assert.equal(out.review.backup, undefined);
+    if (!fail) assert.equal(out.review.minorCount, 2);
+  }
+});
+
+test('duplicate scalar statements and discrepancies between visible and native data prevent approval', async () => {
+  for (const [source, visibleFacts] of [
+    ['Income: 26\nIncome: 24', []],
+    ['Income: 26', ['Income: 24']],
+    ['Report', ['Income: 26', 'Income: 24']],
+  ] as const) {
+    const out = await review(job(source), {
+      policy,
+      reviewer: reviewer(async () => reply({ ...clean, visibleFacts })),
+    });
+    assert.equal(out.review.verified, 'draft');
+    assert.match(out.review.issues.join(' '), /income.*(26.*24|24.*26)/);
+  }
+});
+
+test('stale cached workbook values are disclosed when recalculated', async () => {
+  const book = new ExcelJS.Workbook();
+  const ws = book.addWorksheet('Sales');
+  ws.getCell('B2').value = { formula: '3*4', result: 21 };
+  const changed: string[] = [];
+  assert.deepEqual(calculate(book, changed), []);
+  assert.deepEqual(changed, ['Sales!B2 cached result changed from 21 to 12.']);
+  assert.equal(ws.getCell('B2').result, 12);
+  calculate(book, changed);
+  assert.equal(changed.length, 1);
+});
+
+test('the report retains every valid discrepancy even if the response also contains an unsafe edit', async () => {
+  const issues = Array.from({ length: 25 }, (_, i) => 'Row ' + (i + 1) + ' has the wrong currency');
+  for (const edits of [[], [{ op: 'unsafe' }]]) {
+    const out = await review(job('Results'), {
+      policy,
+      reviewer: reviewer(async () => reply({ ...clean, issues, edits })),
+    });
+    assert.equal(out.review.verified, 'draft');
+    assert.equal(out.review.calls, 1);
+    for (const issue of issues) assert.ok(out.review.issues.includes(issue));
+  }
 });

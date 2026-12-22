@@ -1,3 +1,5 @@
+import { reviewNotices } from '../artifact-review/notices';
+import { releasable } from '../pptxgen/policy';
 import {providerCounts} from '../pptxgen/turn';
 /**
  * Executor Agent
@@ -46,7 +48,9 @@ export async function resolveSkillsForTask(plan: AgentPlan, task: AgentTask, cal
   if (task.skill_ids && task.skill_ids.length > 0) {
     try {
       const { getSkillsByIds } = await import('../db/compat/skills');
-      const skills = await getSkillsByIds(task.skill_ids);
+      const slug = plan.category_slug || (plan as AgentPlan & { categorySlug?: string }).categorySlug;
+      const category = slug ? await getCategoryBySlug(slug) : null;
+      const skills = await getSkillsByIds(task.skill_ids, category ? [category.id] : []);
       if (skills.length > 0) {
         console.log(`[Executor] Loaded ${skills.length} planner-tagged skills for task ${task.id}:`,
           skills.map(s => s.name));
@@ -822,8 +826,11 @@ async function executeToolForTask(
 /**
  * Execute document generation tool
  */
-function artifactCheck(review?:import('../artifact-review/agent').Report){
- return review?{verified:review.passed,issue:review.issues[0],reviewer:review.reviewer,corrections:review.edits}:undefined;
+function artifactCheck(review: import('../artifact-review/agent').Report | undefined, digest?: string) {
+  if (!review) return;
+  const verified = review.passed && review.digest === digest && !review.issues.length && !review.unresolvedCount;
+  const issue = reviewNotices(verified, review.issues, review.correctedIssues ?? [], review.minorNotes ?? []);
+  return { verified, issue, reviewer: review.reviewer, corrections: review.edits };
 }
 async function executeDocGenTool(
   task: AgentTask,
@@ -893,7 +900,7 @@ async function executeDocGenTool(
     const parsed = JSON.parse(result);
     if (parsed.success && parsed.document) {
       const docInfo: GeneratedDocumentInfo = {
-        artifactCheck:artifactCheck(parsed.review),id: parsed.document.id,
+        artifactCheck:artifactCheck(parsed.review, parsed.document.digest),id: parsed.document.id,
         filename: parsed.document.filename,
         fileType: parsed.document.fileType,
         fileSize: parsed.document.fileSize,
@@ -1231,7 +1238,7 @@ async function executeXlsxGenTool(
 
     const parsed = JSON.parse(result);
     if (parsed.success && parsed.document) {
-      callbacks?.onArtifact?.({ type: 'artifact', subtype: 'document', data: {...parsed.document,fileType:'xlsx',artifactCheck:artifactCheck(parsed.review)} });
+      callbacks?.onArtifact?.({ type: 'artifact', subtype: 'document', data: {...parsed.document,fileType:'xlsx',artifactCheck:artifactCheck(parsed.review, parsed.document.digest)} });
       return {
         content: result,
         tokens_used: response.tokens_used,
@@ -1326,7 +1333,15 @@ Respond with JSON: { "brief":{"audience":"...","purpose":"pitch","decision":"...
 
     const parsed = JSON.parse(result);
     if (parsed.success && parsed.document) {
-      callbacks?.onArtifact?.({ type: 'artifact', subtype: 'document', data: parsed.document });
+      const review = parsed.review as import('@/types/pptx-gen').PresentationReview | undefined;
+      const verified = releasable(review, parsed.document.digest);
+      const presentationCheck = {
+        verified, design: review?.checks?.design, reviewer: review?.finalReview?.model,
+        corrections: review?.finalReview?.corrections.length,
+        issue: reviewNotices(verified, [...(review?.issues ?? []), ...(review?.finalReview?.unresolvedIssues ?? [])],
+          review?.correctedIssues ?? [], review?.finalReview?.minorNotes ?? []),
+      };
+      callbacks?.onArtifact?.({ type: 'artifact', subtype: 'document', data: {...parsed.document, presentationCheck} });
       return {
         presentationSaved: Boolean(parsed.document.id && parsed.review?.finalReview),
         content: JSON.stringify({document:parsed.document,review:parsed.review}),

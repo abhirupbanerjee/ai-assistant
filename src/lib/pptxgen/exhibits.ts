@@ -8,7 +8,7 @@ import type { Block } from './planning';
 import { foldedPositions, graphCache, positions } from './graph-layout';
 import { geometry, concept } from './symbols';
 import { normalizeAccent } from './palette';
-import { BranchLabelError, route, type Box } from './routing';
+import { BranchLabelError, crossingCount, route, type Box } from './routing';
 import { split, candidates } from './regions';
 import type { icons } from './icons';
 
@@ -125,9 +125,16 @@ export async function compose(
     if (block.kind === 'graph' && !block.direction) rotated.set(block, { ...block, direction: 'down' });
   }
   if (rotated.size) plans.push(...options.map(option => ({...option, folded: false, rotate: true})));
+  let best: { crossings: number; commit: () => void } | undefined;
+  let alternatives = 0;
   let field = '';
   let crowdedField = '';
-  for (const { layout, boxes, folded, rotate } of plans) {
+  const twoWay = e.blocks.some(block => block.kind === 'graph' &&
+    block.edges.some(edge => block.edges.some(other => edge.from === other.to && edge.to === other.from)));
+  const attempts = plans.flatMap(plan => twoWay
+    ? [{ ...plan, insetPair: true }, { ...plan, insetPair: false }]
+    : [{ ...plan, insetPair: false }]);
+  for (const { layout, boxes, folded, rotate, insetPair } of attempts) {
     signal.throwIfAborted();
     const draws: Draw[] = [];
     const d: Diagram = { font, groups: new Map(), wires: [], parts: [] };
@@ -176,7 +183,16 @@ export async function compose(
         mode === 'live' && ['label', 'detail', 'statement', 'value', 'node title', 'node detail'].includes(r);
       const floor = Math.max(10, Math.round((live ? Math.max(min, 15) : min) * u));
       const max = Math.max(floor, min, Math.round((size + (live ? 2 : 0)) * u) - (compact ? 1 : 0));
-      const t = fit(v, font, b.w, b.h, max, floor, bold);
+      let t = fit(v, font, b.w, b.h, max, floor, bold);
+      if (t && (r === 'headline' || r === 'statement') && !v.includes('\n') && /\n\S{1,8}$/.test(t.text)) {
+        for (let size = t.size - 1; size >= Math.max(floor, max - 4); size--) {
+          const other = fit(v, font, b.w, b.h, size, size, bold);
+          if (other && !/\n\S{1,8}$/.test(other.text)) {
+            t = other;
+            break;
+          }
+        }
+      }
       if (!t || b.h <= 0 || b.w <= 0) throw new Crowded(prefix + ' ' + r + ' “' + v.slice(0, 45) + '”');
       const objectName = register(b, 'text', r, v);
       d.parts.at(-1)!.size = t.size;
@@ -244,11 +260,20 @@ export async function compose(
       if (block.kind === 'statement') {
         if (block.detail && b.h > 3.35 * u) b = pad(b, 0, (b.h - 3.35 * u) / 2);
         const h = block.detail ? b.h * 0.53 : b.h;
-        txt({ ...b, h }, block.text, b.w > 6 ? 30 : 23, 15, ink, true, 'left', 'statement');
+        const heroSize = frame.reviewStyle?.compactText?.includes(index)
+          ? 18
+          : cover
+            ? b.w > 6
+              ? 30
+              : 23
+            : e.blocks.length > 1
+              ? 20
+              : 24;
+        txt({ ...b, h }, block.text, heroSize, 15, ink, true, 'left', 'statement');
         if (block.detail) txt(below(b, h), block.detail, 17, 13, muted);
       } else if (block.kind === 'table') {
         const data = [block.headers, ...block.rows];
-        const initial = split(b, block.headers.length, 0, false, block.columnWidths).map(c => c.w);
+        const initial = split(b, block.headers.length, 0, false, block.columnWidths).map((c) => c.w);
         const bold = (i: number, j: number) => !i || !j || block.highlight === i - 1;
         let heights: number[] = [], colW = initial, used = Infinity;
         // A render retry must change table geometry too. Reserve a
@@ -369,8 +394,26 @@ export async function compose(
       } else if (block.kind === 'graph') {
         const root = 'exhibit.blocks[' + index + ']';
         graphField = root + '.nodes';
-        const nodeBoxes = folded && block.nodes.length >= 4
-          ? foldedPositions(block, b, u) : await positions((rotate && rotated.get(block)) || block, b, signal, cache);
+        const nodeBoxes =
+          (folded || frame.reviewStyle?.foldGraph?.includes(index)) && block.nodes.length >= 4
+            ? foldedPositions(block, b, u)
+            : await positions((rotate && rotated.get(block)) || block, b, signal, cache);
+        // A native U-turn between co-linear ports collapses on import.
+        // Inset one endpoint of a two-way pair symmetrically. The main
+        // arrow remains horizontal and the return can use the top ports.
+        if (insetPair) {
+          const inset = new Set<number>();
+          for (const edge of block.edges) {
+            const from = block.nodes.findIndex(n => n.id === edge.from);
+            const to = block.nodes.findIndex(n => n.id === edge.to);
+            if (from <= to || !block.edges.some(e => e.from === edge.to && e.to === edge.from)) continue;
+            const a = nodeBoxes[from], z = nodeBoxes[to];
+            if (a.y === z.y && a.h >= 1.2 * u && !inset.has(to) && !inset.has(from)) {
+              nodeBoxes[from] = pad(a, 0, 0.14 * u);
+              inset.add(from);
+            }
+          }
+        }
         const nodes = new Map<number, Box>(),
           ids = new Map<string, number>();
         block.nodes.forEach((node, j) => {
@@ -385,7 +428,8 @@ export async function compose(
           const focus = node.role === 'decision' || node.role === 'join';
           rect(r, focus ? accent : panel, 'node');
           rect({ ...r, h: 0.046 * u }, focus ? ink : accent, 'rule');
-          const key = node.icon ?? (capabilities.icons && !folded && !rotate && !compact ? concept(node.label) : undefined);
+          // Inferred status symbols can turn a negative exit into a success.
+          const key = frame.reviewStyle?.hideIcons?.includes(index) ? undefined : node.icon;
           let a = pad(r, 0.095 * u, 0.065 * u);
           if (key && a.h > 0.94 * u) {
             a = below(a, 0.055 * u);
@@ -400,9 +444,14 @@ export async function compose(
           if (node.detail) {
             const titleMin = Math.max(10, Math.round((mode === 'live' ? 15 : 12) * u));
             const detailMin = Math.max(10, Math.round((mode === 'live' ? 15 : 11) * u));
-            h = [0.48, 0.38, 0.58, 0.3, 0.68].map(ratio => a.h * ratio).find(height =>
-              fit(node.label, font, a.w, height, titleMin, titleMin, true) &&
-              fit(node.detail!, font, a.w, a.h - height, detailMin, detailMin)) ?? h;
+            h =
+              [0.48, 0.38, 0.58, 0.3, 0.68]
+                .map((ratio) => a.h * ratio)
+                .find(
+                  (height) =>
+                    fit(node.label, font, a.w, height, titleMin, titleMin, true) &&
+                    fit(node.detail!, font, a.w, a.h - height, detailMin, detailMin),
+                ) ?? h;
           }
           txt({ ...a, h }, node.label, 17, 12, focus ? bg : ink, true, 'center', 'node title');
           graphField = path + '.detail';
@@ -446,11 +495,15 @@ export async function compose(
           !horizontal,
           device ? block.items.map((it) => 1 + (it.detail?.length ?? 0) / 85) : undefined,
         );
+        const itemIcons = block.items.map(
+          (it) =>
+            it.icon ??
+            (capabilities.icons && block.kind === 'list' && !it.slide ? concept(it.label) : undefined),
+        );
+        const useIcons = !frame.reviewStyle?.hideIcons?.includes(index) && itemIcons.every(Boolean);
         block.items.forEach((item, j) => {
           let c = cells[j];
-          const key =
-            item.icon ??
-            (capabilities.icons && block.kind === 'list' && !item.slide ? concept(item.label) : undefined);
+          const key = useIcons ? itemIcons[j] : undefined;
           if (horizontal) {
             if (c.h > 3.1 * u) c = pad(c, 0, (c.h - 3.1 * u) / 2);
             rect({ ...c, h: 0.037 * u }, j === cells.length - 1 ? accent : line);
@@ -488,9 +541,12 @@ export async function compose(
           if (item.detail) {
             const labelMin = Math.max(10, Math.round((mode === 'live' ? 15 : 12) * u));
             const bodyMin = Math.max(10, Math.round((mode === 'live' ? 15 : 11) * u));
-            h = [h, ...[0.32, 0.58, 0.24, 0.67, 0.4].map(r => r * c.h)].find(value =>
-              fit(item.label, font, c.w, value, labelMin, labelMin, true) &&
-              fit(item.detail!, font, c.w, c.h - value, bodyMin, bodyMin)) ?? h;
+            h =
+              [h, ...[0.32, 0.58, 0.24, 0.67, 0.4].map((r) => r * c.h)].find(
+                (value) =>
+                  fit(item.label, font, c.w, value, labelMin, labelMin, true) &&
+                  fit(item.detail!, font, c.w, c.h - value, bodyMin, bodyMin),
+              ) ?? h;
           }
           txt({ ...c, h }, item.label, device ? 15 : 18, 12, ink, true, 'left', 'label', item.slide);
           if (item.detail)
@@ -592,23 +648,29 @@ export async function compose(
       rejected.push(layout + ' · ' + (err instanceof Crowded ? 'insufficient room' : 'no clear route'));
       continue;
     }
-    const page = deck.addSlide({ masterName: role });
-    page.background = { color: bg };
-    draws.forEach((fn) => fn(page));
-    page.addNotes([frame.speakerNotes, frame.evidence].filter(Boolean).join('\n'));
-    frame.diagram = d;
-    frame.placement = {
-      layout,
-      rejected,
-      regions: boxes.map((b, i) => ({
-        ...b,
-        id: e.blocks[i].id!,
-        kind: e.blocks[i].kind,
-        refs: e.blocks[i].refs ?? [],
-      })),
+    const commit = () => {
+      const page = deck.addSlide({ masterName: role });
+      page.background = { color: bg };
+      draws.forEach((fn) => fn(page));
+      page.addNotes([frame.speakerNotes, frame.evidence].filter(Boolean).join('\n'));
+      frame.diagram = d;
+      frame.placement = {
+        layout,
+        rejected,
+        regions: boxes.map((b, i) => ({
+          ...b,
+          id: e.blocks[i].id!,
+          kind: e.blocks[i].kind,
+          refs: e.blocks[i].refs ?? [],
+        })),
+      };
     };
-    return;
+    const crossings = crossingCount(d.wires);
+    if (!crossings) return commit();
+    if (!best || best.crossings > crossings) best = { crossings, commit };
+    if (++alternatives >= 5) break;
   }
+  if (best) return best.commit();
   if (tableFailure) throw tableFailure;
   if (graphFailure) throw graphFailure;
   throw new SlideProblem('SLIDE_LAYOUT', (frame.sourceIndex ?? n - 1) + 1, crowdedField || 'exhibit',

@@ -14,6 +14,9 @@ export type Frame = SlideDefinition & {
   // Only the trusted project path can attach verified captures. Never deserialize binary data from a tool call.
   capture?: Buffer;
   reviewStyle?: {
+    hideIcons?:number[];
+    foldGraph?:number[];
+    compactText?:number[];
     heading?:{align:'left'|'center';size:'compact'|'standard'|'large'};
     table?:Record<number,'left'|'center'|'right'>;
   };
@@ -329,7 +332,9 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
   const font = fontFor(story.font),
     pages: Frame[] = [],
     repairs: string[] = [],
-    warnings: string[] = [];
+    warnings: string[] = [],
+    referenceIssues: string[] = [],
+    dataChecks: string[] = [];
   if (!story.slides.length || story.slides.length > 50) throw Error('Expected 1–50 slides.');
   const starts: number[] = [],
     seen = new Set<string>();
@@ -423,7 +428,7 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
         (match, word, start, sep, end) => {
           const first = starts[Number(start) - 1];
           if (!first || (end && !starts[Number(end) - 1])) {
-            warnings.push('Check invalid reference in notes: ' + match);
+            referenceIssues.push('Invalid slide reference in notes · ' + match);
             return match;
           }
           return word + first + (end ? sep + ((starts[Number(end)] ?? pages.length + 1) - 1) : '');
@@ -480,11 +485,13 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
         [p.title, p.description, p.speakerNotes, p.chartData?.series.map(v => v.name).join(' ')].join(' '))) &&
       !p.claims?.length
     )
-      warnings.push('Check the source for slide ' + (index + 1) + '.');
+      dataChecks.push('Check the source for slide ' + (index + 1) + '.');
   }
   const review = reviewDecision(story, pages);
+  review.issues.push(...referenceIssues);
+  dataChecks.push(...review.dataChecks);
   review.issues.push(...architectureIssues(story.request || '', pages));
   review.issues.push(...missingReleases(story.request ?? '', pages));
   warnings.push(...review.warnings);
-  return { pages, font, repairs, warnings, issues: review.issues, brief: story.brief };
+  return { pages, font, repairs, warnings, dataChecks, issues: review.issues, brief: story.brief };
 }

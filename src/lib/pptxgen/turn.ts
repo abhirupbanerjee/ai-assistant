@@ -1,3 +1,4 @@
+import { reviewNotices } from '../artifact-review/notices';
 import { providerUsage } from '../provider-usage';
 import {releasable} from './policy';
 import {architectureIntent} from './architecture';
@@ -305,22 +306,23 @@ export function deckStatus(data: Record<string, unknown>) {
   const review = data.review as
     import('@/types/pptx-gen').PresentationReview|undefined;
   const verified = releasable(review,(data.document as {digest?:string}|undefined)?.digest);
-  const concerns = [...(Array.isArray(review?.issues)?review.issues:[]), ...(Array.isArray(review?.warnings)?review.warnings:[])].filter(
-    (s) => typeof s === 'string',
-  );
+  const concerns = (review?.warnings ?? []).filter(s => typeof s === 'string');
   const count = review?.finalReview?.corrections?.length ?? 0;
+  const notices = reviewNotices(
+    verified,
+    [...(review?.issues ?? []), ...(review?.finalReview?.unresolvedIssues ?? [])],
+    review?.correctedIssues ?? review?.finalReview?.correctedIssues ?? [],
+    review?.finalReview?.minorNotes ?? [],
+  );
   return (
     (verified ? 'PowerPoint rendering checked.' : 'Draft PowerPoint. Review before presenting.') +
     (verified && review?.finalReview?.status === 'passed'
       ? ' Final review passed.' + (count ? ' Applied and rechecked ' + count + (count === 1 ? ' correction.' : ' corrections.') : '')
       : '') +
     (concerns.length
-      ? ' ' +
-        concerns
-          .slice(0, 3)
-          .map((s) => s.slice(0, 180))
-          .join(' ')
-      : '')
+      ? (verified ? ' Advisory notes. ' : ' ') +
+        concerns.join(' ')
+      : '') + (notices ? '\n' + notices : '')
   );
 }
 

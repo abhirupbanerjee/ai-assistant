@@ -30,7 +30,31 @@ function invalid(field: string, advice: string, slide?: number): never {
   throw new SlideProblem('INVALID_INPUT', slide, field, advice);
 }
 
-export function resolveFigures(story: Story, repairs?: string[]): Story {
+// Compare only unambiguous spellings. No currency conversion, time scaling,
+// exchange of tickets for seats, or inference from an ID is permitted.
+function unitKey(unit: string) {
+  if (/^(?:percent|percentage|%)$/i.test(unit)) return '%';
+  if (/^(?:mins?|minutes?)$/i.test(unit)) return 'minute';
+  if (
+    /^(?:seat|ticket|person|show|offer|item|unit|day|hour|second|guest|attendee|resale|count)s?$/i.test(unit)
+  )
+    return unit.toLowerCase().replace(/s$/, '');
+  return unit;
+}
+function precisionFor(row: Figure, amount: number) {
+  if (row.decimals !== undefined) return row.decimals;
+  if (!row.operation) return undefined;
+  if (
+    Number.isInteger(amount) &&
+    /^(?:seat|ticket|person|people|show|offer|item|unit|day|hour|minute|second|guest|attendee|resale|count|%)$/.test(
+      unitKey(row.unit),
+    )
+  )
+    return 0;
+  return 2;
+}
+
+export function resolveFigures(story: Story, repairs?: string[], corrected?: string[]): Story {
   const parsed = z
     .array(figureSchema)
     .max(500)
@@ -80,32 +104,42 @@ export function resolveFigures(story: Story, repairs?: string[]): Story {
       if (sources.some((f) => f.scenario !== row.scenario || f.period !== row.period))
         invalid(field, 'Do not mix periods or scenarios.');
       const [a, b] = args.map((v) => v.amount);
-      const [x, y] = sources.map((v) => v.unit);
-      const mismatch = () => invalid(field, 'Check the source and result units for this calculation.');
+      const unit = (v: Figure) => (repairs ? unitKey(v.unit) : v.unit);
+      const [x, y] = sources.map(unit);
+      const output = unit(row);
+      const mismatch = () =>
+        invalid(
+          field,
+          'Incompatible units for ' +
+            row.operation +
+            '. Sum and difference require matching units. Ratio needs like inputs and % or ratio output. For percentOf supply [amount, percentage] and the amount unit.',
+        );
       switch (row.operation) {
         case 'sum':
         case 'difference':
-          if (sources.some((v) => v.unit !== row.unit)) mismatch();
+          if (sources.some((v) => unit(v) !== output)) mismatch();
           amount = row.operation === 'sum' ? args.reduce((n, v) => n + v.amount, 0) : a - b;
           break;
         case 'ratio':
-          if (x !== y || !['%', 'ratio'].includes(row.unit)) mismatch();
-          amount = (a / b) * (row.unit === '%' ? 100 : 1);
+          if (x !== y || !['%', 'ratio'].includes(output)) mismatch();
+          amount = (a / b) * (output === '%' ? 100 : 1);
           break;
         case 'percentOf':
-          if (x !== row.unit || y !== '%') mismatch();
+          if (repairs && x === '%' && y !== '%' && y === output) {
+            row.inputs.reverse();
+            repairs.push(field + ' · Put the percentage after its base amount.');
+          } else if (x !== output || y !== '%') mismatch();
           amount = (a * b) / 100;
           break;
         case 'product':
-          if ([x, y].includes('%') || (x !== row.unit && y !== row.unit && row.unit !== x + '*' + y))
-            mismatch();
+          if ([x, y].includes('%') || (x !== output && y !== output && output !== x + '*' + y)) mismatch();
           amount = a * b;
           break;
       }
     } else if (row.inputs) invalid(field, 'Specify an operation for inputs.');
     if (amount === undefined || !Number.isFinite(amount) || Math.abs(amount) > Number.MAX_SAFE_INTEGER)
       invalid(field, 'Use finite inputs and nonzero divisors.');
-    const digits = row.decimals ?? (row.operation ? 2 : undefined);
+    const digits = precisionFor(row, amount);
     const display =
       digits === undefined
         ? String(amount)
@@ -117,6 +151,10 @@ export function resolveFigures(story: Story, repairs?: string[]): Story {
     const result = { amount: Number(display), display };
     if (!row.operation && result.amount !== amount)
       invalid(field, 'Precision would change a supplied input.');
+    if (row.operation && row.value !== undefined && row.value !== result.amount)
+      corrected?.push(
+        'Recalculated ' + row.id + ' from ' + row.value + ' to ' + display + ' ' + row.unit + '.',
+      );
     visiting.delete(key);
     values.set(key, result);
     return result;
@@ -221,7 +259,21 @@ export function resolveFigures(story: Story, repairs?: string[]): Story {
         invalid(field, 'Two figures target the same chart point. Use one link per point.', i + 1);
       }
       targets.add(key);
-      data[link.point] = read(link.id).amount;
+      const updated = read(link.id).amount;
+      const before = data[link.point];
+      if (typeof before === 'number' && before !== updated)
+        corrected?.push(
+          'Slide ' +
+            (i + 1) +
+            ' · chart value for ' +
+            link.id +
+            ' changed from ' +
+            before +
+            ' to ' +
+            updated +
+            '.',
+        );
+      data[link.point] = updated;
       normalized.push(link);
     }
     if (slide.chartLinks) slide.chartLinks = normalized;

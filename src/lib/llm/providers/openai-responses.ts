@@ -62,6 +62,8 @@ export interface OpenAIResponsesMessage extends OpenAIResponsesStateCarrier {
 }
 
 export interface OpenAIResponsesOptions {
+  /** Keep the existing transport when selection removes every tool. Never sent on the wire. */
+  preserveToolEndpoint?: boolean;
   tools?: readonly unknown[];
   toolChoice?: unknown;
   temperature?: number;
@@ -114,11 +116,11 @@ export class OpenAIResponsesError extends Error {
 export function shouldUseOpenAIResponses(
   model: string,
   messages: readonly OpenAIResponsesMessage[],
-  options?: Pick<OpenAIResponsesOptions, 'tools' | 'toolChoice'>,
+  options?: Pick<OpenAIResponsesOptions, 'tools' | 'toolChoice' | 'preserveToolEndpoint'>,
 ): boolean {
   return (getModelCompatibility(model)?.toolEndpoint === 'responses'
     || /^gpt-5\.(?:4(?:-mini|-nano)?|5|6(?:-sol|-luna|-terra)?)$/.test(normalizeModelId(model)))
-    && (!!options?.tools?.length || options?.toolChoice !== undefined
+    && (!!options?.preserveToolEndpoint || !!options?.tools?.length || options?.toolChoice !== undefined
       || messages.some(message => message.role === 'tool' || message.role === 'function'
         || !!message.tool_calls || !!message[RESPONSES_STATE]));
 }

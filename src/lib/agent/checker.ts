@@ -9,6 +9,8 @@
  * - Smart tool detection: verifies tool output without LLM evaluation
  */
 
+import { reviewNotices } from '../artifact-review/notices';
+import { deckStatus } from '../pptxgen/turn';
 import {releasable} from '../pptxgen/policy';
 import type { AgentTask, CheckerResult, AgentModelConfig } from '@/types/agent';
 import { generateWithModelFallback, getModelForRole } from './llm-router';
@@ -103,10 +105,18 @@ function verifyToolOutput(
         const kind=toolType==='image_gen'?imageHint?.id&&'image':toolType==='diagram_gen'?diagramHint?.code&&'diagram':
           toolType==='chart_gen'?visualizationHint?.chartType&&'chart':document?.id&&
           (toolType==='xlsx_gen'?'xlsx':toolType==='doc_gen'?document.fileType:'html');
-        if(success&&kind&&kind===review?.format&&review.passed===true&&review.reviewer&&review.calls>0&&review.pages>0&&
-          /^[a-f0-9]{64}$/.test(review.digest)&&review.digest===(document?.digest??digest)&&
-          review.verified===(['md','chart'].includes(kind)?'structure':'render')&&review.issues?.length===0)
-          return {status:'approved',confidence_score:100,notes:'Artifact passed final review',tokens_used:0};
+        if (success && kind && kind === review?.format && /^[a-f0-9]{64}$/.test(review.digest) &&
+            review.digest === (document?.digest ?? digest)) {
+          const passed = review.passed === true && !!review.reviewer && review.calls > 0 && review.pages > 0 &&
+            review.verified === (['md','chart'].includes(kind) ? 'structure' : 'render') &&
+            Array.isArray(review.issues) && !review.issues.length && !review.unresolvedCount;
+          const details = reviewNotices(passed, review.issues ?? [], review.correctedIssues ?? [], review.minorNotes ?? []);
+          return {
+            status: passed ? 'approved' : 'needs_review', confidence_score: passed ? 100 : 0,
+            notes: [passed ? 'Artifact passed final review' : 'Artifact review incomplete or unresolved.', details].filter(Boolean).join('\n'),
+            tokens_used: 0,
+          };
+        }
       }catch{ /* Require evidence from the actual artifact. */ }
       return {status:'needs_review',confidence_score:0,notes:'Artifact review incomplete or unresolved.',tokens_used:0};
     }
@@ -147,8 +157,11 @@ function verifyToolOutput(
     case 'pptx_gen': {
       try {
         const {document,review}=JSON.parse(result);
-        if(document?.id && releasable(review,document.digest) && review.pages===document.slideCount && review.warnings?.length===0)
-          return {status:'approved',confidence_score:100,notes:'Presentation passed rendered review',tokens_used:0};
+        if (document?.id && review?.digest && review.digest === document.digest && review.pages === document.slideCount) {
+          const passed = releasable(review, document.digest);
+          return { status: passed ? 'approved' : 'needs_review', confidence_score: passed ? 100 : 0,
+            notes: deckStatus({document, review}), tokens_used: 0 };
+        }
       } catch { /* A filename alone cannot establish quality. */ }
       return {status:'needs_review',confidence_score:0,notes:'Inspect the presentation and its design review.',tokens_used:0};
     }
@@ -199,7 +212,7 @@ export async function checkTaskQuality(
   modelConfig: AgentModelConfig
 ): Promise<CheckerResult> {
   // Auto-approve summarize and synthesize tasks (inherently subjective)
-  if (task.type === 'summarize' || task.type === 'synthesize') {
+  if (!task.tool_name && (task.type === 'summarize' || task.type === 'synthesize')) {
     return {
       status: 'approved',
       confidence_score: 100,

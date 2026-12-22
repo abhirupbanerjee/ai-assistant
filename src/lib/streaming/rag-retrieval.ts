@@ -7,6 +7,7 @@
 
 import type { Source, StreamEvent, SkillInfo, UploadExtractionState, Message } from '@/types';
 import type { RetrievedChunk } from '@/types';
+import { requestsNoTools } from '../chat-tool-selection';
 import { createEmbeddings } from '../openai';
 import { buildContext, expandQueries, deduplicateChunks } from '../rag';
 import { rerankChunks } from '../reranker';
@@ -562,11 +563,12 @@ export async function performRAGRetrieval(
 
   // Build system prompt and resolve independent DB reads in parallel
   const categoryId = categoryIds[0];
+  const textOnly = requestsNoTools(userMessage);
   let [systemPrompt, resolvedSkills, dataSourcesDescription, toolDefs] = await Promise.all([
     getResolvedSystemPrompt(categoryId),
     resolveSkills(categoryIds, userMessage),
     categoryIds.length > 0 ? getAvailableDataSourcesDescription(categoryIds) : Promise.resolve(''),
-    getToolDefinitions(categoryIds),
+    textOnly ? [] : getToolDefinitions(categoryIds),
   ]);
 
   const stableSystem = systemPrompt;
@@ -617,7 +619,7 @@ When the user asks about content that may be in the knowledge base:
 5. Only fall back to web_search if kb_search and kb_read return nothing relevant.
 You may call kb_search and kb_read multiple times with refined queries. Always prefer kb_read over web_search for documents that exist in the knowledge base.
 kb_read returns a "confidence" field: "high" (content returned — use it), "ambiguous" (multiple candidates returned — call request_clarification with the candidate filenames as options and allowFreeText true, then retry kb_read with the exact name the user picks), or "none" (no match — call kb_summary or kb_search instead). Do NOT say "no documents found" based on the search context alone.`;
-  } else {
+  } else if (!textOnly) {
     // No kb_* tools available — keep the legacy kb_summary hint for models that
     // still have it (kb_summary may be present without kb_search/kb_read).
     systemPrompt = `${systemPrompt}\n\nIMPORTANT: If the user asks what documents are in the knowledge base, asks for a KB summary/overview, or asks what information is available, you MUST call the kb_summary tool. Do NOT say "no documents found" based on the search context alone — the kb_summary tool has pre-computed summaries that are separate from search results.`;

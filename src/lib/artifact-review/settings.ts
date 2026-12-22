@@ -43,6 +43,9 @@ export interface Summary {
   tokens: number;
   durationMs: number;
   edits: number;
+  minorCount?: number;
+  correctedCount?: number;
+  unresolvedCount?: number;
   checks: number;
   peers: number;
   backup?: string;

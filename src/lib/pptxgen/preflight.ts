@@ -77,7 +77,8 @@ export function recoverLayout(story: Story, targets: number[], repairs: string[]
 // files. Structural errors (including missing branches) go back to the author.
 export function preflight(input: Story, autoCorrect = false) {
   const repairs: string[] = [];
-  let story = resolveFigures(input, autoCorrect ? repairs : undefined);
+  const correctedIssues: string[] = [];
+  let story = resolveFigures(input, autoCorrect ? repairs : undefined, correctedIssues);
   if (autoCorrect && !story.figures?.length && !story.evidenceMap?.length) {
     const edits: Assessment['edits'] = [];
     story.slides.forEach((s, i) => {
@@ -96,6 +97,7 @@ export function preflight(input: Story, autoCorrect = false) {
         const result = applyReviewEdits(story, edits);
         story = result.story;
         repairs.push(...result.repairs);
+        correctedIssues.push(...result.repairs);
       } catch {
         /* Ambiguous changes remain visible to the content validator. */
       }
@@ -105,7 +107,7 @@ export function preflight(input: Story, autoCorrect = false) {
   for (;;) {
     try {
       const plan = storyboard(story);
-      return { story, plan, repairs };
+      return { story, plan, repairs, correctedIssues };
     } catch (error) {
       const targets = layoutTargets(error).filter((n) => !tried.has(n));
       if (!capabilities.repair || !targets.length || tried.size >= 8) throw error;

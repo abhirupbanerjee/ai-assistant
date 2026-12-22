@@ -57,7 +57,7 @@ export default function ArtifactReviewSettings() {
       <h2 className="text-xl font-semibold">Artifact Review</h2>
       <p>
         Review generated files before delivery. Automatic routing prefers a different eligible model.
-        Unresolved issues keep the file in draft.
+        Unresolved content errors, incomplete checks and readability problems keep the file in draft.
       </p>
       <fieldset disabled={saving} className="space-y-4">
         {(
@@ -128,6 +128,10 @@ export default function ArtifactReviewSettings() {
           })}
         </div>
         <p className="text-sm">
+          Cosmetic differences never block delivery or trigger another review. Chat reports corrected
+          discrepancies and unresolved findings. Unresolved data issues always keep the file in draft.
+        </p>
+        <p className="text-sm">
           PowerPoint retains its tool-level review and correction switches. Selecting a reviewer here
           overrides its model and backup choice.
         </p>
@@ -154,6 +158,8 @@ export default function ArtifactReviewSettings() {
                   'Author',
                   'Reviewer',
                   'Result',
+                  'Corrected findings',
+                  'Outstanding',
                   'Edits',
                   'Related files',
                   'Calls',
@@ -175,7 +181,9 @@ export default function ArtifactReviewSettings() {
                     formatNames[r.format],
                     r.author,
                     r.reviewer,
-                    r.passed ? 'Passed' : 'Draft',
+                    r.passed ? (r.minorCount ? 'Passed with notes (' + r.minorCount + ')' : 'Passed') : 'Draft',
+                    r.correctedCount,
+                    r.unresolvedCount,
                     r.edits,
                     r.peers,
                     r.calls,

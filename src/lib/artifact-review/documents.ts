@@ -1,3 +1,4 @@
+import { normalizeMarkdown } from '../docgen/md-builder';
 import { getRequestContext } from '../request-context';
 import { facts, type Peer } from './turn';
 import type { DocumentFormat } from '../docgen/document-generator';
@@ -113,7 +114,8 @@ export async function reviewDocument<T extends Candidate>(
   build: (source: string) => Promise<T>,
 ) {
   const create = async (source: string) => ({ ...(await build(source)), source });
-  const original = await create(content);
+  // Review patches must address the exact normalized Markdown we emit.
+  const original = await create(format === 'md' ? normalizeMarkdown(title, content) : content);
   return review({
     format,
     title,

@@ -422,7 +422,7 @@ export class DocxBuilder {
         }),
       ],
       alignment: AlignmentType.CENTER,
-      border: {
+      border: this.options.coverPage ? undefined : {
         bottom: {
           color: this.primaryColorHex,
           space: 8,

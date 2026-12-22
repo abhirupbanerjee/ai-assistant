@@ -29,8 +29,7 @@ export type Candidate = {
 };
 
 export async function produce(story: Story, options: ProductionOptions = {}): Promise<Candidate> {
-  // The reviewer can rebuild once. Reuse the image cache across both
-  // candidates and never call an image provider or register an output twice.
+  // Reuse slide images across correction cycles. Register only the final candidate.
   const images = new Map<number, Buffer | undefined>();
   const build = async (input: Story):Promise<Candidate> => {
     options.signal?.throwIfAborted();
@@ -45,6 +44,7 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
       prepared.story=recovered;
       result=await buildCandidate(recovered,options,images,storyboard(recovered));
     }
+    result.review.correctedIssues = prepared.correctedIssues;
     result.review.repairs.unshift(...prepared.repairs);
     result.revisedSlides=prepared.story.slides;
     result.resolvedFigures=prepared.story.figures;
@@ -173,6 +173,7 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
     )
       plan.warnings.push('Check repeated layout across different topics.');
 
+    if (!options.reviewer) plan.issues.push(...plan.dataChecks);
     if (plan.issues.length) {
       review.passed = false;
       review.verified = 'draft';

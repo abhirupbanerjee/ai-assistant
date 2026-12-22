@@ -387,13 +387,24 @@ export async function isToolEnabled(name: string): Promise<boolean> {
   return await isToolEnabledDb(name);
 }
 
+// These built-ins have short registry descriptions and detailed execution guides.
+// Preserve the full text for search, browser, access, agent and dynamic tools.
+const PLANNER_SUMMARIES = new Set([
+  'pptx_gen', 'html_gen', 'site_gen', 'site_project', 'image_gen', 'diagram_gen',
+  'data_source', 'aggregate_data',
+]);
+
 /**
  * Get all tool definitions for OpenAI API
  * Only returns definitions for enabled autonomous tools
  * Applies admin-configured description overrides when available
  * @param categoryIds - Optional category IDs to include dynamic function definitions
+ * @param audience - Planners choose capabilities. Execution always gets the full instructions.
  */
-export async function getToolDefinitions(categoryIds?: number[]): Promise<OpenAI.Chat.ChatCompletionFunctionTool[]> {
+export async function getToolDefinitions(
+  categoryIds?: number[],
+  audience: 'execution' | 'planner' = 'execution',
+): Promise<OpenAI.Chat.ChatCompletionFunctionTool[]> {
   await initializeTools();
 
   const tools: OpenAI.Chat.ChatCompletionFunctionTool[] = [];
@@ -450,6 +461,14 @@ export async function getToolDefinitions(categoryIds?: number[]): Promise<OpenAI
         };
         tools.push(overriddenTool);
         logger.debug('Applied description override', { tool: tool.name });
+      } else if (audience === 'planner' && PLANNER_SUMMARIES.has(tool.name) &&
+          tool.description?.trim() && tool.description.length < (baseDescription?.length ?? 0)) {
+        // Use the registry's routing summary only. Do not mutate shared definitions,
+        // truncate administrator overrides or change tools offered to the executor.
+        tools.push({
+          ...tool.definition,
+          function: { ...tool.definition.function, description: tool.description },
+        });
       } else if (baseDescription !== tool.definition.function.description) {
         // Date-injected description (html_gen)
         tools.push({

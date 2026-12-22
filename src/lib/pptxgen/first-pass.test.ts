@@ -67,9 +67,14 @@ test('calculated values propagate across narrative, native table, chart, workboo
     slidesJson: input.slides.map((s) => JSON.stringify(s)),
   });
   assert.deepEqual(decoded, input);
-  const out = await produce(input);
+  const unsourced = await produce(input);
+  assert.ok(unsourced.review.issues.includes('Check the source for slide 2.'));
+  assert.equal(unsourced.review.passed, false);
+  const out = await produce({ ...input, request: 'Use illustrative data for a fictional theatre.' });
   const slides = out.plan.pages;
   assert.equal(slides[0].content, 'Net £591.84');
+  assert.match(out.review.correctedIssues!.join('\n'), /gross from 1120 to .*672/);
+  assert.match(out.review.correctedIssues!.join('\n'), /chart value for net changed from 1026 to 591.84/);
   assert.equal(slides[0].speakerNotes, 'Fees £20.16');
   assert.equal(slides[1].tableData!.rows[0][1], '£672.00');
   assert.deepEqual(slides[2].chartData!.series[0].values, [672, 591.84]);
@@ -308,4 +313,93 @@ test('recover unique exhibit chart bindings without guessing or changing metadat
     () => resolveFigures(input, []),
     (e: any) => e.affected.join(',') === '1,3',
   );
+});
+
+test('unambiguous count and percentage repairs preserve numeric precision and reject unlike units', () => {
+  const input: Story = {
+    title: 'Trial',
+    slides: [
+      {
+        type: 'title',
+        title: '{{fact:total}} seats, {{fact:share}}%, {{fact:sold}} sold, £{{fact:income}}, {{fact:fixed}}',
+      },
+    ],
+    figures: [
+      { id: 'a', unit: 'seat', value: 1 },
+      { id: 'b', unit: 'seats', value: 3 },
+      { id: 'total', unit: 'seats', operation: 'sum', inputs: ['a', 'b'] },
+      { id: 'share', unit: 'percent', operation: 'ratio', inputs: ['b', 'total'] },
+      { id: 'sold', unit: 'seats', operation: 'percentOf', inputs: ['share', 'total'] },
+      { id: 'price', unit: '£', value: 20 },
+      { id: 'income', unit: '£', operation: 'product', inputs: ['price', 'sold'] },
+      { id: 'fixed', unit: 'seats', operation: 'difference', inputs: ['total', 'b'], decimals: 2 },
+    ],
+  };
+  assert.throws(() => resolveFigures(input), /figures/);
+  const repairs: string[] = [];
+  const result = resolveFigures(input, repairs);
+  assert.equal(result.slides[0].title, '4 seats, 75%, 3 sold, £60.00, 1.00');
+  assert.deepEqual(result.figures![4].inputs, ['total', 'share']);
+  assert.deepEqual(input.figures![4].inputs, ['share', 'total']);
+  assert.match(repairs.join(' '), /percentage/);
+  for (const unit of ['tickets', 'USD', 'minutes']) {
+    input.figures![0].unit = unit;
+    assert.throws(() => resolveFigures(input, []), /Incompatible units/);
+  }
+});
+
+test('reviewer layout and whole-count edits are scoped, bounded and atomic', () => {
+  const input: Story = {
+    title: 'Trial',
+    slides: [
+      {
+        type: 'exhibit',
+        title: '30.00 of 40.00 returned seats',
+        speakerNotes: 'Source https://example.org/30.00 seats\n4.00 shows',
+        exhibit: {
+          version: 1,
+          blocks: [
+            { kind: 'statement', text: '30.00 seats at $20.00 each, 2.50 hours' },
+            { kind: 'table', headers: ['Seats', 'Fee'], rows: [['30.00', '20.00']] },
+            {
+              kind: 'graph',
+              nodes: ['a', 'b', 'c', 'd'].map((id) => ({ id, label: id })),
+              edges: [
+                { from: 'a', to: 'b' },
+                { from: 'b', to: 'c' },
+                { from: 'c', to: 'd' },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  };
+  const before = structuredClone(input);
+  const edits = reviewResponse.parse({
+    checkedPages: [1],
+    issues: [{ kind: 'format', message: 'Fix', page: 1 }],
+    edits: [
+      { op: 'wholeCounts', slide: 1 },
+      { op: 'hideIcons', slide: 1, block: 2 },
+      { op: 'foldGraph', slide: 1, block: 2 },
+      { op: 'compactStatement', slide: 1, block: 0 },
+    ],
+  }).edits;
+  const out = applyReviewEdits(input, edits).story.slides[0];
+  assert.deepEqual(out.reviewStyle, { hideIcons: [2], foldGraph: [2], compactText: [0] });
+  assert.equal(out.title, '30 of 40 returned seats');
+  assert.equal(out.speakerNotes, 'Source https://example.org/30.00 seats\n4 shows');
+  assert.deepEqual(out.exhibit!.blocks[0], {
+    kind: 'statement',
+    text: '30 seats at $20.00 each, 2.50 hours',
+  });
+  assert.deepEqual(out.exhibit!.blocks[1], {
+    kind: 'table',
+    headers: ['Seats', 'Fee'],
+    rows: [['30', '20.00']],
+  });
+  assert.throws(() => applyReviewEdits(input, [...edits, { op: 'foldGraph', slide: 1, block: 0 }]));
+  assert.throws(() => applyReviewEdits(input, [{ op: 'hideIcons', slide: 1, block: 10 }]));
+  assert.deepEqual(input, before);
 });

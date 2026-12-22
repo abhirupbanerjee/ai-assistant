@@ -171,6 +171,8 @@ test('legacy assistant/tool translation and invalid inputs fail rather than sile
 test('exact routing, sampling omission, explicit effort, and structured format translation', () => {
   for (const model of ['gpt-6-astra', 'openai/gpt-6-sol', 'gpt-6-luna']) {
     assert.ok(shouldUseOpenAIResponses(model, [], { tools }));
+    assert.ok(shouldUseOpenAIResponses(model, [], { preserveToolEndpoint: true }));
+    assert.ok(!("preserveToolEndpoint" in buildOpenAIResponsesRequest(model, [], { preserveToolEndpoint: true })));
     assert.ok(shouldUseOpenAIResponses(model, [], { toolChoice: 'none' }));
     assert.ok(shouldUseOpenAIResponses(model, [{ role: 'assistant', tool_calls: [] }]));
     assert.equal(shouldUseOpenAIResponses(model, [{ role: 'user', content: 'Hello' }]), false);

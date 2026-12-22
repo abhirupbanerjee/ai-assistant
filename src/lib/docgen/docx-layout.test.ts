@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateDocx } from './docx-builder';
-import { generateMd } from './md-builder';
+import { editDocument } from '../artifact-review/documents';
+import { generateMd, normalizeMarkdown } from './md-builder';
 import { DEFAULT_BRANDING } from './branding';
 import { openPackage } from '../projects/office';
 
@@ -30,4 +31,26 @@ test('explicit cover and standalone breaks are native, deduplicated and preserve
   assert.doesNotMatch(doc, /pagebreak|newpage/);
   assert.match(await xml('```\n\\pagebreak\n```'), /pagebreak/);
   assert.equal((await xml('Staff briefing', true)).match(/w:pageBreakBefore/g)?.length, 1);
+});
+
+test('a requested title-only cover omits the rule and starts body on a fresh page', async () => {
+  const cover = await xml('## Steps\nVerify seats', true);
+  assert.doesNotMatch(cover, /<w:pBdr/);
+  assert.equal(cover.match(/w:pageBreakBefore/g)?.length, 1);
+  assert.match(await xml('Verify seats'), /<w:pBdr/);
+});
+
+test('Markdown respects authored titles, heading siblings and fenced examples during correction', () => {
+  const authored =
+    '# Last Call\n\n# Last Call\n\n### Steps\n#### One\n### Results\nFix a tickte.\n~~~md\n# Code\n~~~~\n\x60\x60\x60\n##### Code\n\x60\x60\x60';
+  const normalized = normalizeMarkdown('UAR22-T', authored);
+  assert.equal(
+    normalized,
+    '# Last Call\n\n## Steps\n### One\n## Results\nFix a tickte.\n~~~md\n# Code\n~~~~\n\x60\x60\x60\n##### Code\n\x60\x60\x60',
+  );
+  assert.equal(normalizeMarkdown('UAR22-T', normalized), normalized);
+  assert.equal(
+    editDocument(normalized, [{ op: 'replace', before: 'tickte', after: 'ticket' }]),
+    normalized.replace('tickte', 'ticket'),
+  );
 });

@@ -237,7 +237,7 @@ export function getCategoriesForSkill(skillId: number): { id: number; name: stri
  * Check if any skill with a specific tool matches a message
  * Used to replace hardcoded keyword patterns with database-driven config
  */
-export function wouldToolSkillMatch(toolName: string, message: string): boolean {
+export function wouldToolSkillMatch(toolName: string, message: string, categoryIds: number[] = []): boolean {
   const skills = queryAll<SkillRow>(
     `SELECT * FROM skills
      WHERE tool_name = ? AND is_active = 1 AND trigger_type = 'keyword'
@@ -252,6 +252,8 @@ export function wouldToolSkillMatch(toolName: string, message: string): boolean 
   for (const row of skills) {
     const skill = mapSkillRow(row);
     if (!skill.trigger_value) continue;
+    if (skill.category_restricted && (!categoryIds.length ||
+        !getCategoriesForSkill(skill.id).some(c => categoryIds.includes(c.id)))) continue;
 
     const patterns = skill.trigger_value.split(',').map(p => p.trim());
 

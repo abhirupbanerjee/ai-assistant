@@ -8,6 +8,7 @@ export function releasable(review: PresentationReview | undefined, digest?: stri
     review.verified !== 'render' ||
     !Array.isArray(review.issues) ||
     review.issues.length ||
+    review.finalReview?.unresolvedIssues?.length ||
     !Number.isSafeInteger(review.pages) ||
     review.pages <= 0 ||
     !review.digest ||

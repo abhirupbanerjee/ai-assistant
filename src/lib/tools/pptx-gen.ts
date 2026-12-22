@@ -334,7 +334,8 @@ For image slides, provide an imagePrompt describing the visual.`,
             owner:{type:'string'},approver:{type:'string'},action:{type:'string'},fundingRequested:{type:'boolean'},spendingCap:{type:'string'},
             capacity:{type:'object',properties:{unit:{type:'string'},unitsPerRun:{type:'number'},targetPerDay:{type:'number'},loadPercent:{type:'number'},runsPerDay:{type:'integer'},minutesPerRun:{type:'number'},minutesPerDay:{type:'number'}},required:['unit','unitsPerRun','targetPerDay','loadPercent']},
           }},
-          figures:{type:'array',items:toolSchema(figureSchema),maxItems:500},
+          figures:{type:'array',items:toolSchema(figureSchema),maxItems:500,
+            description:'Use the same unit spelling for each measure. Put labels such as sold and returned in IDs, never units. Give literals a value without operation or inputs. For calculations reference input IDs. sum takes 2+ like units. difference takes [total,part] of the same unit. ratio takes [part,total] of the same unit and outputs % or ratio. percentOf takes [base,rate] with rate in % and returns the base unit. Use decimals 0 for whole counts.'},
           evidenceMap:{type:'array',items:toolSchema(evidenceSchema)},
           brief:{type:'object',properties:{mode:{type:'string',enum:['live','reading','workshop']},language:{type:'string'},canvas:{type:'string',enum:['wide','standard','compact']},reviewRequired:{type:'boolean'},audience:{type:'string'},purpose:{type:'string',enum:['pitch','review','walkthrough','training','solution','performance']},decision:{type:'string'}},required:['audience','purpose','decision']},
           font:{type:'string',description:'Requested brand font. Use only when supplied.'},
@@ -860,6 +861,11 @@ For image slides, provide an imagePrompt describing the visual.`,
       stage='render';
       hasImages=slidesToProcess.some(slide=>slide.type==='image');
       const reviewer=presentationReviewer(config, context.browserModel, args.brief?.reviewRequired);
+      const preliminary = 'dataIssues' in editorial ? editorial.dataIssues : [];
+      if (reviewer) {
+        reviewer.advisories = editorial.warnings;
+        reviewer.dataIssues = preliminary;
+      }
       if(reviewer&&related.length)reviewer.related=related;
       if(reviewer&&policy.crossFile)reviewer.batch=context.artifactBatch;
       const result = await generatePptx({
@@ -876,6 +882,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(result.review){
         if('critic' in editorial) result.review.critic=editorial.critic;
         const mathIssues = numericalConcerns(result.revisedSlides ?? slidesToProcess, editorial.warnings);
+        if(!result.review.finalReview?.model) mathIssues.push(...preliminary);
         result.review.warnings.push(...editorial.warnings.filter(w => !mathIssues.some(i => i.endsWith(w))));
         if (diagramIssues.length || mathIssues.length) {
           result.review.issues.push(...diagramIssues, ...mathIssues);
@@ -885,20 +892,29 @@ For image slides, provide an imagePrompt describing the visual.`,
         }
         result.review.repairs.push(...prepared.repairs, ...editorial.repairs);
         const r=result.review,final=r.finalReview;
-        if(policy.crossFile&&r.passed&&r.digest){
+        if(r.digest){
           try{
             const {readSlides}=await import('../projects/office');
-            const entry=peer('pptx',r.digest,readSlides(result.buffer).map(p=>p.text).join('\n'));
-            const mismatch=conflicts(entry.facts,related);
-            if(mismatch.length)r.issues.push(...mismatch);
-            else remember(entry);
-          }catch{r.issues.push('Cross-file inspection unavailable.')}
+            const mismatch: string[] = [];
+            const entry = peer('pptx', r.digest, readSlides(result.buffer).map(p => p.text).join('\n'), [], mismatch);
+            mismatch.push(...conflicts(entry.facts, related));
+            if (mismatch.length) r.issues.push(...new Set(mismatch));
+            else if (r.passed && policy.crossFile) remember(entry);
+          } catch { r.issues.push('Slide data inspection unavailable.'); }
           if(r.issues.length){
             r.passed=false;r.verified='draft';
             if(r.checks)r.checks.content='failed';
           }
         }
+        r.correctedIssues = [...new Set([...prepared.correctedIssues,...(r.correctedIssues ?? [])])];
+        if (final) {
+          final.correctedIssues = r.correctedIssues;
+          final.unresolvedIssues = r.issues;
+          if (!r.passed && final.status === 'passed') final.status = 'failed';
+        }
         recordSummary({at:new Date().toISOString(),format:'pptx',author:context.browserModel,reviewer:final?.model,passed:r.passed,calls:final?.calls??0,tokens:final?.tokens??0,durationMs:Date.now()-started,
+          correctedCount: r.passed ? r.correctedIssues.length : 0, unresolvedCount: r.issues.length,
+          minorCount: r.passed ? final?.minorNotes?.length ?? 0 : 0,
           edits:final?.corrections.length??0,checks:r.attempts?.length??1,peers:related.length,backup:final?.fallback?.reason,costCeiling:final?.costCeiling});
       }
       stage='write';

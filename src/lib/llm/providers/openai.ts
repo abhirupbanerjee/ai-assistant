@@ -202,6 +202,7 @@ export async function streamOpenAICompletion(
   model: string,
   messages: any[],
   options?: {
+    preserveToolEndpoint?: boolean;
     temperature?: number;
     maxTokens?: number;
     tools?: any[];

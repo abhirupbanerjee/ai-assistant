@@ -46,9 +46,12 @@ export function remember(file: Peer) {
   if (pending) pending.file = file;
 }
 
-export function facts(text: string): Fact[] {
+export function facts(text: string, issues?: string[]): Fact[] {
   // Only isolated labelled scalars and two-column rows are comparable without interpretation.
   // Preserve period, entity and scenario in the label. Repeated labels are ambiguous.
+  // Distinct table rows can belong to different sheets or scenarios.
+  // Compare direct "label: value" statements separately from table cells.
+  const statements = new Map<string, string>();
   const found = new Map<string, string | null>();
   for (const line of text.split(/\r?\n/)) {
     const s = line.replace(/^\s*[-#•]+\s+|^\s*\||\|\s*$|\*\*/g, '').trim();
@@ -63,6 +66,20 @@ export function facts(text: string): Fact[] {
     const n = Number(m[3].replaceAll(',', ''));
     if (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER) continue;
     const value = m[2] + n + (m[4]?.toUpperCase() ?? '');
+    if (issues && /[:=]/.test(s)) {
+      const prior = statements.get(label);
+      if (prior && prior !== value)
+        issues.push(
+          'Conflicting values for ' +
+            label +
+            ' (' +
+            prior +
+            ' vs ' +
+            value +
+            '). Check the period, scenario and source.',
+        );
+      statements.set(label, value);
+    }
     found.set(label, found.has(label) && found.get(label) !== value ? null : value);
   }
   return [...found].flatMap(([label, value]) => (value === null ? [] : [{ label, value }]));
@@ -79,8 +96,14 @@ export function conflicts(current: Fact[], others: Peer[]) {
         );
     }
   }
-  return [...problems].slice(0, 12);
+  return [...problems];
 }
-export function peer(format: Format, digest: string, text: string, visible: Fact[] = []): Peer {
-  return { format, digest, facts: [...facts(text), ...visible].slice(0, 160), excerpt: text.slice(0, 2400) };
+export function peer(
+  format: Format,
+  digest: string,
+  text: string,
+  visible: Fact[] = [],
+  issues?: string[],
+): Peer {
+  return { format, digest, facts: [...facts(text, issues), ...visible], excerpt: text.slice(0, 2400) };
 }

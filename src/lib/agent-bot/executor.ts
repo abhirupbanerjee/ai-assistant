@@ -27,7 +27,7 @@ import {
 import { generateResponseWithTools } from '@/lib/openai';
 import { performRAGRetrieval } from '@/lib/streaming';
 import { selectBestModel, isAutoSentinel } from '@/lib/auto-model-selector';
-import { getSkillById } from '@/lib/db/compat/skills';
+import { getSkillById, skillInScope } from '@/lib/db/compat/skills';
 import { getToolDefinitions, AVAILABLE_TOOLS, isToolEnabled } from '@/lib/tools';
 import { generateOutput as generateOutputFile } from './output-generator';
 import { getUploadedFile, removeUploadedFile, moveUploadedFileToPermanent } from './uploaded-files';
@@ -125,7 +125,7 @@ export async function buildSystemPrompt(version: AgentBotVersionWithRelations): 
   // Add prompts from linked skills
   for (const skillId of version.skill_ids) {
     const skill = await getSkillById(skillId);
-    if (skill && skill.prompt_content) {
+    if (skill?.is_active && skill.prompt_content && await skillInScope(skill, version.category_ids ?? [])) {
       parts.push(skill.prompt_content);
     }
   }

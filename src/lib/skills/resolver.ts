@@ -14,7 +14,7 @@ import {
   getSkillsByTrigger,
   getIndexSkillsForCategories,
   getKeywordSkills,
-  getCategoriesForSkill,
+  skillInScope,
 } from '../db/compat/skills';
 import type { Skill, ResolvedSkills, ForceMode, DataSourceFilter } from './types';
 
@@ -169,7 +169,7 @@ export async function resolveSkills(
   // 1. Get "always" trigger skills (core prompts)
   const alwaysSkills = await getSkillsByTrigger('always');
   for (const skill of alwaysSkills) {
-    if (!seenIds.has(skill.id)) {
+    if (!seenIds.has(skill.id) && await skillInScope(skill, categoryIds)) {
       seenIds.add(skill.id);
       activatedSkills.push(skill);
       activatedBy.always.push(skill.name);
@@ -206,22 +206,7 @@ export async function resolveSkills(
     // Check pattern match (keyword or regex based on match_type)
     if (!matchesPattern(skill, userMessage)) continue;
 
-    // Check category restriction
-    if (skill.category_restricted && categoryIds.length > 0) {
-      const skillCategories = await getCategoriesForSkill(skill.id);
-      const skillCategoryIds = skillCategories.map(c => c.id);
-      const hasMatchingCategory = categoryIds.some(id => skillCategoryIds.includes(id));
-
-      if (!hasMatchingCategory) {
-        // Keyword matched but category doesn't - skip this skill
-        if (settings.debugMode) {
-          console.log(
-            `[Skills] Skipping "${skill.name}" - keyword matched but category restriction not met`
-          );
-        }
-        continue;
-      }
-    }
+    if (!(await skillInScope(skill, categoryIds))) continue;
 
     seenIds.add(skill.id);
     activatedSkills.push(skill);

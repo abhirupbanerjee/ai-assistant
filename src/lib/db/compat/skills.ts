@@ -128,7 +128,19 @@ export async function getSkillById(id: number): Promise<SkillWithCategories | nu
   return { ...mapPgSkillRow(row as unknown as PgSkillRow), categories };
 }
 
-export async function getSkillsByIds(ids: number[]): Promise<Skill[]> {
+// Match the planner catalog even when there is no selected category. Filter before
+// routing or loading prompts so a skill ID cannot bypass the configured scope.
+export async function skillInScope(
+  skill: Pick<Skill, 'id' | 'category_restricted'> & { categories?: { id: number }[] },
+  categoryIds: readonly number[],
+): Promise<boolean> {
+  if (!skill.category_restricted) return true;
+  if (!categoryIds.length) return false;
+  const linked = skill.categories ?? await getCategoriesForSkill(skill.id);
+  return linked.some(category => categoryIds.includes(category.id));
+}
+
+export async function getSkillsByIds(ids: number[], categoryIds: number[] = []): Promise<Skill[]> {
   if (ids.length === 0) return [];
   const db = await getDb();
   const rows = await db
@@ -137,7 +149,9 @@ export async function getSkillsByIds(ids: number[]): Promise<Skill[]> {
     .where('id', 'in', ids)
     .where('is_active', '=', 1)
     .execute();
-  return rows.map(r => mapPgSkillRow(r as unknown as PgSkillRow));
+  const skills = rows.map(r => mapPgSkillRow(r as unknown as PgSkillRow));
+  const allowed = await Promise.all(skills.map(skill => skillInScope(skill, categoryIds)));
+  return skills.filter((_, index) => allowed[index]);
 }
 
 export async function getSkillCatalogForPlanner(categoryIds: number[]): Promise<{
@@ -276,14 +290,14 @@ export async function getCategoriesForSkill(skillId: number): Promise<{ id: numb
     .execute() as Promise<{ id: number; name: string }[]>;
 }
 
-export async function wouldToolSkillMatch(toolName: string, message: string): Promise<boolean> {
+export async function wouldToolSkillMatch(toolName: string, message: string, categoryIds: number[] = []): Promise<boolean> {
   const skills = await getSkillsByTool(toolName);
   if (skills.length === 0) return false;
 
   const messageLower = message.toLowerCase();
 
   for (const skill of skills) {
-    if (!skill.trigger_value) continue;
+    if (!skill.trigger_value || !(await skillInScope(skill, categoryIds))) continue;
     const patterns = skill.trigger_value.split(',').map(p => p.trim());
 
     if (skill.match_type === 'regex') {

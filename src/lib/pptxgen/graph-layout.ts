@@ -13,6 +13,29 @@ const {workerData,parentPort}=require('node:worker_threads')
 const ELK=require(workerData.modulePath)
 new ELK().layout(workerData.graph).then(result=>parentPort.postMessage(result))
 `;
+// Remove DFS return edges only from the ranking input. ELK's automatic
+// cycle breaking can otherwise put the entry halfway through the process.
+// The native router below receives the full, unmodified graph.
+export function rankingEdges(spec: Graph) {
+  const active = new Set<string>(),
+    seen = new Set<string>(),
+    returns = new Set<Graph['edges'][number]>();
+  function visit(id: string) {
+    if (seen.has(id)) return;
+    seen.add(id);
+    active.add(id);
+    for (const edge of spec.edges) {
+      if (edge.from !== id) continue;
+      if (active.has(edge.to)) returns.add(edge);
+      else visit(edge.to);
+    }
+    active.delete(id);
+  }
+  for (const n of spec.nodes) if (!spec.edges.some((e) => e.to === n.id)) visit(n.id);
+  for (const n of spec.nodes) if (n.role === 'input') visit(n.id);
+  for (const n of spec.nodes) visit(n.id);
+  return spec.edges.filter((e) => !returns.has(e));
+}
 async function layout(spec: Graph, signal: AbortSignal) {
   signal.throwIfAborted();
   const graph = {
@@ -24,7 +47,7 @@ async function layout(spec: Graph, signal: AbortSignal) {
       'elk.layered.spacing.nodeNodeBetweenLayers': spec.edges.some((e) => e.label) ? '97' : '52',
     },
     children: spec.nodes.map((_, i) => ({ id: 'n' + i, width: 130, height: 66 })),
-    edges: spec.edges.map((e, i) => ({
+    edges: rankingEdges(spec).map((e, i) => ({
       id: 'w' + i,
       sources: ['n' + spec.nodes.findIndex((n) => n.id === e.from)],
       targets: ['n' + spec.nodes.findIndex((n) => n.id === e.to)],

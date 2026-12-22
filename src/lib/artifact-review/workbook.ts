@@ -11,7 +11,7 @@ function number(value: unknown): number {
 const addr = /^[A-Y][1-9]\d{0,3}$/;
 // No eval, external references or workbook macros. Evaluate only the supported
 // subset. Excel still owns the live formulas when the user opens the workbook.
-export function calculate(book: ExcelJS.Workbook) {
+export function calculate(book: ExcelJS.Workbook, repairs?: string[]) {
   const cache = new Map<string, number>(),
     active = new Set<string>(),
     issues: string[] = [];
@@ -159,6 +159,24 @@ export function calculate(book: ExcelJS.Workbook) {
         if (!c.formula) return;
         try {
           const result = resolve(ws, c.address);
+          const cached = c.result;
+          if (
+            cached != null &&
+            (typeof cached !== 'number' ||
+              Math.abs(cached - result) >
+                Number.EPSILON * Math.max(1, Math.abs(result), Math.abs(cached)) * 4)
+          ) {
+            repairs?.push(
+              ws.name +
+                '!' +
+                c.address +
+                ' cached result changed from ' +
+                String(cached) +
+                ' to ' +
+                result +
+                '.',
+            );
+          }
           c.value = { formula: c.formula, result };
         } catch {
           issues.push(
@@ -222,7 +240,7 @@ export async function prepareWorkbook(bytes: Buffer, sheets: SheetDefinition[], 
             continue;
           if (correct) {
             cell.value = { formula: formula(r) };
-            repairs.push(ws.name + '!' + cell.address + ' missing formula');
+            repairs.push(ws.name + '!' + cell.address + ' missing formula replaced with =' + formula(r));
           } else issues.push('Missing formula at ' + ws.name + '!' + cell.address);
         }
       }
@@ -265,13 +283,15 @@ export async function prepareWorkbook(bytes: Buffer, sheets: SheetDefinition[], 
           definition.rows[r - 2][col - 1] == null &&
           Number(c.formula.match(/(\d+)\)$/)?.[1]) < r - 1
         ) {
+          repairs.push(
+            ws.name + '!' + c.address + ' total range changed from =' + c.formula + ' to =' + formula,
+          );
           c.value = { formula };
-          repairs.push(ws.name + '!' + c.address + ' total range');
         } else issues.push('Confirm the total range in ' + ws.name + '!' + c.address);
       }
     });
   }
-  issues.push(...calculate(book));
+  issues.push(...calculate(book, repairs));
   const lines: string[] = [],
     computed: string[] = [];
   for (const ws of book.worksheets) {

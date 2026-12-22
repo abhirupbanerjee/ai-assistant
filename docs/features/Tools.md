@@ -14,6 +14,16 @@ For example, add a policy skill that says “Give the effective date, quote the 
 
 See [skill fields](../../src/lib/skills/types.ts), [resolution](../../src/lib/skills/resolver.ts) and [seed definitions](../../src/lib/skills/seed.ts). Use `npm run eval:routing:mock` for offline routing checks. Live evaluations can call paid services.
 
+## Chat tool selection and prompt cost
+
+Chat and workspace requests start with the registry after authorization, provider limits, routing and exclusions. The [selector](../../src/lib/chat-tool-selection.ts) can narrow a clear first request to a stable set of tools in registry order. For example, a chart request offers the chart generator and a local fallback. A knowledge request retains clarification. Naming both `kb_search` and `kb_read` avoids a competing inventory call. If the model needs more capabilities, `load_additional_tools` restores the same permitted catalog once for the rest of that turn. This costs a model round trip. It cannot enable an excluded capability.
+
+A standalone “Do not use tools.” instruction omits tool definitions, including the fallback. Search and retrieval performed by the app before model generation have separate controls. Mixed requests, categories, history-dependent requests, active browser sessions, projects, attachments and delegated work keep their existing routing unless the user explicitly disables tools in chat. The selector does not change tool permissions, provider cache settings or tool execution limits. Set `CHAT_TOOL_SELECTION=off` in the app environment to restore the previous behavior.
+
+When evaluating a change, compare the same questions, model, tools, effort and starting cache state. Record input, reads, writes, outputs, cost, tool arguments, number of model rounds and latency. Test both a fresh prompt and a follow-up. A short prompt may have fewer cache hits and still cost less. Run the selector, tool loop, request budget, cache and provider tests before release.
+
+Keep reusable rules in one place. Reserve global instructions for behavior shared by all requests. Keep task-specific examples in keyword or category skills. The [skill resolver](../../src/lib/skills/resolver.ts) skips a whole prompt when its estimated tokens exceed the remaining budget, while tool routing and source filters can still match. Verify inclusion in the skill preview and check overlapping matches before editing a production skill. Shorten repeated examples before changing mandatory instructions, compliance sections or output requirements. Tool descriptions are also used by the autonomous planner. Preserve admin overrides and verify both planning and execution when shortening them.
+
 ## Find a tool
 
 The [registry](../../src/lib/tools.ts) holds the built-in definitions, safety metadata and model requirements. [Implementations](../../src/lib/tools/) define inputs and output handling. Connector and MCP discovery can expand the available set. The model may see only a subset for the current request.

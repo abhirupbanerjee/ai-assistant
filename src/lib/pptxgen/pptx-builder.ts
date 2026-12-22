@@ -70,7 +70,7 @@ export class PptxBuilder {
               const raw=await generateImageBuffer(args);
               if(raw.success && !raw.error && raw.provider!=='ascii'){
                 const {reviewImage}=await import('../artifact-review/media');
-                const {candidate,review:check}=await reviewImage(raw,args,generateImageBuffer);
+                const {candidate,review:check}=await reviewImage(raw,args,generateImageBuffer,true);
                 if(check.passed){
                   imageSlides++;
                   return candidate.buffer;

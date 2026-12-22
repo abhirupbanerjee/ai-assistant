@@ -33,21 +33,48 @@ export interface MdResult {
 
 // ============ MD Builder ============
 
-/**
- * Generate a Markdown document with metadata at the end
- */
+// Preserve authored headings and fenced examples while closing outline gaps.
+export function normalizeMarkdown(title: string, content: string) {
+  const source = content.replace(/^\uFEFF/, '');
+  const first = /^(?:[ \t]*\r?\n)* {0,3}#[ \t]+([^\r\n]+)(?:\r?\n|$)/.exec(source);
+  const heading = first?.[1].replace(/[ \t]+#+[ \t]*$/, '').trim() || title.trim();
+  const body = first ? source.slice(first[0].length).replace(/^(?:[ \t]*\r?\n)+/, '') : source;
+  let fence = '',
+    leading = true;
+  const stack: number[] = [];
+  const out: string[] = [];
+  const newline = source.includes('\r\n') ? '\r\n' : '\n';
+  for (const line of body.split(/\r?\n/)) {
+    if (fence) {
+      if (new RegExp('^ {0,3}' + fence[0] + '{' + fence.length + ',}\\s*$').test(line)) fence = '';
+      out.push(line);
+      continue;
+    }
+    const mark = /^ {0,3}(\x60{3,}|~{3,})/.exec(line);
+    if (mark) fence = mark[1];
+    const m = /^( {0,3})(#{1,6})([ \t]+)(\S.*)$/.exec(line);
+    if (!m) {
+      if (leading && !line.trim()) continue;
+      leading = false;
+      out.push(line);
+      continue;
+    }
+    if (leading && m[2] === '#' && m[4].trim().toLowerCase() === heading.toLowerCase()) continue;
+    leading = false;
+    // Preserve sibling depth after closing a gap (H1,H3,H4,H3 -> H1,H2,H3,H2).
+    while (stack.length && stack[stack.length - 1] >= m[2].length) stack.pop();
+    stack.push(m[2].length);
+    out.push(m[1] + '#'.repeat(Math.min(6, 1 + stack.length)) + m[3] + m[4]);
+  }
+  return '# ' + heading + newline + newline + out.join(newline);
+}
+
 export async function generateMd(options: MdOptions): Promise<MdResult> {
   const { title, content, branding, disclaimerConfig, metadata } = options;
   const lines: string[] = [];
 
-  // Add title as H1
-  lines.push(`# ${title}`);
-  lines.push('');
-
-  // Add content (already markdown, pass through as-is)
-  const first = /^\s*#\s+([^\r\n]+)(?:\r?\n|$)/.exec(content);
-  lines.push(first?.[1].trim().toLowerCase() === title.trim().toLowerCase()
-    ? content.slice(first[0].length).trimStart() : content);
+  // A file label may differ from the document's authored heading.
+  lines.push(normalizeMarkdown(title, content));
 
   // Add metadata section at the end if branding is enabled
   if (branding.enabled) {

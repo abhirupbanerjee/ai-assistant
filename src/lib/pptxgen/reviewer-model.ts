@@ -44,14 +44,21 @@ export function visualBackup<T extends { id: string }>(
   return proven.find((m) => m.id === preferred) ?? proven[0];
 }
 
+// Reasoning and JSON share the completion limit. Reserve headroom on large
+// visual reviews without increasing the cap on single-file checks.
+export function reviewBudget(stage: string, input: number, output: number) {
+  return Math.min(output, stage === 'presentation-review' && input >= 32768 ? 8192 : 4096);
+}
+
 export function presentationReviewer(
-  config: Partial<PptxGenConfig>,
+  config: Partial<PptxGenConfig> & { cycles?: number },
   author?: string,
   independent = false,
   stage = 'presentation-review',
 ): ReviewOptions | undefined {
   if (config.reviewEnabled === false) return;
   return {
+    cycles: config.cycles,
     autoCorrect: config.autoCorrect !== false,
     async resolve() {
       const { getEligibleFallbackModels, fallbackCost } = await import('../llm-fallback');
@@ -63,7 +70,7 @@ export function presentationReviewer(
           priced: fallbackCost(m) !== null,
           ceiling: fallbackCost(m) === null ? undefined : Math.max(m.inputCostPer1M!, m.outputCostPer1M!),
           maxInputTokens: m.maxInputTokens ?? 32768,
-          maxOutputTokens: m.maxOutputTokens ?? 4096,
+          maxOutputTokens: reviewBudget(stage, m.maxInputTokens ?? 32768, m.maxOutputTokens ?? 4096),
         })),
         config.reviewerModel,
         settings.universalFallback,
@@ -109,7 +116,7 @@ export function presentationReviewer(
             ? undefined
             : Math.max(backup.inputCostPer1M!, backup.outputCostPer1M!),
         maxInputTokens: backup.maxInputTokens ?? 32768,
-        maxOutputTokens: backup.maxOutputTokens ?? 4096,
+        maxOutputTokens: reviewBudget(stage, backup.maxInputTokens ?? 32768, backup.maxOutputTokens ?? 4096),
       };
     },
     async complete(model, input) {
@@ -142,7 +149,7 @@ export function presentationReviewer(
           undefined,
           undefined,
           undefined,
-          Math.min(4096, model.maxOutputTokens),
+          reviewBudget(stage, model.maxInputTokens, model.maxOutputTokens),
           45000,
           stage,
         ),
@@ -157,7 +164,25 @@ export function presentationReviewer(
           credentialId: credential.credentialId,
           metadata: { stage },
         });
-      return result;
+      const usage = result.usage as { completion_tokens?: number; output_tokens?: number } | undefined;
+      const output = usage?.completion_tokens ?? usage?.output_tokens;
+      if (
+        !result.content?.trim() ||
+        result.finishReason === 'length' ||
+        result.finishReason === 'content_filter'
+      ) {
+        console.warn('[ArtifactReview] completion diagnostics', {
+          stage,
+          model: model.id,
+          reason: ['length', 'stop', 'content_filter'].includes(result.finishReason ?? '')
+            ? result.finishReason
+            : 'unknown',
+          output,
+          limit: model.maxOutputTokens,
+          reasoningPresent: !!result.thinkingContent,
+        });
+      }
+      return { content: result.content, tokens_used: result.tokens_used, finishReason: result.finishReason };
     },
   };
 }

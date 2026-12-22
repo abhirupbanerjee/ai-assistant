@@ -3,7 +3,16 @@ import { getRequestContext } from '../request-context';
 
 export async function getPolicy(): Promise<Policy> {
   const { getSetting } = await import('../db/compat/config');
-  return policySchema.parse((await getSetting('artifact-review')) ?? {});
+  return readPolicy(await getSetting('artifact-review'));
+}
+
+export function readPolicy(value: unknown) {
+  // Previous installations may still have the retired cosmetic threshold.
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const { minorLimit: _retired, ...settings } = value as Record<string, unknown>;
+    return policySchema.parse(settings);
+  }
+  return policySchema.parse(value ?? {});
 }
 
 export function deckSettings<
@@ -16,6 +25,7 @@ export function deckSettings<
 >(legacy: T, policy: Policy) {
   return {
     ...legacy,
+    cycles: policy.cycles,
     reviewEnabled: policy.enabled && legacy.reviewEnabled !== false,
     autoCorrect: policy.autoCorrect && policy.cycles > 0 && legacy.autoCorrect !== false,
     reviewerModel: policy.reviewers.pptx ?? legacy.reviewerModel,

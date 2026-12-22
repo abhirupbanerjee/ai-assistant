@@ -1,3 +1,5 @@
+import { rankingEdges } from './graph-layout';
+import { crossingCount } from './routing';
 import { presentationFeatures } from './features';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -287,4 +289,82 @@ test('GLM gets one repair covering all slides with missing visible values', () =
   const bad = page({kind:'statement',refs:['returns'],text:'140 seats'});
   const input = {...story(bad,page(table),bad),evidenceMap:[row]};
   assert.throws(()=>storyboard(input),{affected:[1,3],message:/visible evidence.*slide 3/});
+});
+
+test('cyclic workflow keeps its entry and every editable return connector', async () => {
+  const flow: Block = {
+    kind: 'graph',
+    direction: 'right',
+    nodes: [
+      { id: 'entry', label: 'Return', role: 'input' },
+      { id: 'offer', label: 'Offer' },
+      { id: 'check', label: 'Accepted?' },
+      { id: 'end', label: 'Issue ticket' },
+    ],
+    edges: [
+      { from: 'entry', to: 'offer' },
+      { from: 'offer', to: 'check' },
+      { from: 'check', to: 'end' },
+      { from: 'check', to: 'offer' },
+    ],
+  };
+  assert.deepEqual(rankingEdges(flow), flow.edges.slice(0, 3));
+  const r = await generate(page(flow));
+  const wires = r.plan.pages[0].diagram!.wires;
+  assert.equal(wires.length, 4);
+  assert.equal(r.review.manifest![0].objects.filter((o) => o.kind === 'connector').length, 4);
+  assert.ok(wires[0].points[0].x < wires[0].points.at(-1)!.x);
+  assert.equal(concept('Close as unclaimed'), undefined);
+  assert.equal(concept('Issue ticket'), undefined);
+  const horizontal = {
+    ...wires[0],
+    points: [
+      { x: 0, y: 1 },
+      { x: 2, y: 1 },
+    ],
+  };
+  const vertical = {
+    ...wires[1],
+    points: [
+      { x: 1, y: 0 },
+      { x: 1, y: 2 },
+    ],
+  };
+  assert.equal(crossingCount([horizontal, vertical]), 1);
+  assert.equal(
+    crossingCount([
+      horizontal,
+      {
+        ...vertical,
+        points: [
+          { x: 2, y: 1 },
+          { x: 2, y: 2 },
+        ],
+      },
+    ]),
+    0,
+  );
+});
+
+test('two-way decision can return above the main path without crossing either exit', async () => {
+  const r = await generate(page({
+    kind: 'graph',
+    nodes: [
+      { id: 'a', label: 'Return seat', role: 'input' },
+      { id: 'b', label: 'Offer seat' },
+      { id: 'c', label: 'Payment received?', role: 'decision' },
+      { id: 'd', label: 'Issue ticket' },
+      { id: 'e', label: 'Close unclaimed' },
+    ],
+    edges: [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+      { from: 'c', to: 'd', label: 'Yes' },
+      { from: 'c', to: 'b', label: 'Retry' },
+      { from: 'c', to: 'e', label: 'Stop' },
+    ],
+  }));
+  const wires = r.plan.pages[0].diagram!.wires;
+  assert.equal(wires.length, 5);
+  assert.equal(crossingCount(wires), 0);
 });

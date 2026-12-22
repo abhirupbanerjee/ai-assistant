@@ -2,10 +2,11 @@ import type { ImageBufferResult } from '../image-gen/provider-factory';
 import type { ImageGenToolArgs } from '@/types/image-gen';
 import type { ChartGenToolArgs } from '@/types/chart-gen';
 import type { ChartType } from '@/types/data-sources';
+import { getRequestContext } from '../request-context';
 import { review } from './agent';
 import { browserView } from './render';
 
-export async function imageInspection(item: ImageBufferResult, args: ImageGenToolArgs) {
+export async function imageInspection(item: ImageBufferResult, args: ImageGenToolArgs, embedded = false) {
   const sharp = (await import('sharp')).default;
   const image = sharp(item.buffer, { limitInputPixels: 36000000, failOn: 'warning' });
   const { width, height } = await image.metadata();
@@ -26,12 +27,18 @@ export async function imageInspection(item: ImageBufferResult, args: ImageGenToo
     .toBuffer();
   return {
     text: width + ' × ' + height,
-    source: JSON.stringify({
-      prompt: args.prompt,
-      style: args.style,
-      aspectRatio: args.aspectRatio,
-      resolution: args.resolution,
-    }),
+    // A slide image has its own brief. For a standalone image the request
+    // is already in the review envelope. Do not promote generator defaults
+    // (e.g. print resolution or border treatments) to acceptance criteria.
+    source:
+      !embedded && getRequestContext().userMessage?.trim()
+        ? undefined
+        : JSON.stringify({
+            prompt: args.prompt,
+            style: args.style,
+            aspectRatio: args.aspectRatio,
+            resolution: args.resolution,
+          }),
     issues,
     images: [preview.toString('base64')],
   };
@@ -40,13 +47,14 @@ export async function reviewImage(
   original: ImageBufferResult,
   args: ImageGenToolArgs,
   generate: (a: ImageGenToolArgs) => Promise<ImageBufferResult>,
+  embedded = false,
 ) {
   return review({
     format: 'image',
     original,
     author: original.model,
     title: 'Generated image',
-    inspect: (item) => imageInspection(item, args),
+    inspect: (item) => imageInspection(item, args, embedded),
     repair: async (_, edits, signal) => {
       if (edits.length !== 1 || edits[0].op !== 'regenerate' || original.provider === 'ascii') throw Error();
       const instruction = edits[0].instruction;

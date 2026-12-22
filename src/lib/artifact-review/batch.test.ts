@@ -38,6 +38,10 @@ test('final set checks registered receipts, drafts, duplicate use of a peer and 
   assert.match(checkDeliveredSet(outputs, [book]), /could not/);
   assert.match(checkDeliveredSet([outputs[1], outputs[1]], [book, memo]), /could not/);
   assert.match(checkDeliveredSet(outputs, [book, peer('md', 'b', 'Seats returned: 59')]), /Conflicting/);
+  assert.match(
+    checkDeliveredSet(outputs, [book, peer('md', 'b', 'Seats returned: 59')]),
+    /seats returned.*60 vs 59/,
+  );
   outputs[1].review.passed = false;
   assert.match(checkDeliveredSet(outputs, [book, memo]), /could not/);
 });

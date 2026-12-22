@@ -640,6 +640,7 @@ async function executeSingleTask(
     // Quality check
     let checkResult: Awaited<ReturnType<typeof checkTaskQuality>> | undefined;
     let artifactSaved=false, reviewTokens=0, reviewCalls=0;
+    const reviewReports: string[] = [];
     if (success) {
       orchestratorCallbacks?.onTaskChecking?.(task);
       for(const {tool,raw} of receipts){
@@ -651,8 +652,12 @@ async function executeSingleTask(
           reviewTokens+=report.tokens??0;
           reviewCalls+=report.calls??0;
           const checked=await checkTaskQuality({...task,type:tool,tool_name:tool},raw,modelConfig);
+          if (checked.notes) reviewReports.push(checked.notes);
           if(!checkResult||checked.status==='needs_review')checkResult=checked;
         }catch{ /* Invalid tool receipts cannot approve an artifact. */ }
+      }
+      if (reviewReports.length) {
+        subagentResult.content += '\n\n' + reviewReports.join('\n\n');
       }
       checkResult??=await checkTaskQuality(task, subagentResult.content, modelConfig);
     }
@@ -975,7 +980,7 @@ export async function createAndExecuteAutonomousPlan(
             return cat ? [cat.id] : [];
           })()
         : [];
-      const toolDefs = await getToolDefinitions(categoryIds);
+      const toolDefs = await getToolDefinitions(categoryIds, 'planner');
       availableTools = toolDefs.map(t => ({
         name: t.function.name,
         description: t.function.description || '',

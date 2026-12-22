@@ -1,8 +1,9 @@
+import { checkTaskQuality } from '../agent/checker';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import PDFDocument from 'pdfkit';
 import { createHash } from 'node:crypto';
-import { chooseReviewer, presentationReviewer, visualBackup } from './reviewer-model';
+import { reviewBudget, chooseReviewer, presentationReviewer, visualBackup } from './reviewer-model';
 import { reviewCandidate, type ReviewOptions } from './review-agent';
 import { applyReviewEdits, reviewResponse } from './review-edits';
 import type { Candidate } from './produce';
@@ -38,7 +39,7 @@ const heading = { op: 'heading', slide: 1, title: 'TRIAL' } as const;
 const clean = { checkedPages: [1], issues: [], edits: [] };
 const repair = {
   checkedPages: [1],
-  issues: [{ kind: 'format', message: 'Normalize case', page: 1 }],
+  issues: [{ kind: 'format', message: 'Required uppercase heading missing', page: 1 }],
   edits: [heading],
 };
 const options = (complete: ReviewOptions['complete']): ReviewOptions => ({
@@ -195,7 +196,7 @@ test('failed recheck or failed technical validation rolls back, review-only reta
     assert.equal(result, original);
     assert.equal(result.review.finalReview?.status, 'failed');
     assert.equal(result.review.finalReview?.corrections.length, 0);
-    assert.match(result.review.issues[0], /Normalize case/);
+    assert.match(result.review.issues[0], /Required uppercase heading missing/);
     assert.equal(builds, mode === 'review-only' ? 0 : 1);
     assert.equal(calls, mode === 'recheck' ? 2 : 1);
   }
@@ -384,5 +385,243 @@ test('a later invalid response cannot erase an earlier defect or switch to a cle
   const out = await reviewCandidate(story, await candidate('trial', 6), r, unexpected, signal);
   assert.equal(switches, 0);
   assert.equal(out.review.passed, false);
-  assert.match(out.review.issues.join(), /Normalize case/);
+  assert.match(out.review.issues.join(), /Required uppercase heading missing/);
+});
+
+test('review completion headroom respects model limits and document type', () => {
+  assert.equal(reviewBudget('presentation-review', 64000, 512000), 8192);
+  assert.equal(reviewBudget('presentation-review', 64000, 2048), 2048);
+  assert.equal(reviewBudget('presentation-review', 16384, 16000), 4096);
+  assert.equal(reviewBudget('artifact-review-html', 64000, 16000), 4096);
+});
+
+test('output exhaustion restarts review once, never overriding a finding or filter', async () => {
+  for (const mode of ['empty', 'clean', 'finding', 'content_filter']) {
+    const seen: string[] = [];
+    const reviewer = options(async (m) => {
+      seen.push(m.id);
+      if (m.id === 'alternate') return answer(clean);
+      return {
+        ...answer(mode === 'finding' ? repair : clean),
+        ...(mode === 'empty' ? { content: null } : {}),
+        finishReason: mode === 'content_filter' ? mode : 'length',
+      };
+    });
+    reviewer.backup = async () => ({ id: 'alternate', maxInputTokens: 64000, maxOutputTokens: 4096 });
+    const out = await reviewCandidate(story, await candidate(), reviewer, unexpected, signal);
+    const retry = mode === 'clean' || mode === 'empty';
+    assert.equal(out.review.passed, retry);
+    assert.equal(seen.length, retry ? 2 : 1);
+    if (retry) assert.equal(out.review.finalReview?.fallback?.reason, 'output_limit');
+  }
+});
+
+test('preliminary concerns reach the final reviewer before sign-off', async () => {
+  const deck = await candidate();
+  deck.review.warnings.push('Check repeated layout.');
+  let advisories: string[] = [];
+  const reviewer = options(async (_, input) => {
+    advisories = JSON.parse(input.data.slice(input.data.indexOf('\n') + 1)).advisories;
+    return answer({ ...repair, edits: [] });
+  });
+  reviewer.advisories = ['Check the missing branch.'];
+  const out = await reviewCandidate(story, deck, reviewer, unexpected, signal);
+  assert.deepEqual(advisories, ['Check the missing branch.', 'Check repeated layout.']);
+  assert.equal(out.review.passed, false);
+});
+
+test('cosmetic findings across the deck cannot hide material issues or failed rendering', async () => {
+  const small = { page: 1, kind: 'alignment', area: 'heading' };
+  for (const mode of ['permit', 'strict', 'two batches', 'issue', 'render', 'bad page']) {
+    const original = await candidate('Trial', mode === 'two batches' ? 6 : 1);
+    if (mode === 'render') original.review.checks!.render = 'failed';
+    const reviewer = options(async (_, input) => {
+      const pages = input.data.split('\n')[0].match(/\d+/g)!.map(Number);
+      return answer({
+        checkedPages: pages,
+        issues: mode === 'issue' ? repair.issues : [],
+        minor: [{ ...small, page: mode === 'bad page' ? 2 : pages[0] }],
+        edits: [],
+      });
+    });
+    reviewer.autoCorrect = mode !== 'strict';
+    const out = await reviewCandidate(story, original, reviewer, unexpected, signal);
+    assert.equal(out.review.passed, ['permit', 'strict', 'two batches'].includes(mode), mode);
+    if (mode === 'permit') {
+      assert.ok(releasable(out.review, out.review.digest));
+      assert.deepEqual(out.review.finalReview?.minorNotes, ['Slide 1 · heading · slight misalignment']);
+    }
+    if (mode === 'two batches') assert.equal(out.review.finalReview?.calls, 2);
+  }
+});
+
+test('PowerPoint respects two configured self-corrections and rechecks each rebuilt deck', async () => {
+  const seen: string[] = [];
+  const reviewer = options(async (_, input) => {
+    const title = JSON.parse(input.data.slice(input.data.indexOf('\n') + 1)).slides[0].title;
+    seen.push(title);
+    if (seen.length === 1) return answer(repair);
+    if (seen.length === 2)
+      return answer({
+        ...clean,
+        issues: [{ page: 1, kind: 'format', message: 'Heading obscures required content' }],
+        edits: [{ ...heading, title: 'trial' }],
+      });
+    assert.match(input.system, /Verification only/);
+    return answer({ ...clean, minor: [{ page: 1, kind: 'spacing' }] });
+  });
+  reviewer.cycles = 2;
+  const out = await reviewCandidate(
+    story,
+    await candidate(),
+    reviewer,
+    (s) => candidate(s.slides[0].title),
+    signal,
+  );
+  assert.deepEqual(seen, ['Trial', 'TRIAL', 'trial']);
+  assert.equal(out.buffer.toString(), 'trial');
+  assert.ok(releasable(out.review, out.review.digest));
+  assert.equal(out.review.finalReview?.corrections.length, 2);
+  assert.deepEqual(out.review.finalReview?.minorNotes, ['Slide 1 · uneven spacing']);
+});
+
+test('a failed second recheck rolls back both edits and never releases unverified bytes', async () => {
+  let n = 0;
+  const reviewer = options(async () =>
+    answer(
+      ++n === 1
+        ? repair
+        : n === 2
+          ? { ...repair, edits: [{ ...heading, title: 'trial' }] }
+          : { ...repair, edits: [] },
+    ),
+  );
+  reviewer.cycles = 2;
+  const original = await candidate();
+  const out = await reviewCandidate(story, original, reviewer, (s) => candidate(s.slides[0].title), signal);
+  assert.equal(n, 3);
+  assert.equal(out, original);
+  assert.equal(out.review.passed, false);
+  assert.equal(out.review.finalReview?.corrections.length, 0);
+});
+
+test('any number of cosmetic findings passes with one check and no rebuild', async () => {
+  const minor = Array.from({ length: 31 }, () => ({ page: 1, kind: 'precision' }));
+  const out = await reviewCandidate(
+    story,
+    await candidate(),
+    options(async () => answer({ ...clean, minor, edits: [heading] })),
+    unexpected,
+    signal,
+  );
+  assert.equal(out.review.passed, true);
+  assert.equal(out.review.finalReview?.calls, 1);
+  assert.equal(out.review.finalReview?.minorNotes?.length, 31);
+  assert.deepEqual(out.review.finalReview?.corrections, []);
+});
+
+test('a clean verdict cannot erase preliminary factual discrepancies', async () => {
+  const reviewer = options(async () => answer(clean));
+  reviewer.dataIssues = ['Unverified turnover'];
+  const out = await reviewCandidate(story, await candidate(), reviewer, unexpected, signal);
+  assert.equal(out.review.passed, false);
+  assert.match(out.review.issues.join(' '), /Unverified turnover/);
+});
+
+test('calculated correction needs evidence on the re-rendered page and reports both values', async () => {
+  const data: Story = {
+    title: 'Totals',
+    slides: [
+      {
+        type: 'stats',
+        title: 'Totals',
+        stats: [{ label: 'Sold', value: '80%' }],
+        claims: [
+          {
+            label: 'Sold',
+            period: 'Trial',
+            unit: '%',
+            status: 'calculated',
+            operation: 'ratio',
+            inputs: [3, 4],
+            value: 80,
+            decimals: 1,
+          },
+        ],
+      },
+    ],
+  };
+  const first = {
+    checkedPages: [1],
+    issues: [{ kind: 'accuracy', page: 1, message: 'Sold should be 75%, not 80%.' }],
+    edits: [{ op: 'recalculate', slide: 1, claim: 0, stat: 0 }],
+  };
+  for (const confirmed of [true, false]) {
+    let n = 0;
+    const second = confirmed
+      ? { ...clean, resolutions: [{ id: 1, evidence: '3 of 4 now displays 75.0%' }] }
+      : clean;
+    const result = await reviewCandidate(
+      data,
+      await candidate('80%'),
+      options(async (_, input) => {
+        if (n) assert.match(input.data, /Sold should be/);
+        return answer(++n === 1 ? first : second);
+      }),
+      (s) => candidate(s.slides[0].stats![0].value),
+      signal,
+    );
+    assert.equal(n, 2);
+    assert.equal(result.review.passed, confirmed);
+    assert.equal(result.buffer.toString(), confirmed ? '75.0%' : '80%');
+    if (confirmed) {
+      assert.match(result.review.correctedIssues!.join(' '), /recalculated Sold from 80% to 75.0%/);
+      assert.match(result.review.correctedIssues!.join(' '), /3 of 4/);
+    } else assert.match(result.review.issues.join(' '), /Sold should be/);
+  }
+});
+
+test('a heading change cannot be used to dismiss an accuracy failure', async () => {
+  const first = {
+    ...repair,
+    issues: [{ kind: 'accuracy', page: 1, message: 'Returned seats disagree with source' }],
+  };
+  const out = await reviewCandidate(
+    story,
+    await candidate(),
+    options(async () => answer(first)),
+    unexpected,
+    signal,
+  );
+  assert.equal(out.review.passed, false);
+  assert.equal(out.review.finalReview?.calls, 1);
+  assert.match(out.review.issues.join(' '), /Returned seats disagree/);
+});
+
+test('an agent accepts cosmetic advisories and rejects unresolved saved findings without another model', async () => {
+  const result = await reviewCandidate(
+    story,
+    await candidate(),
+    options(async () => answer({ ...clean, minor: [{ page: 1, kind: 'spacing' }] })),
+    unexpected,
+    signal,
+  );
+  const review = result.review;
+  review.warnings.push('Check repeated layout.');
+  review.correctedIssues = ['Sold changed from 80% to 75%.'];
+  const task = { type: 'summarize', tool_name: 'pptx_gen' } as Parameters<typeof checkTaskQuality>[0];
+  const check = () =>
+    checkTaskQuality(
+      task,
+      JSON.stringify({ document: { id: 1, digest: review.digest, slideCount: 1 }, review }),
+      {} as Parameters<typeof checkTaskQuality>[2],
+    );
+  const accepted = await check();
+  assert.equal(accepted.status, 'approved');
+  assert.match(accepted.notes, /80% to 75%/);
+  review.finalReview!.unresolvedIssues = ['Incorrect reporting period'];
+  const draft = await check();
+  assert.equal(draft.status, 'needs_review');
+  assert.match(draft.notes, /Incorrect reporting period/);
+  assert.equal(draft.tokens_used, 0);
 });

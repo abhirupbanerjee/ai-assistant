@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { readPolicy } from './config';
 import { policySchema } from './settings';
 import { getRequestContext, runWithContextAsync } from '../request-context';
 
@@ -41,6 +42,10 @@ test('admin controls verify organization eligibility, reject incomplete saves an
   const save = (data: unknown) =>
     api.PUT(new Request('https://local.test', { method: 'PUT', body: JSON.stringify(data) }));
   assert.equal((await save({ enabled: false })).status, 400);
+  assert.deepEqual(readPolicy({ ...saved, minorLimit: 0 }), saved);
+  assert.equal((await save({ ...saved, minorLimit: 1 })).status, 400);
+  assert.equal((await save({ ...saved, cycles: 1 })).status, 200);
+  assert.equal((await (await api.GET()).json()).settings.cycles, 1);
   assert.equal((await save({ ...saved, reviewers: { docx: 'live', image: 'retired' } })).status, 400);
   assert.deepEqual(saved.reviewers, {});
   assert.equal((await save({ ...saved, reviewers: { docx: 'live', image: '' } })).status, 200);

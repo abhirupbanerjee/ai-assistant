@@ -1,3 +1,4 @@
+import { reviewNotices } from './artifact-review/notices';
 import { artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet } from './artifact-review/batch';
 import { withClaudeCache } from './anthropic-cache';
 import { clientCredentialId } from './provider-client-factory';
@@ -50,6 +51,7 @@ import {
 import { directPdfRequest, validDocumentReceipt } from './docgen/delivery';
 import { projectTrace, recordProjectUsage } from './projects/usage';
 import { projectLookupOnly, lookupTools } from './projects/grounding';
+import { EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools } from './chat-tool-selection';
 import { getToolDefinitions, TAVILY_TOOL_NAMES, executeTool, REQUEST_CLARIFICATION_TOOL } from './tools';
 import { resolveToolRouting } from './tool-routing';
 import { resolveSkills, determineToolChoice } from './skills/resolver';
@@ -1463,7 +1465,7 @@ export async function generateToolCompletion(
   maxTokens?: number,
   firstChunkTimeoutMsOverride?: number,
   stage?: string,
-): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; tokens_used: number; usage?: unknown; priorTokens?: number; thinkingContent?: string } & ToolCompletionStateCarrier> {
+): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; tokens_used: number; usage?: unknown; priorTokens?: number; thinkingContent?: string; finishReason?:string } & ToolCompletionStateCarrier> {
   const effectiveModel = modelSpec.model;
   const effectiveTemperature = getTemperatureForModel(effectiveModel, temperature ?? modelSpec.temperature);
   const effectiveMaxTokens = maxTokens ?? modelSpec.max_tokens ?? 4096;
@@ -1643,7 +1645,7 @@ export async function generateToolCompletion(
   );
 
   return {
-    usage: result.usage, priorTokens: result.priorTokens,
+    usage: result.usage, priorTokens: result.priorTokens, finishReason: result.finishReason,
     content: result.content,
     tool_calls: result.tool_calls,
     tokens_used: result.totalTokens,
@@ -1912,6 +1914,11 @@ export async function generateResponseWithTools(
   // Check if model supports tools, disable gracefully if not
   // Use DB-aware check so models added via admin UI (enabled_models) are recognized
   const modelSupportsTools = await isToolCapableModelFromDb(effectiveModel);
+  // Only end-user chat. Agent executors must keep their original tool contracts.
+  const selectForChat = accounting.category !== 'autonomous' && enableTools && modelSupportsTools &&
+    !getRequestContext().agentTask;
+  const textOnly = selectForChat && requestsNoTools(userMessage);
+  if (textOnly) enableTools = false;
   const effectiveEnableTools = enableTools && modelSupportsTools;
 
   if (enableTools && !modelSupportsTools) {
@@ -1947,6 +1954,7 @@ export async function generateResponseWithTools(
   else if (isDeck)
     systemPrompt +=
       '\nFor presentation research, target primary sources directly. Batch related URLs in web_extract. Use at most eight web calls including maps and crawls. Avoid broad crawls and repeat queries. Stop when the requested facts reconcile. Never guess source URLs. Reuse evidence on export retries and report gaps. Reserve calls for pptx_gen and any correction.';
+  if (isDeck) systemPrompt += '\nBefore exporting, reconcile each stated decision with the measurements and a single accountable owner. Show an explicit stop for empty queues and every branch outcome. Order workflow nodes from the entry through the main path, with returns last. Use consistent units and periods, two like inputs for a ratio and decimals 0 for integer counts. Avoid standalone decorative icons.';
   if (fileRequest.length)
     systemPrompt += '\nFor the requested file set, issue one tool call per file in a single batch. Generate a requested workbook first. Use identical labels, units and periods for matching facts. Include only requested outputs.';
   const browserContext = getRequestContext();
@@ -2093,6 +2101,7 @@ export async function generateResponseWithTools(
   // Check both legacy tool-routing and skills-based tool routing
   let toolChoice: 'auto' | 'required' | { type: 'function'; function: { name: string } } | undefined;
   let toolChoiceAppliedByRouting = false;
+  const routedTools = new Set<string>();
   // Map of tool name -> config override from skill-level tool_config_override
   const toolConfigOverrides = new Map<string, Record<string, unknown>>();
 
@@ -2114,6 +2123,7 @@ export async function generateResponseWithTools(
       );
 
       if (validMatches.length > 0) {
+        for (const match of validMatches) routedTools.add(match.toolName);
         // Recalculate tool choice based on valid matches only
         toolChoice = determineToolChoice(validMatches);
         toolChoiceAppliedByRouting = true;
@@ -2153,6 +2163,7 @@ export async function generateResponseWithTools(
       );
 
       if (validMatches.length > 0) {
+        for (const match of validMatches) routedTools.add(match.toolName);
         // Recalculate tool choice based on valid matches
         // Use same logic as skills-based routing for consistency
         const toolMatchesForChoice = validMatches.map(m => ({
@@ -2297,10 +2308,32 @@ export async function generateResponseWithTools(
   // struggle with meta-tools and context is already tight — kb_read degrades
   // gracefully by returning candidates + a plain-text ask hint instead.
   const hasKbTool = Boolean(tools?.some(t => t.function?.name?.startsWith('kb_')));
-  if ((enableClarification || hasKbTool) && modelSupportsTools && !isOllama) {
+  if (!textOnly && (enableClarification || hasKbTool) && modelSupportsTools && !isOllama) {
     tools = [...(tools || []), REQUEST_CLARIFICATION_TOOL];
   }
 
+  // Work on the already authorized provider-specific snapshot. Preserve specialist,
+  // ambiguous follow-up and multi-step contracts, including their existing narrowing.
+  let deferredTools: typeof tools;
+  const emptyContext = !context.trim() || context.trim() === 'No relevant documents found in the knowledge base.';
+  if (selectForChat && tools?.length && !isDeck && !directPdf && !fileRequest.length &&
+      !searchFirst && !research && !activeBrowser && !desktopOnly && !cloudInteractive &&
+      !browserContext.projectEvidence?.project && !browserContext.researchUrls &&
+      !categoryIds?.length && !images?.length && !enableClarification && !summaryContext &&
+      !conversationHistory.length && emptyContext && toolChoice !== 'required' &&
+      (!toolChoiceAppliedByRouting || routedTools.size > 0) &&
+      !excludeTools?.includes(EXPAND_CHAT_TOOLS)) {
+    if (typeof toolChoice === 'object') routedTools.add(toolChoice.function.name);
+    const selection = selectChatTools(userMessage, tools, routedTools);
+    if (selection) {
+      deferredTools = tools;
+      tools = selection.tools;
+      logger.debug('[Tools] Selected chat tools', {
+        profile: selection.profile, available: deferredTools.length, sent: tools.length,
+      });
+    }
+  }
+  const reduced = textOnly || !!deferredTools;
   // Budget the schemas actually sent, preserving room for history and retrieved sources.
   const toolSchemaTokens = estimateToolSchemaTokens(tools ?? []);
   const truncationResult = truncateContextToBudget(
@@ -2329,7 +2362,10 @@ export async function generateResponseWithTools(
   }
 
   // Format user message with proper context ordering (follow-up hint, summary, RAG)
-  const textContent = formatUserMessage(ctx, truncatedContext, userMessage)+reusedEvidence;
+  // Persisted history stores raw text. Match it on self-contained turns so the
+  // previous user block stays reusable. Never drop actual grounding or summaries.
+  const textContent = textOnly && emptyContext && !ctx.followUp.hint && !ctx.summary?.exists &&
+      !truncationResult.wasTruncated ? userMessage : formatUserMessage(ctx, truncatedContext, userMessage)+reusedEvidence;
 
   if (images && images.length > 0) {
     // Determine image handling strategy based on capabilities
@@ -2542,7 +2578,7 @@ export async function generateResponseWithTools(
       {
         model: getAnthropicModelId(effectiveModel),
         messages: anthropicMessages,
-        billing, conversation: !!tools?.length || anthropicMessages.length > 1,
+        billing, conversation: textOnly || !!tools?.length || anthropicMessages.length > 1,
         system: systemPrompt, stableSystem: accounting.stableSystem,
         max_tokens: effectiveMaxTokens,
         temperature: effectiveTemperature,
@@ -2627,6 +2663,7 @@ export async function generateResponseWithTools(
       effectiveModel,
       openaiMessages,
       {
+        preserveToolEndpoint: textOnly,
         temperature: effectiveTemperature,
         maxTokens: effectiveMaxTokens,
         tools: tools as any,
@@ -2673,6 +2710,7 @@ export async function generateResponseWithTools(
   // success, causing the summary to mention only the last artifact. The handoff
   // branch deliberately does NOT push here — it emits its own `handoff` SSE event
   // and sets only `terminalToolSucceeded`, mirroring this array staying empty.
+  const reviewMessages: string[] = [];
   let terminalToolResults: Array<{ toolName: string; parsedResult: Record<string, unknown> }> = [];
 
   // Collect tool execution results for compliance checking
@@ -2700,6 +2738,10 @@ export async function generateResponseWithTools(
       if (!call.id || batchIds.has(call.id) || !call.function.name || !args ||
           typeof args !== 'object' || Array.isArray(args)) {
         throw Object.assign(new Error('Invalid tool arguments. No tool in this batch ran.'),
+          { code: 'INVALID_TOOL_STREAM', outputStarted: true });
+      }
+      if (reduced && !tools?.some(t => t.function.name === call.function.name)) {
+        throw Object.assign(new Error('Requested tool outside the selected catalog. No tool in this batch ran.'),
           { code: 'INVALID_TOOL_STREAM', outputStarted: true });
       }
       batchIds.add(call.id);
@@ -2801,7 +2843,7 @@ export async function generateResponseWithTools(
               result = JSON.stringify({
                 ...parsed,
                 suggestion:
-                  'Correct the reported defect once. ' +
+                  'Call pptx_gen now, exactly once, with the repaired presentation. Do not answer in prose. ' +
                   (parsed.slide && (parsed.affected?.length ?? 1) === 1
                     ? 'Return the deck title and just the corrected slide in slides. Keep its title and ID. The server restores the other slides.'
                     : 'Return the full pptx_gen payload in original order. Copy unaffected slides verbatim.') +
@@ -2853,6 +2895,22 @@ export async function generateResponseWithTools(
             errorMsg = 'Tool execution failed';
           }
         } else {
+          // Include inline charts and diagrams even on non-terminal turns.
+          // Only expose notices attached to the bytes actually delivered.
+          const receipt = parsed.review;
+          if (parsed.success && toolName !== 'pptx_gen' && receipt?.digest &&
+              receipt.digest === (parsed.document?.digest ?? parsed.digest)) {
+            const raw = batch.ordered.find(call => call.id === toolCallId)?.function.arguments;
+            const format = raw && artifactFormat(toolName, raw);
+            if (format && format === receipt.format) {
+              const label = typeof parsed.document?.filename === 'string'
+                ? parsed.document.filename.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 90)
+                : format.toUpperCase();
+              const notices = reviewNotices(receipt.passed === true, receipt.issues ?? [],
+                receipt.correctedIssues ?? [], receipt.minorNotes ?? []);
+              if (notices) reviewMessages.push(label + '\n' + notices);
+            }
+          }
           // Extract artifacts for streaming callbacks
           if (callbacks?.onArtifact) {
             try {
@@ -2885,11 +2943,11 @@ export async function generateResponseWithTools(
                   id: docId,
                   ...(toolName!=='pptx_gen'&&parsed.review?{artifactCheck:{
                     verified:parsed.review.passed===true&&parsed.review.digest===parsed.document.digest,
-                    issue:parsed.review.issues?.[0],reviewer:parsed.review.reviewer,corrections:parsed.review.edits
+                    issue:parsed.review.issues?.[0] ?? parsed.review.correctedIssues?.[0] ?? parsed.review.minorNotes?.[0],reviewer:parsed.review.reviewer,corrections:parsed.review.edits
                   }}:{}),
                   ...(toolName==='pptx_gen'&&parsed.review?{presentationCheck:{
                     verified:releasable(parsed.review,parsed.document.digest),
-                    issue:parsed.review.issues?.[0]??parsed.review.warnings?.[0],
+                    issue:parsed.review.issues?.[0] ?? parsed.review.correctedIssues?.[0] ?? parsed.review.finalReview?.minorNotes?.[0] ?? parsed.review.warnings?.[0],
                     design:parsed.review.checks?.design,
                     reviewer:parsed.review.finalReview?.model,
                     corrections:parsed.review.finalReview?.corrections?.length
@@ -3138,8 +3196,9 @@ export async function generateResponseWithTools(
     };
 
     // ── Execute tool calls: sequential or parallel based on model capability ──
+    const expanding = !!deferredTools && responseMessage.tool_calls.some(c => c.function.name === EXPAND_CHAT_TOOLS);
     const useParallel =
-      parallelToolCapable && !pendingDeckError && !finishFiles && batch.manifest.length < 2 &&
+      !expanding && parallelToolCapable && !pendingDeckError && !finishFiles && batch.manifest.length < 2 &&
       responseMessage.tool_calls.length > 1 &&
       !responseMessage.tool_calls.some((c) => c.function.name === 'pptx_gen');
     const deckInBatch = new Set<string>();
@@ -3186,6 +3245,15 @@ export async function generateResponseWithTools(
       // ── Sequential path (existing behavior) ──
       for (const toolCall of batch.ordered) {
         const toolName = toolCall.function.name;
+        if (expanding && toolName === EXPAND_CHAT_TOOLS) {
+          // A single bounded expansion, never a registry dispatch or a billable
+          // tool slot. Preserve every native call ID, including duplicate asks.
+          const content = 'The available tools are loaded. Use only those needed for this request.';
+          messages.push({ role: 'tool', tool_call_id: toolCall.id, content });
+          if (useAnthropicDirect)
+            anthropicToolResults.push({ type: 'tool_result', tool_use_id: toolCall.id, content });
+          continue;
+        }
         if (finishFiles) {
           const format = artifactFormat(toolName, toolCall.function.arguments);
           if (!format || !tools?.some(t=>t.function.name===toolName) ||
@@ -3417,6 +3485,12 @@ export async function generateResponseWithTools(
 
     if (totalToolCalls >= maxTotalToolCalls) break;
 
+    if (expanding && deferredTools) {
+      tools = deferredTools;
+      deferredTools = undefined;
+      completionParams.tools = tools;
+      logger.debug('[Tools] Restored authorized chat tools', { count: tools.length });
+    }
     if(deckTurn && !useAnthropicDirect && (pendingDeckError || totalToolCalls>=researchLimit)){
       tools=tools?.filter(t=>!researchTool(t.function.name));
       completionParams.tools=tools;
@@ -3440,7 +3514,7 @@ export async function generateResponseWithTools(
       messages,
       anthropicMessages,
       tools,
-      toolSchemaTokens,
+      toolSchemaTokens: reduced ? estimateToolSchemaTokens(tools) : toolSchemaTokens,
       inputLimit: requestBudget.inputLimit,
       model: effectiveModel,
       useAnthropicDirect,
@@ -3448,7 +3522,13 @@ export async function generateResponseWithTools(
     });
 
     // Get next response with tool results — streaming so the final text answer is forwarded live
-    // Only apply forced tool_choice on first iteration, then let LLM decide
+    // One bounded pre-write correction must export again on capable routes.
+    // Keep signed history and the provider's compatibility policy intact.
+    const correctionChoice = pendingDeckError && modelSupportsForcedTool &&
+      !(useAnthropicDirect && thinkingProfile.requestParams.thinking) &&
+      tools?.some(t => t.function.name === 'pptx_gen')
+      ? {type:'function' as const, function:{name:'pptx_gen'}} : undefined;
+    const followupChoice = correctionChoice ?? (toolChoiceAppliedByRouting ? 'auto' : effectiveToolChoice);
     if (useAnthropicDirect && anthropicClient) {
       responseMessage = await streamAnthropicCompletion(
         anthropicClient,
@@ -3460,9 +3540,7 @@ export async function generateResponseWithTools(
           max_tokens: effectiveMaxTokens,
           temperature: effectiveTemperature,
           tools: convertToolsToAnthropic(tools),
-          tool_choice: toolChoiceAppliedByRouting
-            ? convertToolChoiceToAnthropic('auto')
-            : convertToolChoiceToAnthropic(effectiveToolChoice),
+          tool_choice: convertToolChoiceToAnthropic(followupChoice),
           thinking: thinkingProfile.requestParams.thinking as Anthropic.ThinkingConfigParam | undefined,
           output_config: thinkingProfile.requestParams.output_config as Anthropic.OutputConfig | undefined,
         },
@@ -3479,7 +3557,7 @@ export async function generateResponseWithTools(
         temperature: effectiveTemperature,
           maxTokens: effectiveMaxTokens,
           tools: tools as any,
-          toolChoice: toolChoiceAppliedByRouting ? 'auto' : (effectiveToolChoice as any),
+          toolChoice: followupChoice,
           onChunk: callbacks?.onChunk,
           onThinkingChunk: callbacks?.onThinkingChunk,
         },
@@ -3499,7 +3577,7 @@ export async function generateResponseWithTools(
           temperature: effectiveTemperature,
           maxTokens: effectiveMaxTokens,
           tools: tools as any,
-          toolChoice: toolChoiceAppliedByRouting ? 'auto' : (effectiveToolChoice as any),
+          toolChoice: followupChoice,
           systemPrompt,
           thinkingConfig: (thinkingProfile.requestParams.thinkingConfig as {thinkingBudget?:number; thinkingLevel?:string} | undefined)
             ?? (thinkingProfile.enabled ? { thinkingBudget: -1 } : undefined),
@@ -3519,7 +3597,7 @@ export async function generateResponseWithTools(
         temperature: effectiveTemperature,
         maxTokens: effectiveMaxTokens,
         tools,
-        toolChoice: toolChoiceAppliedByRouting ? 'auto' : effectiveToolChoice,
+        toolChoice: followupChoice,
         systemPrompt,
         reasoningEffort: thinkingProfile.requestParams.reasoning_effort as string | undefined,
         onFailedUsage: recordFailedUsage,
@@ -3533,7 +3611,7 @@ export async function generateResponseWithTools(
         {
           ...completionParams,
           messages,
-          tool_choice: toolChoiceAppliedByRouting ? 'auto' : completionParams.tool_choice,
+          tool_choice: correctionChoice ?? (toolChoiceAppliedByRouting ? 'auto' : completionParams.tool_choice),
         },
         thinkingProfile,
         callbacks?.onChunk,
@@ -3570,7 +3648,7 @@ export async function generateResponseWithTools(
       messages,
       anthropicMessages,
       tools,
-      toolSchemaTokens,
+      toolSchemaTokens: reduced ? estimateToolSchemaTokens(tools) : toolSchemaTokens,
       inputLimit: requestBudget.inputLimit,
       model: effectiveModel,
       useAnthropicDirect,
@@ -3755,6 +3833,11 @@ export async function generateResponseWithTools(
     };
   }
 
+  if (reviewMessages.length) {
+    const notice = '\n\n' + reviewMessages.join('\n\n');
+    emitChunk?.(notice);
+    responseMessage.content = (responseMessage.content ?? '') + notice;
+  }
   if (citationHealth) {
     responseMessage.content = await citationHealth.finish(responseMessage.content ?? '');
   }

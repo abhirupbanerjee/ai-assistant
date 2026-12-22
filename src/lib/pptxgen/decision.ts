@@ -91,7 +91,8 @@ export function chooseIcons(s: Frame) {
 // supplied inputs. They cannot establish whether a web source is true.
 export function reviewDecision(story: Story, pages: Frame[]) {
   const issues: string[] = [],
-    warnings: string[] = [];
+    warnings: string[] = [],
+    dataChecks: string[] = [];
   const seen = new Map<string, number>();
   // A synthetic example is its own provenance only when both the request and
   // this page say so. Never manufacture a source for a real or mixed brief.
@@ -293,14 +294,14 @@ export function reviewDecision(story: Story, pages: Frame[]) {
     if (p.chartData && /\b(latest|most recent|last summer)\b/i.test(content[index])) {
       const years = p.chartData.series.map((s) => Number(s.name)).filter((y) => y >= 1900 && y < 3000);
       if (years.length && Math.max(...years) < new Date().getUTCFullYear())
-        warnings.push(at + 'Check the recency claim against the published periods.');
+        dataChecks.push(at + 'Check the recency claim against the published periods.');
     }
     if (
       p.chartData &&
       /\bmonth[- ]on[- ]month\b/i.test(p.speakerNotes || '') &&
       p.chartData.series.filter((s) => /^20\d\d$/.test(s.name)).length > 1
     )
-      warnings.push(at + 'Check whether this comparison is year over year.');
+      dataChecks.push(at + 'Check whether this comparison is year over year.');
   }
-  return { issues: [...new Set(issues)], warnings: [...new Set(warnings)] };
+  return { issues: [...new Set(issues)], warnings: [...new Set(warnings)], dataChecks };
 }

@@ -16,7 +16,11 @@ export interface PresentationBrief {
   decision: string;
 }
 export interface PresentationReview {
+  correctedIssues?: string[];
   finalReview?: {
+    minorNotes?: string[];
+    correctedIssues?: string[];
+    unresolvedIssues?: string[];
     costCeiling?:number;
     model?: string;
     status: 'passed' | 'failed' | 'unavailable';

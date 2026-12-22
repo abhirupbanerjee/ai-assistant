@@ -1,4 +1,5 @@
 import type { Format } from './settings';
+import { reviewNotices } from './notices';
 import { conflicts, type Peer } from './turn';
 
 type Call = { function: { name: string; arguments: string } };
@@ -78,15 +79,26 @@ export function checkDeliveredSet(outputs: Record<string, unknown>[], files: Pee
   if (documents.length < 2) return '';
   const remaining = files.slice();
   const checked: Peer[] = [];
+  const issues: string[] = [];
+  let incomplete = false;
   for (const result of documents) {
     const doc = result.document as { digest?: string; fileType?: string };
     const review = result.review as { passed?: boolean; digest?: string } | undefined;
     const i = remaining.findIndex((f) => f.digest === doc.digest && f.format === doc.fileType);
-    if (i < 0 || !review?.passed || !doc.digest || doc.digest !== review.digest)
-      return 'Cross-file consistency could not be verified for every file.';
+    if (i < 0 || !review?.passed || !doc.digest || doc.digest !== review.digest) {
+      incomplete = true;
+      continue;
+    }
     const [file] = remaining.splice(i, 1);
-    if (conflicts(file.facts, checked).length) return 'Conflicting figures across files require review.';
+    issues.push(...conflicts(file.facts, checked).map((problem) => file.format + ' · ' + problem));
     checked.push(file);
   }
-  return '';
+  return [
+    incomplete ? 'Cross-file consistency could not be verified for every file.' : '',
+    issues.length
+      ? 'Conflicting figures across files require review.\n' + reviewNotices(false, issues, [], [])
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
