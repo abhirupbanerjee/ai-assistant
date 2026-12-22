@@ -1,3 +1,4 @@
+import { providerUsage } from '../provider-usage';
 import {releasable} from './policy';
 import {architectureIntent} from './architecture';
 import type { Message } from '@/types';
@@ -296,39 +297,8 @@ export function deckResearch() {
 }
 
 export function providerCounts(raw: unknown, reported: number) {
-  const u = (raw ?? {}) as Record<string, number | undefined>;
-  const extra = raw as
-    | {
-        completion_tokens_details?: { reasoning_tokens?: number };
-        output_tokens_details?: { reasoning_tokens?: number };
-        input_tokens_details?: { cached_tokens?: number };
-        prompt_tokens_details?: { cached_tokens?: number };
-      }
-    | undefined;
-  const cachedInput =
-    extra?.input_tokens_details?.cached_tokens ??
-    extra?.prompt_tokens_details?.cached_tokens ??
-    u.cache_read_input_tokens ??
-    u.cachedContentTokenCount ??
-    u.prompt_cache_hit_tokens ??
-    null;
-  const reasoning =
-    extra?.completion_tokens_details?.reasoning_tokens ??
-    extra?.output_tokens_details?.reasoning_tokens ??
-    u.thoughtsTokenCount ??
-    null;
-  // Anthropic reports cache reads and creation separately. Gemini reports thoughts outside candidate tokens.
-  const input =
-    u.input_tokens !== undefined
-      ? u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)
-      : (u.prompt_tokens ?? u.promptTokens ?? u.promptTokenCount ?? null);
-  const output =
-    u.candidatesTokenCount !== undefined
-      ? u.candidatesTokenCount + (reasoning ?? 0)
-      : (u.output_tokens ?? u.completion_tokens ?? u.completionTokens ?? null);
-  const sum = input !== null && output !== null ? input + output : null;
-  const total = u.total_tokens ?? u.totalTokens ?? u.totalTokenCount ?? sum ?? (reported || null);
-  return { input, cachedInput, output, reasoning, total, reconciled: sum === null ? null : sum === total };
+  const { input, cachedInput, output, reasoning, total, reconciled } = providerUsage(raw, reported);
+  return { input, cachedInput, output, reasoning, total, reconciled };
 }
 
 export function deckStatus(data: Record<string, unknown>) {

@@ -265,6 +265,10 @@ export class ProviderClientFactory {
     }
 
     const client = buildProviderClient(ref);
+    if (client.kind === 'anthropic' || client.kind === 'openai') {
+      const id = ref.credentialId;
+      clientCredentialIds.set(client.client, ['legacy', 'platform', 'unavailable'].includes(id) ? null : id);
+    }
     this.cache.set(key, {
       key,
       credentialId: ref.credentialId,
@@ -294,4 +298,10 @@ export class ProviderClientFactory {
       this.cache.delete(oldestKey);
     }
   }
+}
+
+// Keep usage attribution tied to the exact SDK instance, including during rotation.
+const clientCredentialIds = new WeakMap<object, string | null>();
+export function clientCredentialId(client: object) {
+  return clientCredentialIds.get(client) ?? null;
 }

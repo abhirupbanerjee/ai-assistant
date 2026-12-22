@@ -1,3 +1,5 @@
+import { withClaudeCache } from './anthropic-cache';
+import { providerUsage } from './provider-usage';
 /** Offline tests of actual function bodies with SDK/DB boundaries injected.
  * No application import graph, credentials, runtime settings, or network calls.
  */
@@ -29,7 +31,7 @@ function loadFunctions(file: string, names: string[], dependencies: Record<strin
 }
 
 const noop = () => {};
-const base = { getRequestContext: () => ({}), ...native, ...thinking, ...responses, getModelCompatibility, copyToolCompletionState,
+const base = { getRequestContext: () => ({}), ...native, ...thinking, withClaudeCache, providerUsage, recordTokenUsage: noop, clientCredentialId: () => null, ...responses, getModelCompatibility, copyToolCompletionState,
   guardFallbackAfterOutput,
   console: { log: noop, warn: noop, error: noop } };
 const tools = [{ type: 'function', function: { name: 'inspect', parameters: { type: 'object', properties: {} } } }];
@@ -379,7 +381,7 @@ function directOpenAI(replies: Array<object[] | Error>) {
   let calls = 0;
   const api = loadFunctions('./llm/providers/openai.ts', ['streamOpenAICompletion', 'stripOpenAIPrefix',
     'requiresMaxCompletionTokens', 'isNonChatOpenAIModel'], {
-    ...base, normalizeModelId: (model: string) => model.replace(/^openai\//, ''), FIRST_CHUNK_TIMEOUT_MS: 1000,
+    ...base, recordProjectUsage: noop, normalizeModelId: (model: string) => model.replace(/^openai\//, ''), FIRST_CHUNK_TIMEOUT_MS: 1000,
     loadStreaming: async () => ({ getStreamingConfigMs: async () => ({ TOOL_TIMEOUT_MS: 1000 }) }),
     getOpenAIDirectClient: async () => ({ chat: { completions: { create: async () => {
       calls++;
@@ -525,4 +527,40 @@ test('compatible tool stream validates fragments before execution and replay', a
     role: 'assistant', tool_calls: [{type:'function', function:{name:'pptx_gen'}}],
   }]), {code:'INVALID_TOOL_STREAM'});
   assert.equal(sent.length, 1);
+});
+
+test('Claude internal and agent generation keep cache counters, without caching a one-off user suffix', async () => {
+  const rows: unknown[] = [];
+  const deps = {
+    recordTokenUsage: (row: {usage: unknown}) => rows.push(row.usage),
+    withClaudeCache: (req: Anthropic.MessageCreateParams, url: string, opts: object) => withClaudeCache(req, url, { ...opts, mode: 'auto' }),
+    getAnthropicClient: async () => ({ baseURL: 'https://api.anthropic.com', messages: { create: async (body: Anthropic.MessageCreateParams) => {
+      assert.equal(body.cache_control, undefined);
+      assert.ok(Array.isArray(body.system));
+      assert.equal(body.system[0].cache_control?.type, 'ephemeral');
+      const response = claudeMessage(1);
+      Object.assign(response.usage, {input_tokens: 11, output_tokens: 9, cache_read_input_tokens: 2000, cache_creation_input_tokens: 1000});
+      return response;
+    } } }),
+  };
+  const model = 'claude-sonnet-5-6';
+  let emitted = 0;
+  await internal(deps).createInternalCompletion({ model, messages: [
+    {role: 'system', content: 'rules'}, {role: 'user', content: 'question'}],
+    onUsage: usage => { emitted = usage.inputTokens + usage.outputTokens; assert.equal(usage.cacheReadTokens, 2000); } });
+  assert.equal(emitted, 3020);
+  await router(deps).generateWithModel({ ...spec(model), provider: 'anthropic' }, 'question', { systemPrompt: 'rules' });
+  assert.deepEqual(rows.map(row => providerUsage(row).total), [3020, 3020]);
+});
+
+test('OpenAI failed stream usage is surfaced once and never retried after visible output', async () => {
+  const usage = { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120,
+    prompt_tokens_details: {cached_tokens: 80, cache_write_tokens: 20} };
+  const api = directOpenAI([[{ choices: [{delta: {content:'partial'}}] }, { ...chatFinish('length'), usage }]]);
+  const received: unknown[] = [];
+  await assert.rejects(api.streamOpenAICompletion('gpt-4o', [{role:'user',content:'hi'}], {
+    onFailedUsage: u => received.push(u),
+  }));
+  assert.equal(api.calls(), 1);
+  assert.deepEqual(received, [usage]);
 });

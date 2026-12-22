@@ -1205,6 +1205,12 @@ export interface ReindexJobsTable {
 // ============ Token Usage Log ============
 
 export interface TokenUsageLogTable {
+  cache_read_tokens: number | null;
+  cache_write_tokens: number | null;
+  cache_write_1h_tokens: number | null;
+  cache_savings_usd: number | null;
+  cost_usd: number | null;
+  cost_incomplete: boolean | null;
   id: Generated<number>;
   user_id: number | null;
   category: 'chat' | 'autonomous' | 'embeddings' | 'workspace';

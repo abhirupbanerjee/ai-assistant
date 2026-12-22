@@ -1,3 +1,5 @@
+import { withClaudeCache } from '../anthropic-cache';
+import { clientCredentialId } from '../provider-client-factory';
 import { getRequestContext } from '../request-context';
 /**
  * LLM Router
@@ -216,10 +218,10 @@ export async function generateWithModel(
   try {
     const response = await dispatchGenerateWithModel(modelSpec, prompt, prepared);
     if(options.effort)response.effectiveEffort=prepared.requestParams;
-    recordTokenUsage({
+    if (response.provider !== 'anthropic') recordTokenUsage({
       category: 'autonomous',
       model: response.model,
-      totalTokens: response.tokens_used,
+      totalTokens: response.tokens_used, usage: response.usage,
       credentialId: cred.credentialId,
     });
     return response;
@@ -240,10 +242,10 @@ export async function generateWithModel(
         requestParams: stripThinkingRequestParams(plainPrepared.requestParams),
       });
       if(options.effort)response.effectiveEffort={};
-      recordTokenUsage({
+      if (response.provider !== 'anthropic') recordTokenUsage({
         category: 'autonomous',
         model: response.model,
-        totalTokens: response.tokens_used,
+        totalTokens: response.tokens_used, usage: response.usage,
         credentialId: cred.credentialId,
       });
       return response;
@@ -456,14 +458,17 @@ async function generateAnthropic(
   // Strip anthropic/ prefix if present
   const modelId = model.startsWith('anthropic/') ? model.slice('anthropic/'.length) : model;
 
-  const response = await anthropicClient.messages.create(applyAnthropicRequestPolicy({
+  const response = await anthropicClient.messages.create(withClaudeCache(applyAnthropicRequestPolicy({
     model: modelId,
     system: systemPrompt || undefined,
     messages: [{ role: 'user', content: prompt }],
     max_tokens: maxTokens,
     ...(temperature !== undefined && { temperature }),
     ...requestParams,
-  } as Anthropic.MessageCreateParamsNonStreaming));
+  } as Anthropic.MessageCreateParamsNonStreaming), anthropicClient.baseURL, { stableSystem: systemPrompt }));
+  recordTokenUsage({
+    category: 'autonomous', model, usage: response.usage, credentialId: clientCredentialId(anthropicClient),
+  });
 
   const result = anthropicCompletionFromFinalMessage(response, model);
   return copyToolCompletionState(result, {

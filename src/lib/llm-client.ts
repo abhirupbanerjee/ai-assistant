@@ -1,3 +1,7 @@
+import { providerUsage } from './provider-usage';
+import { recordTokenUsage } from './token-logger';
+import { withClaudeCache } from './anthropic-cache';
+import { clientCredentialId } from './provider-client-factory';
 /**
  * Internal LLM Client
  *
@@ -42,7 +46,7 @@ export interface InternalCompletionOptions {
   temperature?: number;
   maxTokens?: number;
   /** Optional callback invoked with token usage data after a successful completion. */
-  onUsage?: (usage: { inputTokens: number; outputTokens: number; model: string }) => void;
+  onUsage?: (usage: { inputTokens: number; outputTokens: number; model: string; cacheReadTokens?: number | null; cacheWriteTokens?: number | null }) => void;
   /** Optional native structured-output schema for supported providers. */
   responseSchema?: object;
   /** Optional response_format for OpenAI-native structured output. Passed directly to the OpenAI API. */
@@ -56,15 +60,19 @@ export interface InternalCompletionOptions {
 
 function emitUsage(
   opts: InternalCompletionOptions,
-  usage: { prompt_tokens?: number; completion_tokens?: number; input_tokens?: number; output_tokens?: number } | undefined,
+  usage: unknown,
   model: string,
+  credentialId?: string | null,
 ): void {
-  if (!opts.onUsage || !usage) return;
-  const inputTokens = usage.prompt_tokens ?? usage.input_tokens ?? 0;
-  const outputTokens = usage.completion_tokens ?? usage.output_tokens ?? 0;
-  if (inputTokens > 0 || outputTokens > 0) {
-    opts.onUsage({ inputTokens, outputTokens, model });
+  if (!usage) return;
+  const counts = providerUsage(usage);
+  if (isClaudeModel(model) || isOpenAIModel(model)) {
+    recordTokenUsage({ category: 'autonomous', model, usage, credentialId, metadata: { stage: 'internal' } });
   }
+  if (counts.total) opts.onUsage?.({
+    inputTokens: counts.input ?? 0, outputTokens: counts.output ?? 0, model,
+    cacheReadTokens: counts.cachedInput, cacheWriteTokens: counts.writtenInput,
+  });
 }
 
 // ============ Thinking-Model Helper ============
@@ -389,7 +397,7 @@ async function callAnthropic(model: string, opts: InternalCompletionOptions): Pr
   // so we type the response explicitly as a non-streaming Message.
   const schema = opts.responseFormat?.type === 'json_schema'
     ? opts.responseFormat.json_schema.schema : opts.responseSchema;
-  const response = await client.messages.create(applyAnthropicRequestPolicy({
+  const response = await client.messages.create(withClaudeCache(applyAnthropicRequestPolicy({
     model: model.startsWith('anthropic/') ? model.slice('anthropic/'.length) : model,
     system: systemMsg || undefined,
     messages: conversationMsgs,
@@ -400,9 +408,11 @@ async function callAnthropic(model: string, opts: InternalCompletionOptions): Pr
       ...(requestParams.output_config as Anthropic.OutputConfig | undefined),
       format: { type: 'json_schema' as const, schema: schema as Record<string, unknown> },
     } } : {}),
-  } as Anthropic.Messages.MessageCreateParamsNonStreaming)) as Anthropic.Messages.Message;
+  } as Anthropic.Messages.MessageCreateParamsNonStreaming), client.baseURL, {
+    stableSystem: systemMsg, conversation: conversationMsgs.length > 1,
+  })) as Anthropic.Messages.Message;
 
-  emitUsage(opts, { input_tokens: response.usage?.input_tokens, output_tokens: response.usage?.output_tokens }, model);
+  emitUsage(opts, response.usage, model, clientCredentialId(client));
   const text = response.content.filter(b => b.type === 'text').map(b => b.text).join('');
   const visible = stripThinkTags(text.trim());
   if (response.stop_reason === 'refusal') return visible || ANTHROPIC_REFUSAL_MESSAGE;
@@ -623,6 +633,7 @@ export async function createInternalCompletion(opts: InternalCompletionOptions):
         ? { reasoningEffort: requestParams.reasoning_effort as string }
         : {}),
     });
+    emitUsage(opts, result.usage, model);
     return result.content;
   }
 

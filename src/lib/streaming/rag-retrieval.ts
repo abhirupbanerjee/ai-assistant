@@ -82,6 +82,7 @@ export interface RAGRetrievalResult {
   context: string;
   /** Assembled system prompt with skills, data sources, memory */
   systemPrompt: string;
+  stableSystem?: string;
   /** Extracted sources for citation */
   sources: Source[];
   /** Resolved category IDs */
@@ -568,6 +569,7 @@ export async function performRAGRetrieval(
     getToolDefinitions(categoryIds),
   ]);
 
+  const stableSystem = systemPrompt;
   const activatedSkills: SkillInfo[] = resolvedSkills.skills.map(skill => {
     // Determine trigger reason
     const triggerReason = resolvedSkills.activatedBy.always.includes(skill.name)
@@ -710,7 +712,7 @@ kb_read returns a "confidence" field: "high" (content returned — use it), "amb
 
   return {
     context,
-    systemPrompt,
+    systemPrompt, stableSystem,
     sources,
     categoryIds,
     activatedSkills,

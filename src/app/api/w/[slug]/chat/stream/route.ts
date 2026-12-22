@@ -44,7 +44,6 @@ import { getWorkspaceCategorySlugs, getCategoryIdsBySlugs } from '@/lib/db/compa
 import { runWithContextAsync } from '@/lib/request-context';
 import { resolveUserOrganizationIdByUserId } from '@/lib/org-membership';
 import { generateResponseWithTools } from '@/lib/openai';
-import { recordTokenUsage } from '@/lib/token-logger';
 import { TAVILY_TOOL_NAMES } from '@/lib/tools';
 import { selectBestModel, isAutoSentinel } from '@/lib/auto-model-selector';
 import {
@@ -439,7 +438,10 @@ export async function POST(
               undefined, // categorySlugs
               excludeTools.length > 0 ? excludeTools : undefined,
               imageCapabilities, // Image processing strategy
-              effectiveWorkspaceModel || undefined // modelOverride
+              effectiveWorkspaceModel || undefined, undefined, undefined, undefined, false, undefined,
+              { category: 'workspace', stableSystem: systemPromptOverride
+                ? [systemPromptOverride, ragResult.stableSystem].filter(Boolean).join('\n\n')
+                : ragResult.stableSystem }
             );
             const llmMs = Date.now() - llmStart;
 
@@ -564,12 +566,6 @@ export async function POST(
               // Increment session message count for assistant message
               await incrementMessageCount(sessionId);
 
-              // Log token usage for dashboard
-              recordTokenUsage({
-                category: 'workspace',
-                model: effectiveWorkspaceModel || 'unknown',
-                totalTokens: toolResult.totalTokens,
-              });
             } catch (saveError) {
               console.error('Workspace chat message save error:', saveError);
             }

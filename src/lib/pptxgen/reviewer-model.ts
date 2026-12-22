@@ -102,12 +102,15 @@ export function presentationReviewer(
           undefined,
           Math.min(4096, model.maxOutputTokens),
           45000,
+          stage,
         ),
       );
-      recordTokenUsage({
+      // Claude usage is captured in the SDK adapter, including rejected output.
+      if (provider !== 'anthropic') recordTokenUsage({
+        usage: result.usage,
         category: 'autonomous',
         model: model.id,
-        totalTokens: result.tokens_used,
+        totalTokens: result.tokens_used - (result.priorTokens ?? 0),
         credentialId: credential.credentialId,
         metadata: { stage },
       });

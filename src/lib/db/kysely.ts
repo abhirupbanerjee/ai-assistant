@@ -1,3 +1,4 @@
+import { migrateTokenCache } from './token-cache-migration';
 import { migrateDefinitions } from './definitions-migration';
 import { migrateProjectSearch,migrateProjectDelivery } from './project-search-migration';
 import { migrateProjects } from './projects-migration';
@@ -2653,6 +2654,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await runMigration(database, '2026-12-17-project-search-v2', migrateProjectSearch);
   await runMigration(database,'2026-12-19-project-delivery-v1',migrateProjectDelivery);
   await runMigration(database, '2026-12-19-project-definitions-v2', migrateDefinitions);
+  await runMigration(database, '2026-12-22-token-cache-v1', migrateTokenCache);
 
   // ── Phase B: durable extracted-source storage for chat uploads ──────
   // Originals live on disk (thread_uploads.filepath); these tables persist

@@ -1301,6 +1301,7 @@ export async function ragQuery(
     categoryIds.length > 0 ? getAvailableDataSourcesDescription(categoryIds) : Promise.resolve(''),
   ]);
 
+  const stableSystem = systemPrompt;
   if (resolvedSkills.combinedPrompt) {
     systemPrompt = `${systemPrompt}\n\n${resolvedSkills.combinedPrompt}`;
   }
@@ -1345,7 +1346,8 @@ export async function ragQuery(
     categorySlugs, // Category slugs for cache key
     browser.browserMode === 'off' ? ['browser_task_start','browser_task_continue'] : undefined, // excludeTools
     undefined, // imageCapabilities
-    modelOverride // Optional model override for fallback
+    modelOverride, undefined, undefined, undefined, false, undefined,
+    { stableSystem, category: 'chat' }
   );
 
   // Extract sources from RAG (use reranked chunks for accurate scores)

@@ -220,6 +220,16 @@ Cost visibility is credential-mode aware:
 
 Members may be shown token-level usage where permitted, but financial visibility remains role-gated.
 
+### Prompt caching and token costs
+
+Direct Claude Messages calls use `ANTHROPIC_PROMPT_CACHE=auto` by default for all enabled Claude models. The application marks stable tools and system instructions for five minutes and advances the cache through active conversations and tool loops. Use `prefix` to limit explicit markers to tools and system instructions or `off` to omit application markers. Restart the application after changing the environment. Custom endpoints and compatibility probes receive no new cache fields. The provider manages ephemeral entries. Access checks and history trimming still run on every call.
+
+Admin → Usage shows reported reads and writes by model. Super admins also see net savings, including negative savings from unused writes. The comparison uses only calls with reported counters, reconciled totals, supported cache rates and configured prices. The multipliers follow [Anthropic pricing](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) and [OpenAI pricing](https://developers.openai.com/api/docs/guides/prompt-caching). Standard token estimates exclude non-token fees, special tiers, negotiated discounts and other invoice adjustments. Keep model prices current in LLM Settings.
+
+The startup migration adds nullable counters and cost snapshots. Historical totals have no inferred cache hits. Chat call counts now represent individual model rounds. Cached tokens remain part of the token total. A missing write counter, including on OpenAI routes, remains unknown.
+
+To validate a release, run the isolated PostgreSQL test in `scripts/test-token-cache.cjs` and the Claude request tests. For staging with a dedicated Anthropic API key, run `node -r tsx/cjs scripts/check-claude-cache.cjs claude-opus-5-6 claude-sonnet-5-6`. This sends four billable synthetic requests per model. Compare costs for equivalent completed tasks, including tool rounds and retries, before extending cache duration.
+
 ## Feature Flags
 
 The rollout uses four boolean keys in `settings`:

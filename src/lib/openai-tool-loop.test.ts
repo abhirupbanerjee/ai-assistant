@@ -1,3 +1,5 @@
+import { withClaudeCache } from './anthropic-cache';
+import { providerUsage } from './provider-usage';
 import { CitationHealth } from './tools/citation-health';
 import { ResearchEvidence, ResearchTurn, readEvidenceTool } from './tools/research-turn';
 import { runWithContextAsync } from './request-context';
@@ -85,7 +87,7 @@ const compiled = ts.transpileModule([evictionDeclaration.getText(parsed),
 function harness(overrides: Record<string, unknown> = {}) {
   const dependencies = {
     CitationHealth, ResearchEvidence, ResearchTurn, readEvidenceTool, runWithContextAsync,
-    ...native, ...thinking, getModelCompatibility, copyToolCompletionState, guardFallbackAfterOutput,
+    ...native, ...thinking, withClaudeCache, providerUsage, recordTokenUsage: noop, clientCredentialId: () => null, getModelCompatibility, copyToolCompletionState, guardFallbackAfterOutput,
     projectTrace:noop,recordProjectUsage:noop,console: { log: noop, warn: noop }, logger: { info: noop, warn: noop, debug: noop },
     FIRST_CHUNK_TIMEOUT_MS: 1000, SUBAGENT_INTER_CHUNK_TIMEOUT_MS: 1000,
     OLLAMA_NUM_CTX: 16384, OLLAMA_ALLOWED_TOOLS: new Set(), SKILL_MAPPABLE_TOOLS: new Set(),
@@ -970,4 +972,33 @@ test('Cloud research removes stale links from chunks, history and answer without
   assert.ok(streamed.join('').endsWith(result.content));
   assert.ok(!streamed.join('').includes(url));
   assert.ok(!JSON.stringify(result.fullHistory.filter(m=>m.role==='tool')).includes(url));
+});
+
+test('Claude chat meters each round once, caches stable instructions and preserves signed replay', async () => {
+  const replies = [claudeMessage(1), claudeMessage(2, 'end_turn')];
+  for (const r of replies) Object.assign(r.usage, { cache_creation_input_tokens: 1000, cache_read_input_tokens: 2000 });
+  const mock = claudeMock(replies);
+  const entries: { usage: unknown; category: string; userId: number }[] = [];
+  const api = harness({
+    getAnthropicClient: async () => ({ ...mock.client, baseURL: 'https://api.anthropic.com' }),
+    recordTokenUsage: (row: typeof entries[number]) => entries.push(row),
+    withClaudeCache: (req: Anthropic.MessageCreateParams, url: string, opts: object) => withClaudeCache(req, url, { ...opts, mode: 'auto' }),
+  });
+  const reply = await api.generateResponseWithTools('policy\n\nprivate', [], '', 'inspect', true, [],
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'claude-opus-5-6',
+    undefined, undefined, undefined, false, undefined, { category: 'chat', userId: 7, stableSystem: 'policy' });
+  assert.equal(reply.totalTokens, 6018);
+  assert.equal(entries.length, 2);
+  for (const row of entries) {
+    assert.equal(row.category, 'chat');
+    assert.equal(row.userId, 7);
+    assert.equal(providerUsage(row.usage).total, 3009);
+  }
+  for (const req of mock.requests) {
+    assert.deepEqual(req.cache_control, { type: 'ephemeral' });
+    assert.ok(Array.isArray(req.system));
+    assert.equal(req.system[0].text, 'policy');
+    assert.equal(req.system[1].cache_control, undefined);
+  }
+  assert.deepEqual(mock.requests[1].messages[1].content, claudeMessage(1).content);
 });

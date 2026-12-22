@@ -37,7 +37,7 @@ function harness(healthReadFails = false, catalog?: {
     },
   };
   const allowed = new Set(['llm-fallback.ts', 'llm-fallback-policy.ts', 'model-compatibility.ts',
-    'anthropic-native-state.ts', 'llm/providers/openai-responses.ts'].map(file => resolve(root, file)));
+    'anthropic-native-state.ts', 'provider-usage.ts', 'llm/providers/openai-responses.ts'].map(file => resolve(root, file)));
   const cache = new Map<string, unknown>();
   function load(file: string): unknown {
     if (Object.hasOwn(mocks, file)) return mocks[file];

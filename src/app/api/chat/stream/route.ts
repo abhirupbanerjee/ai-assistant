@@ -31,7 +31,6 @@ import { getRequestContext, runWithContextAsync } from '@/lib/request-context';
 import { browserSources } from '@/lib/browser/evidence';
 import { resolveUserOrganizationId } from '@/lib/org-membership';
 import { generateResponseWithTools } from '@/lib/openai';
-import { recordTokenUsage } from '@/lib/token-logger';
 import {
   createSSEEncoder,
   getSSEHeaders,
@@ -1296,6 +1295,7 @@ export async function POST(request: NextRequest) {
                   threadId,   // threadId for cache isolation
                   thinkingEnabled,
                   serializeResponseStyle(responseStyle), // Resolved style for cache-key isolation
+                  { category: 'chat', stableSystem: ragResult.stableSystem, userId: dbUser?.id },
                 ),
                 onSwitch: (event: ModelSwitchEvent) => {
                   modelSwitches.push(event);
@@ -1610,24 +1610,6 @@ export async function POST(request: NextRequest) {
                 });
               }
 
-              // Log token usage for dashboard.
-              //
-              // `credentialId` is intentionally NOT stamped here: the main-chat
-              // path dispatches through `withModelFallback` / `generateResponseWithTools`
-              // (a multi-provider fallback chain), where each attempt resolves its
-              // own credential per-model via `resolveProviderCredentialForRequest`
-              // and does not propagate the winning credential back to this layer.
-              // No single credential id is determinable at this logging layer, so
-              // org-level attribution (organization_id, read from the request
-              // context inside `recordTokenUsage`) is left intact and the
-              // credential-level cost is attributable only where a single resolved
-              // credential is known (embeddings / autonomous paths stamp it).
-              recordTokenUsage({
-                userId: dbUser?.id,
-                category: 'chat',
-                model: usedModel,
-                totalTokens: toolResult.totalTokens,
-              });
             } catch (saveError) {
               if (requestedDeck && !saved) {
                 send({type: 'error', code: 'UNKNOWN_ERROR', recoverable: false,

@@ -17,35 +17,7 @@ import Spinner from '@/components/ui/Spinner';
 
 // ============ Types ============
 
-interface TokenUsageSummary {
-  total_tokens: number;
-  total_calls: number;
-  total_cost: number;
-  byCategory: { category: string; total_tokens: number; call_count: number; total_cost: number }[];
-  byUser: {
-    user_id: number;
-    user_email: string;
-    user_name: string | null;
-    total_tokens: number;
-    call_count: number;
-    total_cost: number;
-  }[];
-  byModel: { model: string; total_tokens: number; call_count: number; total_cost: number }[];
-  daily: {
-    date: string;
-    total_tokens: number;
-    call_count: number;
-    chat_tokens: number;
-    autonomous_tokens: number;
-    embeddings_tokens: number;
-    workspace_tokens: number;
-    chat_cost: number;
-    autonomous_cost: number;
-    embeddings_cost: number;
-    workspace_cost: number;
-  }[];
-  modelsWithoutCost: string[];
-}
+import type { TokenUsageSummary } from '@/lib/db/compat/token-usage';
 
 interface FilterOptions {
   categories: string[];
@@ -101,7 +73,7 @@ function formatTokenCount(value: number): string {
 function formatCost(value: number): string {
   if (value >= 1000) return `$${(value / 1000).toFixed(1)}k`;
   if (value >= 1) return `$${value.toFixed(2)}`;
-  return `$${value.toFixed(4)}`;
+  return `$${Number(value.toFixed(8)).toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 })}`;
 }
 
 function formatDate(dateStr: string): string {
@@ -623,9 +595,8 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
           {/* Missing Cost Disclaimer */}
           {data && metric === 'cost' && data.modelsWithoutCost.length > 0 && (
             <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-yellow-800">
-              <strong>Cost data incomplete:</strong> Pricing not available for{' '}
-              {data.modelsWithoutCost.join(', ')}. Costs shown as $0.00 for these
-              models. Update pricing in LLM Settings.
+              <strong>Some costs are missing.</strong> No price was recorded for{' '}
+              {data.modelsWithoutCost.join(', ')}. Unpriced calls are excluded from costs and savings. Check LLM Settings.
             </div>
           )}
 
@@ -647,7 +618,7 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
               {/* Summary Cards */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <SummaryCard
-                  label={isToken ? 'Total Tokens' : 'Total Cost'}
+                  label={isToken ? 'Total Tokens' : 'Estimated Cost'}
                   value={isToken ? formatTokenCount(data.total_tokens) : formatCost(data.total_cost)}
                   detail={isToken ? `${data.total_tokens.toLocaleString()} tokens` : undefined}
                 />
@@ -696,6 +667,8 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
                   </div>
                 </div>
               </div>
+
+              <CacheUsage data={data} showCost={isSuperAdmin} />
 
               {/* Bar Chart */}
               <div className="bg-white rounded-lg border shadow-sm p-6">
@@ -873,6 +846,77 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
 }
 
 // ============ Summary Card ============
+
+function cacheMoney(value: number | null) {
+  if (value === null) return '—';
+  const amount = Math.abs(value);
+  if (amount > 0 && amount < 0.0001) return value < 0 ? '>−$0.0001' : '<$0.0001';
+  return (value < 0 ? '−' : '') + formatCost(amount);
+}
+
+function CacheUsage({ data, showCost }: { data: TokenUsageSummary; showCost: boolean }) {
+  const savings = data.cache_savings_usd;
+  const baseline = data.cache_baseline_usd;
+  const net = savings !== null && baseline !== null ? baseline - savings : null;
+  const tokens = (n: number | null) => n === null ? '—' : n.toLocaleString();
+  const rows = data.byModel.filter(m => m.cache_read_tokens !== null || m.cache_write_tokens !== null);
+  return (
+    <section aria-label="Prompt caching" className="min-w-0 overflow-hidden rounded-lg border bg-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4">
+        <h2 className="font-semibold text-gray-900">Prompt caching</h2>
+        {showCost && <span className="text-xs text-gray-600">
+          Savings calculated for {data.cache_priced_calls.toLocaleString()} of {data.total_calls.toLocaleString()} calls
+        </span>}
+      </div>
+      <dl className={`grid grid-cols-2 gap-4 px-5 py-4 tabular-nums ${showCost ? 'lg:grid-cols-4' : ''}`}>
+        <div><dt className="text-xs text-gray-600">Cache reads · tokens</dt>
+          <dd className="mt-1 text-lg font-semibold">{tokens(data.cache_read_tokens)}</dd></div>
+        <div><dt className="text-xs text-gray-600">Cache writes · tokens</dt>
+          <dd className="mt-1 text-lg font-semibold">{tokens(data.cache_write_tokens)}</dd></div>
+        {showCost && <>
+          <div><dt className="text-xs text-gray-600">Cost with caching</dt>
+            <dd className="mt-1 text-lg font-semibold">{cacheMoney(net)}</dd>
+            {baseline !== null && <dd className="text-xs text-gray-600">{cacheMoney(baseline)} without caching</dd>}</div>
+          <div><dt className="text-xs text-gray-600">Net savings</dt>
+            <dd className={`mt-1 text-lg font-semibold ${(savings ?? 0) < 0 ? 'text-amber-800' : 'text-emerald-700'}`}>
+              {cacheMoney(savings)}
+            </dd>
+            {savings !== null && baseline !== null && baseline > 0 && <dd className="text-xs text-gray-600">
+              {(100 * Math.abs(savings) / baseline).toFixed(1)}% {savings < 0 ? 'extra cost' : 'saved'}
+            </dd>}
+          </div>
+        </>}
+      </dl>
+      {rows.length > 0 && <div className="overflow-x-auto">
+        <table className="w-full text-right text-sm tabular-nums">
+          <thead className="bg-gray-50 text-xs text-gray-600"><tr>
+            <th className="px-2 sm:px-5 py-2 text-left">Model</th><th className="px-2 sm:px-5 py-2">Reads</th>
+            <th className="px-2 sm:px-5 py-2">Writes</th>{showCost && <th className="px-2 sm:px-5 py-2">Net savings</th>}
+          </tr></thead>
+          <tbody>{rows.map(m => <tr key={m.model} className="border-t">
+            <th className="px-2 sm:px-5 py-2 text-left break-all font-mono text-xs font-normal">{m.model}</th>
+            <td className="px-2 sm:px-5 py-2">{tokens(m.cache_read_tokens)}</td>
+            <td className="px-2 sm:px-5 py-2">{tokens(m.cache_write_tokens)}</td>
+            {showCost && <td className="px-2 sm:px-5 py-2">
+              {cacheMoney(m.cache_savings_usd)}
+              {m.cache_priced_calls > 0 && m.cache_priced_calls < m.call_count && (
+                <span className="block text-xs text-gray-600">{m.cache_priced_calls} of {m.call_count} calls</span>
+              )}
+            </td>}
+          </tr>)}</tbody>
+        </table>
+      </div>}
+      <div className="space-y-1 border-t px-5 py-3 text-xs leading-5 text-gray-600">
+        <p>Counts include reported tokens only. A dash means data is unavailable.</p>
+        {showCost && <p>Estimates use reported reads and writes at configured rates, including write premiums.
+          Negative savings mean writes cost more than reads saved. Only calls with complete pricing and usage enter this comparison.</p>}
+        {showCost && data.incomplete_calls > 0 && <p className="text-amber-800">
+          Overall cost is incomplete for {data.incomplete_calls.toLocaleString()} calls with missing usage or pricing.
+        </p>}
+      </div>
+    </section>
+  );
+}
 
 function SummaryCard({
   label,

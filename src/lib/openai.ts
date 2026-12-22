@@ -1,3 +1,5 @@
+import { withClaudeCache } from './anthropic-cache';
+import { clientCredentialId } from './provider-client-factory';
 import { CitationHealth } from './tools/citation-health';
 import { ResearchEvidence, ResearchTurn, readEvidenceTool } from './tools/research-turn';
 import {architectureGuidance,architectureIntent} from './pptxgen/architecture';
@@ -1001,6 +1003,9 @@ async function streamAnthropicCompletion(
   params: {
     model: string;
     messages: Anthropic.MessageParam[];
+    stableSystem?: string;
+    conversation?: boolean;
+    billing?: { category: 'chat' | 'workspace' | 'autonomous'; model: string; userId?: number; stage?: string };
     system?: string;
     max_tokens: number;
     temperature?: number;
@@ -1055,7 +1060,10 @@ async function streamAnthropicCompletion(
       ...(params.output_config ? { output_config: params.output_config } : {}),
     });
 
-    const stream = client.messages.stream(createParams, { signal: controller.signal, maxRetries: 0 });
+    const request = withClaudeCache(createParams, client.baseURL, {
+      stableSystem: params.stableSystem, conversation: params.conversation,
+    });
+    const stream = client.messages.stream(request, { signal: controller.signal, maxRetries: 0 });
 
     // Use SDK event handlers for clean accumulation
     stream.on('text', (text) => {
@@ -1093,6 +1101,15 @@ async function streamAnthropicCompletion(
 
     // Wait for the full message
     const message = await stream.finalMessage();
+    // The provider bills completed attempts even if validation below rejects the output.
+    if (params.billing) {
+      recordTokenUsage({
+        category: params.billing.category, model: params.billing.model, userId: params.billing.userId,
+        credentialId: clientCredentialId(client), usage: message.usage,
+        metadata: params.billing.stage ? { stage: params.billing.stage } : undefined,
+      });
+    }
+    recordProjectUsage(message.usage);
 
     if (wasAborted) {
       throw new Error(
@@ -1137,7 +1154,7 @@ async function streamOneCompletion(
   onThinkingChunk?: (text: string) => void,
   interChunkTimeoutMsOverride?: number,
   firstChunkTimeoutMsOverride?: number,
-): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; thinkingContent: string | null; totalTokens: number; usage?:unknown; finishReason?:string; regenerated?:boolean; plainRetry?:boolean }> {
+): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; thinkingContent: string | null; totalTokens: number; usage?:unknown; finishReason?:string; priorTokens?:number; regenerated?:boolean; plainRetry?:boolean }> {
   const controller = new AbortController();
   // OpenAI SDK v6+ silently swallows AbortError in its stream iterator
   // (returns instead of throwing), so we track abort state explicitly
@@ -1328,6 +1345,7 @@ async function streamOneCompletionWithThinkingRetry(
   onThinkingChunk?: (text: string) => void,
   interChunkTimeoutMsOverride?: number,
   firstChunkTimeoutMsOverride?: number,
+  billing?: { category: 'chat' | 'workspace' | 'autonomous'; model: string; userId?: number },
 ): Promise<StreamCompletionResult> {
   try {
     // Buffer reasoning only for the first isolated export. A discarded
@@ -1339,6 +1357,9 @@ async function streamOneCompletionWithThinkingRetry(
     if (isolated && result.thinkingContent) onThinkingChunk?.(result.thinkingContent);
     return result;
   } catch (error) {
+    if (billing && error instanceof Error && 'usage' in error && error.usage) {
+      recordTokenUsage({ ...billing, usage: error.usage });
+    }
     // Only repeat a hidden, isolated export before any prior export in this loop.
     // Use the last budgeted prefix verbatim, without appending the rejected call.
     if (error instanceof Error && 'retryDeck' in error && error.retryDeck === true &&
@@ -1350,7 +1371,7 @@ async function streamOneCompletionWithThinkingRetry(
         const next = await streamOneCompletion(openai, { ...params, tools: deckTools, tool_choice: 'auto' },
           onChunk, onThinkingChunk, interChunkTimeoutMsOverride, firstChunkTimeoutMsOverride);
         const prior = (error as {usage?: {total_tokens?: number}}).usage?.total_tokens ?? 0;
-        return { ...next, totalTokens: next.totalTokens + prior, regenerated: true };
+        return { ...next, totalTokens: next.totalTokens + prior, priorTokens: billing ? prior : 0, regenerated: true };
       }
     }
     if ((error && typeof error === 'object' && 'outputStarted' in error && error.outputStarted === true)
@@ -1440,7 +1461,8 @@ export async function generateToolCompletion(
   temperature?: number,
   maxTokens?: number,
   firstChunkTimeoutMsOverride?: number,
-): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; tokens_used: number; thinkingContent?: string } & ToolCompletionStateCarrier> {
+  stage?: string,
+): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; tokens_used: number; usage?: unknown; priorTokens?: number; thinkingContent?: string } & ToolCompletionStateCarrier> {
   const effectiveModel = modelSpec.model;
   const effectiveTemperature = getTemperatureForModel(effectiveModel, temperature ?? modelSpec.temperature);
   const effectiveMaxTokens = maxTokens ?? modelSpec.max_tokens ?? 4096;
@@ -1474,6 +1496,9 @@ export async function generateToolCompletion(
       {
         model: getAnthropicModelId(effectiveModel),
         messages: anthropicMessages,
+        billing: { category: 'autonomous', model: effectiveModel, stage },
+        conversation: !!tools?.length,
+        stableSystem: system,
         system,
         max_tokens: effectiveMaxTokens,
         temperature: effectiveTemperature,
@@ -1566,6 +1591,7 @@ export async function generateToolCompletion(
         tools: tools as any,
         toolChoice,
         reasoningEffort: thinkingProfile.requestParams.reasoning_effort as string | undefined,
+        onFailedUsage: usage => recordTokenUsage({ category: 'autonomous', model: effectiveModel, usage }),
         interChunkTimeoutMsOverride: SUBAGENT_INTER_CHUNK_TIMEOUT_MS,
         firstChunkTimeoutMsOverride,
       },
@@ -1573,7 +1599,7 @@ export async function generateToolCompletion(
     return copyToolCompletionState(openaiResult, {
       content: openaiResult.content,
       tool_calls: openaiResult.tool_calls,
-      tokens_used: openaiResult.totalTokens,
+      tokens_used: openaiResult.totalTokens, usage: openaiResult.usage,
       thinkingContent: openaiResult.thinkingContent ?? undefined,
     });
   }
@@ -1612,9 +1638,11 @@ export async function generateToolCompletion(
     undefined,
     SUBAGENT_INTER_CHUNK_TIMEOUT_MS,
     firstChunkTimeoutMsOverride,
+    { category: 'autonomous', model: effectiveModel },
   );
 
   return {
+    usage: result.usage, priorTokens: result.priorTokens,
     content: result.content,
     tool_calls: result.tool_calls,
     tokens_used: result.totalTokens,
@@ -1641,6 +1669,9 @@ export async function generateToolCompletionWithFallback(
 
   const attemptModel = async (spec: ModelSpec): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; tokens_used: number; model_used: string; thinkingContent?: string } & ToolCompletionStateCarrier> => {
     const result = await generateToolCompletion(spec, messages, tools, toolChoice, temperature, maxTokens, firstChunkTimeoutMsOverride);
+    if (!isClaudeModel(spec.model)) {
+      recordTokenUsage({ category: 'autonomous', model: spec.model, totalTokens: result.tokens_used - (result.priorTokens ?? 0), usage: result.usage });
+    }
     return copyToolCompletionState(result, { ...result, model_used: spec.model });
   };
 
@@ -1827,7 +1858,8 @@ export async function generateResponseWithTools(
   userId?: string,   // For cache isolation — prevents cross-user cache collisions
   threadId?: string,  // For cache isolation — prevents cross-thread cache collisions
   thinkingEnabled: boolean = false,
-  styleContext?: string  // Resolved response style for cache-key isolation
+  styleContext?: string,  // Resolved response style for cache-key isolation
+  accounting: { category: 'chat' | 'workspace' | 'autonomous'; userId?: number; stableSystem?: string } = { category: 'autonomous' },
 ): Promise<{
   content: string;
   toolCalls?: ToolCall[];
@@ -2463,7 +2495,19 @@ export async function generateResponseWithTools(
   let deckCalls = 0;
   const started = Date.now();
   let modelStarted = started;
+  const billing = { category: accounting.category, userId: accounting.userId, model: effectiveModel };
+  const recordFailedUsage = (usage: unknown) => {
+    recordTokenUsage({ ...billing, usage, credentialId: openai ? clientCredentialId(openai) : null });
+  };
   const recordCall = (round: number) => {
+    // Claude is metered at finalMessage, before signed-state validation.
+    if (!useAnthropicDirect) {
+      recordTokenUsage({
+        ...billing, usage: responseMessage.usage,
+        totalTokens: responseMessage.totalTokens - (responseMessage.priorTokens ?? 0),
+        credentialId: useOpenAIDirect && openai ? clientCredentialId(openai) : null,
+      });
+    }
     if (research)
       logger.info('[Research] model', {
         messageId: browserContext.messageId,
@@ -2494,7 +2538,8 @@ export async function generateResponseWithTools(
       {
         model: getAnthropicModelId(effectiveModel),
         messages: anthropicMessages,
-        system: systemPrompt,
+        billing, conversation: !!tools?.length || anthropicMessages.length > 1,
+        system: systemPrompt, stableSystem: accounting.stableSystem,
         max_tokens: effectiveMaxTokens,
         temperature: effectiveTemperature,
         tools: convertToolsToAnthropic(tools),
@@ -2584,6 +2629,7 @@ export async function generateResponseWithTools(
         toolChoice: effectiveToolChoice as any,
         systemPrompt,
         reasoningEffort: thinkingProfile.requestParams.reasoning_effort as string | undefined,
+        onFailedUsage: recordFailedUsage,
         onChunk: callbacks?.onChunk,
         onThinkingChunk: callbacks?.onThinkingChunk,
       },
@@ -2596,7 +2642,7 @@ export async function generateResponseWithTools(
     });
     accumulatedTokens += openaiResult.totalTokens;
   } else {
-    responseMessage = await streamOneCompletionWithThinkingRetry(openai!, completionParams, thinkingProfile, callbacks?.onChunk, callbacks?.onThinkingChunk);
+    responseMessage = await streamOneCompletionWithThinkingRetry(openai!, completionParams, thinkingProfile, callbacks?.onChunk, callbacks?.onThinkingChunk, undefined, undefined, billing);
     accumulatedTokens += responseMessage.totalTokens;
   }
 
@@ -3370,7 +3416,8 @@ export async function generateResponseWithTools(
         {
           model: getAnthropicModelId(effectiveModel),
           messages: anthropicMessages,
-          system: systemPrompt,
+          billing, conversation: true,
+          system: systemPrompt, stableSystem: accounting.stableSystem,
           max_tokens: effectiveMaxTokens,
           temperature: effectiveTemperature,
           tools: convertToolsToAnthropic(tools),
@@ -3436,6 +3483,7 @@ export async function generateResponseWithTools(
         toolChoice: toolChoiceAppliedByRouting ? 'auto' : effectiveToolChoice,
         systemPrompt,
         reasoningEffort: thinkingProfile.requestParams.reasoning_effort as string | undefined,
+        onFailedUsage: recordFailedUsage,
         onChunk: callbacks?.onChunk,
         onThinkingChunk: callbacks?.onThinkingChunk,
       });
@@ -3451,6 +3499,7 @@ export async function generateResponseWithTools(
         thinkingProfile,
         callbacks?.onChunk,
         callbacks?.onThinkingChunk,
+        undefined, undefined, billing,
       );
       accumulatedTokens += responseMessage.totalTokens;
     }
@@ -3494,7 +3543,8 @@ export async function generateResponseWithTools(
         {
           model: getAnthropicModelId(effectiveModel),
           messages: anthropicMessages,
-          system: systemPrompt,
+          billing, conversation: false,
+          system: systemPrompt, stableSystem: accounting.stableSystem,
           max_tokens: effectiveMaxTokens,
           temperature: effectiveTemperature,
           // No tools — force text-only response
@@ -3556,6 +3606,7 @@ export async function generateResponseWithTools(
         toolChoice: 'none',
         systemPrompt,
         reasoningEffort: thinkingProfile.requestParams.reasoning_effort as string | undefined,
+        onFailedUsage: recordFailedUsage,
         onChunk: callbacks?.onChunk,
         onThinkingChunk: callbacks?.onThinkingChunk,
       });
@@ -3578,6 +3629,7 @@ export async function generateResponseWithTools(
         thinkingProfile,
         callbacks?.onChunk,
         callbacks?.onThinkingChunk,
+        undefined, undefined, billing,
       );
       accumulatedTokens += responseMessage.totalTokens;
     }

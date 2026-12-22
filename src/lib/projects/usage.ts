@@ -1,3 +1,4 @@
+import { providerUsage } from '../provider-usage';
 import { randomUUID } from 'node:crypto';
 import { getRequestContext, type RequestContext } from '../request-context';
 
@@ -16,27 +17,12 @@ export function projectTrace() {
   return trace;
 }
 
-type Usage = {
-  input_tokens?: number;
-  input_tokens_details?: { cached_tokens?: number };
-  output_tokens?: number;
-  prompt_tokens?: number;
-  prompt_tokens_details?: { cached_tokens?: number };
-  completion_tokens?: number;
-  total_tokens?: number;
-};
-
-export function usageCounts(usage: Usage) {
-  return {
-    input: usage.input_tokens ?? usage.prompt_tokens ?? null,
-    cachedInput:
-      usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? null,
-    output: usage.output_tokens ?? usage.completion_tokens ?? null,
-    total: usage.total_tokens ?? null,
-  };
+export function usageCounts(usage: unknown) {
+  const { input, cachedInput, writtenInput, output, total } = providerUsage(usage);
+  return { input, cachedInput, ...(writtenInput === null ? {} : { writtenInput }), output, total };
 }
 
-export function recordProjectUsage(usage?: Usage | null) {
+export function recordProjectUsage(usage?: unknown) {
   const trace = projectTrace();
   if (trace && usage) console.info('[Projects] provider usage', { trace, ...usageCounts(usage) });
 }

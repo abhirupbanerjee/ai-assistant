@@ -14,6 +14,7 @@
  *   Do not copy state onto edited/summarized assistant turns. Do not retry a
  *   refusal with another model, a prefill, or weakened thinking parameters.
  */
+import { providerUsage } from './provider-usage';
 import type Anthropic from '@anthropic-ai/sdk';
 import type OpenAI from 'openai';
 import { getModelCompatibility, normalizeModelId } from './model-compatibility';
@@ -114,7 +115,7 @@ export function anthropicCompletionFromFinalMessage(message: Anthropic.Message, 
     thinkingContent: message.content.filter(b => b.type === 'thinking').map(b => b.thinking).join('') || null,
     stopReason: message.stop_reason,
     usage: message.usage,
-    totalTokens: (message.usage.cache_creation_input_tokens??0)+(message.usage.cache_read_input_tokens??0)+(message.usage.input_tokens ?? 0) + (message.usage.output_tokens ?? 0),
+    totalTokens: providerUsage(message.usage).total ?? 0,
     [ANTHROPIC_STATE]: { model: normalizeModelId(model), content: structuredClone(
       refused ? message.content.filter(block => block.type !== 'tool_use') : message.content,
     ) },

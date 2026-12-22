@@ -5,6 +5,7 @@
  * Never blocks callers — errors are caught and logged silently.
  */
 
+import { providerUsage, cacheSavingsTokens } from './provider-usage';
 import { logTokenUsage } from './db/compat/token-usage';
 import { getRequestContext } from './request-context';
 
@@ -14,7 +15,9 @@ export interface TokenUsageContext {
   userId?: number | null;
   category: UsageCategory;
   model: string;
-  totalTokens: number;
+  totalTokens?: number;
+  /** Provider-native usage only. Never persisted verbatim. */
+  usage?: unknown;
   inputTokens?: number;
   outputTokens?: number;
   /**
@@ -39,7 +42,11 @@ export interface TokenUsageContext {
  * AsyncLocalStorage value is still valid.
  */
 export function recordTokenUsage(ctx: TokenUsageContext): void {
-  if (!ctx.totalTokens || ctx.totalTokens <= 0) return;
+  const counts = providerUsage(ctx.usage, ctx.totalTokens);
+  const total = ctx.totalTokens || counts.total;
+  if (!total || total <= 0) return;
+  const reconciled = counts.total === total && counts.reconciled;
+  const savings = reconciled ? cacheSavingsTokens(ctx.model, counts) : null;
 
   const requestOrgId = getRequestContext().organizationId;
 
@@ -47,15 +54,18 @@ export function recordTokenUsage(ctx: TokenUsageContext): void {
     user_id: ctx.userId ?? null,
     category: ctx.category,
     model: ctx.model,
-    total_tokens: ctx.totalTokens,
-    input_tokens: ctx.inputTokens ?? null,
-    output_tokens: ctx.outputTokens ?? null,
+    total_tokens: total,
+    input_tokens: ctx.inputTokens ?? counts.input,
+    output_tokens: ctx.outputTokens ?? counts.output,
+    cache_read_tokens: counts.cachedInput,
+    cache_write_tokens: counts.writtenInput,
+    cache_write_1h_tokens: counts.hour,
     metadata_json: ctx.metadata ? JSON.stringify(ctx.metadata) : null,
     organization_id: ctx.organizationId !== undefined
       ? ctx.organizationId
       : (requestOrgId ?? null),
     credential_id: ctx.credentialId ?? null,
-  }).catch((err) => {
+  }, savings).catch((err) => {
     console.error('[TokenLogger] Failed to log usage:', err);
   });
 }

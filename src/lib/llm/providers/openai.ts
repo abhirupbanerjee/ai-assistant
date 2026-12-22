@@ -99,6 +99,7 @@ export function requiresMaxCompletionTokens(model: string): boolean {
 // ============ Non-Streaming Chat ============
 
 export interface OpenAIChatResult extends OpenAIResponsesStateCarrier {
+  usage?: unknown;
   content: string;
   totalTokens: number;
 }
@@ -127,7 +128,7 @@ export async function callOpenAIChat(
 
   if (shouldUseOpenAIResponses(model, messages)) {
     const result = await callOpenAIResponses(client, model, messages, options);
-    return copyOpenAIResponsesState(result, { content: result.content ?? '', totalTokens: result.totalTokens });
+    return copyOpenAIResponsesState(result, { content: result.content ?? '', totalTokens: result.totalTokens, usage: result.usage });
   }
   const compatibility = getModelCompatibility(model);
   const reasoningEffort = openAIReasoningEffort(model, options?.reasoningEffort);
@@ -175,7 +176,7 @@ export async function callOpenAIChat(
   const content = response.choices?.[0]?.message?.content?.trim() || '';
   const totalTokens = response.usage?.total_tokens || 0;
 
-  return { content, totalTokens };
+  return { content, totalTokens, usage: response.usage };
 }
 
 // ============ Streaming Chat ============
@@ -211,6 +212,7 @@ export async function streamOpenAICompletion(
     onThinkingChunk?: (text: string) => void;
     interChunkTimeoutMsOverride?: number;
     firstChunkTimeoutMsOverride?: number;
+    onFailedUsage?: (usage: unknown) => void;
     signal?: AbortSignal;
   },
 ): Promise<OpenAIStreamResult> {
@@ -246,6 +248,9 @@ export async function streamOpenAICompletion(
     const result = await streamOpenAIResponses(client, model, messages, {
       ...options, firstChunkTimeoutMsOverride: firstChunkTimeoutMs,
       interChunkTimeoutMsOverride: interChunkTimeoutMs,
+    }).catch(error => {
+      if (error?.usage) options?.onFailedUsage?.(error.usage);
+      throw error;
     });
     recordProjectUsage(result.usage);
     return result;
@@ -378,6 +383,7 @@ export async function streamOpenAICompletion(
         throw Object.assign(new Error(`Incomplete OpenAI chat response (${finishReason ?? 'missing finish reason'})`), { recoverable: false });
       }
     } catch (error) {
+      if (streamUsage) options?.onFailedUsage?.(streamUsage);
       if (error instanceof Error && (error.name === 'AbortError' || error.message.includes('aborted'))) {
         if (options?.signal?.aborted) throw error;
         throw guardFallbackAfterOutput(new Error(
@@ -402,6 +408,7 @@ export async function streamOpenAICompletion(
         const args: unknown = JSON.parse(call.function.arguments);
         if (!call.id || !call.function.name || !args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid call');
       } catch {
+        if (streamUsage) options?.onFailedUsage?.(streamUsage);
         throw Object.assign(new Error('Invalid OpenAI tool call'), { recoverable: false, outputStarted });
       }
     }
