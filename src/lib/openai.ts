@@ -1,3 +1,4 @@
+import { artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet } from './artifact-review/batch';
 import { withClaudeCache } from './anthropic-cache';
 import { clientCredentialId } from './provider-client-factory';
 import { CitationHealth } from './tools/citation-health';
@@ -1919,7 +1920,8 @@ export async function generateResponseWithTools(
 
   // Get effective max tokens early for token budget management
   const retryDeck = enableTools ? exportRetry(userMessage,conversationHistory) : undefined;
-  const directDeck = enableTools && !getRequestContext().agentTask && (!!retryDeck || directDeckRequest(userMessage));
+  const fileRequest = effectiveEnableTools ? requestedFiles(userMessage) : [];
+  const directDeck = !fileRequest.length && enableTools && !getRequestContext().agentTask && (!!retryDeck || directDeckRequest(userMessage));
   const requestedMaxTokens = await getEffectiveMaxTokens(effectiveModel, directDeck);
 
   // Phase A (on-demand doc access): resolve the INPUT budget from the model
@@ -1945,6 +1947,8 @@ export async function generateResponseWithTools(
   else if (isDeck)
     systemPrompt +=
       '\nFor presentation research, target primary sources directly. Batch related URLs in web_extract. Use at most eight web calls including maps and crawls. Avoid broad crawls and repeat queries. Stop when the requested facts reconcile. Never guess source URLs. Reuse evidence on export retries and report gaps. Reserve calls for pptx_gen and any correction.';
+  if (fileRequest.length)
+    systemPrompt += '\nFor the requested file set, issue one tool call per file in a single batch. Generate a requested workbook first. Use identical labels, units and periods for matching facts. Include only requested outputs.';
   const browserContext = getRequestContext();
   const access = webAccess({...browserContext, userMessage: browserContext.userMessage ?? userMessage});
   const searchFirst = enableTools && !illustrative && !retryDeck && access.research && (browserContext.userMessage === userMessage ||
@@ -2227,7 +2231,7 @@ export async function generateResponseWithTools(
     toolChoice = {type:'function',function:{name:'pptx_gen'}};
     toolChoiceAppliedByRouting = true;
   }
-  const directPdf = !continuing && !desktopOnly && !cloudInteractive && directPdfRequest(userMessage) &&
+  const directPdf = !fileRequest.length && !continuing && !desktopOnly && !cloudInteractive && directPdfRequest(userMessage) &&
     tools?.some(tool => tool.function.name === 'doc_gen');
   if (directPdf) {
     toolChoice = {type:'function',function:{name:'doc_gen'}};
@@ -2659,6 +2663,9 @@ export async function generateResponseWithTools(
   // Accumulate agent results for context bridging (Fix 2)
   const priorAgentResults: Array<{ toolName: string; artifactContent: string; confidence: number; suggestedReason: string }> = [];
   let terminalToolSucceeded = false;
+  const deliveredFormats = new Set<string>();
+  let finishFiles: Set<string> | undefined;
+  const missingFiles = () => fileRequest.filter(format => !deliveredFormats.has(format));
   let deliveryError = '';
   const deliveredDocumentIds = new Set<string>();
   // Collect every successful terminal tool's metadata so the post-loop status marker
@@ -2697,6 +2704,9 @@ export async function generateResponseWithTools(
       }
       batchIds.add(call.id);
     }
+    const batch = planArtifacts(responseMessage.tool_calls, fileRequest);
+    // Leave signed assistant history in provider order. Only execution of a
+    // pure artifact batch is reordered, and only to put its workbook first.
     // Add assistant's tool call message (OpenAI format for fullHistory)
     const assistantToolMessage: OpenAI.Chat.ChatCompletionAssistantMessageParam & { reasoning_content?: string } = {
       role: 'assistant',
@@ -2812,6 +2822,7 @@ export async function generateResponseWithTools(
           } else {
             if (toolName === 'pptx_gen') pendingDeckError = '';
             deliveredDocumentIds.add(id);
+            deliveredFormats.add(parsed.document.fileType ?? expected);
           }
         }
         const hasError = parsed.error || parsed.errorCode || parsed.success === false;
@@ -3025,6 +3036,7 @@ export async function generateResponseWithTools(
           if (parsed.success && (await isTerminalTool(toolName))) {
             logger.info(`[Tools] Terminal tool ${toolName} succeeded, stopping tool loop`);
             terminalToolSucceeded = true;
+            if(toolName==='html_gen'||toolName==='file_to_html') deliveredFormats.add('html');
             terminalToolResults.push({ toolName, parsedResult: parsed });
           }
         }
@@ -3127,7 +3139,7 @@ export async function generateResponseWithTools(
 
     // ── Execute tool calls: sequential or parallel based on model capability ──
     const useParallel =
-      parallelToolCapable && !pendingDeckError &&
+      parallelToolCapable && !pendingDeckError && !finishFiles && batch.manifest.length < 2 &&
       responseMessage.tool_calls.length > 1 &&
       !responseMessage.tool_calls.some((c) => c.function.name === 'pptx_gen');
     const deckInBatch = new Set<string>();
@@ -3148,7 +3160,11 @@ export async function generateResponseWithTools(
           return JSON.stringify({ error: 'No saved evidence available.' });
         return webEvidence.read(JSON.parse(raw));
       }
-      const invoke = (args: string) => executeTool(name, args, toolConfigOverrides.get(name), threadId);
+      const invoke = (args: string) => {
+        const dispatch = () => executeTool(name, args, toolConfigOverrides.get(name), threadId);
+        return batch.manifest.length > 1 && artifactFormat(name, args)
+          ? runWithContextAsync({ artifactBatch: batch.manifest }, dispatch) : dispatch();
+      };
       if (research && (name === 'web_search' || name === 'web_extract')) {
         const result = await runWithContextAsync({ researchTurn: research, researchBatch }, () => invoke(raw));
         if (name === 'web_search') citationHealth?.preview(result, research.limit === 2);
@@ -3168,8 +3184,18 @@ export async function generateResponseWithTools(
 
     if (!useParallel) {
       // ── Sequential path (existing behavior) ──
-      for (const toolCall of responseMessage.tool_calls) {
+      for (const toolCall of batch.ordered) {
         const toolName = toolCall.function.name;
+        if (finishFiles) {
+          const format = artifactFormat(toolName, toolCall.function.arguments);
+          if (!format || !tools?.some(t=>t.function.name===toolName) ||
+              totalToolCalls>=maxTotalToolCalls || !finishFiles.delete(format)) {
+            const content = 'Skipped. Only outstanding requested files may be generated.';
+            messages.push({role:'tool',tool_call_id:toolCall.id,content});
+            if(useAnthropicDirect)anthropicToolResults.push({type:'tool_result',tool_use_id:toolCall.id,content});
+            continue;
+          }
+        }
 
         if (pendingDeckError && toolName !== 'pptx_gen') {
           const content = 'Only the requested presentation correction can run.';
@@ -3190,8 +3216,8 @@ export async function generateResponseWithTools(
           }
           deckInBatch.add(toolCall.function.arguments);
         }
-        if (deckTurn && totalToolCalls >= limitFor(toolName) && toolName !== 'request_clarification') {
-          const content =
+        if ((deckTurn || batch.manifest.length>1) && totalToolCalls >= limitFor(toolName) && toolName !== 'request_clarification') {
+          const content = !deckTurn ? 'The file generation budget was reached.' :
             'Research budget reached. Use the collected evidence, identify gaps and generate the presentation now.';
           messages.push({ role: 'tool', tool_call_id: toolCall.id, content });
           if (useAnthropicDirect)
@@ -3371,9 +3397,22 @@ export async function generateResponseWithTools(
       priorAgentResults.length = 0;
     }
 
-    // If a terminal tool succeeded, skip getting another response
+    // Allow one bounded continuation for an explicitly requested document
+    // set. Never replay a successful export or execute unrelated tools.
+    if (finishFiles) { terminalToolSucceeded = true; break; }
     if (terminalToolSucceeded) {
-      break;
+      const missing = missingFiles();
+      if (deliveryError || !deliveredFormats.size || !missing.length || deckTurn ||
+          totalToolCalls >= maxTotalToolCalls ||
+          !missing.every(f => ['pdf','docx','md','xlsx'].includes(f)) ||
+          !terminalToolResults.every(r=>['doc_gen','xlsx_gen'].includes(r.toolName))) break;
+      finishFiles = new Set(missing);
+      terminalToolSucceeded = false;
+      toolChoiceAppliedByRouting = true;
+      const content = 'Finish the requested set. Generate only these missing formats in one batch: ' +
+        missing.join(', ') + '. Never recreate a file that already exists.';
+      messages.push({ role:'user',content });
+      if (useAnthropicDirect) anthropicMessages.push({ role:'user',content });
     }
 
     if (totalToolCalls >= maxTotalToolCalls) break;
@@ -3506,6 +3545,7 @@ export async function generateResponseWithTools(
     recordCall(iterations);
   }
 
+  if(finishFiles && terminalToolResults.length) terminalToolSucceeded=true;
   const toolLimitReached = totalToolCalls >= maxTotalToolCalls || (deckTurn && iterations >= maxTotalToolCalls);
   if (!terminalToolSucceeded && toolLimitReached && responseMessage.tool_calls && useAnthropicDirect && deckTurn) {
     // Let the delivery handler report the failure. A final tools-free request
@@ -3693,6 +3733,8 @@ export async function generateResponseWithTools(
     const decks = terminalToolResults.filter((r) => r.toolName === 'pptx_gen');
     const drafts = terminalToolResults.filter(r=>r.toolName!=='pptx_gen'&&
       (r.parsedResult.review as {passed?:boolean}|undefined)?.passed===false);
+    const missing = missingFiles();
+    const setWarning = checkDeliveredSet(terminalToolResults.map(r => r.parsedResult), browserContext.artifactTurn?.files);
     const statusLine = (decks.length
       ? decks.map((r) => deckStatus(r.parsedResult)).join('\n')
       : count === 0
@@ -3700,14 +3742,16 @@ export async function generateResponseWithTools(
         : count === 1
           ? 'Tool run completed — 1 artifact generated below.'
           : `Tool run completed — ${count} artifacts generated below.`) +
-          (drafts.length?'\nDrafts requiring review before sharing · '+drafts.map(r=>(r.parsedResult.review as {format:string}).format).join(', '):'');
+          (drafts.length?'\nDrafts requiring review before sharing · '+drafts.map(r=>(r.parsedResult.review as {format:string}).format).join(', '):'') +
+          (setWarning ? '\n' + setWarning : '') +
+          (missing.length?'\nIncomplete file set. Missing requested formats · '+missing.join(', '):'');
     logger.info(`[Tools] Terminal turn completed with ${count} artifact(s); streaming status marker (no summary LLM call)`);
     emitChunk?.(statusLine);
     // Ensure responseMessage.content carries the marker so callers that read
     // `content` (e.g. the agent invoker's rawOutput) see it instead of ''.
     responseMessage = {
       ...responseMessage,
-      content: (responseMessage.content ? responseMessage.content + '\n\n' : '') + statusLine,
+      content: (!finishFiles && responseMessage.content ? responseMessage.content + '\n\n' : '') + statusLine,
     };
   }
 

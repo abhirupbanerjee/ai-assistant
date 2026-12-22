@@ -45,7 +45,9 @@ export async function generateMd(options: MdOptions): Promise<MdResult> {
   lines.push('');
 
   // Add content (already markdown, pass through as-is)
-  lines.push(content);
+  const first = /^\s*#\s+([^\r\n]+)(?:\r?\n|$)/.exec(content);
+  lines.push(first?.[1].trim().toLowerCase() === title.trim().toLowerCase()
+    ? content.slice(first[0].length).trimStart() : content);
 
   // Add metadata section at the end if branding is enabled
   if (branding.enabled) {

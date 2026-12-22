@@ -79,13 +79,7 @@ let mermaidParseModule: typeof import('mermaid') | null = null;
 async function getMermaidParse() {
   if (!mermaidParseModule) {
     const mod = await import('mermaid');
-    // Initialize once with the server-side parse config (securityLevel:
-    // 'strict') so parse() does not invoke DOMPurify.sanitize(), which is
-    // unavailable in the Node standalone server build and crashes parse()
-    // with "DOMPurify.sanitize is not a function". Parse validation only
-    // checks syntax — it does not render into the DOM — so 'strict' is
-    // sufficient. The client + Playwright renderer keep 'loose' for HTML
-    // labels where DOMPurify is available.
+    // Some Node builds still require a DOM under strict mode.
     mod.default.initialize(MERMAID_PARSE_CONFIG);
     mermaidParseModule = mod;
   }
@@ -103,20 +97,18 @@ async function parseValidate(code: string): Promise<string | null> {
     return null;
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Mermaid parse validation failed';
-    // Environment errors (DOMPurify, jsdom, etc.) are not syntax errors.
-    // Skip parse validation rather than falsely rejecting valid code.
-    // validateMermaidSyntax (regex) already ran before this and caught
-    // structural errors; a false positive from a broken parse call is worse
-    // than skipping it.
-    //
-    // mermaid v11 calls DOMPurify.addHook() during initialize() even with
-    // securityLevel:'strict' (it only skips the .sanitize() call itself). In
-    // the Node standalone build DOMPurify is a no-op stub without addHook, so
-    // parse() crashes with "DOMPurify.addHook is not a function" — a false
-    // syntax error that silently rejects valid diagrams. Match addHook too.
-    if (/DOMPurify|sanitize is not a function|addHook|jsdom|is not defined/i.test(msg)) {
-      logger.warn('[DiagramGen] parseValidate skipped — environment error', { error: msg.substring(0, 200) });
-      return null;
+    if (/DOMPurify|sanitize is not a function|addHook|jsdom|(?:document|window|Element) is not defined/i.test(msg)) {
+      try {
+        const { parseDiagramOffline } = await import('../artifact-review/render');
+        const error = await parseDiagramOffline(code);
+        logger.info('[DiagramGen] offline syntax check', { valid: !error });
+        return error;
+      } catch {
+        // Browser startup failures must not trigger paid syntax repair.
+        // Final visual review still requires a successful render.
+        logger.warn('[DiagramGen] parser unavailable in Node and offline browser');
+        return null;
+      }
     }
     return msg;
   }

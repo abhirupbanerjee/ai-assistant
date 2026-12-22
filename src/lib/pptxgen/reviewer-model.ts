@@ -21,6 +21,29 @@ export function chooseReviewer<T extends { id: string; priced: boolean }>(
   );
 }
 
+// Prefer evidence of a complete visual check over an untested capability
+// flag when selecting an emergency backup. History never expands eligibility.
+export function visualBackup<T extends { id: string }>(
+  models: T[],
+  history: { at: string; format: string; passed: boolean; reviewer?: string; tokens: number }[],
+  preferred: string | null,
+) {
+  const recent = new Set(
+    history
+      .filter(
+        (r) =>
+          r.passed &&
+          r.tokens > 0 &&
+          r.format !== 'chart' &&
+          r.format !== 'md' &&
+          Date.parse(r.at) >= Date.now() - 86400000,
+      )
+      .map((r) => r.reviewer),
+  );
+  const proven = models.filter((m) => recent.has(m.id));
+  return proven.find((m) => m.id === preferred) ?? proven[0];
+}
+
 export function presentationReviewer(
   config: Partial<PptxGenConfig>,
   author?: string,
@@ -38,7 +61,7 @@ export function presentationReviewer(
         eligible.map((m) => ({
           id: m.id,
           priced: fallbackCost(m) !== null,
-          ceiling: fallbackCost(m)===null ? undefined : Math.max(m.inputCostPer1M!,m.outputCostPer1M!),
+          ceiling: fallbackCost(m) === null ? undefined : Math.max(m.inputCostPer1M!, m.outputCostPer1M!),
           maxInputTokens: m.maxInputTokens ?? 32768,
           maxOutputTokens: m.maxOutputTokens ?? 4096,
         })),
@@ -59,13 +82,32 @@ export function presentationReviewer(
         [previous?.id, config.reviewerModel, author].filter((s): s is string => !!s).map(normalizeModelId),
       );
       const eligible = catalog.filter((m) => !excluded.has(normalizeModelId(m.id)));
+      let proven;
+      if (!['artifact-review-md', 'artifact-review-chart'].includes(stage) && eligible.length) {
+        try {
+          const { history } = await import('../artifact-review/config');
+          const { getRequestContext } = await import('../request-context');
+          const rows = await history(getRequestContext().organizationId);
+          proven = visualBackup(
+            eligible.filter((m) => fallbackCost(m) !== null || m.id === settings.universalFallback),
+            rows,
+            settings.universalFallback,
+          );
+        } catch {
+          /* Optional review history cannot block the normal fallback. */
+        }
+      }
       const backup =
+        proven ??
         eligible.find((m) => m.id === settings.universalFallback) ??
         eligible.find((m) => fallbackCost(m) !== null);
       if (!backup) return;
       return {
         id: backup.id,
-        ceiling: fallbackCost(backup)===null ? undefined : Math.max(backup.inputCostPer1M!,backup.outputCostPer1M!),
+        ceiling:
+          fallbackCost(backup) === null
+            ? undefined
+            : Math.max(backup.inputCostPer1M!, backup.outputCostPer1M!),
         maxInputTokens: backup.maxInputTokens ?? 32768,
         maxOutputTokens: backup.maxOutputTokens ?? 4096,
       };
@@ -106,14 +148,15 @@ export function presentationReviewer(
         ),
       );
       // Claude usage is captured in the SDK adapter, including rejected output.
-      if (provider !== 'anthropic') recordTokenUsage({
-        usage: result.usage,
-        category: 'autonomous',
-        model: model.id,
-        totalTokens: result.tokens_used - (result.priorTokens ?? 0),
-        credentialId: credential.credentialId,
-        metadata: { stage },
-      });
+      if (provider !== 'anthropic')
+        recordTokenUsage({
+          usage: result.usage,
+          category: 'autonomous',
+          model: model.id,
+          totalTokens: result.tokens_used - (result.priorTokens ?? 0),
+          credentialId: credential.credentialId,
+          metadata: { stage },
+        });
       return result;
     },
   };
@@ -124,6 +167,9 @@ export async function configuredPresentationReviewer() {
   const { getRequestContext } = await import('../request-context');
   const context = getRequestContext();
   const tool = await getToolConfig('pptx_gen');
-  const {deckSettings,getPolicy}=await import('../artifact-review/config');
-  return presentationReviewer(deckSettings(tool?.config ?? {},await getPolicy()), context.browserModel ?? context.projectModel);
+  const { deckSettings, getPolicy } = await import('../artifact-review/config');
+  return presentationReviewer(
+    deckSettings(tool?.config ?? {}, await getPolicy()),
+    context.browserModel ?? context.projectModel,
+  );
 }

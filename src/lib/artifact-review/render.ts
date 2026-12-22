@@ -36,7 +36,12 @@ export async function pages(
 
 // No remote navigation, credentials or downloads. HTML is viewed without author
 // scripts. Only the packaged Mermaid library is executed for diagram rendering.
-export async function browserView(bytes: Buffer, diagram: boolean, signal: AbortSignal): Promise<Inspection> {
+async function offlinePage<T>(
+  diagram: boolean,
+  signal: AbortSignal,
+  work: (page: import('playwright').Page) => Promise<T>,
+): Promise<T> {
+  signal.throwIfAborted();
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({ headless: true, timeout: 15000 });
   const stop = () => {
@@ -54,6 +59,48 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
     await ctx.route('**/*', (route) => route.abort());
     const page = await ctx.newPage();
     page.setDefaultTimeout(10000);
+    return await work(page);
+  } finally {
+    signal.removeEventListener('abort', stop);
+    await browser.close();
+  }
+}
+
+async function loadDiagram(page: import('playwright').Page, code: string) {
+  if (code.length > 50000 || /%%\s*\{|^\s*---|^\s*click\b|<\s*(?:script|iframe)\b/im.test(code))
+    throw Error();
+  await page.setContent('<body><main></main></body>');
+  const { join } = await import('node:path');
+  const { existsSync } = await import('node:fs');
+  const file = join(process.cwd(), 'public/vendor/mermaid.min.js');
+  await page.addScriptTag({
+    path: existsSync(file) ? file : join(process.cwd(), 'node_modules/mermaid/dist/mermaid.min.js'),
+  });
+}
+
+// Node builds of Mermaid may lack DOMPurify. Syntax errors belong in
+// generation's existing correction loop. A broken browser does not.
+export async function parseDiagramOffline(code: string): Promise<string | null> {
+  return offlinePage(true, AbortSignal.timeout(15000), async (page) => {
+    await loadDiagram(page, code);
+    return page.evaluate(async (code) => {
+      const m = (window as unknown as { mermaid: typeof import('mermaid').default }).mermaid;
+      m.initialize({ startOnLoad: false, securityLevel: 'strict', flowchart: { htmlLabels: false } });
+      try {
+        await m.parse(code);
+        return null;
+      } catch (e) {
+        const message = e instanceof Error ? e.message : '';
+        if (!/parse error|syntax error|lexical error|expecting|no diagram type detected/i.test(message))
+          throw e;
+        return message.slice(0, 500);
+      }
+    }, code);
+  });
+}
+
+export async function browserView(bytes: Buffer, diagram: boolean, signal: AbortSignal): Promise<Inspection> {
+  return offlinePage(diagram, signal, async (page) => {
     const images: string[] = [],
       issues = new Set<string>();
     let text = '';
@@ -61,15 +108,7 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
       await page.setViewportSize({ width, height: 900 });
       if (diagram) {
         const code = bytes.toString();
-        if (code.length > 50000 || /%%\s*\{|^\s*---|^\s*click\b|<\s*(?:script|iframe)\b/im.test(code))
-          throw Error();
-        await page.setContent('<body><main></main></body>');
-        const { join } = await import('node:path');
-        const { existsSync } = await import('node:fs');
-        const file = join(process.cwd(), 'public/vendor/mermaid.min.js');
-        await page.addScriptTag({
-          path: existsSync(file) ? file : join(process.cwd(), 'node_modules/mermaid/dist/mermaid.min.js'),
-        });
+        await loadDiagram(page, code);
         await page.evaluate(async (code) => {
           const m = (window as unknown as { mermaid: typeof import('mermaid').default }).mermaid;
           m.initialize({ startOnLoad: false, securityLevel: 'strict', flowchart: { htmlLabels: false } });
@@ -137,8 +176,5 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
     }
     if (!text.trim() && !diagram) issues.add('No visible page text.');
     return { text, images, issues: [...issues] };
-  } finally {
-    signal.removeEventListener('abort', stop);
-    await browser.close();
-  }
+  });
 }

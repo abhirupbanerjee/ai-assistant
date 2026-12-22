@@ -1,3 +1,4 @@
+import { artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet } from './artifact-review/batch';
 import { withClaudeCache } from './anthropic-cache';
 import { providerUsage } from './provider-usage';
 import { CitationHealth } from './tools/citation-health';
@@ -86,7 +87,7 @@ const compiled = ts.transpileModule([evictionDeclaration.getText(parsed),
 
 function harness(overrides: Record<string, unknown> = {}) {
   const dependencies = {
-    CitationHealth, ResearchEvidence, ResearchTurn, readEvidenceTool, runWithContextAsync,
+    artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet, CitationHealth, ResearchEvidence, ResearchTurn, readEvidenceTool, runWithContextAsync,
     ...native, ...thinking, withClaudeCache, providerUsage, recordTokenUsage: noop, clientCredentialId: () => null, getModelCompatibility, copyToolCompletionState, guardFallbackAfterOutput,
     projectTrace:noop,recordProjectUsage:noop,console: { log: noop, warn: noop }, logger: { info: noop, warn: noop, debug: noop },
     FIRST_CHUNK_TIMEOUT_MS: 1000, SUBAGENT_INTER_CHUNK_TIMEOUT_MS: 1000,
@@ -1001,4 +1002,29 @@ test('Claude chat meters each round once, caches stable instructions and preserv
     assert.equal(req.system[1].cache_control, undefined);
   }
   assert.deepEqual(mock.requests[1].messages[1].content, claudeMessage(1).content);
+});
+
+test('requested file sets run workbook first and recover only missing exports once',async()=>{
+ for(const mode of ['batch','partial','still missing']){
+  const mock=responsesMock();
+  const call=(id:string,format:string)=>({type:'function_call',id:'item_'+id,call_id:'call_'+id,name:format==='xlsx'?'xlsx_gen':'doc_gen',arguments:JSON.stringify({format}),status:'completed'});
+  mock.outputs[0].splice(2,1,...(mode==='batch'?[call('a','md'),call('b','xlsx')]:[call('b','xlsx')]));
+  mock.outputs[1].splice(2,1,call('c','xlsx'),...(mode==='partial'?[call('d','md')]:[]));
+  const executed:string[]=[];
+  const api=harness({
+   getToolDefinitions:async()=>['doc_gen','xlsx_gen'].map(name=>({type:'function',function:{name,parameters:{type:'object',properties:{}}}})),
+   streamOpenAICompletion:mock.stream,isModelParallelToolCapable:async()=>true,
+   TERMINAL_TOOLS:new Set(['doc_gen','xlsx_gen']),
+   isTerminalTool:async()=>true,
+   executeTool:async(_:string,raw:string)=>{
+    const {format}=JSON.parse(raw);
+    const id=executed.push(format);
+    return JSON.stringify({success:true,document:{fileType:format,id,filename:'file.'+format,fileSize:99,downloadUrl:'/api/documents/'+id+'/download'}});
+   }
+  });
+  const result=await api.generateResponseWithTools('system',[], '', 'Generate two files, an Excel workbook and a Markdown memo.',true,[]);
+  assert.deepEqual(executed,mode==='still missing'?['xlsx']:['xlsx','md']);
+  assert.equal(mock.requests.length,mode==='batch'?1:2);
+  assert.match(result.content,mode==='still missing'?/Missing requested formats · md/:/2 artifacts generated/);
+ }
 });

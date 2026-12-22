@@ -54,7 +54,7 @@ export const reviewResponse = z
           .object({
             page: slide,
             kind: z.enum(['format', 'consistency', 'accuracy']),
-            message: z.string().trim().min(1).max(240),
+            message: z.string().trim().min(1).max(1000).transform(s => s.slice(0, 400)),
           })
           .strict(),
       )

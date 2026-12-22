@@ -30,7 +30,7 @@ function invalid(field: string, advice: string, slide?: number): never {
   throw new SlideProblem('INVALID_INPUT', slide, field, advice);
 }
 
-export function resolveFigures(story: Story): Story {
+export function resolveFigures(story: Story, repairs?: string[]): Story {
   const parsed = z
     .array(figureSchema)
     .max(500)
@@ -123,7 +123,7 @@ export function resolveFigures(story: Story): Story {
   }
   rows.forEach((row) => evaluate(row.id));
 
-  const slides = story.slides.map((source, i) => {
+  function resolveSlide(source: Frame, i: number) {
     const { capture, ...raw } = source;
     const read = (name: string) => {
       if (!values.has(name)) invalid('figures', 'Unknown figure reference on slide.', i + 1);
@@ -136,7 +136,7 @@ export function resolveFigures(story: Story): Story {
     function interpolate(key: string, value: string) {
       if (typeof value !== 'string' || !value.includes('{{fact:')) return value;
       if (
-        !/^(title|text|label|content|detail|description|desc|speakerNotes|takeaway|value|callout|section|rows|headers|categories|caption|leftContent|rightContent)$/.test(
+        !/^(title|text|label|content|detail|description|desc|speakerNotes|takeaway|value|callout|section|rows|headers|categories|caption|leftContent|rightContent|trendValue|items|strengths|weaknesses|opportunities|threats|yAxisLabel)$/.test(
           key,
         )
       )
@@ -164,25 +164,91 @@ export function resolveFigures(story: Story): Story {
       .max(500)
       .safeParse(slide.chartLinks ?? []);
     if (!links.success) invalid('chartLinks', 'Use a figure ID and zero-based chart indices.', i + 1);
-    for (const link of links.data) {
-      const block = link.block === undefined ? undefined : slide.exhibit?.blocks?.[link.block];
-      const chart = link.block === undefined ? slide.chartData : block?.kind === 'chart' ? block : undefined;
-      const data = chart?.series?.[link.series]?.values;
+    // Resolve a missing exhibit block only when exactly one native chart
+    // exists. Never guess a series, move a point or overwrite a second link.
+    const blocks =
+      slide.type === 'exhibit' && Array.isArray(slide.exhibit?.blocks) ? slide.exhibit.blocks : [];
+    const charts = blocks.flatMap((b, n) => (b?.kind === 'chart' ? [n] : []));
+    const normalized: ChartLink[] = [];
+    for (const [n, link] of links.data.entries()) {
+      const field = 'chartLinks[' + n + ']';
+      if (repairs && link.block === undefined && charts.length === 1) {
+        link.block = charts[0];
+        repairs.push('Slide ' + (i + 1) + ' · Bound the link to the sole chart block.');
+      } else if (repairs && slide.type === 'chart' && link.block === 0 && slide.chartData && !slide.exhibit) {
+        delete link.block;
+        repairs.push('Slide ' + (i + 1) + ' · Removed an unnecessary standalone chart block index.');
+      }
+      const block = link.block === undefined ? undefined : blocks[link.block];
+      const chart =
+        link.block === undefined && slide.type === 'chart'
+          ? slide.chartData
+          : block?.kind === 'chart'
+            ? block
+            : undefined;
+      if (!chart || !Array.isArray(chart.series))
+        invalid(
+          field + '.block',
+          charts.length
+            ? 'Set block to a zero-based chart block index. Available: ' + charts.join(', ') + '.'
+            : 'Link only native charts. Omit block for standalone charts.',
+          i + 1,
+        );
+      const data = chart.series[link.series]?.values;
+      if (!Array.isArray(data))
+        invalid(
+          field + '.series',
+          'Use a zero-based series index. Series count: ' + chart.series.length + '.',
+          i + 1,
+        );
+      if (link.point >= data.length)
+        invalid(field + '.point', 'Use a zero-based point index. Point count: ' + data.length + '.', i + 1);
       const key = [link.block, link.series, link.point].join('/');
-      if (
-        !Array.isArray(data) ||
-        link.point >= data.length ||
-        targets.has(key) ||
-        (link.block === undefined && slide.type !== 'chart') ||
-        (link.block !== undefined && slide.type !== 'exhibit')
-      )
-        invalid('chartLinks', 'Each link must target one existing, unique chart point.', i + 1);
+      if (targets.has(key)) {
+        if (
+          repairs &&
+          normalized.some(
+            (v) =>
+              v.block === link.block &&
+              v.series === link.series &&
+              v.point === link.point &&
+              v.id === link.id,
+          )
+        ) {
+          repairs.push('Slide ' + (i + 1) + ' · Removed an identical duplicate chart link.');
+          continue;
+        }
+        invalid(field, 'Two figures target the same chart point. Use one link per point.', i + 1);
+      }
       targets.add(key);
       data[link.point] = read(link.id).amount;
+      normalized.push(link);
     }
+    if (slide.chartLinks) slide.chartLinks = normalized;
     if (capture) slide.capture = capture;
     return slide;
+  }
+  // Report every bad slide in the one correction turn, not just the first.
+  const errors: SlideProblem[] = [];
+  const slides = story.slides.map((source, i) => {
+    try {
+      return resolveSlide(source, i);
+    } catch (e) {
+      if (!(e instanceof SlideProblem) || !e.slide) throw e;
+      errors.push(e);
+      return source;
+    }
   });
+  if (errors.length === 1) throw errors[0];
+  if (errors.length)
+    throw new SlideProblem(
+      'INVALID_INPUT',
+      errors[0].slide,
+      errors[0].field,
+      [errors[0].advice, ...errors.slice(1, 8).map((e) => e.message)].join(' '),
+      'plan',
+      errors.map((e) => e.slide!),
+    );
   return {
     ...story,
     slides,

@@ -46,11 +46,8 @@ export const MERMAID_INIT_CONFIG = {
 /**
  * Server-side parse-only config.
  *
- * `securityLevel: 'strict'` disables DOMPurify.sanitize(), which is unavailable
- * in the Node standalone server build. Parse validation only checks syntax — it
- * does not render into the DOM — so 'strict' is sufficient and avoids the
- * "DOMPurify.sanitize is not a function" crash that falsely rejects valid
- * mermaid code in production.
+ * Strict mode still requires DOMPurify hooks for some diagram types.
+ * The generator retries parsing in an offline browser when Node lacks them.
  *
  * The client (MermaidDiagram.tsx) and Playwright renderer (server-renderer.ts)
  * keep `securityLevel: 'loose'` for HTML label rendering, where DOMPurify is

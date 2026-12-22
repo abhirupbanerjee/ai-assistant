@@ -119,13 +119,15 @@ test('requires physical page coverage and restarts backup at page one', async ()
   assert.deepEqual(calls, ['primary10', 'primary1', 'backup10', 'backup1']);
 });
 
-test('no model shopping for refusal or bad or partial review', async () => {
+test('no model shopping for refusal, findings or an unknown verdict', async () => {
   for (const complete of [
     async () => {
       throw Error('refused');
     },
-    async () => reply({ ...clean, checkedPages: [] }),
+    async () => reply({ ...clean, checkedPages: [], issues: ['Incorrect price'] }),
     async () => reply({ ok: true }),
+    async () => ({ content: 'I cannot assist with this request.', tokens_used: 3 }),
+    async () => ({ content: 'Refused', tokens_used: 3 }),
   ]) {
     const out = await review(job('content'), { policy, reviewer: reviewer(complete) });
     assert.equal(out.review.passed, false);
@@ -347,4 +349,54 @@ test('repairs only an unambiguous interior formula gap and preserves input rows'
   assert.match(wb.worksheets[0].getCell('C2').numFmt, /£/);
   assert.equal(sheets[0].rows[1][3], null);
   assert.match((await prepareWorkbook(buffer, sheets, false)).issues.join(), /Missing formula/);
+});
+
+test('unusable response or unsupported vision restarts once, preserving costs', async () => {
+  for (const failure of ['blank', 'json', 'coverage', 'vision']) {
+    const out = await review(
+      { ...job('note'), format: 'pdf', inspect: async () => ({ images: ['jpg'], issues: [], text: 'note' }) },
+      {
+        policy,
+        reviewer: reviewer(async (model) => {
+          if (model.id === 'backup') return reply(clean);
+          if (failure === 'vision')
+            throw Object.assign(Error('This model does not support image input'), { status: 400 });
+          if (failure === 'coverage') return reply({ ...clean, checkedPages: [] });
+          return { content: failure === 'blank' ? null : '{', tokens_used: 30 };
+        }),
+      },
+    );
+    assert.ok(out.review.passed, failure);
+    assert.equal(out.review.calls, 2);
+    assert.equal(out.review.reviewer, 'backup');
+    assert.equal(out.review.tokens, failure === 'vision' ? 100 : failure === 'coverage' ? 200 : 130);
+  }
+});
+test('an invalid recheck cannot release an unchecked correction', async () => {
+  let calls = 0;
+  const out = await review(job('Revnue'), {
+    policy,
+    reviewer: reviewer(async () => (++calls === 1 ? reply(fix) : reply({ ...clean, checkedPages: [2] }))),
+  });
+  assert.equal(out.review.passed, false);
+  assert.equal(out.review.calls, 3);
+  assert.equal(out.candidate.buffer.toString(), 'Revnue');
+});
+test('review is scoped to this file and its request, without shipping a manifest if disabled', async () => {
+  for (const crossFile of [true, false])
+    await runWithContextAsync({ threadId: 't' }, async () =>
+      runWithContextAsync({ artifactBatch: ['xlsx', 'md'] }, async () => {
+        let received: string | undefined;
+        const out = await review(job('note'), {
+          policy: { ...policy, crossFile },
+          reviewer: reviewer(async (_, i) => {
+            received = JSON.parse(i.data.split('\n')[1]).batch;
+            assert.match(i.system, /Other files/);
+            return reply(clean);
+          }),
+        });
+        assert.equal(out.review.passed, true);
+        assert.deepEqual(received, crossFile ? ['xlsx', 'md'] : undefined);
+      }),
+    );
 });

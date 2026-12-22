@@ -39,6 +39,7 @@ import { type DisclaimerConfig } from '../disclaimer';
 
 export interface DocxOptions {
   title: string;
+  coverPage?: boolean;
   content: string;
   branding: BrandingConfig;
   disclaimerConfig?: DisclaimerConfig | null;
@@ -120,16 +121,23 @@ export class DocxBuilder {
 
     // Add title
     children.push(this.createTitle(this.options.title));
-    children.push(new Paragraph({ spacing: { after: 400 } }));
-
-    // Add page break so content starts on page 2
-    children.push(new Paragraph({ pageBreakBefore: true }));
+    // A short brief should start directly below its title. Apply one native
+    // break only for an explicit cover or a standalone body directive.
+    let breakBefore = this.options.coverPage === true;
 
     // Add content sections. Each numbered list section gets its own numbering
     // reference so the count restarts at 1 per section instead of continuing
     // across the whole document.
     let numberedListIndex = 0;
     for (const section of sections) {
+      if (section.type === 'pageBreak') {
+        breakBefore = true;
+        continue;
+      }
+      if (breakBefore) {
+        children.push(new Paragraph({ pageBreakBefore: true, spacing: {before:0,after:0,line:20} }));
+        breakBefore = false;
+      }
       if (section.type === 'numbered') {
         children.push(...this.renderSection(section, numberedListIndex));
         numberedListIndex++;
@@ -402,6 +410,8 @@ export class DocxBuilder {
    */
   private createTitle(title: string): Paragraph {
     return new Paragraph({
+      keepNext: !this.options.coverPage,
+      keepLines: true,
       children: [
         new TextRun({
           text: title,
@@ -643,31 +653,26 @@ export class DocxBuilder {
         inTable = false;
       }
 
-      // Headings
-      if (line.startsWith('### ')) {
-        if (currentSection.content.length > 0) {
+      const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/.exec(line);
+      const pageBreak = /^\s*(?:\\(?:newpage|pagebreak)|<!--\s*page[ -]?break\s*-->)\s*$/i.test(line);
+      if (pageBreak || heading) {
+        if (currentSection.content.length) {
           sections.push(currentSection);
-          currentSection = { type: 'paragraph', content: [] };
+          currentSection = {type:'paragraph',content:[]};
         }
-        sections.push({ type: 'heading3', content: line.substring(4) });
-      } else if (line.startsWith('## ')) {
-        if (currentSection.content.length > 0) {
-          sections.push(currentSection);
-          currentSection = { type: 'paragraph', content: [] };
+        if (pageBreak) {
+          sections.push({type:'pageBreak',content:''});
+          continue;
         }
-        sections.push({ type: 'heading2', content: line.substring(3) });
-      } else if (line.startsWith('# ')) {
-        const headingText = line.substring(2).trim();
-        // Skip first H1 if it matches the document title (already rendered on page 1)
-        if (skipFirstH1 && documentTitle && headingText.toLowerCase() === documentTitle.toLowerCase()) {
+        const title = heading![2].replace(/\s+#+$/, '').trim();
+        const depth = heading![1].length;
+        if (depth === 1 && skipFirstH1 && !sections.some(s=>s.type!=='pageBreak')
+            && title.toLowerCase() === documentTitle?.trim().toLowerCase()) {
           skipFirstH1 = false;
           continue;
         }
-        if (currentSection.content.length > 0) {
-          sections.push(currentSection);
-          currentSection = { type: 'paragraph', content: [] };
-        }
-        sections.push({ type: 'heading1', content: headingText });
+        const type = depth === 1 ? 'heading1' : depth === 2 ? 'heading2' : 'heading3';
+        sections.push({type,content:title});
       }
       // Bullet points
       else if (line.startsWith('- ') || line.startsWith('* ')) {
@@ -738,7 +743,7 @@ export class DocxBuilder {
       case 'heading1':
         return [
           new Paragraph({
-            text: section.content as string,
+            children: this.parseInlineFormatting(section.content as string),
             keepNext:true, keepLines:true,
             heading: HeadingLevel.HEADING_1,
           }),
@@ -747,7 +752,7 @@ export class DocxBuilder {
       case 'heading2':
         return [
           new Paragraph({
-            text: section.content as string,
+            children: this.parseInlineFormatting(section.content as string),
             keepNext:true, keepLines:true,
             heading: HeadingLevel.HEADING_2,
           }),
@@ -756,7 +761,7 @@ export class DocxBuilder {
       case 'heading3':
         return [
           new Paragraph({
-            text: section.content as string,
+            children: this.parseInlineFormatting(section.content as string),
             keepNext:true, keepLines:true,
             heading: HeadingLevel.HEADING_3,
           }),
@@ -972,7 +977,7 @@ export class DocxBuilder {
 // ============ Types ============
 
 interface ContentSection {
-  type: 'heading1' | 'heading2' | 'heading3' | 'paragraph' | 'bullet' | 'numbered' | 'code' | 'table' | 'diagram';
+  type: 'pageBreak' | 'heading1' | 'heading2' | 'heading3' | 'paragraph' | 'bullet' | 'numbered' | 'code' | 'table' | 'diagram';
   content: string | string[] | string[][];
 }
 

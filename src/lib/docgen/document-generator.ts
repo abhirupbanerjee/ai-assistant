@@ -38,6 +38,7 @@ import {
 export type DocumentFormat = 'pdf' | 'docx' | 'md' | 'html';
 
 export interface GenerateDocumentOptions {
+  coverPage?: boolean;
   title: string;
   content: string;
   format: DocumentFormat;
@@ -107,7 +108,7 @@ export class DocumentGenerator {
       const common={title:options.title,content,branding,metadata:options.metadata};
       const printable={...common,metadata:{author:options.metadata?.author,date:new Date().toLocaleDateString()}};
       const result=options.format==='pdf'?await generatePdf(common):
-        options.format==='docx'?await generateDocx(common):
+        options.format==='docx'?await generateDocx({...common,coverPage:options.coverPage}):
         options.format==='html'?await generateHtml(printable):await generateMd(printable);
       return {buffer:result.buffer,pageCount:'pageCount' in result?result.pageCount:undefined};
     });

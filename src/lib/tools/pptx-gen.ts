@@ -353,7 +353,7 @@ For image slides, provide an imagePrompt describing the visual.`,
                   enum: ['exhibit', 'title', 'content', 'two-column', 'comparison', 'stats', 'image', 'closing', 'chart', 'table', 'timeline', 'metric-cards', 'swot', 'funnel', 'before-after', 'process', 'swimlane', 'kanban', 'pyramid', 'radial-progress', 'icon-grid', 'comparison-matrix', 'quote', 'agenda', 'team', 'geo'],
                   description: 'Choose exhibit for editable compositions. Other visual types include (chart, table, timeline, metric-cards, swot, funnel, before-after, process, swimlane, kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats, comparison, two-column, quote, agenda, team, geo). Use "image" (Tier 2) only when no visual type fits. Use "content" (Tier 3) only as a last-resort narrative fallback.',
                 },
-                chartLinks:{type:'array',items:toolSchema(chartLinkSchema),maxItems:500},
+                chartLinks:{type:'array',description:'Only for native charts. Omit block for chartData. For exhibits set block to the zero-based index in exhibit.blocks including non-chart blocks. Use zero-based series and point indices. One link per numeric point. Never use a figure placeholder in numeric arrays, IDs, sources or claims.',items:toolSchema(chartLinkSchema),maxItems:500},
                 claims:{type:'array',items:{type:'object',properties:{
                   label:{type:'string'},period:{type:'string'},unit:{type:'string'},source:{type:'string'},status:{type:'string',enum:['observed','calculated','assumption','unknown']},value:{type:'number'},
                   operation:{type:'string',enum:['sum','difference','percentChange','ratio'],description:'For differences and changes supply [old,new]. For ratios supply [numerator,denominator]. With unit % use 0–100 values and set decimals to the displayed precision. Otherwise use a fraction.'},
@@ -861,6 +861,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       hasImages=slidesToProcess.some(slide=>slide.type==='image');
       const reviewer=presentationReviewer(config, context.browserModel, args.brief?.reviewRequired);
       if(reviewer&&related.length)reviewer.related=related;
+      if(reviewer&&policy.crossFile)reviewer.batch=context.artifactBatch;
       const result = await generatePptx({
         reviewer,
         figures:prepared.story.figures,
@@ -898,7 +899,7 @@ For image slides, provide an imagePrompt describing the visual.`,
           }
         }
         recordSummary({at:new Date().toISOString(),format:'pptx',author:context.browserModel,reviewer:final?.model,passed:r.passed,calls:final?.calls??0,tokens:final?.tokens??0,durationMs:Date.now()-started,
-          edits:r.repairs.length,checks:r.attempts?.length??1,peers:related.length,backup:final?.fallback?.reason,costCeiling:final?.costCeiling});
+          edits:final?.corrections.length??0,checks:r.attempts?.length??1,peers:related.length,backup:final?.fallback?.reason,costCeiling:final?.costCeiling});
       }
       stage='write';
       const filename = generateDocumentFilename((result.review?.passed?'':'Draft - ')+args.title, 'pptx', threadId)

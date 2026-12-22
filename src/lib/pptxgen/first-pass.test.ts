@@ -276,3 +276,36 @@ test('a paginated table compares the grand total against every row', () => {
   assert.ok(plan.pages.length > 1);
   assert.doesNotMatch(plan.issues.join(' '), /total in table/);
 });
+
+test('recover unique exhibit chart bindings without guessing or changing metadata', () => {
+  const input = example();
+  const chart = input.slides[2];
+  const frame: Frame = {
+    type: 'exhibit',
+    title: chart.title,
+    exhibit: {
+      version: 1,
+      blocks: [
+        { kind: 'statement', text: 'Trial' },
+        { kind: 'chart', ...chart.chartData! },
+      ],
+    },
+    chartLinks: [...chart.chartLinks!, chart.chartLinks![1]],
+  };
+  input.slides[2] = frame;
+  const repairs: string[] = [];
+  assert.throws(() => resolveFigures(input), /chartLinks/);
+  const out = resolveFigures(input, repairs);
+  assert.deepEqual(
+    out.slides[2].chartLinks?.map((l) => l.block),
+    [1, 1],
+  );
+  assert.equal(frame.chartLinks![0].block, undefined);
+  assert.ok(repairs.length);
+  frame.exhibit!.blocks.push(frame.exhibit!.blocks[1]);
+  input.slides[0].imagePrompt = '{{fact:net}}';
+  assert.throws(
+    () => resolveFigures(input, []),
+    (e: any) => e.affected.join(',') === '1,3',
+  );
+});

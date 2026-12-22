@@ -14,6 +14,7 @@ import { AsyncLocalStorage } from 'async_hooks';
  */
 export interface RequestContext {
   artifactPending?: {file?:import('./artifact-review/turn').Peer};
+  artifactBatch?: string[];
   artifactTurn?: import('./artifact-review/turn').Turn;
   effort?: import('./effort').EffortRequest;
   browserSessionId?: string;
@@ -91,7 +92,7 @@ export function runWithContext<T>(context: RequestContext, fn: () => T): T {
   const scope = { ...parent, ...context };
   // Share only work belonging to this request, including concurrently dispatched tools.
   if (!parent || (['organizationId','threadId','userId','messageId'] as const).some(
-    key => scope[key] !== parent[key])) { scope.artifactTurn = undefined; scope.artifactPending = undefined; }
+    key => scope[key] !== parent[key])) { scope.artifactTurn = undefined; scope.artifactPending = undefined; scope.artifactBatch = undefined; }
   scope.artifactTurn ??= { files: [], queue: Promise.resolve() };
   if (scope.userMessage) scope.researchTurn ??= new ResearchTurn(scope.userMessage);
   return requestContextStorage.run(scope, fn);

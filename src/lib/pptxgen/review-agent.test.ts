@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import PDFDocument from 'pdfkit';
 import { createHash } from 'node:crypto';
-import { chooseReviewer, presentationReviewer } from './reviewer-model';
+import { chooseReviewer, presentationReviewer, visualBackup } from './reviewer-model';
 import { reviewCandidate, type ReviewOptions } from './review-agent';
 import { applyReviewEdits, reviewResponse } from './review-edits';
 import type { Candidate } from './produce';
@@ -133,13 +133,13 @@ test('all image batches are covered and retain the full deck context', async () 
       assert.match(input.data, /Trial/);
       return answer({
         ...clean,
-        checkedPages: sizes.length === 1 ? Array.from({ length: 10 }, (_, i) => i + 1) : [11],
+        checkedPages: Array.from({ length: input.images.length }, (_, i) => (sizes.length - 1) * 5 + i + 1),
       });
     }),
     unexpected,
     signal,
   );
-  assert.deepEqual(sizes, [10, 1]);
+  assert.deepEqual(sizes, [5, 5, 1]);
   assert.equal(result.review.finalReview?.pages, 11);
   assert.ok(result.review.passed);
 });
@@ -275,14 +275,21 @@ test('one reviewer outage triggers complete backup review, preserving usage and 
     seen.push(m.id);
     if (m.id !== 'alternate' && seen.length === 2)
       throw Object.assign(Error('rate limited'), { status: 429 });
-    const checkedPages = input.images.length === 10 ? Array.from({ length: 10 }, (_, i) => i + 1) : [11];
+    const checkedPages = input.data.split('\n')[0].match(/\d+/g)!.map(Number);
     return answer({ ...clean, checkedPages });
   });
   reviewer.backup = async () => ({ id: 'alternate', maxInputTokens: 64000, maxOutputTokens: 4096 });
   const out = await reviewCandidate(story, await candidate('Trial', 11), reviewer, unexpected, signal);
   assert.ok(out.review.passed);
-  assert.deepEqual(seen, ['model-from-catalog', 'model-from-catalog', 'alternate', 'alternate']);
-  assert.equal(out.review.finalReview?.tokens, 45);
+  assert.deepEqual(seen, [
+    'model-from-catalog',
+    'model-from-catalog',
+    'alternate',
+    'alternate',
+    'alternate',
+    'alternate',
+  ]);
+  assert.equal(out.review.finalReview?.tokens, 75);
   assert.equal(out.review.finalReview?.model, 'alternate');
   assert.equal(out.review.finalReview?.fallback?.reason, 'rate_limit');
   assert.equal(out.review.finalReview?.pages, 11);
@@ -319,4 +326,63 @@ test('review failures are bounded to one backup, including at selection time', a
   const result = await reviewCandidate(story, await candidate(), reviewer, unexpected, signal);
   assert.equal(switches, 1);
   assert.equal(result.review.finalReview?.status, 'unavailable');
+});
+
+test('visual backup ranks scoped, recently proven image review before an incompatible default', () => {
+  const models = [{ id: 'unknown' }, { id: 'proven' }];
+  const history = [
+    { at: new Date().toISOString(), format: 'chart', reviewer: 'unknown', passed: true, tokens: 10 },
+    { at: new Date().toISOString(), format: 'pdf', reviewer: 'proven', passed: true, tokens: 40 },
+  ];
+  assert.equal(visualBackup(models, history, 'unknown')?.id, 'proven');
+  assert.equal(visualBackup(models.slice(0, 1), history, 'unknown'), undefined);
+});
+
+test('ten-slide invalid response restarts from page one and requires complete coverage by backup', async () => {
+  const batches: string[] = [];
+  const optionsForReview = options(async (m, input) => {
+    const pages = input.data.split('\n')[0].match(/\d+/g)!.map(Number);
+    batches.push(m.id + ':' + pages.join(','));
+    assert.ok(input.system.includes(JSON.stringify(pages)));
+    if (m.id !== 'backup' && pages.includes(6)) return answer({ ...clean, checkedPages: [6] });
+    return answer({ ...clean, checkedPages: pages });
+  });
+  optionsForReview.backup = async () => ({ id: 'backup', maxInputTokens: 64000, maxOutputTokens: 4096 });
+  const out = await reviewCandidate(
+    story,
+    await candidate('trial', 10),
+    optionsForReview,
+    unexpected,
+    signal,
+  );
+  assert.equal(out.review.finalReview?.fallback?.reason, 'page_coverage');
+  assert.deepEqual(batches, [
+    'model-from-catalog:1,2,3,4,5',
+    'model-from-catalog:6,7,8,9,10',
+    'backup:1,2,3',
+    'backup:4,5,6',
+    'backup:7,8,9',
+    'backup:10',
+  ]);
+  assert.equal(out.review.finalReview?.pages, 10);
+  assert.equal(out.review.finalReview?.tokens, 90);
+  assert.ok(out.review.passed);
+});
+
+test('a later invalid response cannot erase an earlier defect or switch to a clean backup', async () => {
+  let switches = 0,
+    calls = 0;
+  const r = options(async () =>
+    ++calls === 1
+      ? answer({ ...repair, checkedPages: [1, 2, 3, 4, 5], edits: [] })
+      : { content: '{', tokens_used: 4 },
+  );
+  r.backup = async () => {
+    switches++;
+    return undefined;
+  };
+  const out = await reviewCandidate(story, await candidate('trial', 6), r, unexpected, signal);
+  assert.equal(switches, 0);
+  assert.equal(out.review.passed, false);
+  assert.match(out.review.issues.join(), /Normalize case/);
 });

@@ -76,8 +76,8 @@ export function recoverLayout(story: Story, targets: number[], repairs: string[]
 // Try each affected slide at most once, before paying for images or writing
 // files. Structural errors (including missing branches) go back to the author.
 export function preflight(input: Story, autoCorrect = false) {
-  let story = resolveFigures(input);
   const repairs: string[] = [];
+  let story = resolveFigures(input, autoCorrect ? repairs : undefined);
   if (autoCorrect && !story.figures?.length && !story.evidenceMap?.length) {
     const edits: Assessment['edits'] = [];
     story.slides.forEach((s, i) => {

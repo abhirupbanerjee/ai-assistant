@@ -237,10 +237,14 @@ export const documentGenerationTool: ToolDefinition = {
             type: 'string',
             description: 'Document title (appears as the main heading)',
           },
+          coverPage: {
+            type: 'boolean',
+            description: 'Word only. Set true only for a requested separate cover. The title is generated automatically. Do not add a second title or page break.',
+          },
           content: {
             type: 'string',
             description:
-              'Document content in markdown format. For HTML format, may include ```chart (Chart.js JSON) and ```mermaid (diagram) blocks. Include all relevant information the user wants in the document.',
+              'Omit the document title from the body. Document content in markdown format. For HTML format, may include ```chart (Chart.js JSON) and ```mermaid (diagram) blocks. Include all relevant information the user wants in the document.',
           },
           format: {
             type: 'string',
@@ -274,6 +278,7 @@ export const documentGenerationTool: ToolDefinition = {
     title: string;
     content: string;
     format: DocumentFormat;
+    coverPage?: boolean;
   }): Promise<string> => inReviewTurn(async () => {
     try {
       // Get context from AsyncLocalStorage (set by chat API route)
@@ -357,6 +362,7 @@ export const documentGenerationTool: ToolDefinition = {
       const result = await generator.generate({
         title: args.title,
         content: args.content,
+        coverPage: format === "docx" && args.coverPage === true,
         format,
         threadId,
         messageId: undefined, // Message not yet saved - avoid FK constraint error
