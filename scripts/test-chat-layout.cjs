@@ -103,6 +103,7 @@ async function run() {
       };
       const models = [{ id: 'local', displayName: 'Local', enabled: true, isDefault: true }];
       const responses = {
+        '/api/chat/languages': { languages: [{ code: 'en', name: 'English', nativeName: 'English' }] },
         '/api/auth/me': { role: 'user', membershipRole: 'org_admin' },
         '/api/branding': { botName: 'ABAI' },
         '/api/task-runs': { available: true, champ: true, dev: false, unread: 0 },
@@ -120,7 +121,7 @@ async function run() {
           revision: 0,
           providerBindings: {},
         },
-        '/api/browser-sessions/desktop': { enabled: true, auto: true, cloud: true },
+        '/api/browser-sessions/desktop': { enabled: true, auto: true, cloud: true, desktop: true },
         '/api/connectors/accounts': { google: { connected: true } },
         '/api/connectors/sources': { bindings: [], providers: [] },
         '/api/threads/retention': { count: 0 },
@@ -222,6 +223,20 @@ async function run() {
         };
       }, filename);
       await message.fill('Draft a short agenda for our team workshop.');
+      await page.getByText('Tools & sources', { exact: true }).click();
+      const provider = page.getByRole('combobox', { name: /Interactive browser/i });
+      for (const mode of ['off', 'desktop', 'auto', 'cloud']) {
+        await provider.selectOption(mode);
+        await page.getByText(/Web search · Tavily/).first().waitFor();
+      }
+      await page.getByText('Tools & sources', { exact: true }).click();
+      await click('Chat settings');
+      await page.getByText(/Tavily is the default/).waitFor();
+      await click(/Web search \(Tavily\) enabled/);
+      await page.getByText(/Turn on the globe/).waitFor();
+      await click(/Enable Tavily web search/);
+      await page.keyboard.press('Escape');
+      await message.focus();
       const sendButton = page.getByRole('button', { name: 'Send message', exact: true });
       await page.waitForFunction(
         () => document.querySelector('button[aria-label="Send message"]')?.disabled === false,
@@ -229,6 +244,10 @@ async function run() {
       if (width >= 768) await message.press('Enter');
       else await sendButton.click();
       await page.locator('.streaming-live').waitFor();
+      const firstTurn = await page.evaluate(() => window.turns[0]);
+      assert.equal(firstTurn.browserMode, 'cloud');
+      assert.equal(firstTurn.webSearchEnabled, true);
+      assert.equal(firstTurn.sourcePolicy.webEnabled, true);
       await page.getByText('Generating response...').waitFor();
       const measure = () =>
         page.evaluate(() => {

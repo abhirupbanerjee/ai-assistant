@@ -1,7 +1,7 @@
 import type { OpenAI } from 'openai';
 import { repairTruncatedJson } from './json-repair';
 import { tavilyWebSearch, tavilyWebExtract, tavilyWebCrawl, tavilyWebMap } from './tools/tavily';
-import { desktopTools, privateIntent } from './browser/routing';
+import { desktopTools, webAccess } from './browser/routing';
 import { getRequestContext } from './request-context';
 import { documentGenerationTool } from './tools/docgen';
 import { dataSourceTool } from './tools/data-source';
@@ -620,16 +620,16 @@ export async function executeTool(
   await initializeTools();
 
   const browser = getRequestContext();
-  if ((browser.desktopGrant || browser.browserMode === 'desktop') &&
+  const access = webAccess(browser);
+  if ((browser.desktopGrant || (browser.browserMode === 'desktop' && !access.search)) &&
       !desktopTools.has(name)) {
     return JSON.stringify({ success:false, error:'External tools unavailable while reading a desktop snapshot.' });
   }
-  if (browser.browserMode === 'cloud' && TAVILY_TOOL_NAMES.includes(name)) {
-    return JSON.stringify({success:false, errorCode:'CLOUD_ONLY', error:'Cloud selected. Switch to Auto to use public search or extraction.'});
+  if (TAVILY_TOOL_NAMES.includes(name) && !access.search) {
+    return JSON.stringify({success:false, errorCode:'SEARCH_DISABLED', error:'Public search is unavailable for this request.'});
   }
-  if (browser.browserMode === 'auto' && privateIntent(browser.userMessage ?? '') &&
-      TAVILY_TOOL_NAMES.includes(name)) {
-    return JSON.stringify({ success:false, error:'Private browsing requests require a shared tab.' });
+  if ((name === 'browser_task_start' || name === 'browser_task_continue') && !access.browser) {
+    return JSON.stringify({success:false, errorCode:'BROWSER_DISABLED', error:'Interactive browsing is unavailable for this request.'});
   }
   // Agent-as-tool dispatch (Phase 2.1): names prefixed with `agent__` route
   // to the registry agent invoker, not the static tool registry. This must

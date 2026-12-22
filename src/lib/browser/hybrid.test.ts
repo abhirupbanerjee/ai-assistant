@@ -4,7 +4,7 @@ import { viewerControl } from './viewer';
 import ExcelJS from 'exceljs';
 import { generateXlsx } from '../xlsxgen/xlsx-builder';
 import { evidenceSheets, recordEvidence, type BrowserEvidence } from './evidence';
-import { preferredBrowserTool, browserMode, routeBrowser, permittedOrigin, coerceAllowlist } from './routing';
+import { preferredBrowserTool, browserMode, routeBrowser, permittedOrigin, coerceAllowlist, publicResearch, webAccess } from './routing';
 
 test('routing respects explicit choices, private intent and no silent fallback', () => {
   assert.equal(browserMode(undefined),'auto');
@@ -97,4 +97,27 @@ test('workbook evidence labels a missing observation time and normalizes offsets
   const [sheet]=evidenceSheets(['x','y'],store);
   assert.equal(sheet.rows[0][2],'Unavailable');
   assert.equal(sheet.rows[1][2],'2026-12-15T23:00:00.000Z');
+});
+
+test('search intent respects private tasks, browser continuation, explicit opt-outs and local sources', () => {
+  for (const message of ['Research country portals', 'Please conduct comparative research on portals',
+    'use the search tool','Search the web for government portals','Use Tavily for this', 'do a research on digital services']) {
+    assert.equal(publicResearch(message),true,message);
+    for (const browserMode of ['auto','desktop','cloud','off'] as const) {
+      const access = webAccess({userMessage:message,browserMode});
+      assert.equal(access.search,true);
+      assert.equal(access.browser,false);
+    }
+  }
+  for (const message of ['Do not research this','Research the uploaded report','Research methodology',
+    'Research my account','Research this tab','Review our research plan','Use the browser to research countries',
+    'Research on https://localhost','Research government portals using internal sources only']) {
+    assert.equal(publicResearch(message),false,message);
+  }
+  for (const userMessage of ['Read my account','Do not use web search','Use the current tab','Visit https://example.org']) {
+    assert.equal(webAccess({userMessage,browserMode:'cloud'}).search,false,userMessage);
+  }
+  assert.equal(webAccess({userMessage:'Search online',desktopGrant:'owned'}).search,false);
+  assert.equal(webAccess({userMessage:'Search online',webSearchEnabled:false}).search,false);
+  assert.equal(webAccess({userMessage:'Avoid using the browser'}).browser,false);
 });

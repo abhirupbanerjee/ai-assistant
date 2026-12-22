@@ -287,6 +287,7 @@ export interface ChunkMetadata {
 // ============ API Request Types ============
 
 export interface ChatRequest {
+  webSearchEnabled?: boolean;
   browserSessionId?: string;
   browserMode?: import('./browser').BrowserMode;
   desktopGrant?: string;

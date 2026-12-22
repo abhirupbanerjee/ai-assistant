@@ -1,7 +1,7 @@
 import {deckTask, directDeckRequest} from '@/lib/pptxgen/turn';
 import { readEffort } from '@/lib/effort';
 import { chatBrowser } from '@/lib/browser/policy';
-import { browserInstructions, privateIntent } from '@/lib/browser/routing';
+import { browserInstructions } from '@/lib/browser/routing';
 import { resolveChatComments } from '@/lib/artifact-preview/chat';
 import { strictChatGate } from '@/lib/connectors/strict-chat';
 import { PreviewError, expectedArtifactOrigin } from '@/lib/artifact-preview/policy';
@@ -139,7 +139,7 @@ export async function POST(request: NextRequest) {
         const organizationId = await resolveUserOrganizationId(user);
 
         const body = parsedBody;
-        const {requestedBrowser, selectedBrowser, desktopGrant, browserSessionId, error: browserError} = await chatBrowser(body);
+        const {webSearchEnabled, selectedBrowser, desktopGrant, browserSessionId, error: browserError} = await chatBrowser(body);
         if (browserError) {
           send({type:'error',code:'FEATURE_DISABLED',message:browserError,recoverable:false});
           cleanup();
@@ -151,7 +151,6 @@ export async function POST(request: NextRequest) {
           threadId,
           activeCategoryId,
           mode = 'normal',
-          webSearchEnabled = true,
           showCitationTrajectory = true,
           thinkingEnabled = false,
           toolHints,
@@ -339,7 +338,11 @@ export async function POST(request: NextRequest) {
         const projectModel = inherited?.model && !isAutoSentinel(effectiveModel) ? effectiveModel : undefined;
         const effort = { mode: requested==='auto' ? inherited?.effort ?? requested : requested, task: message };
         const invokeWithEffort = (name:string, task:string, context:string, hints: Parameters<typeof executeAgentTool>[2]) =>
-          runWithContextAsync({ threadId, organizationId: organizationId ?? undefined, effort, agentTask:task, projectModel, projectOwner: dbUser?.id },
+          runWithContextAsync({
+            threadId, organizationId: organizationId ?? undefined, effort, agentTask:task, projectModel,
+            projectOwner: dbUser?.id, categoryIds: thread.categories?.map(c => c.id),
+            webSearchEnabled, browserMode: selectedBrowser, desktopGrant, userMessage: message,
+          },
             async () => executeAgentTool(name, JSON.stringify({task,context:[context,await referencesFor(task)].filter(Boolean).join('\n\n')}), hints,threadId));
         let agentResultContext = '';
         // Resolve against the signed-in owner for each handoff. A preceding
@@ -594,7 +597,7 @@ export async function POST(request: NextRequest) {
               projectOwner: dbUser?.id,
               categoryIds: categoryIds,
               userId: user.id,
-              userMessage: message,
+              userMessage: message, webSearchEnabled, browserMode: selectedBrowser, desktopGrant,
               organizationId: organizationId ?? undefined,
             },
             async () => {
@@ -840,6 +843,7 @@ export async function POST(request: NextRequest) {
             effort,
             projectModel,
             browserMode: selectedBrowser,
+            webSearchEnabled,
             browserSessionId,
             projectOwner: dbUser?.id,
             browserUserId: dbUser?.id,
@@ -1107,7 +1111,7 @@ export async function POST(request: NextRequest) {
             const excludeTools: string[] = [];
             if (selectedBrowser === 'off') excludeTools.push('browser_task_start', 'browser_task_continue');
             effectiveSystemPrompt += '\n' + browserInstructions(selectedBrowser, !!desktopGrant);
-            if (!webSearchEnabled || (requestedBrowser === 'auto' && privateIntent(message))) {
+            if (!webSearchEnabled) {
               excludeTools.push(...TAVILY_TOOL_NAMES);
             }
 

@@ -24,6 +24,7 @@ interface PlusMenuProps {
   autonomousAdminDisabled?: boolean;
   // WebSearchToggle props
   webSearchEnabled: boolean;
+  webSearchRestriction?: string;
   onWebSearchToggle: (enabled: boolean) => void;
   // LanguageSelector props
   selectedLanguage: string;
@@ -56,6 +57,7 @@ export default function PlusMenu({
   onModeChange,
   autonomousAdminDisabled,
   webSearchEnabled,
+  webSearchRestriction,
   onWebSearchToggle,
   selectedLanguage,
   onLanguageChange,
@@ -88,9 +90,9 @@ export default function PlusMenu({
              <div className="flex items-center gap-2">
                <ModeToggle mode={mode} onModeChange={onModeChange} disabled={disabled} adminDisabled={autonomousAdminDisabled} />
                <WebSearchToggle
-                 enabled={webSearchEnabled}
+                 enabled={webSearchEnabled && !webSearchRestriction}
                  onToggle={onWebSearchToggle}
-                 disabled={disabled}
+                 disabled={disabled || !!webSearchRestriction}
                />
                 <CitationTrajectoryToggle
                   enabled={showCitationTrajectory}
@@ -106,6 +108,12 @@ export default function PlusMenu({
                />
              </div>
            </div>
+
+           <p className="mt-2 text-xs text-slate-600" role="status">
+             {webSearchRestriction ?? (webSearchEnabled
+               ? 'Tavily is the default for public research with any interactive browser setting.'
+               : 'Web search is off. Turn on the globe for public research.')}
+           </p>
 
            {/* Language & Tone Section */}
            <div className="border-t border-gray-100 pt-2 mt-2">

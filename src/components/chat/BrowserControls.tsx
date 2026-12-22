@@ -103,7 +103,7 @@ export default function BrowserControls({threadId, preferences, change, disabled
   }
   return <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
     <Globe size={15} aria-hidden/>
-    <label>Browser
+    <label>Interactive browser
       <select className="ml-1 rounded-md border border-slate-200 bg-white px-2 py-1" value={mode}
         disabled={disabled || !!grant}
         onChange={e=>{ setNotice(''); change({...preferences,browserMode:e.target.value as BrowserMode}); }}>
@@ -113,6 +113,7 @@ export default function BrowserControls({threadId, preferences, change, disabled
         <option value="off">Off</option>
       </select>
     </label>
+    <span>{grant ? 'Disconnect to resume public search.' : 'This setting controls page interaction. Tavily search is separate.'}</span>
     {settings.desktop && (mode==='auto' || mode==='desktop') && !grant &&
       (threadId ? <button type="button" disabled={disabled} className="font-medium text-blue-700" onClick={begin}>Share tab</button>
         : <span>Start a chat to share a tab.</span>)}

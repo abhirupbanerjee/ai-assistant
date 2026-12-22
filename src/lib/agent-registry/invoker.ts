@@ -31,7 +31,8 @@
  *   surface a contract-shaped error envelope.
  */
 
-import { getRequestContext } from '../request-context';
+import { publicResearch } from '../browser/routing';
+import { getRequestContext, runWithContextAsync } from '../request-context';
 import { generateResponseWithTools } from '@/lib/openai';
 import { getAgentById, type AgentRecord, type AgentRoleFamily } from '@/lib/db/compat/agents';
 import { getEnabledModel, getDefaultModel } from '@/lib/db/compat/enabled-models';
@@ -197,7 +198,13 @@ export async function invokeAgent(
   }
 
   // --- 3. Build messages ---
-  const systemMessage = buildSystemMessage(agent);
+  const needsResearch = agent.roleFamily === 'researcher' &&
+    (publicResearch(getRequestContext().userMessage ?? '') || publicResearch(task));
+  // Isolate observations per invocation, including concurrent researchers.
+  const researchUrls = needsResearch ? new Set<string>() : undefined;
+  const systemMessage = buildSystemMessage(agent) + (needsResearch
+    ? '\nCall web_search for this task. Cite returned URLs in artifact.sources with title and url. Escalate if no public sources are available.'
+    : '');
   let annotatedTask = task;
 
   // Inject per-agent tool hints (from /command tokens in the user's pipeline).
@@ -257,7 +264,7 @@ export async function invokeAgent(
   let rawOutput: string;
   let capturedUsage: { inputTokens?: number; outputTokens?: number } = {};
   try {
-    const result = await generateResponseWithTools(
+    const result = await runWithContextAsync({ researchUrls }, () => generateResponseWithTools(
       agentParams.systemPrompt,
       agentParams.conversationHistory,
       agentParams.context,
@@ -276,7 +283,7 @@ export async function invokeAgent(
       agentParams.userId,
       agentParams.threadId,
       agentParams.thinkingEnabled,
-    );
+    ));
     rawOutput = result.content;
     // generateResponseWithTools reports total tokens (prompt + completion).
     // We approximate the split as all-completion for tracing purposes; the
@@ -294,6 +301,12 @@ export async function invokeAgent(
   // --- 5. Parse + validate ---
   const parsed = parseAgentOutput(rawOutput);
   const response = validateAgentResponse(parsed, agentId, agent.roleFamily);
+
+  if (researchUrls && response.suggestedNext.action === 'complete' &&
+      !hasResearchCitation(response.artifact, researchUrls)) {
+    return synthesizeError(agentId, agent.roleFamily,
+      'Research incomplete. No cited URL matched a successful web_search result. Run web_search or report the missing evidence.', modelUsed);
+  }
 
   // Attach captured usage if the validator didn't already pick it up from the
   // model's self-reported usage field.
@@ -339,7 +352,8 @@ function buildAgentCompletionParams(input: {
   parentCallbacks?: StreamingCallbacks;
 }) {
   const { agent, systemMessage, userMessage, context, modelUsed, threadId, parentCallbacks } = input;
-  const categoryIds = agent.categoryId ? [agent.categoryId] : undefined;
+  // A global template inherits the requesting chat's category tool restrictions.
+  const categoryIds = agent.categoryId ? [agent.categoryId] : getRequestContext().categoryIds;
 
   // Enforce toolAllowlist as an intersection: exclude every AVAILABLE_TOOLS
   // key that is NOT in the agent's allowlist. An empty allowlist excludes all
@@ -380,6 +394,13 @@ function buildAgentCompletionParams(input: {
     threadId: threadId,  // Phase 6: propagate for artifact persistence
     thinkingEnabled: false,
   };
+}
+
+function hasResearchCitation(artifact: AgentResponse['artifact'], urls: Set<string>) {
+  if (!artifact.content.trim() || artifact.type === 'error') return false;
+  const links = artifact.content.match(/https?:\/\/[^\s<>"\])]+/gi) ?? [];
+  return artifact.sources?.some(source => source.url && urls.has(source.url)) ||
+    links.some(url => urls.has(url.replace(/[.,;]+$/, '')));
 }
 
 // ============ Helpers ============

@@ -7,6 +7,7 @@ interface InlineModeChipsProps {
   mode: ChatMode;
   onModeChange: (mode: ChatMode) => void;
   webSearchEnabled: boolean;
+  webSearchRestricted?: boolean;
   onWebSearchToggle: (enabled: boolean) => void;
   autonomousAdminDisabled?: boolean;
   disabled?: boolean;
@@ -18,6 +19,7 @@ export default function InlineModeChips({
   mode,
   onModeChange,
   webSearchEnabled,
+  webSearchRestricted,
   onWebSearchToggle,
   autonomousAdminDisabled,
   disabled,
@@ -38,7 +40,7 @@ export default function InlineModeChips({
       <WebSearchToggle
         enabled={webSearchEnabled}
         onToggle={onWebSearchToggle}
-        disabled={disabled}
+        disabled={disabled || webSearchRestricted}
       />
     </div>
   );

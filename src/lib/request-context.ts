@@ -22,6 +22,9 @@ export interface RequestContext {
   browserModel?: string;
   browserMode?: import('@/types/browser').BrowserMode;
   desktopGrant?: string;
+  webSearchEnabled?: boolean;
+  /** Only set inside a delegated public research invocation. */
+  researchUrls?: Set<string>;
   browserEvidence?: Map<string, import('./browser/evidence').BrowserEvidence>;
   /** Thread ID for the current chat */
   threadId?: string;

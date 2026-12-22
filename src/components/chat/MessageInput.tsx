@@ -236,14 +236,19 @@ const MessageInput = memo(function MessageInput({
   const compact = canFold && (isStreaming ? !showStreamTools : !isFocused && !message && !currentUploads.length);
   const inputState = compact ? 'compact' : adaptiveState === 'focused-write' ? 'focused-write' : 'expanded';
 
+  const webSearchRestriction = preferences.sourcePolicy?.mode === 'selected'
+    ? 'Selected sources only. Switch to automatic sources to enable web search.'
+    : preferences.desktopGrant ? 'Public search is paused while a Desktop tab is shared.' : undefined;
+  const showWebSearch = preferences.webSearchEnabled && !webSearchRestriction;
+
   // Compute active feature badges for ChipSheet collapsed pill
   const activeFeatures = useMemo<ActiveFeatureBadge[]>(() => {
     const features: ActiveFeatureBadge[] = [];
     if (mode === 'autonomous') {
       features.push({ icon: <Bot size={12} />, label: 'Autonomous' });
     }
-    if (preferences.webSearchEnabled) {
-      features.push({ icon: <Globe size={12} />, label: 'Web Search' });
+    if (showWebSearch) {
+      features.push({ icon: <Globe size={12} />, label: 'Tavily search' });
     }
     if (preferences.effortMode && preferences.effortMode !== 'auto') {
       features.push({ icon: <Brain size={12} />, label: 'Effort · ' + (preferences.effortMode === 'off' ? 'minimum' : preferences.effortMode) });
@@ -270,7 +275,7 @@ const MessageInput = memo(function MessageInput({
       });
     }
     return features;
-  }, [mode, preferences.webSearchEnabled, preferences.effortMode, preferences.targetLanguage, preferences.showSources, currentUploads.length, currentModelInfo?.thinkingCapable, artifactComments.length]);
+  }, [mode, showWebSearch, preferences.effortMode, preferences.targetLanguage, preferences.showSources, currentUploads.length, currentModelInfo?.thinkingCapable, artifactComments.length]);
 
 
   // aria-live state announcements — announce input state transitions to screen readers
@@ -593,7 +598,8 @@ const MessageInput = memo(function MessageInput({
                   <InlineModeChips
                     mode={mode}
                     onModeChange={setMode}
-                    webSearchEnabled={preferences.webSearchEnabled}
+                    webSearchEnabled={showWebSearch}
+                    webSearchRestricted={!!webSearchRestriction}
                     onWebSearchToggle={handleWebSearchToggle}
                     autonomousAdminDisabled={autonomousAdminDisabled}
                     disabled={disabled}
@@ -870,9 +876,14 @@ const MessageInput = memo(function MessageInput({
         </div>
         <div className={compact ? 'hidden' : 'relative mt-1'}>
           <span className="block text-xs text-slate-600 empty:hidden">
-            {preferences.sourcePolicy?.mode==='selected' && 'Selected sources only · '}
-            {mode==='autonomous' && 'Advanced mode · '}
-            {preferences.desktopGrant ? 'Tab sharing active' : preferences.browserMode && preferences.browserMode!=='auto' ? 'Browser · '+preferences.browserMode : ''}
+            {preferences.sourcePolicy?.mode === 'selected'
+              ? 'Selected sources only · Web search off'
+              : preferences.desktopGrant
+                ? 'Tab sharing active · Public search paused'
+                : preferences.webSearchEnabled ? 'Web search · Tavily' : 'Web search off'}
+            {showWebSearch && preferences.browserMode && preferences.browserMode !== 'auto' &&
+              ' · Interactive browser ' + preferences.browserMode}
+            {mode==='autonomous' && ' · Advanced mode'}
           </span>
           <div className="float-right">
             <PlusMenu
@@ -880,6 +891,7 @@ const MessageInput = memo(function MessageInput({
               onModeChange={setMode}
               autonomousAdminDisabled={autonomousAdminDisabled}
               webSearchEnabled={preferences.webSearchEnabled}
+              webSearchRestriction={webSearchRestriction}
               onWebSearchToggle={handleWebSearchToggle}
               selectedLanguage={preferences.targetLanguage}
               onLanguageChange={handleLanguageChange}

@@ -6,7 +6,7 @@ import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deck
  * from openai.ts into an injected scope, avoiding its DB/native import graph.
  * The function bodies are not reimplemented; only external services are mocked.
  */
-import { desktopTools, preferredBrowserTool } from './browser/routing';
+import { desktopTools, preferredBrowserTool, webAccess } from './browser/routing';
 import { directPdfRequest, validDocumentReceipt } from './docgen/delivery';
 import { visionParts } from './browser/evidence';
 import test from 'node:test';
@@ -107,7 +107,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     estimateToolSchemaTokens,
     RequestBudgetExceeded,
     resolveOllamaRuntimeContextTokens,
-    getRequestContext: () => ({}), visionParts, preferredBrowserTool, desktopTools, isModelVisionCapable: async () => true,
+    getRequestContext: () => ({}), visionParts, preferredBrowserTool, desktopTools, webAccess, isModelVisionCapable: async () => true,
     isToolCapableModelFromDb: async () => true,
     isModelThinkingCapable: async () => false,
     isModelForcedToolCapable: async () => true,
@@ -491,6 +491,7 @@ test('browser tool loop sends actual image parts after tool outputs to Responses
     const browserEvidence = new Map([['sample',{image:'data:image/jpeg;base64,/9j/TEST'}]]);
     const api = harness({
       getRequestContext: () => ({browserEvidence}),
+      getToolDefinitions: async () => [{type:'function',function:{name:'browser_task_start',parameters:{type:'object',properties:{}}}}, ...tools],
       getAnthropicClient: async () => anthropic.client, streamOpenAICompletion: mock.stream,
       executeTool: async () => JSON.stringify({success:true, observation:{evidenceId:'sample'}}),
     });
@@ -767,4 +768,77 @@ test('Moonshot K2 with thinking sees only pptx_gen in auto mode even if forced t
   await api.generateResponseWithTools('system',[],'No relevant documents found in the knowledge base.','Create a 10-slide PowerPoint about a fictional theatre. Use illustrative data.',true,[],
     undefined,undefined,undefined,undefined,undefined,undefined,undefined,'moonshot/kimi-k2.7-code');
   assert.ok(called);
+});
+
+const researchPrompts = [
+  'do a research on one stop shop implemented for citizen and business services by countries. we will be preparing a response for government of Suriname and we will be using this research on presenting our point of view around design, rollout, phases, frameworks and solutions used across countries and dependencies',
+  'avoid browser and use search tool',
+];
+const retrievalTools = ['web_search', 'web_extract', 'browser_task_start', 'browser_task_continue', 'agent__tpl-researcher']
+  .map(name => ({type: 'function', function: {name, parameters: {type: 'object', properties: {}}}}));
+
+test('public research pins Tavily before suggested routing for every browser provider and on follow-up', async () => {
+  for (const browserMode of ['auto', 'cloud', 'desktop', 'off']) {
+    for (const [index, userMessage] of researchPrompts.entries()) {
+      const mock = responsesMock();
+      mock.outputs.length = 1;
+      mock.outputs[0][2].name = 'web_search';
+      const calls: string[] = [];
+      const api = harness({
+        getRequestContext: () => ({browserMode, userMessage, webSearchEnabled:true, browserSessionId:'stale', threadId:'test'}),
+        getToolDefinitions: async () => retrievalTools,
+        resolveToolRouting: async () => ({matches:[{toolName:'web_search',forceMode:'suggested'}]}),
+        determineToolChoice: () => 'auto',
+        streamOpenAICompletion: mock.stream,
+        executeTool: async (name:string) => {
+          calls.push(name);
+          return JSON.stringify({results:[{url:'https://example.org/portal'}]});
+        },
+      });
+      const history = index ? [{role:'user',content:researchPrompts[0]}, {role:'assistant',content:'The website is outside the approved hosts.'}] : [];
+      await api.generateResponseWithTools('system', history as Parameters<typeof api.generateResponseWithTools>[1], '', userMessage,
+        true, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'gpt-6.2-sol');
+      assert.deepEqual(mock.requests[0].tool_choice, {type:'function',name:'web_search'});
+      assert.doesNotMatch(JSON.stringify(mock.requests[0].tools),/browser_task/);
+      if (index) assert.match(JSON.stringify(mock.requests[0].input),/Suriname/);
+      assert.equal(mock.requests[1].tool_choice,'auto');
+      assert.deepEqual(calls,['web_search']);
+    }
+  }
+});
+
+test('missing, disabled or private search stops before calling any alternative', async () => {
+  for (const restriction of [{desktopGrant:'shared'}, {webSearchEnabled:false}, {}]) {
+    const userMessage = researchPrompts[0];
+    const api = harness({
+      getRequestContext: () => ({browserMode:'desktop', userMessage, ...restriction}),
+      getToolDefinitions: async () => Object.keys(restriction).length ? retrievalTools : retrievalTools.slice(1),
+      streamOpenAICompletion: () => assert.fail('must stop before inference'),
+    });
+    const result = await api.generateResponseWithTools('system', [], '', userMessage);
+    assert.match(result.content,/search is (paused|off|unavailable)/i);
+    assert.equal(result.cacheable,false);
+  }
+});
+
+test('only successful web_search URLs count as researcher evidence, never browser or fabricated results', async () => {
+  for (const payload of [{results:[]}, {error:'failed',results:[{url:'https://fake.org'}]},
+    {results:[{url:'https://example.org/'},{url:'https://failed.org/',success:false}]}]) {
+    const mock = responsesMock();
+    mock.outputs[0][2].name = 'web_search';
+    mock.outputs[1][2].name = 'browser_task_start';
+    const researchUrls = new Set<string>();
+    const api = harness({
+      getRequestContext: () => ({browserMode:'cloud', researchUrls, userMessage:researchPrompts[0]}),
+      getToolDefinitions: async () => retrievalTools,
+      streamOpenAICompletion: mock.stream,
+      executeTool: async (name:string) => {
+        assert.equal(name,'web_search');
+        return JSON.stringify(payload);
+      },
+    });
+    const result = await api.generateResponseWithTools('system', [], '', 'Delegated work');
+    assert.equal(result.toolExecutionResults[1].success,false);
+    assert.deepEqual([...researchUrls],payload.results.length===2 ? ['https://example.org/'] : []);
+  }
 });

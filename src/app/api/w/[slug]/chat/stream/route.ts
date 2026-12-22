@@ -276,6 +276,9 @@ export async function POST(
           {
             threadId: currentThreadId || sessionId,
             messageId: assistantMessageId,
+            userMessage: message,
+            webSearchEnabled: !!workspace.web_search_enabled,
+            browserMode: 'off',
             categoryIds: categoryIds,
             userId: session.user_id ? String(session.user_id) : undefined,
             organizationId: organizationId ?? undefined,

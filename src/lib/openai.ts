@@ -4,7 +4,7 @@ import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deck
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
 import { getRequestContext } from './request-context';
-import { activeBrowserInstructions, browserFollowUp, desktopTools, preferredBrowserTool } from './browser/routing';
+import { activeBrowserInstructions, browserFollowUp, desktopTools, preferredBrowserTool, webAccess } from './browser/routing';
 import { citationContext, priorBrowserSources, visionParts } from './browser/evidence';
 import { isModelVisionCapable } from './db/compat/enabled-models';
 import { getModelCompatibility } from './model-compatibility';
@@ -1912,10 +1912,16 @@ export async function generateResponseWithTools(
     systemPrompt +=
       '\nFor presentation research, target primary sources directly. Batch related URLs in web_extract. Use at most eight web calls including maps and crawls. Avoid broad crawls and repeat queries. Stop when the requested facts reconcile. Never guess source URLs. Reuse evidence on export retries and report gaps. Reserve calls for pptx_gen and any correction.';
   const browserContext = getRequestContext();
+  const access = webAccess({...browserContext, userMessage: browserContext.userMessage ?? userMessage});
+  const searchFirst = enableTools && !illustrative && !retryDeck && access.research && (browserContext.userMessage === userMessage ||
+    !browserContext.userMessage || !!browserContext.researchUrls);
+  if (searchFirst) {
+    systemPrompt += '\nUse web_search first for public research. For follow-ups, search the original topic from the conversation. Use concise public search terms, excluding private information. Cite actual result URLs. If search fails or finds nothing, report the gap.';
+  }
   const deckBrief = browserContext.agentTask ?? userMessage;
   browserContext.presentationRequest = retryDeck ? retryDeck.request + '\n' + deckBrief : deckBrief;
   browserContext.browserModel = effectiveModel;
-  const chatTurn = browserContext.userMessage === userMessage && browserContext.browserMode &&
+  const chatTurn = access.browser && browserContext.userMessage === userMessage && browserContext.browserMode &&
     browserContext.browserMode !== 'off' && browserContext.threadId;
   const activeBrowser = !!(chatTurn && browserContext.browserSessionId);
   const continuing = activeBrowser && browserFollowUp(userMessage);
@@ -1925,8 +1931,8 @@ export async function generateResponseWithTools(
   if (prior.length && browserContext.browserUserId && browserContext.threadId) {
     try {
       const { policy } = await import('./browser/policy');
-      const access = await policy(browserContext.browserUserId, browserContext.threadId, 'cloud', true, undefined, effectiveModel);
-      context = citationContext(prior, access.organizationId, access.origin) + context;
+      const priorAccess = await policy(browserContext.browserUserId, browserContext.threadId, 'cloud', true, undefined, effectiveModel);
+      context = citationContext(prior, priorAccess.organizationId, priorAccess.origin) + context;
     } catch { /* Current browser policy must allow citation reuse. */ }
   }
 
@@ -2007,10 +2013,12 @@ export async function generateResponseWithTools(
   let tools = effectiveEnableTools ? await getToolDefinitions(categoryIds) : undefined;
 
   const privateVisuals = new Set<OpenAI.Chat.ChatCompletionMessageParam>();
-  const desktopOnly = !!browserContext.desktopGrant || browserContext.browserMode === 'desktop';
-  const cloudOnly = browserContext.browserMode === 'cloud';
+  const desktopOnly = !!browserContext.desktopGrant ||
+    (browserContext.browserMode === 'desktop' && !access.search);
+  if (!access.browser) excludeTools = [...(excludeTools ?? []), 'browser_task_start', 'browser_task_continue'];
+  if (!access.search) excludeTools = [...(excludeTools ?? []), ...TAVILY_TOOL_NAMES];
+  const cloudInteractive = access.browser && browserContext.browserMode === 'cloud';
   if (continuing) excludeTools = [...(excludeTools ?? []), 'browser_task_start', ...TAVILY_TOOL_NAMES];
-  if (cloudOnly) excludeTools = [...(excludeTools ?? []), ...TAVILY_TOOL_NAMES];
   if (desktopOnly && tools) {
     const allowed = desktopTools;
     excludeTools = [...(excludeTools ?? []), ...tools.map(t => t.function.name).filter(n => !allowed.has(n))];
@@ -2116,7 +2124,10 @@ export async function generateResponseWithTools(
   // Ollama small models can't reliably handle most tools and the tool definitions
   // consume thousands of tokens. Keep only local-generation tools that don't need external APIs.
   const isOllama = isOllamaModel(effectiveModel);
-  if (browserContext.browserMode && tools && (!toolChoiceAppliedByRouting || desktopOnly || cloudOnly || continuing)) {
+  if (searchFirst && tools?.some(t => t.function.name === 'web_search')) {
+    toolChoice = { type: 'function', function: { name: 'web_search' } };
+    toolChoiceAppliedByRouting = true;
+  } else if (browserContext.browserMode && tools && (!toolChoiceAppliedByRouting || desktopOnly || cloudInteractive || continuing)) {
     const preferred = preferredBrowserTool(userMessage,browserContext.browserMode,!!browserContext.desktopGrant,
       tools.map(tool => tool.function.name),activeBrowser);
     if (preferred) {
@@ -2128,17 +2139,17 @@ export async function generateResponseWithTools(
     retryDeck && (reusedEvidence || /\b(?:export only|re-?export|retry (?:the )?export)\b/i.test(userMessage)) &&
     !continuing &&
     !desktopOnly &&
-    !cloudOnly &&
+    !cloudInteractive &&
     !activeBrowser &&
     (typeof toolChoice !== 'object' || researchTool(toolChoice.function.name) || toolChoice.function.name === 'pptx_gen') &&
     tools?.some((t) => t.function.name === 'pptx_gen')
   );
   if (illustrative && tools?.some(t => t.function.name === 'pptx_gen') && !activeBrowser && !continuing &&
-      !desktopOnly && !cloudOnly && (typeof toolChoice !== 'object' || !researchTool(toolChoice.function.name))) {
+      !desktopOnly && !cloudInteractive && (typeof toolChoice !== 'object' || !researchTool(toolChoice.function.name))) {
     tools = tools.filter(t => !researchTool(t.function.name));
   }
   const simpleDeck = directDeck && illustrative && !enableClarification && !activeBrowser &&
-    !continuing && !desktopOnly && !cloudOnly && !images?.length && !browserContext.projectEvidence?.project &&
+    !continuing && !desktopOnly && !cloudInteractive && !images?.length && !browserContext.projectEvidence?.project &&
     !/\b(?:upload|attachment|attached|document|spreadsheet|workbook|existing|files?|from my|also create)\b/i.test(userMessage) &&
     (typeof toolChoice !== 'object' || researchTool(toolChoice.function.name) || toolChoice.function.name === 'pptx_gen');
   if ((exportOnly || simpleDeck) && tools?.some(t => t.function.name === 'pptx_gen')) {
@@ -2162,13 +2173,13 @@ export async function generateResponseWithTools(
     toolChoice = {type:'function',function:{name:'pptx_gen'}};
     toolChoiceAppliedByRouting = true;
   }
-  const directPdf = !continuing && !desktopOnly && !cloudOnly && directPdfRequest(userMessage) &&
+  const directPdf = !continuing && !desktopOnly && !cloudInteractive && directPdfRequest(userMessage) &&
     tools?.some(tool => tool.function.name === 'doc_gen');
   if (directPdf) {
     toolChoice = {type:'function',function:{name:'doc_gen'}};
     toolChoiceAppliedByRouting = true;
   }
-  if (tools && !continuing && !toolChoiceAppliedByRouting && !activeBrowser && !desktopOnly && !cloudOnly &&
+  if (tools && !continuing && !toolChoiceAppliedByRouting && !activeBrowser && !desktopOnly && !cloudInteractive &&
       browserContext.projectEvidence?.project && browserContext.userMessage === userMessage &&
       projectLookupOnly(userMessage)) {
     tools = lookupTools(tools);
@@ -2391,6 +2402,13 @@ export async function generateResponseWithTools(
   // First API call — streaming so content tokens are forwarded via onChunk if no tool calls
   // Hold direct PDF completion claims until the tool returns its persisted receipt.
   const emitChunk = callbacks?.onChunk;
+  if (searchFirst && !tools?.some(t => t.function.name === 'web_search')) {
+    const content = browserContext.desktopGrant ? 'Public search is paused while a Desktop tab is shared. Disconnect the tab to run public research.'
+      : browserContext.webSearchEnabled === false ? 'Web search is off. Enable it in Chat settings and use automatic sources for public research.'
+      : 'Web search is unavailable for this request. Check the model, category and Web Search tool settings. No browser was used.';
+    emitChunk?.(content);
+    return { content, fullHistory: messages, cacheKey: ctx.cache.key, cacheable: false, toolExecutionResults: [], totalTokens: 0 };
+  }
   if (directDeck && (!tools?.some(t => t.function.name === 'pptx_gen') || useOllamaCloudDirect)) {
     const content = 'PowerPoint generation is unavailable for this request. Choose a tool-capable model and check that Presentation Generator is enabled.';
     emitChunk?.(content);
@@ -2695,9 +2713,15 @@ export async function generateResponseWithTools(
         }
         const hasError = parsed.error || parsed.errorCode || parsed.success === false;
         const errorValue = parsed.error;
+        if (toolName === 'web_search' && success && !hasError && Array.isArray(parsed.results)) {
+          for (const row of parsed.results) {
+            if (typeof row?.url === 'string' && /^https?:\/\/[^/\s]+/i.test(row.url) && row.success !== false && !row.error)
+              browserContext.researchUrls?.add(row.url);
+          }
+        }
 
         if (hasError) {
-          if (cloudOnly && !parsed.checkpoint && (toolName === 'browser_task_start' || toolName === 'browser_task_continue')) {
+          if (cloudInteractive && !parsed.checkpoint && (toolName === 'browser_task_start' || toolName === 'browser_task_continue')) {
             deliveryError = parsed.errorCode === 'BROWSER_HOST_DENIED'
               ? 'This website is outside the approved Cloud browser hosts. No alternate retrieval was attempted.'
               : parsed.errorCode === 'BROWSER_DISABLED' ? 'Cloud access was denied by browser policy.'
@@ -3003,6 +3027,10 @@ export async function generateResponseWithTools(
           : researchLimit
         : maxTotalToolCalls;
     const execute = async (name: string, raw: string) => {
+      if ((TAVILY_TOOL_NAMES.includes(name) || name === 'browser_task_start' || name === 'browser_task_continue') &&
+          !tools?.some(t => t.function.name === name)) {
+        return JSON.stringify({success:false, errorCode:'TOOL_DISABLED', error:'This retrieval tool is unavailable for this request.'});
+      }
       const invoke = (args: string) => executeTool(name, args, toolConfigOverrides.get(name), threadId);
       if (name === 'pptx_gen') {
         deckCalls++;
@@ -3545,7 +3573,7 @@ export async function generateResponseWithTools(
     toolCalls: responseMessage.tool_calls as ToolCall[] | undefined,
     fullHistory: messages.filter(message => !privateVisuals.has(message)),
     cacheKey: ctx.cache.key,
-    cacheable: ctx.cache.isCacheable && !activeBrowser && !prior.length && !deliveryError && !terminalToolSucceeded && !cloudOnly && !desktopOnly && !browserContext.browserEvidence?.size,
+    cacheable: ctx.cache.isCacheable && !searchFirst && !activeBrowser && !prior.length && !deliveryError && !terminalToolSucceeded && !cloudInteractive && !desktopOnly && !browserContext.browserEvidence?.size,
     toolExecutionResults,
     totalTokens: accumulatedTokens,
   };

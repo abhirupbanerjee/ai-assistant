@@ -1,3 +1,4 @@
+import { webAccess } from '../browser/routing';
 import { getRequestContext } from '../request-context';
 import { preferredHosts, rankSearchResults } from './search-ranking';
 import { getWebSearchConfig } from '../db/compat/tool-config';
@@ -927,7 +928,7 @@ export const tavilyWebSearch: ToolDefinition = {
     type: 'function',
     function: {
       name: 'web_search',
-      description: 'Search the web for current information, news, or data not available in the organizational knowledge base. Use when internal documents do not contain the answer or when user asks about recent events or current data.',
+      description: 'Use Tavily first for public research, online comparisons, current information, news and explicit search requests. Use public keywords only and cite the returned URLs.',
       parameters: {
         type: 'object',
         properties: {
@@ -1077,6 +1078,10 @@ export const tavilyWebSearch: ToolDefinition = {
     },
     options?: ToolExecutionOptions
   ) => {
+    // Autonomous actions may invoke this tool directly, outside executeTool.
+    if (!webAccess(getRequestContext()).search) {
+      return JSON.stringify({error:'Public search is unavailable for this request.', errorCode:'SEARCH_DISABLED', results:[]});
+    }
     // Get config from unified tool_configs table (with fallback to settings table)
     const { enabled, config: globalSettings } = await getWebSearchConfig();
 

@@ -163,6 +163,9 @@ test('cloud interaction requires explicit readOnly false even for older configur
 test('disabling Auto leaves explicit providers available and rejects a stale shared selection', async () => {
   const {access,controls} = await fixture(true);
   assert.equal((await access.chatBrowser({})).selectedBrowser,'auto');
+  assert.equal((await access.chatBrowser({browserMode:'off'})).webSearchEnabled,true);
+  assert.equal((await access.chatBrowser({browserMode:'cloud',webSearchEnabled:false})).webSearchEnabled,false);
+  assert.equal((await access.chatBrowser({webSearchEnabled:true,sourcePolicy:{webEnabled:false}})).webSearchEnabled,false);
   controls.autoEnabled = false;
   assert.equal((await access.chatBrowser({})).selectedBrowser,'off');
   assert.equal((await access.chatBrowser({browserMode:'cloud'})).selectedBrowser,'cloud');
