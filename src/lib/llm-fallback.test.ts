@@ -7,20 +7,29 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import type { ModelLatencyContext } from './model-latency-logger';
 
-function harness(healthReadFails = false) {
+function harness(healthReadFails = false, catalog?: {
+  rows: object[]; pin?: string; cap?: number; route5?: boolean;
+}) {
   const root = dirname(fileURLToPath(import.meta.url));
   const logs: unknown[][] = [];
   const latency: ModelLatencyContext[] = [];
   let settingsReads = 0;
   const forbidden = () => assert.fail('Unexpected DB/config/model resolution access');
+  const context = { organizationId: 1, version: 1 };
   const mocks: Record<string, unknown> = {
-    [resolve(root, 'db/compat/enabled-models.ts')]: { getEnabledModel: forbidden, getActiveModels: forbidden },
+    [resolve(root, 'request-context.ts')]: { getRequestContext: () => context },
+    [resolve(root, 'provider-credential.ts')]: {
+      resolveProviderCredentialForRequest: async (id: string) => ({
+        available: id !== 'missing', credentialId: 'demo', credentialVersion: context.version,
+      }),
+    },
+    [resolve(root, 'db/compat/enabled-models.ts')]: { getEnabledModel: forbidden, getActiveModels: catalog ? async () => catalog.rows : forbidden },
     [resolve(root, 'db/compat/config.ts')]: {
-      getRoutesSettings: forbidden,
+      getRoutesSettings: catalog ? async () => ({ route2Enabled: true, route5Enabled: catalog.route5 }) : forbidden,
       getLlmFallbackSettings: async () => {
         settingsReads++;
         if (healthReadFails) throw new Error('mock health cache config failure');
-        return { healthCacheDuration: 'hourly' };
+        return { healthCacheDuration: 'hourly', universalFallback: catalog?.pin, maxRetryAttempts: catalog?.cap };
       },
     },
     [resolve(root, 'model-latency-logger.ts')]: {
@@ -57,7 +66,7 @@ function harness(healthReadFails = false) {
     api: load(resolve(root, 'llm-fallback.ts')) as typeof import('./llm-fallback'),
     responses: () => load(resolve(root, 'llm/providers/openai-responses.ts')) as typeof import('./llm/providers/openai-responses'),
     native: () => load(resolve(root, 'anthropic-native-state.ts')) as typeof import('./anthropic-native-state'),
-    logs, latency, settingsReads: () => settingsReads,
+    context, logs, latency, settingsReads: () => settingsReads,
     switches: () => logs.filter(args => String(args[0]).includes('Model switch:')),
     failures: () => logs.filter(args => args[0] === '[LLM-Fallback] Model attempt failed')
       .map(args => args[1] as { attemptedModels: string[]; retryAllowed: boolean }),
@@ -318,4 +327,102 @@ test('structured classifier handles cause, model 404, quota precedence and legac
     [new Error('status: 400 timeout'), null],
     [new Error('Unknown model foo-503-429'), null],
   ] as const) assert.equal(api.isRecoverableApiError(error), reason);
+});
+
+const candidate = (id: string, cost: number | null) => ({
+  id, providerId: "demo", toolCapable: true, visionCapable: true, inputCostPer1M: cost, outputCostPer1M: cost,
+});
+
+test('retired pin never reaches live or cached 404 recovery, route and cost checks agree', async () => {
+  const { api } = harness(false, { pin: 'retired', rows: [
+    candidate('gemini-primary', 1), candidate('expensive', 8), candidate('cheap', 2),
+    candidate('unknown', null), candidate('fireworks/off', 0), candidate('ollama/off', 0),
+    { ...candidate('blind', 0), visionCapable: false }, { ...candidate('text', 0), toolCapable: false },
+  ] });
+  assert.equal(await api.isEligibleFallbackModel('retired'), false);
+  const primary = await api.buildModelsToTry('gemini-primary', false, true);
+  assert.deepEqual(primary.models, ['gemini-primary','cheap']);
+  const result = await api.withModelFallback({ modelsToTry: primary.models, execute: async id => {
+    if (id === 'gemini-primary') throw sdkError(404, 'model not found');
+    return id;
+  } });
+  assert.equal(result.usedModel, 'cheap');
+  const cached = await api.buildModelsToTry('gemini-primary', false, true);
+  assert.equal(cached.capabilitySwitch?.reason, 'model_unavailable');
+  assert.deepEqual(cached.models, ['cheap', 'expensive']);
+  assert.deepEqual(await api.backupsAfterFailure('gemini-primary'), ['cheap']);
+  assert.equal((await api.buildModelsToTry('blind', true, true)).capabilitySwitch?.reason, 'vision_required');
+  assert.equal((await api.buildModelsToTry('text', false, true)).capabilitySwitch?.reason, 'tools_required');
+});
+
+test('manual preference, known zero, unknown price, attempt limit and no eligible models', async () => {
+  const rows = [candidate('a', 3), candidate('fireworks/free', 0), candidate('manual', null)];
+  const { api } = harness(false, { rows, pin: 'manual', route5: true, cap: 3 });
+  assert.deepEqual((await api.buildModelsToTry('a', false, true)).models, ['a','manual','fireworks/free']);
+  assert.deepEqual(await api.backupsAfterFailure('manual'), ['fireworks/free','a']);
+  await api.markModelUnhealthy('manual');
+  assert.deepEqual(await api.backupsAfterFailure('a'), ['fireworks/free']);
+  const strict = harness(false, { rows, cap: 1 }).api;
+  assert.deepEqual(await strict.backupsAfterFailure('a'), []);
+  assert.deepEqual((await strict.buildModelsToTry('a', true, true)).models, ['a']);
+  assert.deepEqual((await harness(false, {rows: [candidate('unknown',null)]}).api.buildModelsToTry('old',true,true)).models, []);
+});
+
+test('unavailable credentials are excluded and health follows the organization and credential version', async () => {
+  const {api, context} = harness(false, {rows:[
+    candidate('primary', 1), { ...candidate('no-key', 0), providerId: 'missing' }, candidate('other', 3),
+  ]});
+  const resolve = async () => (await api.buildModelsToTry('primary',false,true)).models;
+  assert.deepEqual(await resolve(), ['primary','other']);
+  await api.markModelUnhealthy('primary');
+  assert.deepEqual(await resolve(), ['other']);
+  context.organizationId++;
+  assert.deepEqual(await resolve(), ['primary','other']);
+  context.organizationId--;
+  context.version++;
+  assert.deepEqual(await resolve(), ['primary','other']);
+});
+
+test('a backup retired while the primary was running is replaced before dispatch', async () => {
+  const rows = [candidate('primary',1), candidate('retiring',2), candidate('next',3)];
+  const { api } = harness(false, {rows, pin:'retiring'});
+  const { models } = await api.buildModelsToTry('primary',false,true);
+  assert.deepEqual(models, ['primary','retiring']);
+  const result = await api.withModelFallback({ modelsToTry: models, refreshBackups:true, execute:async id => {
+    if (id === 'primary') {
+      rows.splice(1,1);
+      throw sdkError(503,'service unavailable');
+    }
+    return id;
+  }});
+  assert.equal(result.usedModel,'next');
+  assert.equal(result.switches[0].newModel,'next');
+});
+
+test('fallback API rejects invalid pins, accepts automatic mode and preserves unrelated settings', async () => {
+  const {api} = harness(false, {rows: [candidate('priced',2), candidate('unknown',null)]});
+  let settings = {universalFallback:'stale' as string | null, maxRetryAttempts:3, healthCacheDuration:'daily'};
+  const modules: Record<string,unknown> = {
+    'next/server': {NextResponse: Response},
+    '@/lib/auth': {getCurrentUser: async () => ({role:'admin'}), isAdminRole:()=>true, isElevatedRole:()=>true},
+    '@/lib/db/compat': {
+      getLlmFallbackSettings: async () => settings,
+      setLlmFallbackSettings: async (update: Partial<typeof settings>) => settings = {...settings,...update},
+    },
+    '@/lib/llm-fallback': api,
+  };
+  const route = {} as {GET:()=>Promise<Response>; PUT:(req: {json:()=>Promise<object>})=>Promise<Response>};
+  const compiled = ts.transpileModule(readFileSync(new URL('../app/api/admin/settings/llm-fallback/route.ts',import.meta.url),'utf8'), {
+    compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
+  }).outputText;
+  new Function('require','exports',compiled)((id:string) => modules[id],route);
+  const put = (body:object) => route.PUT({json:async()=>body});
+  const get = await (await route.GET()).json();
+  assert.deepEqual(get.eligibleFallbackModels.map((m:{costPerMillionEach:number|null})=>m.costPerMillionEach),[4,null]);
+  assert.equal((await put({universalFallback:'stale'})).status,400);
+  assert.equal((await put({maxRetryAttempts:2.5})).status,400);
+  assert.equal((await put({universalFallback:'priced'})).status,200);
+  assert.equal(settings.universalFallback,'priced');
+  assert.equal((await put({universalFallback:null})).status,200);
+  assert.deepEqual(settings,{universalFallback:null,maxRetryAttempts:3,healthCacheDuration:'daily'});
 });

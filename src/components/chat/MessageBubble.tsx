@@ -230,10 +230,18 @@ function MetadataFooter({ metadata }: { metadata: MessageMetadata }) {
         title="Response details"
       >
         {modelLabel && <span>{modelLabel}</span>}
+        {!!metadata.modelSwitches?.length && <span>Fallback</span>}
         {totalSec && <span>{totalSec}</span>}
         {metadata.completionTokens && <span>{metadata.tokensEstimated ? '~' : ''}{metadata.completionTokens} tok</span>}
       </button>
 
+      {expanded && !!metadata.modelSwitches?.length && (
+        <span className="text-gray-600 break-all">
+          {metadata.modelSwitches.map(change =>
+            change.originalModel + ' → ' + change.newModel + ' (' + change.reason.replaceAll('_', ' ') + ')'
+          ).join(' · ')}
+        </span>
+      )}
       {expanded && (metadata.llmMs || metadata.ragMs) && (
         <span className="text-gray-300">
           {metadata.llmMs ? `LLM ${(metadata.llmMs / 1000).toFixed(1)}s` : ''}

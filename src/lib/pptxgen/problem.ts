@@ -21,7 +21,9 @@ export function planFailure(error: unknown, slide?: number, root = slide ? 'exhi
     const issue = error.issues[0];
     const field = root +
       issue.path.map(k => typeof k === 'number' ? '[' + k + ']' : '.' + String(k)).join('');
-    const advice = issue.code === 'invalid_type' ? 'Supply a valid ' + issue.expected + ' value.' :
+    const advice = field.endsWith('.kind')
+      ? 'Use graph, layers, table, chart, statement, list, steps, metrics, screen, phone or equation.'
+      : issue.code === 'invalid_type' ? 'Supply a valid ' + issue.expected + ' value.' :
       issue.code === 'unrecognized_keys' ? 'Remove unsupported fields.' :
       issue.code === 'too_small' ? 'Check the minimum length or positive value.' :
       'Check this field against the declared schema (' + issue.code + ').';

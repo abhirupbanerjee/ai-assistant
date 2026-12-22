@@ -1,6 +1,6 @@
 import { releasable } from './pptxgen/policy';
 import { architectureGuidance, architectureIntent } from './pptxgen/architecture';
-import {exportRetry,deckResearchLimit,exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
+import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 /**
  * Offline front-door contract tests. Compile the actual function declarations
  * from openai.ts into an injected scope, avoiding its DB/native import graph.
@@ -118,7 +118,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     formatUserMessage: (_ctx: unknown, _context: unknown, user: string) => user,
     countTokens: (text: string) => text.length,
     architectureGuidance, architectureIntent, releasable,
-    exportRetry,deckResearchLimit,exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
+    exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckStatus,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
     getToolDefinitions: async () => tools,
     resolveSkills: async () => ({}), resolveToolRouting: async () => ({ matches: [] }),
     determineToolChoice: () => 'required',
@@ -347,9 +347,31 @@ for (const capped of [false, true]) {
   });
 }
 
+const deckTools = [...tools, { type: 'function', function: { name: 'pptx_gen', parameters: { type: 'object', properties: {} } } }];
+
+test('explicit illustrative exports only offer PowerPoint and never accept an outline as delivery', async () => {
+  const prompt = 'Create a 10-slide PowerPoint for the team at a fictional theatre about Last Call. Use illustrative data.';
+  for (const enabled of [true, false]) {
+    let calls = 0;
+    const api = harness({
+      getToolDefinitions: async () => enabled ? deckTools : tools,
+      streamOpenAICompletion: async (_model: string, _messages: unknown, options: {tools: typeof tools}) => {
+        calls++;
+        assert.deepEqual(options.tools.map(t => t.function.name), ['pptx_gen']);
+        return { content: 'Here is an outline', totalTokens: 10 };
+      },
+    });
+    const result = await api.generateResponseWithTools('system', [], '', prompt, true, []);
+    assert.equal(calls, enabled ? 1 : 0);
+    assert.match(result.content, enabled ? /No PowerPoint attachment/ : /generation is unavailable/);
+    assert.equal(result.cacheable, false);
+  }
+});
+
 test('Auto applies the planned effort through optional Claude native tool replay', async () => {
   const mock = claudeMock([claudeMessage(1), claudeMessage(2, 'end_turn')]);
   const api = harness({ getAnthropicClient: async () => mock.client,
+    getToolDefinitions: async () => deckTools,
     getRequestContext: () => ({effort: {mode:'auto', task:'prepare a presentation'}}),
     resolveToolRouting: async () => ({matches:[{toolName:'inspect',forceMode:'required'}]}) });
   await api.generateResponseWithTools('system', [], '', 'prepare a presentation', true, [], undefined,
@@ -370,6 +392,7 @@ test('Claude 5.6 presentation requests use adaptive effort even with stale model
       const mock = claudeMock([claudeMessage(1, 'end_turn')]);
       const api = harness({
         getAnthropicClient: async () => mock.client,
+        getToolDefinitions: async () => deckTools,
         getRequestContext: () => ({ effort: { mode, task: 'prepare a presentation' } }),
         resolveToolRouting: async () => ({ matches: [{ toolName: 'inspect', forceMode: 'required' }] }),
       });

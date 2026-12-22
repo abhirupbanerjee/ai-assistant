@@ -779,8 +779,7 @@ export function detectProvider(modelId: string): ModelSpec['provider'] {
 
 /**
  * Generate with automatic fallback chain on recoverable errors.
- * Level 1: global default model (getDefaultLLMModel)
- * Level 2: universal fallback model (getLlmFallbackSettings)
+ * Shares the active catalog, preference and price order with Chat.
  * Max attempts are capped by llm-fallback-settings.maxRetryAttempts.
  */
 export async function generateWithModelFallback(
@@ -791,7 +790,7 @@ export async function generateWithModelFallback(
   try {
     return await generateWithModel(modelSpec, prompt, options);
   } catch (error) {
-    const { isRecoverableApiError, markModelUnhealthy } = await import('../llm-fallback');
+    const { isRecoverableApiError, markModelUnhealthy, backupsAfterFailure } = await import('../llm-fallback');
     const reason = isRecoverableApiError(error as Error);
     if (!reason) throw error; // Non-recoverable — don't retry
 
@@ -799,23 +798,7 @@ export async function generateWithModelFallback(
     await markModelUnhealthy(modelSpec.model);
 
     // Build fallback chain from configured sources (no hardcoded models)
-    const { getDefaultLLMModel } = await import('../config-loader');
-    const { getLlmFallbackSettings } = await import('../db/compat/config');
-
-    const globalDefault = getDefaultLLMModel();
-    const fallbackSettings = await getLlmFallbackSettings();
-    const maxRetryAttempts = Math.max(1, Math.min(3, Number(fallbackSettings.maxRetryAttempts || 2)));
-    const universalFallback = fallbackSettings.universalFallback;
-
-    // Deduplicate: skip models that are same as the failed one
-    const fallbackChain: string[] = [];
-    if (globalDefault && globalDefault !== modelSpec.model) {
-      fallbackChain.push(globalDefault);
-    }
-    if (universalFallback && universalFallback !== modelSpec.model && universalFallback !== globalDefault) {
-      fallbackChain.push(universalFallback);
-    }
-    const allowedFallbacks = fallbackChain.slice(0, Math.max(0, maxRetryAttempts - 1));
+    const allowedFallbacks = await backupsAfterFailure(modelSpec.model);
 
     for (const fallbackModelId of allowedFallbacks) {
       try {

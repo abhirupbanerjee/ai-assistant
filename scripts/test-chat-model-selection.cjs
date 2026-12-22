@@ -1,8 +1,6 @@
 // Run in a separate Node process. Stub database and classifier dependencies only.
 const assert = require('node:assert/strict');
 const mod = (name) => require.resolve(process.cwd() + '/src/lib/' + name);
-// Resolve the real route predicates before supplying the fake catalog.
-require(mod('llm-fallback'));
 const routes = { route2Enabled: true, route3Enabled: false, route5Enabled: false };
 const live = 'gpt-6.3-astra';
 const rows = [
@@ -20,6 +18,9 @@ function override(name, stub) {
   const file = mod(name);
   require.cache[file] = { filename: file, id: file, loaded: true, exports: stub };
 }
+override('provider-credential', {
+  resolveProviderCredentialForRequest: async () => ({ available: true, credentialId: 'test', credentialVersion: 1 }),
+});
 override('db/compat/enabled-models', { getActiveModels: async () => rows });
 override('db/compat/config', {
   getRoutesSettings: async () => routes,
@@ -37,6 +38,7 @@ override('model-quality', { getModelQualityScores: async () => new Map() });
 override('services/model-discovery', { DEPRECATED_MODELS: new Set() });
 override('mcp/mcp-tools', { isMcpTool: () => false });
 override('tools', { AVAILABLE_TOOLS: {} });
+delete require.cache[mod('llm-fallback')];
 delete require.cache[mod('chat-models')];
 delete require.cache[mod('auto-model-selector')];
 const { selectBestModel, isAutoSentinel } = require(mod('auto-model-selector'));

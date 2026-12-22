@@ -25,7 +25,7 @@ import { getChatModels } from './chat-models';
 import { getAutoToolModelMap, getModelScoringWeights } from './db/compat/config';
 import { getAllModelP50Latencies } from './db/compat/model-latency';
 import { resolveToolRouting } from './tool-routing';
-import { isModelHealthy, isRoute3Model } from './llm-fallback';
+import { filterAvailableCredentials, isRoute3Model } from './llm-fallback';
 import { AUTO_MODEL_SENTINEL } from './constants';
 import { deriveScores } from './auto-model-scores';
 import { DEPRECATED_MODELS } from './services/model-discovery';
@@ -161,7 +161,7 @@ function buildScoredModel(
  * @throws Error if no models are available at all
  */
 export async function selectBestModelDetailed(input: AutoSelectionInput): Promise<DetailedSelectionResult> {
-  let candidates = (await getChatModels()).filter(m => isModelHealthy(m.id));
+  let candidates = await filterAvailableCredentials(await getChatModels());
 
   // Filter deprecated models — still in DB but shouldn't win Auto selection
   candidates = candidates.filter(m => !DEPRECATED_MODELS.has(m.id));

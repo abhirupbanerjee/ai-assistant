@@ -261,7 +261,7 @@ export type StreamEvent =
   | { type: 'user_message_saved'; messageId: string; threadId: string }
 
   // Completion
-  | { type: 'done'; messageId: string; threadId: string; userMessageId?: string; model?: string; totalMs?: number; llmMs?: number; ragMs?: number; completionTokens?: number; tokensEstimated?: boolean }
+  | { type: 'done'; messageId: string; threadId: string; userMessageId?: string; model?: string; requestedModel?: string; modelSwitches?: import('./index').MessageMetadata['modelSwitches']; totalMs?: number; llmMs?: number; ragMs?: number; completionTokens?: number; tokensEstimated?: boolean }
 
   // Error
   | { type: 'error'; code: StreamErrorCode; message: string; recoverable: boolean }

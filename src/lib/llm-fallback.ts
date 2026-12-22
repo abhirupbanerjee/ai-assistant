@@ -6,7 +6,9 @@
  * 2. Availability fallback: When selected model fails, try fallback
  */
 
-import { getEnabledModel, getActiveModels } from './db/compat/enabled-models';
+import { resolveProviderCredentialForRequest } from './provider-credential';
+import { getRequestContext } from './request-context';
+import { getActiveModels } from './db/compat/enabled-models';
 import { getLlmFallbackSettings, getRoutesSettings } from './db/compat/config';
 import { classifyFallbackError, fallbackErrorMessage } from './llm-fallback-policy';
 
@@ -61,8 +63,10 @@ export class LlmFallbackError extends Error {
 
 // ============ Health Cache (in-memory) ============
 
-// Track unhealthy models to avoid repeated failures
-const unhealthyModels = new Map<string, number>(); // modelId -> unhealthyUntil timestamp
+const unhealthyModels = new Map<string, { until: number; credential?: string }>();
+function healthScope() {
+  return String(getRequestContext().organizationId ?? 'default') + '/';
+}
 
 /**
  * Mark a model as unhealthy for the configured duration
@@ -74,7 +78,9 @@ export async function markModelUnhealthy(modelId: string): Promise<void> {
     settings.healthCacheDuration === 'daily' ? 86400000 : 0;
 
   if (duration > 0) {
-    unhealthyModels.set(modelId, Date.now() + duration);
+    unhealthyModels.set(healthScope() + modelId, {
+      until: Date.now() + duration, credential: getRequestContext().modelCredentialTags?.get(modelId),
+    });
     console.log(`[LLM-Fallback] Marked ${modelId} as unhealthy until ${new Date(Date.now() + duration).toISOString()}`);
   }
 }
@@ -83,12 +89,12 @@ export async function markModelUnhealthy(modelId: string): Promise<void> {
  * Check if a model is currently healthy (not in unhealthy cache)
  */
 export function isModelHealthy(modelId: string): boolean {
-  const unhealthyUntil = unhealthyModels.get(modelId);
-  if (!unhealthyUntil) return true;
-
-  if (Date.now() > unhealthyUntil) {
-    // Cache expired, model is healthy again
-    unhealthyModels.delete(modelId);
+  const key = healthScope() + modelId;
+  const entry = unhealthyModels.get(key);
+  if (!entry) return true;
+  const tag = getRequestContext().modelCredentialTags?.get(modelId);
+  if (Date.now() >= entry.until || (tag && entry.credential && tag !== entry.credential)) {
+    unhealthyModels.delete(key);
     return true;
   }
 
@@ -110,12 +116,11 @@ export function getUnhealthyModels(): Array<{ modelId: string; expiresAt: Date }
   const now = Date.now();
   const result: Array<{ modelId: string; expiresAt: Date }> = [];
 
-  for (const [modelId, unhealthyUntil] of unhealthyModels.entries()) {
-    if (now < unhealthyUntil) {
-      result.push({ modelId, expiresAt: new Date(unhealthyUntil) });
-    } else {
-      // Clean up expired entries
-      unhealthyModels.delete(modelId);
+  const scope = healthScope();
+  for (const [key, entry] of unhealthyModels) {
+    if (entry.until <= now) unhealthyModels.delete(key);
+    else if (key.startsWith(scope)) {
+      result.push({ modelId: key.slice(scope.length), expiresAt: new Date(entry.until) });
     }
   }
 
@@ -167,7 +172,8 @@ export function isRoute3Model(model: string): boolean {
  * Check if a model belongs to Route 5 (aggregator gateways: Fireworks AI, Ollama Cloud)
  */
 export function isRoute5Model(model: string): boolean {
-  return model.startsWith('fireworks/')
+  return model.startsWith('accounts/fireworks/models/')
+    || model.startsWith('fireworks/')
     || model.startsWith('ollama-cloud/')
     || model.endsWith('-cloud')
     || model.includes(':cloud');
@@ -175,109 +181,91 @@ export function isRoute5Model(model: string): boolean {
 
 // ============ Model Resolution ============
 
-/**
- * Build the list of models to try based on requirements and health status
- *
- * @param selectedModel - The user's selected model (or global default)
- * @param requiresVision - Whether the request includes images
- * @param requiresTools - Whether tools are enabled
- * @returns Models to try and any capability-based switch that occurred
- */
+type Candidate = Awaited<ReturnType<typeof getActiveModels>>[number];
+
+export function routeEnabled(id: string, routes: Awaited<ReturnType<typeof getRoutesSettings>>) {
+  return isRoute5Model(id) ? routes.route5Enabled :
+    isRoute3Model(id) ? routes.route3Enabled : routes.route2Enabled;
+}
+
+// Equal volumes of input and output. Unknown prices must never win as zero.
+export function fallbackCost(model: Candidate): number | null {
+  const { inputCostPer1M: input, outputCostPer1M: output } = model;
+  return input != null && output != null && input >= 0 && output >= 0 && Number.isFinite(input + output)
+    ? input + output : null;
+}
+
+function rankUniversal(models: Candidate[]) {
+  return models.filter(m => m.toolCapable && m.visionCapable && m.providerId !== 'ollama-cloud')
+    .sort((a, b) => (fallbackCost(a) ?? Infinity) - (fallbackCost(b) ?? Infinity)
+      || (b.capabilityScores?.function_calling ?? 0) - (a.capabilityScores?.function_calling ?? 0)
+      || a.id.localeCompare(b.id));
+}
+
+// getEnabledModel also returns historical IDs. Only the active deployment
+// join enforces catalog, deployment and provider status together.
+async function availableModels() {
+  const [models, routes] = await Promise.all([getActiveModels(), getRoutesSettings()]);
+  const routed = models.filter(m => routeEnabled(m.id, routes));
+  return filterAvailableCredentials(routed);
+}
+
+export async function filterAvailableCredentials(routed: Candidate[]) {
+  const credentials = new Map<string, string>();
+  // Resolve once per provider, using the same organization as actual dispatch.
+  // Never cache keys or credential contents on a request.
+  await Promise.all([...new Set(routed.map(m => m.providerId))].map(async provider => {
+    try {
+      const ref = await resolveProviderCredentialForRequest(provider);
+      if (ref.available) credentials.set(provider, JSON.stringify([provider, ref.credentialId, ref.credentialVersion]));
+    } catch {
+      console.warn('[LLM-Fallback] Cannot resolve credentials for provider', provider);
+    }
+  }));
+  const context = getRequestContext();
+  const tags = context.modelCredentialTags ??= new Map();
+  return routed.filter(model => {
+    const tag = credentials.get(model.providerId);
+    if (!tag) return false;
+    tags.set(model.id, tag);
+    return isModelHealthy(model.id);
+  });
+}
+
+async function resolveCandidates(selectedId: string | null) {
+  const [settings, available] = await Promise.all([getLlmFallbackSettings(), availableModels()]);
+  const selected = available.find(m => m.id === selectedId);
+  const ranked = rankUniversal(available.filter(m => m.id !== selectedId));
+  const pinned = ranked.find(m => m.id === settings.universalFallback);
+  const automatic = ranked.filter(m => m !== pinned && fallbackCost(m) !== null);
+  const backups = (pinned ? [pinned, ...automatic] : automatic).map(m => m.id);
+  const cap = Number.isInteger(settings.maxRetryAttempts)
+    ? Math.min(3, Math.max(1, settings.maxRetryAttempts)) : 2;
+  return { selected, backups: [...new Set(backups)], cap };
+}
+
+// Delegated callers already spent one attempt, even when health caching is off.
+export async function backupsAfterFailure(failedId: string) {
+  const { backups, cap } = await resolveCandidates(failedId);
+  return backups.slice(0, cap - 1);
+}
+
 export async function buildModelsToTry(
   selectedModel: string | null,
   requiresVision: boolean,
   requiresTools: boolean
 ): Promise<ModelResolution> {
-  const settings = await getLlmFallbackSettings();
-  const selected = selectedModel ? await getEnabledModel(selectedModel) : null;
+  const { selected, backups, cap } = await resolveCandidates(selectedModel);
+  const reason = !selected ? 'model_unavailable' :
+    requiresVision && !selected.visionCapable ? 'vision_required' :
+    requiresTools && !selected.toolCapable ? 'tools_required' : undefined;
 
-  // Check if selected model meets requirements
-  const selectedMeetsVision = !requiresVision || selected?.visionCapable;
-  const selectedMeetsTools = !requiresTools || selected?.toolCapable;
-  const selectedMeetsNeeds = selected && selectedMeetsVision && selectedMeetsTools;
-
-  if (selectedMeetsNeeds && isModelHealthy(selectedModel!)) {
-    // Selected model works, include fallback as backup
-    const models = [selectedModel!];
-    if (settings.universalFallback && settings.universalFallback !== selectedModel) {
-      models.push(settings.universalFallback);
-    }
-
-    // Route-aware: append cross-route fallback models if other routes are enabled
-    const routesSettings = await getRoutesSettings();
-    if (routesSettings.route2Enabled && !isRoute2Model(selectedModel!)) {
-      // glm-5p3-flash is the current Fireworks GLM generation (glm-5p2 purged Sept 2026);
-      // minimax-m2p5 was also purged. Transport form accounts/fireworks/models/glm-5p3-flash
-      // is derived from this alias ID at call time.
-      // deepseek-v4-flash is a retired alias temporarily routed to V4.1 Flash
-      // (DeepSeek changelog, Sept 2026); deepseek-flash is the current API ID.
-      const route2Fallbacks = ['fireworks/glm-5p3-flash', 'fireworks/minimax-m3', 'deepseek-flash', 'moonshot/kimi-k2p5', 'claude-haiku-4-5-20251001'];
-      for (const fb of route2Fallbacks) {
-        if (!models.includes(fb) && isModelHealthy(fb)) {
-          models.push(fb);
-        }
-      }
-    }
-    if (routesSettings.route3Enabled && !isRoute3Model(selectedModel!)) {
-      const route3Fallbacks = await getActiveModels();
-      for (const m of route3Fallbacks) {
-        if (isRoute3Model(m.id) && !models.includes(m.id) && isModelHealthy(m.id)) {
-          models.push(m.id);
-          break; // One Ollama fallback is enough
-        }
-      }
-    }
-    return { models: models.filter(Boolean) };
-  }
-
-  // Selected doesn't meet needs OR is unhealthy → determine reason and use fallback
-  let switchReason: FallbackReason;
-  if (requiresVision && !selected?.visionCapable) {
-    switchReason = 'vision_required';
-  } else if (requiresTools && !selected?.toolCapable) {
-    switchReason = 'tools_required';
-  } else {
-    switchReason = 'model_unavailable';
-  }
-
-  // Build models list starting with fallback
-  const models: string[] = [];
-  if (settings.universalFallback && isModelHealthy(settings.universalFallback)) {
-    models.push(settings.universalFallback);
-  }
-
-  // Route-aware: inject cross-route fallback models if other routes are enabled
-  const routesSettings = await getRoutesSettings();
-  if (routesSettings.route2Enabled) {
-    // glm-5p3-flash is the current Fireworks GLM generation (glm-5p2 purged Sept 2026);
-    // minimax-m2p5 was also purged. Transport form accounts/fireworks/models/glm-5p3-flash
-    // is derived from this alias ID at call time.
-    // deepseek-v4-flash is a retired alias temporarily routed to V4.1 Flash
-    // (DeepSeek changelog, Sept 2026); deepseek-flash is the current API ID.
-    const route2Fallbacks = ['fireworks/glm-5p3-flash', 'fireworks/minimax-m3', 'deepseek-flash', 'moonshot/kimi-k2p5', 'claude-haiku-4-5-20251001'];
-    for (const fb of route2Fallbacks) {
-      if (!models.includes(fb) && isModelHealthy(fb)) {
-        models.push(fb);
-      }
-    }
-  }
-  if (routesSettings.route3Enabled) {
-    const route3Models = await getActiveModels();
-    for (const m of route3Models) {
-      if (isRoute3Model(m.id) && !models.includes(m.id) && isModelHealthy(m.id)) {
-        models.push(m.id);
-        break;
-      }
-    }
-  }
-  // Create capability switch event if we're switching due to capability mismatch
-  const capabilitySwitch: ModelSwitchEvent | undefined = selectedModel && models.length > 0 ? {
-    originalModel: selectedModel,
-    newModel: models[0],
-    reason: switchReason,
-    timestamp: new Date(),
-  } : undefined;
-
+  if (selected && !reason) return { models: [selected.id, ...backups].slice(0, cap) };
+  // A preflight skip did not consume a provider request.
+  const models = backups.slice(0, cap);
+  const capabilitySwitch = selectedModel && reason && models.length ? {
+    originalModel: selectedModel, newModel: models[0], reason, timestamp: new Date(),
+  } satisfies ModelSwitchEvent : undefined;
   return { models, capabilitySwitch };
 }
 
@@ -323,6 +311,8 @@ export function logFallbackEvent(event: {
  */
 export async function withModelFallback<T>(options: {
   modelsToTry: string[];
+  /** Re-resolve live Chat backups after a slow or failed primary request. */
+  refreshBackups?: boolean;
   execute: (model: string) => Promise<T>;
   /** Return false once output is emitted or a tool starts; never replay side effects. */
   canFallback?: () => boolean;
@@ -386,6 +376,13 @@ export async function withModelFallback<T>(options: {
         console.warn(`[LLM-Fallback] Could not update health for ${model}`);
       });
 
+      if (options.refreshBackups && i < modelsToTry.length - 1) {
+        const remaining = modelsToTry.length - i - 1;
+        const { backups, cap } = await resolveCandidates(model).catch(() => ({ backups: [] as string[], cap: 0 }));
+        const fresh = backups.filter(id => !attemptedModels.includes(id))
+          .slice(0, Math.max(0, Math.min(remaining, cap - attemptedModels.length)));
+        modelsToTry.splice(i + 1, remaining, ...fresh);
+      }
       if (i < modelsToTry.length - 1) {
         const switchEvent: ModelSwitchEvent = {
           originalModel: model,
@@ -417,18 +414,9 @@ export async function withModelFallback<T>(options: {
  * Get all models that are eligible as universal fallback (have both vision + tools)
  */
 export async function getEligibleFallbackModels() {
-  try {
-    const activeModels = await getActiveModels();
-    return activeModels.filter(m => m.visionCapable && m.toolCapable);
-  } catch {
-    return [];
-  }
+  return rankUniversal(await availableModels());
 }
 
-/**
- * Check if a model is eligible as universal fallback
- */
 export async function isEligibleFallbackModel(modelId: string): Promise<boolean> {
-  const model = await getEnabledModel(modelId);
-  return Boolean(model?.visionCapable && model?.toolCapable && model?.enabled);
+  return (await getEligibleFallbackModels()).some(m => m.id === modelId);
 }

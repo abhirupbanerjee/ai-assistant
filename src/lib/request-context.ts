@@ -42,6 +42,9 @@ export interface RequestContext {
    * Redesign). Absent → the DEFAULT organization (parity with legacy runtime).
    */
   organizationId?: number;
+  /** Non-secret routing identity for scoping transient model health. */
+  modelCredentialTags?: Map<string, string>;
+  presentationReviewFailed?: boolean;
 }
 
 /**

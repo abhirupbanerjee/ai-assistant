@@ -370,7 +370,11 @@ export function layoutDiagram(s: SlideDefinition, font: string): Diagram {
           name,
           true,
         );
-      const th = step.description ? h * 0.48 : h - 0.025;
+      const th = step.description
+        ? [0.48, 0.36, 0.57, 0.28, 0.67].map(ratio => ratio * h).find(height =>
+            fit(step.title, font, w - left - 0.045, height, 14, 10, true) &&
+            fit(step.description!, font, w - left - 0.045, h - height - 0.025, 11, 10)) ?? h * 0.48
+        : h - 0.025;
       text(
         name + ' title',
         step.title,

@@ -43,6 +43,8 @@ export interface RequestBudget {
 export interface ResolveBudgetOptions {
   /** Caller's generation setting (e.g. limits.maxTokens for this request). */
   requestedMaxTokens?: number;
+  /** Leave space for presentation input and tool history even on small windows. */
+  presentation?: boolean;
   /** Ollama-style runtime context size (num_ctx) in tokens, when known. */
   runtimeContextTokens?: number;
   /** Override safety margin (default 512). */
@@ -134,6 +136,10 @@ export async function resolveRequestBudget(
     ? opts.requestedMaxTokens
     : maxOutputTokens;
   maxOutputTokens = Math.min(requested, maxOutputTokens);
+  if (opts.presentation) {
+    const window = Math.min(contextWindow, opts.runtimeContextTokens || Infinity);
+    maxOutputTokens = Math.min(maxOutputTokens, Math.max(1, Math.floor((window - safetyMargin) / 2)));
+  }
 
   // Shared-window formula: input = window − output − margin.
   const sharedWindowInput = contextWindow - maxOutputTokens - safetyMargin;

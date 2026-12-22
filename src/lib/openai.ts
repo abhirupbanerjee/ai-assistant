@@ -1,6 +1,6 @@
 import {architectureGuidance,architectureIntent} from './pptxgen/architecture';
 import {releasable} from './pptxgen/policy';
-import {exportRetry,deckResearchLimit,exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
+import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
 import { getRequestContext } from './request-context';
@@ -1274,24 +1274,30 @@ async function streamOneCompletion(
 
   // Reject the entire batch before dispatch. Never replay repaired/truncated JSON.
   const seenIds = new Set<string>();
+  let rejection = 'invalid_arguments';
   const invalid = tool_calls?.some((call, index) => {
-    if (!toolCallMap.has(index) || !call.id?.trim() || seenIds.has(call.id) || !call.function.name?.trim()) return true;
+    if (!toolCallMap.has(index)) { rejection = 'sparse_index'; return true; }
+    if (!call.id?.trim() || seenIds.has(call.id)) { rejection = 'missing_or_duplicate_id'; return true; }
+    if (!call.function.name?.trim()) { rejection = 'missing_name'; return true; }
     seenIds.add(call.id);
     try {
       const args = JSON.parse(call.function.arguments);
       return !args || typeof args !== 'object' || Array.isArray(args);
-    } catch { return true; }
+    } catch { rejection = 'malformed_json'; return true; }
   });
   if (invalidDelta || invalid || (tool_calls && !finishReason && /^(?:accounts\/fireworks\/models\/|fireworks\/|minimax-|kimi-|glm-|deepseek-)/i.test(params.model)) ||
       (finishReason === 'tool_calls' && !tool_calls) ||
       (tool_calls && finishReason && !['tool_calls', 'stop'].includes(finishReason))) {
     const attemptId = crypto.randomUUID();
+    const reason = finishReason === 'length' ? 'output_limit' : invalidDelta ? 'invalid_delta' :
+      invalid ? rejection : !finishReason ? 'missing_finish' : !tool_calls ? 'missing_calls' : 'unexpected_finish';
     logger.warn('Rejected incomplete tool stream', {
+      reason, totalTokens: streamTotalTokens,
       model: params.model, attemptId, finishReason, count: toolCallMap.size,
       bytes: tool_calls?.reduce((n, c) => n + Buffer.byteLength(c.function.arguments), 0),
     });
     throw Object.assign(new Error('Incomplete tool arguments. No tool in this batch ran. Reference ' + attemptId), {
-      outputStarted: true, code: 'INVALID_TOOL_STREAM', finishReason,
+      outputStarted: true, code: 'INVALID_TOOL_STREAM', finishReason, reason, usage: streamUsage,
       retryDeck: !invalidDelta && !content && !thinkingContent && tool_calls?.length === 1 &&
         tool_calls[0].function.name === 'pptx_gen' && finishReason !== 'content_filter',
     });
@@ -1506,13 +1512,9 @@ export async function generateToolCompletion(
   }
 
   if (useGeminiDirect) {
-    const geminiMessages = messages.map(m => ({
-      role: m.role as string,
-      content: m.content,
-    }));
     const geminiResult = await streamGeminiCompletion(
       effectiveModel,
-      geminiMessages,
+      messages,
       {
         temperature: effectiveTemperature,
         maxTokens: effectiveMaxTokens,
@@ -1600,7 +1602,7 @@ export async function generateToolCompletion(
 
 /**
  * Generate tool completion with automatic fallback on recoverable errors.
- * Tries the requested model, then the global default, then the universal fallback.
+ * Use the same active, priced backup order as Chat after the requested model.
  * Preserves the conversation state (messages[]) across fallback attempts.
  */
 export async function generateToolCompletionWithFallback(
@@ -1613,7 +1615,7 @@ export async function generateToolCompletionWithFallback(
   firstChunkTimeoutMsOverride?: number,
   allowFallback = true,
 ): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; tokens_used: number; model_used: string; thinkingContent?: string } & ToolCompletionStateCarrier> {
-  const { isRecoverableApiError, markModelUnhealthy } = await import('./llm-fallback');
+  const { isRecoverableApiError, markModelUnhealthy, backupsAfterFailure } = await import('./llm-fallback');
 
   const attemptModel = async (spec: ModelSpec): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; tokens_used: number; model_used: string; thinkingContent?: string } & ToolCompletionStateCarrier> => {
     const result = await generateToolCompletion(spec, messages, tools, toolChoice, temperature, maxTokens, firstChunkTimeoutMsOverride);
@@ -1632,22 +1634,7 @@ export async function generateToolCompletionWithFallback(
     console.warn(`[ToolCompletion] ${modelSpec.model} failed (${reason}), trying fallback chain...`);
     await markModelUnhealthy(modelSpec.model);
 
-    const { getDefaultLLMModel } = await import('./config-loader');
-    const { getLlmFallbackSettings } = await import('./db/compat/config');
-
-    const globalDefault = getDefaultLLMModel();
-    const fallbackSettings = await getLlmFallbackSettings();
-    const maxRetryAttempts = Math.max(1, Math.min(3, Number(fallbackSettings.maxRetryAttempts || 2)));
-    const universalFallback = fallbackSettings.universalFallback;
-
-    const fallbackChain: string[] = [];
-    if (globalDefault && globalDefault !== modelSpec.model) {
-      fallbackChain.push(globalDefault);
-    }
-    if (universalFallback && universalFallback !== modelSpec.model && universalFallback !== globalDefault) {
-      fallbackChain.push(universalFallback);
-    }
-    const allowedFallbacks = fallbackChain.slice(0, Math.max(0, maxRetryAttempts - 1));
+    const allowedFallbacks = await backupsAfterFailure(modelSpec.model);
 
     for (const fallbackModelId of allowedFallbacks) {
       try {
@@ -1877,14 +1864,16 @@ export async function generateResponseWithTools(
   }
 
   // Get effective max tokens early for token budget management
-  const requestedMaxTokens = await getEffectiveMaxTokens(effectiveModel);
+  const retryDeck = enableTools ? exportRetry(userMessage,conversationHistory) : undefined;
+  const directDeck = enableTools && !getRequestContext().agentTask && (!!retryDeck || directDeckRequest(userMessage));
+  const requestedMaxTokens = await getEffectiveMaxTokens(effectiveModel, directDeck);
 
   // Phase A (on-demand doc access): resolve the INPUT budget from the model
   // catalog, distinct from the output allowance above. effectiveMaxTokens is
   // the requested response size; requestBudget.inputLimit is how much input
   // (system, history, context, tools, images) this request may carry.
   const requestBudget: RequestBudget = await resolveRequestBudget(effectiveModel, {
-    requestedMaxTokens,
+    requestedMaxTokens, presentation: directDeck,
     runtimeContextTokens: useOllamaDirect || useOllamaCloudDirect
       ? resolveOllamaRuntimeContextTokens()
       : undefined,
@@ -1892,9 +1881,8 @@ export async function generateResponseWithTools(
   // Use the same catalog-capped output allowance that was reserved above.
   const effectiveMaxTokens = requestBudget.maxOutputTokens;
 
-  const retryDeck = enableTools ? exportRetry(userMessage,conversationHistory) : undefined;
   const reusedEvidence = enableTools ? exportRetryEvidence(userMessage, conversationHistory) : '';
-  const isDeck = enableTools && (!!retryDeck || deckTask(userMessage));
+  const isDeck = enableTools && (directDeck || deckTask(userMessage));
   if(enableTools && architectureIntent(userMessage).length) systemPrompt += "\n"+architectureGuidance;
   const evidence = deckResearch();
   const illustrative = isDeck && !retryDeck && evidence.illustrativeOnly(userMessage);
@@ -1956,7 +1944,7 @@ export async function generateResponseWithTools(
   for (const msg of historyForAPI) {
     // Explicit rebuild boundary: persisted/trimmed history has no native state.
     // Drop complete old tool exchanges, not just the reasoning or tool results.
-    if ((useAnthropicDirect || getModelCompatibility(effectiveModel)?.toolEndpoint === 'responses')
+    if ((useAnthropicDirect || useGeminiDirect || getModelCompatibility(effectiveModel)?.toolEndpoint === 'responses')
       && (msg.role === 'tool' || (msg.role === 'assistant' && msg.tool_calls))) continue;
     if (msg.role === 'tool') {
       messages.push({
@@ -2129,7 +2117,11 @@ export async function generateResponseWithTools(
       !desktopOnly && !cloudOnly && (typeof toolChoice !== 'object' || !researchTool(toolChoice.function.name))) {
     tools = tools.filter(t => !researchTool(t.function.name));
   }
-  if (exportOnly && tools) {
+  const simpleDeck = directDeck && illustrative && !enableClarification && !activeBrowser &&
+    !continuing && !desktopOnly && !cloudOnly && !images?.length && !browserContext.projectEvidence?.project &&
+    !/\b(?:upload|attachment|attached|document|spreadsheet|workbook|existing|files?|from my|also create)\b/i.test(userMessage) &&
+    (typeof toolChoice !== 'object' || researchTool(toolChoice.function.name) || toolChoice.function.name === 'pptx_gen');
+  if ((exportOnly || simpleDeck) && tools?.some(t => t.function.name === 'pptx_gen')) {
     tools = tools.filter((t) => t.function.name === 'pptx_gen');
     toolChoice = {type:'function',function:{name:'pptx_gen'}};
     toolChoiceAppliedByRouting = true;
@@ -2361,7 +2353,12 @@ export async function generateResponseWithTools(
   // First API call — streaming so content tokens are forwarded via onChunk if no tool calls
   // Hold direct PDF completion claims until the tool returns its persisted receipt.
   const emitChunk = callbacks?.onChunk;
-  if (directPdf && emitChunk) callbacks = {...callbacks, onChunk: undefined};
+  if (directDeck && (!tools?.some(t => t.function.name === 'pptx_gen') || useOllamaCloudDirect)) {
+    const content = 'PowerPoint generation is unavailable for this request. Choose a tool-capable model and check that Presentation Generator is enabled.';
+    emitChunk?.(content);
+    return { content, fullHistory: messages, cacheKey: ctx.cache.key, cacheable: false, toolExecutionResults: [], totalTokens: 0 };
+  }
+  if ((directPdf || directDeck) && emitChunk) callbacks = {...callbacks, onChunk: undefined};
   let responseMessage: StreamCompletionResult & ToolCompletionStateCarrier;
   let accumulatedTokens = 0;
   const deckTurn = !!(isDeck && tools?.some((t) => t.function.name === 'pptx_gen'));
@@ -2372,7 +2369,7 @@ export async function generateResponseWithTools(
     if (!deckTurn) return;
     const names = responseMessage.tool_calls?.map((c) => c.function.name) ?? [];
     logger.info('[Presentation] provider usage', {
-      model: effectiveModel, finishReason: responseMessage.finishReason,
+      model: effectiveModel, finishReason: responseMessage.finishReason, requestedMaxTokens, effectiveMaxTokens,
       regenerated: !!responseMessage.regenerated,
       requested: browserContext.effort?.mode ?? null,
       effective: responseMessage.plainRetry ? {} : thinkingProfile.requestParams,
@@ -2445,13 +2442,9 @@ export async function generateResponseWithTools(
     accumulatedTokens += mistralResult.totalTokens;
   } else if (useGeminiDirect) {
     // Gemini direct (Route 2) — use native @google/genai SDK streaming
-    const geminiMessages = messages.map(m => ({
-      role: m.role as string,
-      content: m.content,
-    }));
     const geminiResult = await streamGeminiCompletion(
       effectiveModel,
-      geminiMessages,
+      messages,
       {
         temperature: effectiveTemperature,
         maxTokens: effectiveMaxTokens,
@@ -2468,7 +2461,7 @@ export async function generateResponseWithTools(
       content: geminiResult.content,
       tool_calls: geminiResult.tool_calls as any,
       thinkingContent: geminiResult.thinkingContent,
-      usage: geminiResult.usage, totalTokens: geminiResult.totalTokens,
+      finishReason: geminiResult.finishReason, usage: geminiResult.usage, totalTokens: geminiResult.totalTokens,
     };
     accumulatedTokens += geminiResult.totalTokens;
   } else if (useOpenAIDirect) {
@@ -2556,7 +2549,7 @@ export async function generateResponseWithTools(
       tool_calls: responseMessage.tool_calls,
     };
     // Claude reasoning is replayed only as signed native blocks, not display text.
-    if (!useAnthropicDirect && responseMessage.thinkingContent) {
+    if (!useAnthropicDirect && !useGeminiDirect && responseMessage.thinkingContent) {
       assistantToolMessage.reasoning_content = responseMessage.thinkingContent;
     }
     messages.push(copyToolCompletionState(responseMessage, assistantToolMessage));
@@ -2643,7 +2636,7 @@ export async function generateResponseWithTools(
               result = JSON.stringify({
                 ...parsed,
                 suggestion:
-                  'Correct only the reported defect once. Re-emit the entire pptx_gen payload. Preserve unaffected slides exactly, all data, sources and units. Do not research again.',
+                  'Correct the reported defect once. Return the full pptx_gen payload in original order. Only affected slides will be replaced. Keep all figures, units, sources and IDs. Use short branch labels and concise node text. Do not research again.',
               });
             } else {
               deliveryError = pendingDeckError && pendingDeckError !== message
@@ -3259,13 +3252,9 @@ export async function generateResponseWithTools(
       };
       accumulatedTokens += mistralResult.totalTokens;
     } else if (useGeminiDirect) {
-      const geminiMessages = messages.map(m => ({
-        role: m.role as string,
-        content: m.content,
-      }));
       const geminiResult = await streamGeminiCompletion(
         effectiveModel,
-        geminiMessages,
+        messages,
         {
           temperature: effectiveTemperature,
           maxTokens: effectiveMaxTokens,
@@ -3282,7 +3271,7 @@ export async function generateResponseWithTools(
         content: geminiResult.content,
         tool_calls: geminiResult.tool_calls as any,
         thinkingContent: geminiResult.thinkingContent,
-        usage: geminiResult.usage, totalTokens: geminiResult.totalTokens,
+        finishReason: geminiResult.finishReason, usage: geminiResult.usage, totalTokens: geminiResult.totalTokens,
       };
       accumulatedTokens += geminiResult.totalTokens;
     } else if (useOpenAIDirect) {
@@ -3386,7 +3375,7 @@ export async function generateResponseWithTools(
       } else {
         const geminiResult = await streamGeminiCompletion(
           effectiveModel,
-          messages.map(m => ({ role: m.role as string, content: m.content })),
+          messages,
           {
             temperature: effectiveTemperature,
             maxTokens: effectiveMaxTokens,
@@ -3401,7 +3390,7 @@ export async function generateResponseWithTools(
           content: geminiResult.content,
           tool_calls: undefined,
           thinkingContent: geminiResult.thinkingContent,
-          usage: geminiResult.usage, totalTokens: geminiResult.totalTokens,
+          finishReason: geminiResult.finishReason, usage: geminiResult.usage, totalTokens: geminiResult.totalTokens,
         };
         accumulatedTokens += geminiResult.totalTokens;
       }
@@ -3483,6 +3472,12 @@ export async function generateResponseWithTools(
   ) {
     deliveryError =
       'The tool budget was exhausted before a presentation could be verified. Retry the export with the collected sources.';
+  }
+  if (directDeck) {
+    responseMessage = { ...responseMessage, content: '' };
+    if (!terminalToolResults.some(r => r.toolName === 'pptx_gen') && !deliveryError) {
+      deliveryError = 'No PowerPoint attachment was confirmed. Check existing attachments before retrying the export.';
+    }
   }
   if (deliveryError) {
     emitChunk?.(deliveryError);

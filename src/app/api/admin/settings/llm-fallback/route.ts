@@ -15,6 +15,7 @@ import {
   type LlmFallbackSettings,
 } from '@/lib/db/compat';
 import {
+  fallbackCost,
   getEligibleFallbackModels,
   isEligibleFallbackModel,
   getUnhealthyModels,
@@ -46,6 +47,7 @@ export async function GET() {
         id: m.id,
         displayName: m.displayName,
         providerId: m.providerId,
+        costPerMillionEach: fallbackCost(m),
       })),
       healthCache: {
         unhealthyModels,
@@ -92,7 +94,7 @@ export async function PUT(request: NextRequest) {
       if (!(await isEligibleFallbackModel(universalFallback))) {
         return NextResponse.json(
           {
-            error: 'Selected model must have both vision and tool capabilities',
+            error: 'Choose a healthy active model with tools and vision on an enabled route.',
             code: 'INELIGIBLE_MODEL',
           },
           { status: 400 }
@@ -102,7 +104,7 @@ export async function PUT(request: NextRequest) {
 
     // Validate maxRetryAttempts
     if (maxRetryAttempts !== undefined) {
-      if (typeof maxRetryAttempts !== 'number' || maxRetryAttempts < 1 || maxRetryAttempts > 3) {
+      if (!Number.isInteger(maxRetryAttempts) || maxRetryAttempts < 1 || maxRetryAttempts > 3) {
         return NextResponse.json(
           { error: 'maxRetryAttempts must be between 1 and 3' },
           { status: 400 }

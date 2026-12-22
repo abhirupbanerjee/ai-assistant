@@ -193,9 +193,12 @@ export default function UnifiedLLMSettings({ readOnly = false }: { readOnly?: bo
   const [providers, setProviders] = useState<LLMProvider[]>([]);
   const [enabledModels, setEnabledModels] = useState<EnabledModel[]>([]);
 
-  // Fallback model state (lightweight — just the ID + preserved settings for API)
+  const [savingFallback, setSavingFallback] = useState(false);
+  const [fallbackOptions, setFallbackOptions] = useState<Array<{
+    id: string; displayName: string; costPerMillionEach: number | null;
+  }> | null>(null);
   const [fallbackModelId, setFallbackModelId] = useState<string | null>(null);
-  const [fallbackSettings, setFallbackSettings] = useState<{ maxRetryAttempts: number; healthCacheDuration: string } | null>(null);
+
 
   // UI state
   const [isLoading, setIsLoading] = useState(true);
@@ -322,23 +325,23 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
     setProviders(data.providers || []);
   }, []);
 
+  const fetchFallback = useCallback(async () => {
+    const fallback = await fetch('/api/admin/settings/llm-fallback');
+    if (!fallback.ok) {
+      setFallbackOptions(null);
+      return;
+    }
+    const data = await fallback.json();
+    setFallbackModelId(data.settings.universalFallback);
+    setFallbackOptions(data.eligibleFallbackModels);
+  }, []);
+
   const fetchModels = useCallback(async () => {
     const res = await fetch('/api/admin/llm/models');
     if (!res.ok) throw new Error('Failed to fetch models');
-    const data = await res.json();
-    setEnabledModels(data.models || []);
-  }, []);
-
-  const fetchFallbackModelId = useCallback(async () => {
-    const res = await fetch('/api/admin/settings/llm-fallback');
-    if (!res.ok) return;
-    const data = await res.json();
-    setFallbackModelId(data.settings?.universalFallback ?? null);
-    setFallbackSettings({
-      maxRetryAttempts: data.settings?.maxRetryAttempts ?? 2,
-      healthCacheDuration: data.settings?.healthCacheDuration ?? 'hourly',
-    });
-  }, []);
+    setEnabledModels((await res.json()).models || []);
+    await fetchFallback().catch(() => setFallbackOptions(null));
+  }, [fetchFallback]);
 
   const fetchRoutesSettings = useCallback(async () => {
     try {
@@ -355,13 +358,13 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
     setIsLoading(true);
     setError(null);
     try {
-      await Promise.all([fetchProviders(), fetchModels(), fetchFallbackModelId(), fetchRoutesSettings()]);
+      await Promise.all([fetchProviders(), fetchModels(), fetchRoutesSettings()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load settings');
     } finally {
       setIsLoading(false);
     }
-  }, [fetchProviders, fetchModels, fetchFallbackModelId, fetchRoutesSettings]);
+  }, [fetchProviders, fetchModels, fetchRoutesSettings]);
 
   useEffect(() => {
     loadData();
@@ -449,7 +452,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
   // computing it on the client lets us disable the button and show an accurate
   // count in the confirmation modal.
   const clearableModels = enabledModels.filter(
-    m => !m.isDefault && m.id !== fallbackModelId && m.providerEnabled !== false
+    m => fallbackOptions !== null && !m.isDefault && m.id !== fallbackModelId && m.providerEnabled !== false
   );
 
   // Build the list of providers that have enabled models (for the provider filter dropdown)
@@ -578,6 +581,9 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
       // prevents fetchModels() failures from incorrectly reverting a successful save.
       const { model: updated } = await res.json() as { model: EnabledModel };
       setEnabledModels(prev => prev.map(m => m.id === modelId ? { ...m, ...updated } : m));
+      if (field === 'toolCapable' || field === 'visionCapable') {
+        await fetchFallback().catch(() => setFallbackOptions(null));
+      }
       const labels: Record<string, string> = { toolCapable: 'Tools', visionCapable: 'Vision', parallelToolCapable: 'Parallel', thinkingCapable: 'Thinking', forcedToolCapable: 'Forced Tools' };
       showSuccess(`${labels[field] || field} ${!current ? 'enabled' : 'disabled'}`);
     } catch (err) {
@@ -665,38 +671,26 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
   };
 
   const handleSetFallback = async (modelId: string | null) => {
+    if (savingFallback || !fallbackOptions) return;
+    setSavingFallback(true);
     setFallbackError(null);
+    setError(null);
     try {
       const res = await fetch('/api/admin/settings/llm-fallback', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          universalFallback: modelId,
-          maxRetryAttempts: fallbackSettings?.maxRetryAttempts ?? 2,
-          healthCacheDuration: fallbackSettings?.healthCacheDuration ?? 'hourly',
-        }),
+        body: JSON.stringify({ universalFallback: modelId }),
       });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({})) as { error?: string };
-        const msg = errData.error || 'Failed to update fallback model';
-        if (modelId) {
-          setFallbackError({ modelId, msg });
-        } else {
-          setError(msg);
-        }
-        setActiveModelMenu(null);
-        setMenuAnchor(null);
-        return;
-      }
-      setFallbackModelId(modelId);
-      showSuccess(modelId ? 'Fallback model set' : 'Fallback model removed');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update fallback model');
+      setFallbackModelId(data.settings.universalFallback);
+      showSuccess(modelId ? 'Preferred fallback saved' : 'Automatic low-cost fallback enabled');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to update fallback model';
-      if (modelId) {
-        setFallbackError({ modelId, msg });
-      } else {
-        setError(msg);
-      }
+      if (modelId) setFallbackError({ modelId, msg });
+      setError(msg);
+    } finally {
+      setSavingFallback(false);
     }
     setActiveModelMenu(null);
     setMenuAnchor(null);
@@ -832,6 +826,36 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
           </div>
         </div>
       )}
+
+      <section className="bg-white rounded-lg border shadow-sm p-4 space-y-2">
+        <label htmlFor="fallback-model" className="block font-medium">Fallback model</label>
+        {fallbackOptions ? (
+          <>
+            <select id="fallback-model" className="border rounded p-2 w-full max-w-xl text-sm"
+              value={fallbackModelId ?? ''} disabled={savingFallback}
+              onChange={event => handleSetFallback(event.target.value || null)}>
+              <option value="">Automatic · lowest estimated cost</option>
+              {fallbackModelId && !fallbackOptions.some(m => m.id === fallbackModelId) &&
+                <option disabled value={fallbackModelId}>{fallbackModelId} (unavailable)</option>}
+              {fallbackOptions.map(m => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName}{m.displayName !== m.id ? ' (' + m.id + ')' : ''} · {m.costPerMillionEach == null
+                    ? 'price unknown' : '$' + Number(m.costPerMillionEach.toFixed(6))}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-gray-600">
+              Choose a preferred backup or use automatic selection. If the preferred model is unavailable,
+              automatic selection uses the lowest known total price for 1M input and 1M output tokens.
+              Only healthy, active models with tools and vision on enabled routes qualify.
+            </p>
+            {fallbackModelId && !fallbackOptions.some(m => m.id === fallbackModelId) &&
+              <p role="status" className="text-sm text-amber-800">The saved preference is unavailable. Automatic selection applies.</p>}
+            {!fallbackOptions.some(m => m.costPerMillionEach != null) &&
+              <p className="text-sm text-amber-800">No priced backup is available for automatic selection.</p>}
+          </>
+        ) : <p className="text-sm text-amber-800">Fallback settings unavailable.</p>}
+      </section>
 
       {/* ============ Section 1: Providers ============ */}
       <div className="bg-white rounded-lg border shadow-sm">
@@ -1442,7 +1466,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
             {fallbackModelId === m.id ? (
               <button onClick={() => handleSetFallback(null)}
                 className="w-full px-4 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2">
-                <RotateCcw size={14} />Remove Fallback
+                <RotateCcw size={14} />Use Automatic
               </button>
             ) : (
               menuRouteOff ? (
@@ -1451,7 +1475,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                   <RotateCcw size={14} />Set as Fallback
                 </div>
               ) : (
-                <button onClick={() => handleSetFallback(m.id)}
+                <button disabled={savingFallback || !fallbackOptions?.some(option => option.id === m.id)} onClick={() => handleSetFallback(m.id)}
                   className="w-full px-4 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2">
                   <RotateCcw size={14} />Set as Fallback
                 </button>

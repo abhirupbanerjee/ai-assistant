@@ -57,7 +57,7 @@ export async function DELETE(request: NextRequest) {
     // ---- Server-side protection of default & fallback models ----
     // Even if the client filters them out, we re-validate here so a buggy or
     // malicious client can never delete the system's default or fallback model.
-    const fallbackSettings = await getLlmFallbackSettings().catch(() => null);
+    const fallbackSettings = await getLlmFallbackSettings();
     const fallbackId = fallbackSettings?.universalFallback ?? null;
 
     const protectedIds = new Set<string>();

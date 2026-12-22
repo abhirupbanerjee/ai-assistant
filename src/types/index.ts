@@ -118,6 +118,8 @@ export interface ToolCall {
 }
 
 export interface MessageMetadata {
+  requestedModel?: string;
+  modelSwitches?: Array<{originalModel: string; newModel: string; reason: string}>;
   sourceTurnId?: string;
   sourcePolicy?: import('./hosted-connectors').SourcePolicy;
   model?: string;            // e.g. "gpt-4o-mini"

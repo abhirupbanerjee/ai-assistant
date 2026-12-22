@@ -25,10 +25,6 @@ import { applyAnthropicRequestPolicy, ANTHROPIC_REFUSAL_MESSAGE } from './anthro
 
 const FIREWORKS_BASE_URL = 'https://api.fireworks.ai/inference/v1';
 const DEEPSEEK_BASE_URL = 'https://api.deepseek.com/v1';
-const FIREWORKS_FALLBACK_MODEL = 'fireworks/minimax-m2p5';
-const DEEPSEEK_FALLBACK_MODEL = 'deepseek-v4-flash';
-const MOONSHOT_FALLBACK_MODEL = 'moonshot/kimi-k2p5';
-const CLAUDE_FALLBACK_MODEL = 'claude-haiku-4-5-20251001';
 
 // Strip <think>…</think> reasoning blocks that thinking-mode models emit before
 // the actual response. Without this, downstream JSON parsers choke on the

@@ -4,7 +4,7 @@ import { GoogleGenAI } from '@google/genai';
 import { pptxGenTool, validatePresentationArguments } from '../tools/pptx-gen';
 import { convertToolsToGemini } from '../llm/providers/gemini';
 import { geminiSchema } from '../llm/providers/gemini-schema';
-import { deckResearch, illustrativeOnly } from './turn';
+import { deckResearch, directDeckRequest, illustrativeOnly } from './turn';
 import { diagramConcerns } from './editorial';
 import { storyboard, type Frame } from './storyboard';
 import { exportFailure } from './delivery';
@@ -121,4 +121,49 @@ test('fictional briefs, negated swimlanes and the trial pricing guardrails', () 
   assert.match(check(), /trial total/);
   slides[0].chartData!.series[0].values[1] = 25.2;
   assert.doesNotMatch(check(), /discount/);
+});
+
+test('direct requests distinguish file generation from advice and outlines', () => {
+  assert.ok(directDeckRequest('Create a 10-slide PowerPoint for a fictional theatre. Use illustrative data.'));
+  for (const task of ['How do I design slides?', 'Create an outline for a presentation', 'Make a slide deck outline',
+    'Review this PPTX', 'Generate a presentation outline only']) assert.ok(!directDeckRequest(task));
+});
+
+test('repair merges only the affected authored slide and rejects new figures', async () => {
+  const prior = {title: 'Show', slides: [title, {title:'Long heading', content:'$23'}]};
+  for (const content of ['$23', '$23 and $99']) {
+    const turn = deckResearch();
+    let forwarded;
+    await turn.run('pptx_gen', JSON.stringify(prior), async () => JSON.stringify({
+      success:false, requestId:'r', stage:'render', errorCode:'SLIDE_LAYOUT', slide:2, retryable:true,
+    }));
+    const result = await turn.run('pptx_gen', JSON.stringify({
+      title:'Drift', slides:[{title:'Drift'}, {title:'Short',content}],
+    }), async raw => { forwarded = JSON.parse(raw); return '{"success":true}'; });
+    if (content === '$23') assert.deepEqual(forwarded, {...prior, slides:[title, {title:'Short', content}]});
+    else {
+      assert.equal(forwarded, undefined);
+      assert.equal(JSON.parse(result).errorCode, 'REPAIR_REJECTED');
+    }
+  }
+});
+
+test('Astra graph errors identify the original slide and field without echoing authored text', async () => {
+  for (const branch of [true, false]) {
+    const slides: Frame[] = Array.from({length:10}, (_,i) => ({type:'content', title:'Topic '+i, content:'Example'}));
+    slides[3] = {type:'exhibit', title:'Exchange', exhibit:{version:1, blocks:[{
+      kind:'graph', nodes:[{id:'a',label:'Return',detail:branch ? undefined : 'Private return of a seat to the box office. '.repeat(16)},
+        {id:'b',label:'Issue ticket'}],
+      edges:[{from:'a',to:'b',label:branch ? 'Private payment and seat transfer have both been confirmed by staff' : undefined}],
+    }]}};
+    await assert.rejects(produce({title:'Test', slides}), error => {
+      const result = exportFailure(error, 'render', 'ref', false);
+      assert.equal(result.errorCode, 'SLIDE_LAYOUT');
+      assert.equal(result.slide, 4);
+      assert.equal(result.retryable, true);
+      assert.match(result.object, branch ? /edges\[0\].label/ : /nodes\[0\].detail/);
+      assert.doesNotMatch(JSON.stringify(result), /Private/);
+      return true;
+    });
+  }
 });

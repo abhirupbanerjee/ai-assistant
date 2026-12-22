@@ -1,6 +1,12 @@
 import type { ProcessEdge } from '@/types/pptx-gen';
 import { fit } from './measure';
 
+export class BranchLabelError extends Error {
+  constructor(readonly index: number) {
+    super('Branch label needs more room. Shorten the outcome to one or two words.');
+  }
+}
+
 export type Point = { x: number; y: number };
 export type Box = Point & { w: number; h: number };
 export type Wire = ProcessEdge & {
@@ -60,7 +66,7 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
   };
   const xs = tracks('x'),
     ys = tracks('y');
-  for (const edge of edges) {
+  for (const [index, edge] of edges.entries()) {
     const from = nodes.get(edge.from)!,
       to = nodes.get(edge.to)!;
     let best: { score: number; wire: Wire } | undefined;
@@ -68,7 +74,7 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
     const lw = label
       ? [0.55, 0.75, 0.95, 1.15, 1.4, 1.7, 2].find((w) => fit(label, font, w - 0.04, 0.21, 11, 10, true))
       : 0;
-    if (lw === undefined) throw Error('Shorten the branch label "' + label + '".');
+    if (lw === undefined) throw new BranchLabelError(index);
     function consider(start: number, end: number, points: Point[]) {
       if (!exits(start, points[0], points[1]) || !exits(end, points.at(-1)!, points.at(-2)!)) return;
       // An elbow adjustment is a percentage of the endpoint span. Zero

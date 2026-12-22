@@ -1,4 +1,4 @@
-import {deckTask} from '@/lib/pptxgen/turn';
+import {deckTask, directDeckRequest} from '@/lib/pptxgen/turn';
 import { readEffort } from '@/lib/effort';
 import { chatBrowser } from '@/lib/browser/policy';
 import { browserInstructions, privateIntent } from '@/lib/browser/routing';
@@ -701,12 +701,12 @@ export async function POST(request: NextRequest) {
         const autoDeckModel=isAutoSentinel(effectiveModel);
         if (autoDeckModel) {
           try {
-            const picked = await selectBestModel({
+            const picked = await runWithContextAsync({ organizationId: organizationId ?? undefined }, () => selectBestModel({
               userMessage: message,
               categoryIds,
               hasImages: uploadDetails.images.length > 0,
               estimatedTokens,
-            });
+            }));
             effectiveModel = picked.modelId;
             const autoMessage = picked.reason === 'best_score' && picked.dominantFactor
               ? `Auto-selected ${picked.displayName} (best ${picked.dominantFactor})`
@@ -931,8 +931,26 @@ export async function POST(request: NextRequest) {
               });
             }
 
+            const requestedDeck = directDeckRequest(message);
+            const modelSwitches = capabilitySwitch ? [capabilitySwitch] : [];
+            // Persist an actionable outcome even when no provider returned a final message.
+            const saveDeckFailure = async (error: unknown, model?: string) => {
+              if (!requestedDeck || request.signal.aborted) return;
+              const truncated = error instanceof Error && 'finishReason' in error &&
+                (error.finishReason === 'length' || error.finishReason === 'MAX_TOKENS');
+              const reason = !model ? 'No eligible model was available.' : truncated
+                ? 'The model reached its output limit.' : 'The generation request stopped before confirmation.';
+              const content = 'PowerPoint delivery was not confirmed. ' + reason +
+                ' Check existing attachments before retrying. Reference ' + assistantMessageId;
+              await addMessage(user.id, threadId, {
+                id: assistantMessageId, role: 'assistant', content, timestamp: new Date(),
+                metadata: { model, requestedModel: effectiveModel ?? undefined, modelSwitches },
+              });
+            };
+
             // Handle edge case: no models available
             if (modelsToTry.length === 0) {
+              await saveDeckFailure(null);
               send({
                 type: 'error',
                 code: 'NO_MODELS_AVAILABLE',
@@ -1250,7 +1268,7 @@ export async function POST(request: NextRequest) {
 
             try {
               const fallbackResult = await withModelFallback({
-                modelsToTry,
+                modelsToTry, refreshBackups: true,
                 canFallback: () => fallbackSafe,
                 execute: (model) => generateResponseWithTools(
                   effectiveSystemPrompt,
@@ -1274,6 +1292,8 @@ export async function POST(request: NextRequest) {
                   serializeResponseStyle(responseStyle), // Resolved style for cache-key isolation
                 ),
                 onSwitch: (event: ModelSwitchEvent) => {
+                  modelSwitches.push(event);
+                  usedModel = event.newModel;
                   // Switching is allowed only before output/tool execution.
                   send({
                     type: 'model_switch',
@@ -1296,6 +1316,7 @@ export async function POST(request: NextRequest) {
                 }
               }
             } catch (error) {
+              await saveDeckFailure(error, usedModel);
               if (error instanceof LlmFallbackError) {
                 send({
                   type: 'error',
@@ -1485,13 +1506,11 @@ export async function POST(request: NextRequest) {
               }
             }
 
-            // ============ Signal completion ============
-            // Emit `done` immediately after the final content is ready and the
-            // compliance check has run, so the client stops the cursor and
-            // re-enables the input without waiting on persistence below.
+            // Persist direct presentation outcomes before acknowledging completion.
             const completionTokens = toolResult.totalTokens || countTokens(fullContent);
-            send({
+            const acknowledge = () => send({
               type: 'done',
+              requestedModel: effectiveModel ?? undefined, modelSwitches,
               messageId: assistantMessageId,
               threadId,
               userMessageId,
@@ -1503,9 +1522,8 @@ export async function POST(request: NextRequest) {
               tokensEstimated: !toolResult.totalTokens,
             });
 
-            // ============ Save & Cleanup (after the client is already done) ============
-            // Persistence errors are logged and never surfaced as SSE errors,
-            // because the response has already been delivered to the user.
+            if (!requestedDeck) acknowledge();
+            let saved = false;
             try {
               const assistantMessage: Message = {
                 id: assistantMessageId,
@@ -1519,7 +1537,7 @@ export async function POST(request: NextRequest) {
                 visualizations: visualizations.length > 0 ? visualizations : undefined,
                 timestamp: new Date(),
                 metadata: {
-                  model: usedModel,
+                  model: usedModel, requestedModel: effectiveModel ?? undefined, modelSwitches,
                   totalMs: Date.now() - requestStart,
                   llmMs,
                   ragMs,
@@ -1529,6 +1547,8 @@ export async function POST(request: NextRequest) {
               };
 
               await addMessage(user.id, threadId, assistantMessage);
+              saved = true;
+              if (requestedDeck) acknowledge();
               await updateThreadTokenCount(threadId, countTokens(fullContent));
 
               // Save trajectory data after message is persisted (FK: citation_trajectories.message_id → messages.id)
@@ -1604,6 +1624,10 @@ export async function POST(request: NextRequest) {
                 totalTokens: toolResult.totalTokens,
               });
             } catch (saveError) {
+              if (requestedDeck && !saved) {
+                send({type: 'error', code: 'UNKNOWN_ERROR', recoverable: false,
+                  message: 'Could not save the presentation result. Check existing attachments before retrying.'});
+              }
               console.error('[Stream] Failed to save message/cleanup:', saveError);
             }
           }

@@ -1,18 +1,12 @@
 import { AUTO_MODEL_SENTINEL } from './auto-model-constants';
 import { getActiveModels } from './db/compat/enabled-models';
 import { getRoutesSettings } from './db/compat/config';
-import { isRoute3Model, isRoute5Model } from './llm-fallback';
+import { routeEnabled } from './llm-fallback';
 
 // Use the same candidate set for the menu, the API and the Auto scorer.
 export async function getChatModels() {
   const [models, routes] = await Promise.all([getActiveModels(), getRoutesSettings()]);
-  return models.filter(({ id }) =>
-    isRoute5Model(id)
-      ? routes.route5Enabled
-      : isRoute3Model(id)
-        ? routes.route3Enabled
-        : routes.route2Enabled,
-  );
+  return models.filter(({ id }) => routeEnabled(id, routes));
 }
 
 export function threadSelection(

@@ -1028,6 +1028,8 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         const finalAgentResponses = agentResponsesRef.current;
         const metadata = (event.model || event.totalMs || event.completionTokens) ? {
           model: event.model,
+          requestedModel: event.requestedModel,
+          modelSwitches: event.modelSwitches,
           totalMs: event.totalMs,
           llmMs: event.llmMs,
           ragMs: event.ragMs,

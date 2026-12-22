@@ -183,11 +183,14 @@ export function prepare(s: Frame, index: number, story: Story) {
   const citations = new Set<string>();
   for (const [j, b] of e.blocks.entries()) {
     b.id ??= 'region-' + (j + 1);
-    if (ids.has(b.id)) throw Error('Duplicate region ID ' + b.id);
+    const path = 'exhibit.blocks[' + j + ']';
+    const invalid = (field: string, advice: string) =>
+      new SlideProblem('INVALID_INPUT', index + 1, path + '.' + field, advice);
+    if (ids.has(b.id)) throw invalid('id', 'Duplicate region ID. Use unique block IDs.');
     ids.add(b.id);
     for (const key of b.refs ?? []) {
       const ev = story.evidenceMap?.find((v) => v.id === key);
-      if (!ev) throw Error('Missing evidence ' + key);
+      if (!ev) throw invalid('refs', 'Missing evidence. Reference an existing evidenceMap ID.');
       const clean = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
       const matches = (value: string) => {
         const v = clean(value),
@@ -215,7 +218,7 @@ export function prepare(s: Frame, index: number, story: Story) {
                   ? [b.title, b.text, b.detail]
                   : [b.title, ...b.items.flatMap((it) => [it.label, it.detail, it.value])];
       if (!supplied.some((value) => value && matches(value)))
-        throw Error('Missing visible evidence ' + ev.id + ' in ' + b.id);
+        throw invalid('refs', 'Missing visible evidence. Display each referenced value in this block.');
       citations.add(
         [
           ev.source,
@@ -249,21 +252,21 @@ export function prepare(s: Frame, index: number, story: Story) {
         ' numbers per series. For pie or doughnut charts use one series with at most six categories.');
     if (b.kind === 'graph') {
       const nodes = new Set(b.nodes.map((n) => n.id));
-      if (
-        nodes.size !== b.nodes.length ||
-        b.edges.some((w) => !nodes.has(w.from) || !nodes.has(w.to) || w.from === w.to)
-      )
-        throw Error('Duplicate, missing or self-referential graph node in ' + b.id);
-      for (const node of b.nodes) {
+      if (nodes.size !== b.nodes.length) throw invalid('nodes', 'Use unique node IDs.');
+      for (const [k, edge] of b.edges.entries()) {
+        if (!nodes.has(edge.from) || !nodes.has(edge.to) || edge.from === edge.to)
+          throw invalid('edges[' + k + ']', 'Link two distinct nodes by their exact IDs.');
+      }
+      for (const [k, node] of b.nodes.entries()) {
         const out = b.edges.filter((w) => w.from === node.id);
-        if (!out.length && !b.edges.some((w) => w.to === node.id)) throw Error('Detached node ' + node.id);
+        if (!out.length && !b.edges.some((w) => w.to === node.id)) throw invalid('nodes[' + k + ']', 'Detached node. Connect it with an edge.');
         if (
           node.role === 'decision' &&
           (out.length < 2 ||
             out.some((w) => !w.label) ||
             new Set(out.map((w) => w.label)).size !== out.length)
         )
-          throw Error('Give decision ' + node.id + ' distinct labeled outcomes.');
+          throw invalid('nodes[' + k + ']', 'Give decisions at least two distinct labeled outcomes.');
       }
     }
   }

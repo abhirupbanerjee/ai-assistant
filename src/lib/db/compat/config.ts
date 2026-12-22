@@ -25,11 +25,10 @@ import {
   DEFAULT_OCR_SETTINGS,
   getLimitsSettings as getDefaultLimitsSettings,
   getAvailableModels as getDefaultAvailableModels,
-  getEffectiveMaxTokens as getEffectiveMaxTokensSync,
   DEFAULT_PWA_SETTINGS as DEFAULT_PWA_SETTINGS_VAL,
   getAgentBotsSettings as getDefaultAgentBotsSettings,
   DEFAULT_CREDENTIALS_AUTH_SETTINGS as DEFAULT_CREDENTIALS_AUTH_SETTINGS_VAL,
-  getLlmFallbackSettings as getDefaultLlmFallbackSettings,
+  DEFAULT_LLM_FALLBACK_SETTINGS,
   DEFAULT_ROUTES_SETTINGS,
   DEFAULT_SPEECH_SETTINGS,
 } from '../config';
@@ -382,8 +381,12 @@ export async function getModelTokenLimits(): Promise<ModelTokenLimits> {
   return await getSetting<ModelTokenLimits>('model-token-limits') ?? {};
 }
 
-export async function getEffectiveMaxTokens(model: string): Promise<number> {
-  return getEffectiveMaxTokensSync(model);
+// Request size is a policy, not the catalog's maximum. resolveRequestBudget
+// applies the actual catalog output and context ceilings on every dispatch.
+export async function getEffectiveMaxTokens(model: string, presentation = false): Promise<number> {
+  const override = (await getModelTokenLimits())[model];
+  if (typeof override === 'number' && Number.isSafeInteger(override) && override > 0) return override;
+  return presentation ? 32768 : 16000;
 }
 
 export async function getPWASettings(): Promise<PWASettings> {
@@ -670,7 +673,7 @@ export async function setCredentialsAuthSettings(
 // ============ LLM Fallback Settings ============
 
 export async function getLlmFallbackSettings(): Promise<LlmFallbackSettings> {
-  return await getSetting<LlmFallbackSettings>('llm-fallback-settings') ?? getDefaultLlmFallbackSettings();
+  return await getSetting<LlmFallbackSettings>('llm-fallback-settings') ?? DEFAULT_LLM_FALLBACK_SETTINGS;
 }
 
 export async function setLlmFallbackSettings(

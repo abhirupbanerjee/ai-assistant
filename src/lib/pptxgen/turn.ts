@@ -4,6 +4,12 @@ import type { Message } from '@/types';
 // The cache belongs to one tool loop. No source content crosses turns or threads.
 export const deckTask = (task: string) =>
   architectureIntent(task).length>0 || /\b(powerpoints?|pptx|presentations?|slide decks?|slides|(?:pitch|board|a|the) deck)\b/i.test(task);
+// Creation intent is narrower than a discussion of slides or a request for an outline.
+export function directDeckRequest(task: string) {
+  return /^\s*(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:create|generate|make|export|prepare|produce|build|design|deliver)\b[^.!?\n]{0,120}\b(?:powerpoint|pptx|slide deck|presentation|slides|deck)\b/i.test(task)
+    && !/\b(?:outline only|text only|no (?:file|attachment)|(?:a |an )?(?:outline|plan|script|prompt|summary|critique|tips|instructions) (?:for|of|to)|(?:presentation|slides?|powerpoint|deck) outline|how to (?:make|create)|do not (?:generate|export|create)|pdf|docx|xlsx)\b/i.test(task);
+}
+
 export const researchTool = (name: string) =>
   ['web_search', 'web_extract', 'web_map', 'web_crawl'].includes(name);
 // Reserve space for the export and one repair, including concurrent tool batches.
@@ -24,38 +30,50 @@ function preservesFigures(original: unknown, corrected: unknown) {
   // Geometry, links to other slides and schema versions are not business data.
   const figures = (slide: unknown): string[] => {
     const copy = JSON.stringify(slide, (key, value) =>
-      ['columnWidths', 'weights', 'highlight', 'version', 'jump', 'slide', 'id'].includes(key) ? undefined : value);
+      ['columnWidths', 'weights', 'highlight', 'version', 'jump', 'slide', 'id', 'from', 'to', 'refs'].includes(key) ? undefined : value);
     return copy?.match(/https?:[^"\s]+|[$£€]?[-+]?\d+(?:[.,]\d+)*%?/g) ?? [];
   };
-  const counts = new Map<string, number>();
-  for (const value of figures(corrected)) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return figures(original).every(value => {
-    const remaining = counts.get(value) ?? 0;
-    counts.set(value, remaining - 1);
-    return remaining > 0;
-  });
+  return canonical(figures(original).sort()) === canonical(figures(corrected).sort());
 }
 
 // Compare authored slides, never the renderer's paginated or edited copy.
 export function deckResearch() {
   let correction: { prior: Record<string, unknown>, affected: number[], requestId: string, layout: boolean } | undefined;
   async function exportDeck(raw: string, invoke: (args: string) => Promise<string>) {
-    const args = JSON.parse(raw);
+    let args = JSON.parse(raw);
     if (correction) {
       const { prior, affected, requestId, layout } = correction;
       const before = prior.slides;
-      const after = args.slides;
-      const changed = (key: string) => canonical(prior[key]) !== canonical(args[key]);
-      const invalid = canonical(prior) === canonical(args) ||
-        (layout && (changed('evidenceMap') || changed('decisionData'))) ||
-        (affected.length && Array.isArray(before) && (!Array.isArray(after) || before.length !== after.length ||
-          before.some((slide, i) => {
-            if (!affected.includes(i + 1)) return canonical(slide) !== canonical(after[i]);
-            if (!layout) return false;
-            return !preservesFigures(slide, after[i]);
-          })));
-      if (invalid) return JSON.stringify({ success: false, requestId, stage: 'plan', retryable: false,
-        errorCode: 'REPAIR_REJECTED', error: 'The correction repeated the failed deck or changed protected slides or evidence. No new file was written.' });
+      const after = args?.slides;
+      const reject = (reason: string) => JSON.stringify({ success: false, requestId, stage: 'plan', retryable: false,
+        errorCode: 'REPAIR_REJECTED', error: reason + ' No new file was written.' });
+      if (!args || typeof args !== 'object' || Array.isArray(args)) return reject('Invalid correction.');
+      if (layout && ['evidenceMap', 'decisionData'].some(key =>
+        key in args && canonical(prior[key]) !== canonical(args[key]))) return reject('Protected evidence changed.');
+      if (affected.length && Array.isArray(before)) {
+        if (!Array.isArray(after) || before.length !== after.length ||
+            affected.some(n => !Number.isInteger(n) || n < 1 || n > before.length)) {
+          return reject('The correction changed the slide count or positions.');
+        }
+        // Never forward a regenerated deck wholesale. Retain the server copy
+        // of every unaffected slide and all deck metadata, including sources.
+        const slides = before.slice();
+        for (const number of affected) {
+          const i = number - 1;
+          const candidate = after[i];
+          if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate) ||
+              before[i]?.id !== candidate.id ||
+              before.some((slide,j) => i !== j && slide?.title && slide.title === candidate.title && candidate.title !== before[i]?.title))
+            return reject('The correction moved or omitted an affected slide.');
+          if (layout && (!preservesFigures(before[i],candidate) ||
+              ['evidence', 'claims', 'source', 'jump'].some(k => canonical(before[i]?.[k]) !== canonical(candidate[k]))))
+            return reject('The correction changed protected figures or sources.');
+          slides[i] = candidate;
+        }
+        args = { ...prior, slides };
+        raw = JSON.stringify(args);
+      } else if (layout && !preservesFigures(prior, args)) return reject('Protected figures changed.');
+      if (canonical(prior) === canonical(args)) return reject('The reported defect was unchanged.');
     }
     const result = await invoke(raw);
     try {

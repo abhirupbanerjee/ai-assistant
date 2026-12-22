@@ -58,6 +58,10 @@ export function stripGeminiPrefix(model: string): string {
 
 // ============ Message Format Translation ============
 
+// Only the original live call objects can retrieve provider signatures.
+// No signature or private reasoning is serialized into chat history.
+const nativeParts = new WeakMap<object, GeminiPart[]>();
+
 interface GeminiPart {
   text?: string;
   inlineData?: { mimeType: string; data: string };
@@ -75,9 +79,10 @@ interface GeminiContent {
  * System messages are extracted and returned separately for systemInstruction config.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function convertMessagesToGemini(messages: any[]): { systemInstruction?: string; contents: GeminiContent[] } {
+export function convertMessagesToGemini(messages: any[]): { systemInstruction?: string; contents: GeminiContent[] } {
   let systemInstruction: string | undefined;
   const contents: GeminiContent[] = [];
+  const pending = new Map<string, { name: string; id?: string }>();
 
   for (const msg of messages) {
     const role = msg.role;
@@ -97,6 +102,17 @@ function convertMessagesToGemini(messages: any[]): { systemInstruction?: string;
     }
 
     if (role === 'assistant') {
+      const replay = nativeParts.get(msg.tool_calls?.[0]);
+      const nativeCalls = replay?.flatMap(part => part.functionCall ? [part.functionCall] : []);
+      if (Array.isArray(msg.tool_calls)) {
+        for (const [i, call] of msg.tool_calls.entries()) {
+          pending.set(call.id, { name: call.function.name, id: nativeCalls ? nativeCalls[i]?.id : call.id });
+        }
+      }
+      if (replay) {
+        contents.push({ role: 'model', parts: replay });
+        continue;
+      }
       const parts: GeminiPart[] = [];
 
       if (msg.content && typeof msg.content === 'string') {
@@ -139,39 +155,23 @@ function convertMessagesToGemini(messages: any[]): { systemInstruction?: string;
         responseData = { content: msg.content };
       }
 
-      // Derive function name from stored metadata or tool_call_id convention
-      const functionName = msg._geminiFunctionName
-        || msg.name
-        || extractFunctionName(msg.tool_call_id);
-
-      contents.push({
-        role: 'user',
-        parts: [{
-          functionResponse: {
-            id: msg.tool_call_id,
-            name: functionName,
-            response: responseData,
-          },
-        }],
-      });
+      const call = pending.get(msg.tool_call_id);
+      const name = call?.name || msg.name || msg._geminiFunctionName;
+      if (!name) throw new Error('Missing Gemini function call for tool result.');
+      pending.delete(msg.tool_call_id);
+      const part = { functionResponse: {
+        id: call ? call.id : msg.tool_call_id, name,
+        response: responseData && typeof responseData === 'object' && !Array.isArray(responseData)
+          ? responseData : { result: responseData },
+      } };
+      const previous = contents.at(-1);
+      if (previous?.parts[0]?.functionResponse) previous.parts.push(part);
+      else contents.push({ role: 'user', parts: [part] });
       continue;
     }
   }
 
   return { systemInstruction, contents };
-}
-
-/**
- * Extract function name from a tool_call_id.
- * Falls back to "unknown" if derivation fails.
- */
-function extractFunctionName(toolCallId?: string): string {
-  if (!toolCallId) return 'unknown';
-  const parts = toolCallId.split('_');
-  if (parts.length > 2) {
-    return parts.slice(2).join('_');
-  }
-  return 'unknown';
 }
 
 /**
@@ -312,7 +312,13 @@ export async function callGeminiChat(
     } as any,
   });
 
-  const text = response.text || '';
+  const finish = response.candidates?.[0]?.finishReason;
+  if (finish !== 'STOP' || !response.text?.trim()) {
+    throw Object.assign(new Error('Gemini did not return a complete text response.'), {
+      code: 'INCOMPLETE_OUTPUT', finishReason: finish, recoverable: false, usage: response.usageMetadata,
+    });
+  }
+  const text = response.text;
   const totalTokens = response.usageMetadata?.totalTokenCount || 0;
 
   return { content: text, totalTokens };
@@ -323,6 +329,7 @@ export async function callGeminiChat(
 const FIRST_CHUNK_TIMEOUT_MS = 120_000;
 
 export interface GeminiStreamResult {
+  finishReason: string;
   content: string | null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tool_calls: { id: string; type: 'function'; function: { name: string; arguments: string } }[] | undefined;
@@ -369,11 +376,15 @@ export async function streamGeminiCompletion(
   const interChunkTimeoutMs = options?.interChunkTimeoutMsOverride ?? streamingConfig.TOOL_TIMEOUT_MS;
   const firstChunkTimeoutMs = options?.firstChunkTimeoutMsOverride ?? FIRST_CHUNK_TIMEOUT_MS;
 
+  const controller = new AbortController();
+  const replay: GeminiPart[] = [];
+  let finishReason = '';
   let wasAborted = false;
 
   let timeoutId: ReturnType<typeof setTimeout> | null = setTimeout(() => {
     console.warn(`[Gemini] Streaming timed out waiting for first chunk`, { model: cleanModel });
     wasAborted = true;
+    controller.abort();
   }, firstChunkTimeoutMs);
 
   const resetTimeout = () => {
@@ -381,6 +392,7 @@ export async function streamGeminiCompletion(
     timeoutId = setTimeout(() => {
       console.warn(`[Gemini] Streaming timed out between chunks`, { model: cleanModel });
       wasAborted = true;
+      controller.abort();
     }, interChunkTimeoutMs);
   };
 
@@ -414,6 +426,7 @@ export async function streamGeminiCompletion(
       contents,
       config: {
         ...config,
+        abortSignal: controller.signal,
         ...(geminiTools ? { tools: geminiTools } : {}),
         ...(geminiToolConfig ? { toolConfig: geminiToolConfig } : {}),
       } as any,
@@ -427,34 +440,40 @@ export async function streamGeminiCompletion(
         streamTotalTokens = chunk.usageMetadata.totalTokenCount;
       }
 
+      if (chunk.promptFeedback?.blockReason) finishReason = 'BLOCKED';
       const candidates = chunk.candidates;
       if (!candidates || candidates.length === 0) continue;
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       for (const candidate of candidates as any[]) {
+        if (candidate.finishReason && (!finishReason || finishReason === 'STOP')) finishReason = candidate.finishReason;
         const parts = candidate.content?.parts;
         if (!parts) continue;
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         for (const part of parts as any[]) {
-          if (part.text) {
+          replay.push(part);
+          if (part.thought) {
+            const text = typeof part.thought === 'string' ? part.thought : part.text;
+            if (text) {
+              thinkingContent += text;
+              options?.onThinkingChunk?.(text);
+            }
+          } else if (part.text) {
             content += part.text;
             options?.onChunk?.(part.text);
           }
 
-          if (part.thought) {
-            const thoughtText = typeof part.thought === 'string' ? part.thought : '';
-            if (thoughtText) {
-              thinkingContent += thoughtText;
-              options?.onThinkingChunk?.(thoughtText);
-            }
-          }
-
           if (part.functionCall) {
             const fc = part.functionCall;
+            if (!fc.name?.trim() || (fc.args != null && (typeof fc.args !== 'object' || Array.isArray(fc.args))) ||
+                (fc.id && [...toolCallMap.values()].some(call => call.id === fc.id))) {
+              throw Object.assign(new Error('Invalid Gemini tool call. No tool in this batch ran.'),
+                { code: 'INVALID_TOOL_STREAM', recoverable: false, usage: streamUsage });
+            }
             const idx = toolCallMap.size;
             toolCallMap.set(idx, {
-              id: fc.id || `call_${idx}`,
+              id: fc.id || 'call_' + crypto.randomUUID(),
               name: fc.name || '',
               arguments: fc.args ? JSON.stringify(fc.args) : '{}',
             });
@@ -468,13 +487,18 @@ export async function streamGeminiCompletion(
         `Gemini streaming timeout (model: ${cleanModel}). The model may be unresponsive.`
       );
     }
-  } catch (error) {
-    if (error instanceof Error && (error.name === 'AbortError' || error.message.includes('aborted'))) {
-      throw new Error(
-        `Gemini streaming timeout (model: ${cleanModel}). The model may be unresponsive.`
-      );
+    if (finishReason !== 'STOP' || (!content.trim() && !toolCallMap.size)) {
+      const reason = finishReason === 'STOP' ? 'EMPTY' : finishReason || 'INCOMPLETE';
+      console.warn('[Gemini] Incomplete response', { model: cleanModel, reason, totalTokens: streamTotalTokens });
+      throw Object.assign(new Error('Gemini response was incomplete (' + reason + '). No tool in this batch ran.'), {
+        code: 'INCOMPLETE_OUTPUT', finishReason: reason, usage: streamUsage, recoverable: false,
+      });
     }
-    throw error;
+  } catch (error) {
+    const failure = wasAborted ? new Error('Gemini streaming timeout.', { cause: error }) : error;
+    if (replay.length) throw Object.assign(new Error(failure instanceof Error ? failure.message : 'Gemini stream interrupted',
+      { cause: failure }), { outputStarted: true, usage: streamUsage, finishReason });
+    throw failure;
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
   }
@@ -487,7 +511,9 @@ export async function streamGeminiCompletion(
       }))
     : undefined;
 
+  if (tool_calls) nativeParts.set(tool_calls[0], replay);
   return {
+    finishReason,
     content: content || null,
     tool_calls,
     thinkingContent: thinkingContent || null,

@@ -280,7 +280,7 @@ export const DEFAULT_CREDENTIALS_AUTH_SETTINGS: CredentialsAuthSettings = {
  * Controls automatic fallback when selected LLM fails or lacks required capabilities
  */
 export interface LlmFallbackSettings {
-  universalFallback: string | null;    // Fallback model (must have vision + tools capability)
+  universalFallback: string | null;    // null = auto by cost, otherwise prefer this vision + tools model
   maxRetryAttempts: number;            // 1-3, default: 2 (selected + fallback)
   healthCacheDuration: 'hourly' | 'daily' | 'disabled';  // How long to remember failed models
 }
@@ -1060,31 +1060,17 @@ export function updateAgentBotsSettings(
 
 /**
  * Get LLM fallback settings
- * Priority: SQLite > auto-detect first capable model > hardcoded defaults
+ * A missing preference leaves selection to the live catalog at request time.
  */
 export function getLlmFallbackSettings(): LlmFallbackSettings {
-  const dbSettings = getSetting<LlmFallbackSettings>('llm-fallback-settings');
-  if (dbSettings) return dbSettings;
-
-  // Default: find first model with both vision + tools capability
-  try {
-    const activeModels = getActiveModels();
-    const universalModel = activeModels.find(m => m.visionCapable && m.toolCapable);
-
-    return {
-      universalFallback: universalModel?.id || null,
-      maxRetryAttempts: 2,
-      healthCacheDuration: 'hourly',
-    };
-  } catch {
-    // Fallback if getActiveModels fails
-    return {
-      universalFallback: null,
-      maxRetryAttempts: 2,
-      healthCacheDuration: 'hourly',
-    };
-  }
+  return getSetting<LlmFallbackSettings>('llm-fallback-settings') ?? DEFAULT_LLM_FALLBACK_SETTINGS;
 }
+
+export const DEFAULT_LLM_FALLBACK_SETTINGS: LlmFallbackSettings = {
+  universalFallback: null,
+  maxRetryAttempts: 2,
+  healthCacheDuration: 'hourly',
+};
 
 /**
  * Update LLM fallback settings

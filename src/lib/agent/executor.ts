@@ -14,9 +14,9 @@ import type { AgentTask, AgentPlan, ExecutionResult, AgentModelConfig, ModelSpec
 import type { StreamEvent } from '@/types/stream';
 import type { GeneratedDocumentInfo, GeneratedImageInfo } from '@/types';
 import type { ResolvedSkills } from '../skills/types';
-import { generateWithModelFallback, getModelForRole } from './llm-router';
+import { detectProvider, generateWithModelFallback, getModelForRole } from './llm-router';
 import { isAutoRoleSpec, resolveModelForRole, profileToDimension } from './auto-role';
-import { isRecoverableApiError } from '../llm-fallback';
+import { backupsAfterFailure, isRecoverableApiError } from '../llm-fallback';
 import { extractJSON } from './json-parser';
 import { checkTaskQuality } from './checker';
 import { transitionTaskState, getTaskPlan } from '../db/compat/task-plans';
@@ -667,22 +667,9 @@ async function performTaskExecution(
 
   if (task.retry_count && task.retry_count > 0) {
     try {
-      const { getDefaultLLMModel } = await import('../config-loader');
-      const { getLlmFallbackSettings } = await import('../db/compat/config');
-
-      if (task.retry_count === 1) {
-        const globalDefault = getDefaultLLMModel();
-        if (globalDefault && globalDefault !== executorModel.model) {
-          console.log(`[Executor] Retry 1: escalating to global default ${globalDefault}`);
-          executorModel = { ...executorModel, model: globalDefault };
-        }
-      } else if (task.retry_count >= 2) {
-        const fallbackSettings = await getLlmFallbackSettings();
-        if (fallbackSettings.universalFallback && fallbackSettings.universalFallback !== executorModel.model) {
-          console.log(`[Executor] Retry 2: escalating to fallback ${fallbackSettings.universalFallback}`);
-          executorModel = { ...executorModel, model: fallbackSettings.universalFallback };
-        }
-      }
+      const backups = await backupsAfterFailure(executorModel.model);
+      const model = backups[task.retry_count - 1];
+      if (model) executorModel = { ...executorModel, model, provider: detectProvider(model) };
     } catch (e) {
       console.warn('[Executor] Model escalation failed, using default:', e);
     }

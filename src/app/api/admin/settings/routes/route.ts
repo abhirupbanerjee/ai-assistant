@@ -2,7 +2,7 @@
  * LLM Routes Settings API
  *
  * Manages primary/fallback routing between direct provider paths.
- * Route 2: Direct providers (OpenAI, Claude, Gemini, Mistral, DeepSeek, Moonshot, Fireworks)
+ * Route 2: Direct providers (OpenAI, Claude, Gemini, Mistral, DeepSeek, Moonshot)
  * Route 3: Local / Ollama direct (air-gapped capable)
  * Route 5: Aggregator gateways (Azure AI Foundry, Fireworks AI, Ollama Cloud)
  */
@@ -11,9 +11,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser, isAdminRole, isElevatedRole } from '@/lib/auth';
 import {
   getRoutesSettings,
+  getLlmFallbackSettings,
   setRoutesSettings,
   type RoutesSettings,
 } from '@/lib/db/compat';
+import { getDefaultModel } from '@/lib/db/compat/enabled-models';
+import { routeEnabled as permitsModel } from '@/lib/llm-fallback';
 import { blockLegacyWriteForPlatform } from '@/lib/legacy-writes';
 
 /**
@@ -105,6 +108,14 @@ export async function PUT(request: NextRequest) {
     if (route5Enabled !== undefined) updates.route5Enabled = route5Enabled;
     if (primaryRoute !== undefined) updates.primaryRoute = primaryRoute;
 
+    const next = { ...current, ...updates };
+    const [primary, fallback] = await Promise.all([getDefaultModel(), getLlmFallbackSettings()]);
+    for (const id of [primary?.id, fallback.universalFallback]) {
+      if (id && permitsModel(id, current) && !permitsModel(id, next)) {
+        return NextResponse.json({ error: 'Choose a replacement default or fallback before disabling this route.' },
+          { status: 409 });
+      }
+    }
     const updatedSettings = await setRoutesSettings(updates, user.email);
 
     return NextResponse.json({

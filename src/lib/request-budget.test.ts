@@ -182,3 +182,11 @@ describe('ledger compaction (A4)', () => {
     });
   });
 });
+
+test('presentation budget leaves at least half a small runtime window for input', async () => {
+  const budget = await resolveRequestBudget('no-such-model-xyz', {
+    requestedMaxTokens: 32768, runtimeContextTokens: 8192, presentation: true,
+  });
+  assert.equal(budget.maxOutputTokens, 3840);
+  assert.equal(budget.inputLimit, 3840);
+});

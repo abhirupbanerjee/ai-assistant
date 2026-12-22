@@ -8,7 +8,7 @@ import type { Block } from './planning';
 import { positions } from './graph-layout';
 import { geometry, concept } from './symbols';
 import { normalizeAccent } from './palette';
-import { route, type Box } from './routing';
+import { BranchLabelError, route, type Box } from './routing';
 import { split, candidates } from './regions';
 import type { icons } from './icons';
 
@@ -88,6 +88,8 @@ export async function compose(
   const mode = story.brief?.mode ?? (story.brief?.purpose === 'training' ? 'workshop' : 'reading');
   const rejected: string[] = [];
   let tableFailure: SlideProblem | undefined;
+  let graphFailure: SlideProblem | undefined;
+  let graphField = '';
   for (const { layout, boxes } of candidates(e, area, (mode === 'workshop' ? 0.4 : 0.31) * u)) {
     signal.throwIfAborted();
     const draws: Draw[] = [];
@@ -319,10 +321,14 @@ export async function compose(
           group = undefined;
         });
       } else if (block.kind === 'graph') {
+        const root = 'exhibit.blocks[' + index + ']';
+        graphField = root + '.nodes';
         const nodeBoxes = await positions(block, b, signal);
         const nodes = new Map<number, Box>(),
           ids = new Map<string, number>();
         block.nodes.forEach((node, j) => {
+          const path = root + '.nodes[' + j + ']';
+          graphField = path;
           const r = nodeBoxes[j];
           if (r.w < 1.05 * u || r.h < 0.43 * u) throw new Crowded(prefix + ' graph ' + node.label);
           ids.set(node.id, ++step);
@@ -342,12 +348,22 @@ export async function compose(
             symbol(key, a.x, a.y + (a.h - 0.24 * u) / 2, 0.24 * u, focus ? bg : accent);
             a = box(a.x + 0.31 * u, a.y, a.w - 0.31 * u, a.h);
           }
-          const h = node.detail ? a.h * 0.48 : a.h;
+          graphField = path + '.label';
+          let h = node.detail ? a.h * 0.48 : a.h;
+          if (node.detail) {
+            const titleMin = Math.max(10, Math.round((mode === 'live' ? 15 : 12) * u));
+            const detailMin = Math.max(10, Math.round((mode === 'live' ? 15 : 11) * u));
+            h = [0.48, 0.38, 0.58, 0.3, 0.68].map(ratio => a.h * ratio).find(height =>
+              fit(node.label, font, a.w, height, titleMin, titleMin, true) &&
+              fit(node.detail!, font, a.w, a.h - height, detailMin, detailMin)) ?? h;
+          }
           txt({ ...a, h }, node.label, 17, 12, focus ? bg : ink, true, 'center', 'node title');
+          graphField = path + '.detail';
           if (node.detail)
             txt(below(a, h), node.detail, 14, 11, focus ? bg : muted, false, 'center', 'node detail');
           group = undefined;
         });
+        graphField = root + '.edges';
         const wires = route(
           block.edges.map(({ from, to, label }) => ({ from: ids.get(from)!, to: ids.get(to)!, label })),
           nodes,
@@ -370,6 +386,7 @@ export async function compose(
           if (wire.labelBox && wire.label)
             txt(wire.labelBox, wire.label, 11, 10, accent, true, 'center', 'edge label');
         }
+        graphField = '';
       } else {
         const horizontal =
           block.kind === 'metrics' ||
@@ -502,9 +519,15 @@ export async function compose(
         'page',
       );
     } catch (err) {
+      const slide = (frame.sourceIndex ?? n - 1) + 1;
+      if (err instanceof BranchLabelError) throw new SlideProblem('SLIDE_LAYOUT', slide,
+        graphField + '[' + err.index + '].label', err.message, 'render');
       if (!(err instanceof Crowded) && !(err instanceof Error && err.message.startsWith('No clear route')))
         throw err;
-      rejected.push(layout + ' · ' + err.message);
+      if (graphField) graphFailure = new SlideProblem('SLIDE_LAYOUT', slide, graphField,
+        'Shorten the node or branch text. Keep all steps and connections.', 'render');
+      graphField = '';
+      rejected.push(layout + ' · ' + (err instanceof Crowded ? 'insufficient room' : 'no clear route'));
       continue;
     }
     const page = deck.addSlide({ masterName: role });
@@ -525,5 +548,6 @@ export async function compose(
     return;
   }
   if (tableFailure) throw tableFailure;
+  if (graphFailure) throw graphFailure;
   throw Error('Composition needs more room. ' + rejected.join(' / '));
 }

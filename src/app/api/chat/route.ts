@@ -153,12 +153,12 @@ export async function POST(request: NextRequest) {
       try {
         const estimatedTokens = countTokens(message)
           + conversationHistory.reduce((sum, m) => sum + countTokens(m.content || ''), 0);
-        const picked = await selectBestModel({
+        const picked = await runWithContextAsync({ organizationId: organizationId ?? undefined }, () => selectBestModel({
           userMessage: message,
           categoryIds,
           hasImages: false,
           estimatedTokens,
-        });
+        }));
         effectiveModel = picked.modelId;
         const autoMsg = picked.reason === 'best_score' && picked.dominantFactor
           ? `Auto-selected ${picked.displayName} (best ${picked.dominantFactor})`
@@ -180,11 +180,12 @@ export async function POST(request: NextRequest) {
 
     // Build models to try based on capabilities
     // Non-streaming route doesn't handle images, so no vision requirement
-    const { models: modelsToTry } = await buildModelsToTry(
+    const scope = { organizationId: organizationId ?? undefined, modelCredentialTags: new Map<string, string>() };
+    const { models: modelsToTry, capabilitySwitch } = await runWithContextAsync(scope, () => buildModelsToTry(
       effectiveModel,  // Resolved model
       false,           // No vision requirement (images handled by streaming route)
       true             // Tools are enabled
-    );
+    ));
 
     // Handle edge case: no models available
     if (modelsToTry.length === 0) {
@@ -199,6 +200,7 @@ export async function POST(request: NextRequest) {
 
     // Track which model was used
     let usedModel: string = modelsToTry[0];
+    const modelSwitches = capabilitySwitch ? [capabilitySwitch] : [];
 
     // Run RAG query with context for autonomous tools and automatic fallback
     // Context allows tools like doc_gen to know the threadId/categoryId
@@ -206,8 +208,8 @@ export async function POST(request: NextRequest) {
     let fallbackSafe = true;
 
     try {
-      const fallbackResult = await withModelFallback({
-        modelsToTry,
+      const fallbackResult = await runWithContextAsync(scope, () => withModelFallback({
+        modelsToTry, refreshBackups: true,
         canFallback: () => fallbackSafe,
         execute: (model) =>
           runWithContextAsync(
@@ -239,8 +241,8 @@ export async function POST(request: NextRequest) {
               )
           ),
         context: { threadId, userId: user.id },
-      });
-
+      }));
+      modelSwitches.push(...fallbackResult.switches);
       ragResult = fallbackResult.result;
       usedModel = fallbackResult.usedModel;
     } catch (error) {
@@ -277,6 +279,7 @@ export async function POST(request: NextRequest) {
       id: assistantMessageId,
       role: 'assistant',
       content: answer,
+      metadata: { model: usedModel, requestedModel: effectiveModel, modelSwitches },
       sources,
       generatedDocuments,
       generatedImages,
