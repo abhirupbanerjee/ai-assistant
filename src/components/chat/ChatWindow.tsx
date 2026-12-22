@@ -13,6 +13,9 @@ import MessageBubble from './MessageBubble';
 import SkeletonMessage, { CompactSkeletonMessage } from './SkeletonMessage';
 import MessageInput from './MessageInput';
 import type { ChatMode } from './ModeToggle';
+import { PendingFile } from '@/components/mobile/PhoneFileRow';
+import BotIcon from '@/components/ui/BotIcon';
+import { usePhoneChat } from '@/components/mobile/PhoneChat';
 import CategoryChip from './CategoryChip';
 import AttachmentChipsRow from './AttachmentChipsRow';
 
@@ -55,6 +58,7 @@ interface ChatWindowProps {
   globalWelcome?: WelcomeConfig;
   categoryWelcome?: WelcomeConfig;
   globalStarterPrompts?: StarterPrompt[];
+  onPendingFile?: (kind?: string) => void;
   // Callbacks for artifacts data
   onArtifactsChange?: (data: {
     threadId: string | null;
@@ -128,6 +132,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   categoryWelcome,
   globalStarterPrompts,
   onArtifactsChange,
+  onPendingFile,
   onInputFocus,
   onInputBlur,
   initialDraft,
@@ -138,6 +143,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   browserSessionId,
   onBrowserSessionStarted,
 }, ref) {
+  const phone = usePhoneChat();
   const [messages, setMessages] = useState<Message[]>([]);
   const [uploads, setUploads] = useState<ThreadUploadItem[]>([]);
   const [pendingUploads, setPendingUploads] = useState<string[]>([]);
@@ -422,6 +428,14 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   streamAliveRef.current = isStreamAlive;
 
   // Determine if we're in autonomous mode
+  const runningFileTool = phone && streamingState.isStreaming
+    ? streamingState.processingDetails.toolsExecuted.find(tool =>
+        tool.status === 'running' && ['pptx_gen','doc_gen','xlsx_gen'].includes(tool.name))
+    : undefined;
+  const pendingFile = !runningFileTool ? undefined : runningFileTool.name === 'pptx_gen'
+    ? 'presentation' : runningFileTool.name === 'xlsx_gen' ? 'spreadsheet' : 'document';
+  useEffect(() => { onPendingFile?.(pendingFile); }, [onPendingFile, pendingFile]);
+
   const isAutonomousMode = Boolean(streamingState.autonomousPlan);
 
   // Fetch thread outputs from durable storage (survives summarization)
@@ -1185,12 +1199,27 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
 
   const responding = loading || streamingState.isStreaming;
   const hasFirstContent = !!(preparing || messages.length || archivedMessages.length || loading || displayError || streamingState.isStreaming);
+  const ideas = <ChatWelcome
+         title={welcomeContent.title} message={welcomeContent.message}
+         starterPrompts={starterPrompts} globalStarterPrompts={globalStarterPrompts || []}
+         loadingStarters={loadingStarters} loading={loading}
+         onStarterSelect={prompt=>setStarter({prompt})}
+       />;
+  const categoryName = threadId
+    ? activeThread?.categories?.map(c => c.name).join(', ')
+    : userSubscriptions.find(c => c.categoryId === pendingCategoryId)?.categoryName;
   const requireSources = !!(sourceControls.blocked || sourceControls.error || sourceControls.loadError || sourceControls.selection.policy.mode === 'selected');
 
   return (
 
     <div className={'flex min-h-0 min-w-0 flex-1 flex-col '+(hasFirstContent?'':'overflow-y-auto')}>
-      {!hasFirstContent && <div className="mx-auto w-full max-w-4xl px-4 pb-5 pt-5 md:px-9 md:pt-9">
+      {phone && !hasFirstContent && <div className="flex flex-[4_0_auto] items-end justify-center px-5 pb-5 pt-4 [@media(max-height:380px)]:hidden">
+        <h1 className="flex min-w-0 items-center gap-2 text-[42px] font-bold leading-tight tracking-tight text-slate-900">
+          <BotIcon iconKey={phone.icon} size={46} className="shrink-0 text-blue-600"/>
+          <span className="truncate">{phone.brand}</span>
+        </h1>
+      </div>}
+      {!phone && !hasFirstContent && <div className="mx-auto w-full max-w-4xl px-4 pb-5 pt-5 md:px-9 md:pt-9">
         <h1 className="text-balance text-3xl font-bold tracking-tight text-slate-900 lg:text-4xl">
           {fetchedCategoryWelcome?.title || categoryWelcome?.title || 'What would you like to work on?'}
         </h1>
@@ -1279,7 +1308,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
         )}
 
         {/* Compact skeleton — shown while streaming has started but first tokens haven't arrived */}
-        {streamingState.isStreaming && !streamingState.currentContent && !streamingState.currentThinkingContent && (
+        {streamingState.isStreaming && !streamingState.currentContent && !streamingState.currentThinkingContent && !(phone && (pendingFile || streamingState.documents.length)) && (
           <CompactSkeletonMessage />
         )}
 
@@ -1287,7 +1316,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
             so the user can scroll freely while the response grows (single-container model).
             .streaming-live overrides contain-intrinsic-size so the growing bubble
             doesn't get a fixed 200px placeholder that causes scroll-anchor micro-jitter. */}
-        {streamingState.isStreaming && (streamingState.currentContent || streamingState.currentThinkingContent || streamingState.diagrams.length > 0) && (
+        {streamingState.isStreaming && (streamingState.currentContent || streamingState.currentThinkingContent || streamingState.diagrams.length > 0 || (phone && streamingState.documents.length > 0)) && (
           <div className="streaming-live" ref={streamingLiveRef}>
             <MessageBubble
               message={{
@@ -1313,6 +1342,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
           </div>
         )}
 
+        {pendingFile && <PendingFile kind={pendingFile}/>}
         {displayError && (
           <div className="flex justify-center mb-4">
             <div className="bg-red-50 text-red-600 rounded-lg px-4 py-3 flex items-center gap-3">
@@ -1571,12 +1601,14 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       </div>
 
        {/* Input (wrapped in ErrorBoundary for resilience) */}
-       <div className={'mx-auto w-full shrink-0 '+(hasFirstContent?'max-w-5xl px-2 md:px-4 has-[details[open]]:max-h-[65%] has-[details[open]]:overflow-y-auto':'max-w-4xl px-4 md:px-9')}>
+       <div className={phone ? 'mx-auto w-full max-w-lg shrink-0 px-4 pb-3' : 'mx-auto w-full shrink-0 '+(hasFirstContent?'max-w-5xl px-2 md:px-4 has-[details[open]]:max-h-[65%] has-[details[open]]:overflow-y-auto':'max-w-4xl px-4 md:px-9')}>
        <ErrorBoundary moduleName="MessageInput" fallback={<InputFallback />}>
          <MessageInput onOpenBrowser={onBrowserSessionStarted}
            visible={visible}
            draftScope={draftScope}
            starter={starter}
+           phoneIdeas={phone ? ideas : undefined}
+           categoryName={categoryName}
            welcome={!hasFirstContent}
            onStartThread={createThread}
            requireSources={requireSources}
@@ -1613,14 +1645,10 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
            }
          />
        </ErrorBoundary>
-       {!hasFirstContent && <ChatWelcome
-         title={welcomeContent.title} message={welcomeContent.message}
-         starterPrompts={starterPrompts} globalStarterPrompts={globalStarterPrompts || []}
-         loadingStarters={loadingStarters} loading={loading}
-         onStarterSelect={prompt=>setStarter({prompt})}
-       />}
-       {!responding && <p className="pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 text-xs text-slate-500">Check important information. &nbsp; / tools &nbsp; · &nbsp; @ agents</p>}
+       {!phone && !hasFirstContent && ideas}
+       {!phone && !responding && <p className="pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 text-xs text-slate-500">Check important information. &nbsp; / tools &nbsp; · &nbsp; @ agents</p>}
        </div>
+       {phone && !hasFirstContent && <div className="flex-[6_0_0%]"/>}
     </div>
   );
 });

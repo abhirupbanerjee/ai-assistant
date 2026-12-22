@@ -13,6 +13,7 @@ interface MobileMenuDrawerProps {
   headerRight?: ReactNode;
   titleContent?: ReactNode;
   historyDrawer?: boolean;
+  sheet?: boolean;
 }
 
 /**
@@ -28,6 +29,7 @@ export default function MobileMenuDrawer({
   headerRight,
   titleContent,
   historyDrawer = false,
+  sheet = false,
 }: MobileMenuDrawerProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -59,7 +61,7 @@ export default function MobileMenuDrawer({
       )
     ).filter((element) => !element.hasAttribute('inert') && element.getAttribute('aria-hidden') !== 'true');
 
-    const hasNestedModal = () => Boolean(document.querySelector('[data-modal-root="true"]'));
+    const hasNestedModal = () => Boolean(document.querySelector('[data-modal-root="true"]') || (sheet && document.querySelector('[data-category-dropdown]')));
 
     const handleKeyDown = (e: KeyboardEvent) => {
       // A modal launched from this drawer owns focus and Escape until it
@@ -107,7 +109,7 @@ export default function MobileMenuDrawer({
         previouslyFocusedRef.current?.focus();
       });
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, sheet]);
 
   // Prevent body scroll when drawer is open
   useEffect(() => {
@@ -167,13 +169,14 @@ export default function MobileMenuDrawer({
       {/* Drawer */}
       <div
         ref={drawerRef}
-        className={`fixed inset-y-0 ${side === 'left' ? 'left-0' : 'right-0'} w-full bg-white z-50 ${historyDrawer && isOpen ? 'h-dvh min-h-0 overflow-hidden sm:max-w-sm' : 'max-w-sm transform transition-transform duration-200 ease-out '+getTransformClass()} flex flex-col safe-area-top safe-area-bottom`}
+        hidden={sheet && !isOpen}
+        className={sheet && !isOpen ? 'hidden' : sheet ? 'fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[90dvh] w-full max-w-lg flex-col rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] shadow-xl overflow-hidden' : `fixed inset-y-0 ${side === 'left' ? 'left-0' : 'right-0'} w-full bg-white z-50 ${historyDrawer && isOpen ? 'h-dvh min-h-0 overflow-hidden sm:max-w-sm' : 'max-w-sm transform transition-transform duration-200 ease-out '+getTransformClass()} flex flex-col safe-area-top safe-area-bottom`}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         aria-hidden={!isOpen}
         tabIndex={-1}
-        onTouchStart={handleTouchStart}
+        onTouchStart={sheet ? undefined : handleTouchStart}
       >
         {/* Header */}
         <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b bg-white">

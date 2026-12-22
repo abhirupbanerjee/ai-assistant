@@ -72,7 +72,7 @@ async function run() {
       write: false,
       jsx: 'automatic',
       minify: true,
-      define: { 'process.env': '{}', 'process.env.NODE_ENV': '"production"' },
+      define: { 'process.env.NEXT_PUBLIC_MOBILE_CHAT_V2': '"false"', 'process.env': '{}', 'process.env.NODE_ENV': '"production"' },
       loader: { '.css': 'empty' },
     }),
     postcss([tailwind('./tailwind.config.ts')]).process(readFileSync('src/app/globals.css', 'utf8'), {

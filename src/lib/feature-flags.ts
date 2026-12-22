@@ -13,3 +13,6 @@
  */
 export const EDGE_TO_EDGE_MOBILE_HEADER =
   process.env.NEXT_PUBLIC_EDGE_TO_EDGE_MOBILE_HEADER !== 'false';
+
+// Only the Chat route on a touch-only phone can use this layout. Rebuild to roll back.
+export const MOBILE_CHAT_V2 = process.env.NEXT_PUBLIC_MOBILE_CHAT_V2 !== 'false';

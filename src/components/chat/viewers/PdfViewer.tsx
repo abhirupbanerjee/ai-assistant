@@ -4,14 +4,24 @@ import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
 import type { PDFDocumentProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import type { ArtifactCanvasItem, ArtifactPreviewReady } from '@/types/artifact-canvas';
 import { artifactEndpoint, artifactJson } from '@/lib/artifact-preview-client';
+import type { ReaderPosition } from '@/components/mobile/PhoneReader';
+import dynamic from 'next/dynamic';
 import './pdf-preview.css';
 
+const PhoneSlides = dynamic(()=>import('@/components/mobile/PhoneSlides'), {ssr:false});
+
 interface Props {
+  position?: ReaderPosition;
   artifact: ArtifactCanvasItem;
   onReady?: (preview: ArtifactPreviewReady) => void;
   onPage?: (page: number) => void;
 }
-export default function PdfViewer({artifact,onReady,onPage}:Props){
+export default function PdfViewer({artifact,onReady,onPage,position}:Props){
+  const reader = useRef(position);
+  reader.current = position;
+  const version = useRef('');
+  const swipe = useRef<{x:number;y:number} | undefined>(undefined);
+  const [transcript, setTranscript] = useState('');
   const [document,setDocument]=useState<PDFDocumentProxy>();
   const [page,setPage]=useState(1),[zoom,setZoom]=useState(1),[width,setWidth]=useState(600);
   const [attempt,setAttempt]=useState(0),[error,setError]=useState<string>(),[busy,setBusy]=useState(true),[textless,setTextless]=useState(false);
@@ -44,10 +54,19 @@ export default function PdfViewer({artifact,onReady,onPage}:Props){
         cMapUrl:'/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/pdfjs/standard_fonts/',wasmUrl:'/pdfjs/wasm/'});
       const doc=await task.promise;
       if(cancelled){await doc.destroy();return;}
-      setDocument(doc);readyCallback.current?.(result);pageCallback.current?.(1);
+      version.current = JSON.stringify([metadata.sourceVersion, result.renderVersion]);
+      const saved = reader.current;
+      const restore = saved && saved.version === version.current;
+      const first = restore ? Math.min(doc.numPages, saved.slide ?? 1) : 1;
+      if (restore) setZoom(saved.zoom ?? 1);
+      setPage(first);
+      setDocument(doc);readyCallback.current?.(result);pageCallback.current?.(first);
     })().catch(e=>{if(!cancelled)setError(e.message||'Preview could not be loaded.');}).finally(()=>{if(!cancelled)setBusy(false);});
     return()=>{cancelled=true;controller.abort();void task?.destroy();};
   },[artifact.source?.kind,artifact.source?.id,artifact.artifactId,attempt]);
+  useEffect(()=>{
+    if (document && position) Object.assign(position,{version:version.current,slide:page,zoom});
+  }, [document, position, page, zoom]);
   useEffect(()=>{
     if(!document)return;let cancelled=false;let render:RenderTask|undefined;let layer:TextLayer|undefined;
     setBusy(true);setError(undefined);setTextless(false);
@@ -66,6 +85,7 @@ export default function PdfViewer({artifact,onReady,onPage}:Props){
       render=p.render({canvas:el,viewport});await render.promise;
       if(cancelled)return;
       const content=await p.getTextContent();if(cancelled)return;
+      if (reader.current) setTranscript(content.items.map(item=>'str' in item ? item.str+(item.hasEOL?'\n':' ') : '').join('').trim());
       setTextless(!content.items.some(item=>'str' in item&&item.str.trim()));
       layer=new pdfjs.TextLayer({textContentSource:content,container:text.current,viewport});await layer.render();
     })().catch(e=>{if(!cancelled&&e.name!=='RenderingCancelledException')setError('This page could not be rendered.');}).finally(()=>{if(!cancelled)setBusy(false);});
@@ -73,7 +93,7 @@ export default function PdfViewer({artifact,onReady,onPage}:Props){
   },[document,page,zoom,width]);
   const navigate=(n:number)=>{window.getSelection()?.removeAllRanges();setPage(n);pageCallback.current?.(n);host.current?.scrollTo({top:0});};
   return <div className="h-full flex flex-col min-h-0">
-    {document && <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b px-2 py-1 text-sm text-slate-700" role="group" aria-label="PDF controls">
+    {document && !position && <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b px-2 py-1 text-sm text-slate-700" role="group" aria-label="PDF controls">
       <div className="flex items-center gap-1">
         <button className="rounded p-2 hover:bg-slate-100 disabled:opacity-40" aria-label="Previous PDF page" disabled={page<=1} onClick={()=>navigate(page-1)}><ChevronLeft size={16}/></button>
         <label className="whitespace-nowrap tabular-nums">
@@ -90,11 +110,32 @@ export default function PdfViewer({artifact,onReady,onPage}:Props){
     {busy&&<p role="status" className="p-2 text-sm">Preparing private preview…</p>}
     {error&&<div role="alert" className="p-4 text-sm text-red-700">{error} <button className="underline" onClick={()=>setAttempt(n=>n+1)}>Retry preview</button></div>}
     {textless&&<p className="p-2 text-xs">No selectable text on this page. General and page comments are available; OCR is not performed.</p>}
-    <div ref={host} className="flex-1 min-h-0 overflow-auto bg-gray-100 p-2">
+    <div ref={host} className="flex-1 min-h-0 overflow-auto bg-gray-100 p-2"
+      style={position && zoom===1 ? {touchAction:'pan-y pinch-zoom'} : undefined}
+      onTouchStart={position ? e=>{
+        const t=e.touches[0];
+        swipe.current = e.touches.length===1 && zoom===1 ? {x:t.clientX,y:t.clientY} : undefined;
+      } : undefined}
+      onTouchEnd={position ? e=>{
+        const start=swipe.current;
+        swipe.current=undefined;
+        if(!start || !document || window.getSelection()?.toString()) return;
+        const t=e.changedTouches[0], dx=t.clientX-start.x;
+        if(Math.abs(dx)<48 || Math.abs(dx)<1.5*Math.abs(t.clientY-start.y)) return;
+        const next=page+(dx<0?1:-1);
+        if(next>0 && next<=document.numPages)navigate(next);
+      } : undefined}>
       <div ref={sheet} data-page-number={page} className="artifact-pdf-sheet relative mx-auto bg-white shadow" style={{display:document?'block':'none'}}>
-        <canvas ref={canvas} aria-label={`PDF page ${page}`} role="img"/>
+        <canvas ref={canvas} aria-label={position ? 'Slide '+page : 'PDF page '+page} role="img"/>
         <div ref={text} className="artifact-pdf-text"/>
       </div>
+      {position && zoom===1 && !busy && transcript && !error &&
+        <details key={page} className="mx-2 mt-4 text-sm text-slate-700">
+          <summary className="min-h-11 cursor-pointer py-3 font-medium">Slide text</summary>
+          <p className="whitespace-pre-line break-words pb-3 text-base">{transcript}</p>
+        </details>}
     </div>
+    {document && position && <PhoneSlides doc={document} page={page} navigate={navigate}
+      expanded={zoom!==1} toggle={()=>{setZoom(zoom===1?2:1);host.current?.scrollTo(0,0);}}/>}
   </div>;
 }

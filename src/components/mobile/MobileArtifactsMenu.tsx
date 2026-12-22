@@ -1,5 +1,7 @@
 'use client';
 
+import { usePhoneChat } from './PhoneChat';
+import { PhoneFileRow, PendingFile } from './PhoneFileRow';
 import { useState, useMemo, useCallback } from 'react';
 import {
   ChevronRight,
@@ -13,8 +15,8 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { GeneratedDocumentInfo, GeneratedImageInfo, UrlSource, PodcastHint, ArtifactCanvasItem, ThreadUploadItem } from '@/types';
-import { buildDocCanvasItem, buildImageCanvasItem, buildPodcastCanvasItem, buildUploadCanvasItem } from '@/lib/artifact-builders';
+import type { DiagramHint, GeneratedDocumentInfo, GeneratedImageInfo, UrlSource, PodcastHint, ArtifactCanvasItem, ThreadUploadItem } from '@/types';
+import { buildDiagramCanvasItem, buildDocCanvasItem, buildImageCanvasItem, buildPodcastCanvasItem, buildUploadCanvasItem } from '@/lib/artifact-builders';
 import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
 import { useMobileMenu } from '@/contexts/MobileMenuContext';
 import PodcastPlayer from '@/components/chat/PodcastPlayer';
@@ -35,6 +37,8 @@ function getExpirationBadge(expiresAt: string | null): { show: boolean; text: st
 }
 
 interface MobileArtifactsMenuProps {
+  pendingFile?: string;
+  diagrams?: DiagramHint[];
   threadId: string | null;
   uploads: ThreadUploadItem[];
   generatedDocs: GeneratedDocumentInfo[];
@@ -95,6 +99,7 @@ function getFileIcon(filename: string) {
 }
 
 export default function MobileArtifactsMenu({
+  pendingFile, diagrams,
   threadId,
   uploads,
   generatedDocs,
@@ -105,6 +110,7 @@ export default function MobileArtifactsMenu({
   onRemoveUrlSource,
   onArtifactClick,
 }: MobileArtifactsMenuProps) {
+  const phone = usePhoneChat();
   const { isArtifactsMenuOpen, closeArtifactsMenu } = useMobileMenu();
 
   const [expandedSections, setExpandedSections] = useState<SectionState>({
@@ -123,8 +129,8 @@ export default function MobileArtifactsMenu({
   const fileUploads = uploads.filter(upload => !urlSourceFilenames.has(upload.filename));
 
   // Count totals
-  const aiGeneratedCount = generatedDocs.length + generatedImages.length + generatedPodcasts.length;
-  const totalCount = aiGeneratedCount + fileUploads.length + webSources.length + youtubeSources.length;
+  const aiGeneratedCount = (phone ? 0 : generatedDocs.length) + generatedImages.length + generatedPodcasts.length;
+  const totalCount = aiGeneratedCount + (phone ? generatedDocs.length : 0) + fileUploads.length + webSources.length + youtubeSources.length;
 
   // Ordered list of all canvas-viewable artifacts (non-expired only).
   const viewableArtifacts = useMemo(
@@ -134,9 +140,10 @@ export default function MobileArtifactsMenu({
 
   const handleArtifactClick = useCallback(
     (item: ArtifactCanvasItem) => {
-      onArtifactClick?.(item, viewableArtifacts);
+      if (phone) closeArtifactsMenu();
+      onArtifactClick?.(item, phone && diagrams ? [...viewableArtifacts, ...diagrams.map((diagram,index)=>buildDiagramCanvasItem(diagram,index))] : viewableArtifacts);
     },
-    [onArtifactClick, viewableArtifacts]
+    [onArtifactClick, viewableArtifacts, phone, closeArtifactsMenu, diagrams]
   );
 
   const toggleSection = (section: keyof SectionState) => {
@@ -144,7 +151,7 @@ export default function MobileArtifactsMenu({
   };
 
   // Don't render if no thread
-  if (!threadId) {
+  if (!threadId || (phone && !isArtifactsMenuOpen)) {
     return null;
   }
 
@@ -152,11 +159,20 @@ export default function MobileArtifactsMenu({
     <MobileMenuDrawer
       isOpen={isArtifactsMenuOpen}
       onClose={closeArtifactsMenu}
-      title={`Artifacts${totalCount > 0 ? ` (${totalCount})` : ''}`}
+      sheet={!!phone}
+      title={phone ? 'Files in this chat' : `Artifacts${totalCount > 0 ? ` (${totalCount})` : ''}`}
       side="right"
     >
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
-        {totalCount === 0 ? (
+        {phone && pendingFile && <PendingFile kind={pendingFile}/>}
+        {phone && generatedDocs.map(doc=><PhoneFileRow key={doc.id} doc={doc} open={()=>handleArtifactClick(buildDocCanvasItem(doc))}/>)}
+        {phone && diagrams?.map((diagram,index)=>{
+          const item=buildDiagramCanvasItem(diagram,index);
+          return <button key={item.artifactId} className="flex min-h-11 w-full items-center gap-2 rounded-xl border px-3 text-left" onClick={()=>handleArtifactClick(item)}>
+            <FileText size={18}/>{item.title}
+          </button>;
+        })}
+        {totalCount === 0 && !(phone && (pendingFile || diagrams?.length)) ? (
           <div className="text-center py-8 text-gray-500">
             <Paperclip size={32} className="mx-auto mb-2 opacity-30" />
             <p className="text-sm">No artifacts yet</p>
@@ -180,7 +196,7 @@ export default function MobileArtifactsMenu({
                 </button>
                 {expandedSections.aiGenerated && (
                   <div className="px-3 py-2 space-y-1.5 bg-white">
-                    {generatedDocs.map((doc) => {
+                    {!phone && generatedDocs.map((doc) => {
                       const badge = getExpirationBadge(doc.expiresAt);
                       const isExpired = badge.variant === 'expired';
                       const item = buildDocCanvasItem(doc);

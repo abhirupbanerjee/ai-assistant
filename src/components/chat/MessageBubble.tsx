@@ -1,5 +1,8 @@
 'use client';
 
+import { usePhoneChat } from '@/components/mobile/PhoneChat';
+import BotIcon from '@/components/ui/BotIcon';
+import { Copy, Check, Ellipsis } from 'lucide-react';
 import {SendToDev} from '@/components/reviews/Chat';
 import { displaySources } from '@/lib/tools/search-ranking';
 import { useState, useMemo, memo, useRef, useLayoutEffect } from 'react';
@@ -17,7 +20,8 @@ import MessageActions from './MessageActions';
 import CitationTrajectoryCard from './CitationTrajectoryCard';
 import AgentResponseCard from './AgentResponseCard';
 import CollapsibleArtifactCard from './CollapsibleArtifactCard';
-import { buildDiagramCanvasItem } from '@/lib/artifact-builders';
+import { PhoneFileRow } from '@/components/mobile/PhoneFileRow';
+import { buildDocCanvasItem, buildDiagramCanvasItem } from '@/lib/artifact-builders';
 import { sanitizeMermaidCode } from '@/lib/diagram-gen/sanitize';
 
 // Shared remark plugins — defined at module level so the reference is stable
@@ -283,6 +287,9 @@ interface MessageBubbleProps {
 }
 
 const MessageBubble = memo(function MessageBubble({ message, isStreaming = false, onRegenerate, onRegenerateWithModel, onFork, onEdit, threadId, showSources = true, showCitationTrajectory = true, query, workspaceId, onOpenCanvas }: MessageBubbleProps) {
+  const phone = usePhoneChat();
+  const [copied, setCopied] = useState(false);
+  const [more, setMore] = useState(false);
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [showAllSources, setShowAllSources] = useState(false);
   const [thinkingExpanded, setThinkingExpanded] = useState(false);
@@ -376,12 +383,17 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
   return (
     <div data-message className={`flex ${isUser ? 'justify-end' : 'justify-start'} mb-4 group message-enter`}>
       <div
-        className={`max-w-full sm:max-w-[80%] rounded-2xl px-4 py-3 ${
+        className={phone ? (isUser
+          ? 'max-w-[90%] rounded-[20px] rounded-br-md bg-blue-50 px-4 py-3 text-slate-900'
+          : 'w-full min-w-0 py-1 text-slate-900') : `max-w-full sm:max-w-[80%] rounded-2xl px-4 py-3 ${
           isUser
             ? 'bg-white text-gray-900 border border-gray-200'
             : 'bg-gray-100 text-gray-900'
         }`}
       >
+        {phone && !isUser && <div className="mb-2 flex items-center gap-1.5 font-semibold">
+          <BotIcon iconKey={phone.icon} size={23} className="text-blue-600"/>{phone.brand}
+        </div>}
         {/* Thinking/reasoning block from think-tag models (Qwen3, QwQ, DeepSeek-R1) */}
         {effectiveThinking && (
           <div className="mb-3 rounded-lg border border-gray-200 overflow-hidden text-sm">
@@ -496,7 +508,7 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
             )}
             {/* Edit pencil — user messages only, appears on hover */}
             {isUser && !isStreaming && onEdit && (
-              <div className="opacity-0 group-hover:opacity-100 transition-opacity mt-1 flex justify-end">
+              <div className={phone ? 'mt-1 flex justify-end' : 'opacity-0 group-hover:opacity-100 transition-opacity mt-1 flex justify-end'}>
                 <button
                   onClick={() => {
                     setEditValue(message.content);
@@ -539,7 +551,9 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
         {/* Generated Documents */}
         {message.generatedDocuments && message.generatedDocuments.length > 0 && (
           <div className="mt-2 space-y-2">
-            {message.generatedDocuments.map((doc, i) => (
+            {message.generatedDocuments.map((doc, i) => phone && onOpenCanvas && ['docx','pptx'].includes(buildDocCanvasItem(doc).artifactType) ? (
+              <PhoneFileRow key={doc.id} doc={doc} open={()=>onOpenCanvas(buildDocCanvasItem(doc))}/>
+            ) : (
               <CollapsibleArtifactCard
                 key={doc.id}
                 kind="document"
@@ -710,6 +724,18 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
           />
         )}
 
+        {phone && !isUser && !isStreaming && <div className="flex items-center justify-end text-slate-600">
+          {message.content && <button type="button" aria-label={copied ? 'Copied' : 'Copy answer'} className="grid size-11 place-items-center"
+            onClick={async () => {
+              try { await navigator.clipboard.writeText(message.content); setCopied(true); setTimeout(()=>setCopied(false),2000); }
+              catch { setMore(true); }
+            }}>{copied ? <Check size={18}/> : <Copy size={18}/>}</button>}
+          <button type="button" aria-label="Response actions" aria-expanded={more} className="grid size-11 place-items-center"
+            onClick={()=>setMore(v=>!v)}><Ellipsis size={20}/></button>
+        </div>}
+        {phone && isUser && !isStreaming && threadId && !workspaceId && message.id &&
+          <SendToDev id={message.id} text={message.content}/>}
+        {(!phone || more) && <>
         <div className={`flex items-center justify-between gap-2 mt-2 ${isUser ? 'text-white/70' : 'text-gray-500'}`}>
           <span className="text-xs">{formatTime(message.timestamp)}</span>
           {threadId && !workspaceId && message.id && !isStreaming && <SendToDev id={message.id} text={message.content}/>}
@@ -740,6 +766,7 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
             workspaceId={workspaceId || undefined}
           />
         )}
+        </>}
       </div>
     </div>
   );

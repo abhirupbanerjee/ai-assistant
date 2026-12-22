@@ -4,6 +4,7 @@ import { ArrowLeft, Image as ImageIcon, MessageSquare, Send, X } from 'lucide-re
 import type { ArtifactComment } from '@/types';
 
 interface MobileArtifactCommentsProps {
+  phoneFile?: 'docx' | 'pptx';
   comments: ArtifactComment[];
   onRemove: (commentId: string) => void;
   onBackToDocument: () => void;
@@ -20,7 +21,7 @@ function truncate(text: string, maxLength: number) {
  * mobile users either read the artifact or review comments, never both at once.
  */
 export default function MobileArtifactComments({
-  comments,
+  phoneFile, comments,
   onRemove,
   onBackToDocument,
   onSendAll,
@@ -32,10 +33,10 @@ export default function MobileArtifactComments({
           type="button"
           onClick={onBackToDocument}
           className="flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900"
-          aria-label="Back to document"
+          aria-label={phoneFile==='pptx' ? 'Back to slides' : 'Back to document'}
         >
           <ArrowLeft size={18} />
-          <span>Document</span>
+          <span>{phoneFile==='pptx' ? 'Slides' : 'Document'}</span>
         </button>
         <h2 id="mobile-artifact-comments-title" tabIndex={-1} className="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900">
           Comments ({comments.length})
@@ -62,7 +63,7 @@ export default function MobileArtifactComments({
                     </p>
                   )}
                   {comment.persisted && <p className="text-xs text-gray-500">Saved · {comment.kind}</p>}
-                  {comment.pageNumber && <p className="mt-1 text-xs text-gray-400">Page {comment.pageNumber}</p>}
+                  {comment.pageNumber && <p className="mt-1 text-xs text-gray-400">{phoneFile==='pptx' ? 'Slide' : 'Page'} {comment.pageNumber}</p>}
                 </div>
                 <button
                   type="button"
@@ -86,7 +87,7 @@ export default function MobileArtifactComments({
           className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Send size={16} />
-          Attach to chat{comments.length > 0 ? ` (${comments.length})` : ''}
+          {phoneFile ? 'Add to chat' : 'Attach to chat'}{comments.length > 0 ? ` (${comments.length})` : ''}
         </button>
       </footer>
     </section>

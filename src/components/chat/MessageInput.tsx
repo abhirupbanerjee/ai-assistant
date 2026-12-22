@@ -2,7 +2,10 @@
 
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo } from 'react';
 
-import { ArrowUp, SlidersHorizontal, Loader2, Square, Bot, Globe, Paperclip, Brain, BookOpen, MessageSquareQuote } from 'lucide-react';
+import { usePhoneChat } from '@/components/mobile/PhoneChat';
+import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
+import Portal from '@/components/ui/Portal';
+import { Plus, Lightbulb, ArrowUp, SlidersHorizontal, Loader2, Square, Bot, Globe, Paperclip, Brain, BookOpen, MessageSquareQuote } from 'lucide-react';
 import BrowserControls from './BrowserControls';
 import VoiceInput from './VoiceInput';
 import PlusMenu from './PlusMenu';
@@ -40,6 +43,8 @@ interface MessageInputProps {
   visible: boolean;
   draftScope: string;
   starter?: { prompt: string };
+  phoneIdeas?: React.ReactNode;
+  categoryName?: string;
   welcome: boolean;
   sourceControls: React.ReactNode;
   requireSources: boolean;
@@ -102,7 +107,7 @@ function replaceTriggerToken(
 }
 
 const MessageInput = memo(function MessageInput({
-  visible, draftScope, starter, welcome, sourceControls, requireSources, onStartThread,
+  visible, draftScope, starter, welcome, phoneIdeas, categoryName, sourceControls, requireSources, onStartThread,
   onOpenBrowser,
   onSend,
   disabled,
@@ -158,6 +163,10 @@ const MessageInput = memo(function MessageInput({
   const composerRef = useRef<HTMLDivElement>(null);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMobile = useIsMobile();
+  const phone = !!usePhoneChat();
+  const [options, setOptions] = useState(false);
+  const closeOptions = useCallback(() => setOptions(false), []);
+  useEffect(() => { if (!phone || !visible || starter) setOptions(false); }, [phone, visible, starter]);
 
   // Toast notifications
   const { addToast } = useToast();
@@ -569,21 +578,168 @@ const MessageInput = memo(function MessageInput({
     }
   }, [threadId, uploadFile]);
 
+  // Mount the selectors even when the phone sheet is closed. The model
+  // selector owns readiness checks and the uploader can start a new thread.
+  const selectors = <>
+            <FileUpload threadId={threadId} currentUploads={currentUploads} onUploadComplete={onUploadComplete}
+              onUrlSourceAdded={onUrlSourceAdded} disabled={creating || disabled || preferences.sourcePolicy?.mode==='selected'}
+              onPrepare={async()=>{
+                if (startingThread.current) return false;
+                startingThread.current=true;
+                setCreating(true);
+                try {
+                  const thread=await onStartThread();
+                  if (!thread) {
+                    startingThread.current=false;
+                    addToast('Could not start a chat. Check the category and try again.', 'error');
+                  }
+                  return !!thread;
+                } finally { setCreating(false); }
+              }}/>
+            {(phone || inputState!=='focused-write') && categoryChipSlot}
+            {currentModelInfo && (
+              <label className="inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300" title={effortHint}>
+                <Brain size={16} />{phone && 'Effort'}
+                <select aria-label="Reasoning effort" className="max-w-24 bg-transparent py-1"
+                  disabled={disabled || !modelReady} value={preferences.effortMode ?? 'auto'}
+                  onChange={e => onPreferencesChange({ ...preferences, effortMode: readEffort(e.target.value), thinkingEnabled: e.target.value !== 'off' })}>
+                  {effortModes.map(mode => <option key={mode} value={mode}>{mode === 'off' ? 'Minimum' : mode[0].toUpperCase()+mode.slice(1)}</option>)}
+                </select>
+              </label>
+            )}
+            {/* Phase 5: pipeline mode toggle — visible only when a pipeline is detected */}
+            {knownAgentIds.size > 0 && message.includes('@') && (() => {
+              const parsed = parsePipelinePrompt(message, knownAgentIds, knownCommandKeys);
+              if (parsed.steps.length < 2) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setPipelineModeState((s) => (s === 'strict' ? 'auto' : 'strict'))}
+                  className={`p-2 rounded-lg text-xs font-medium transition-colors ${
+                    pipelineModeState === 'strict'
+                      ? 'bg-orange-100 text-orange-700 hover:bg-orange-200'
+                      : 'bg-purple-100 text-purple-700 hover:bg-purple-200'
+                  }`}
+                  title={
+                    pipelineModeState === 'strict'
+                      ? 'Strict pipeline — guaranteed order'
+                      : 'Auto pipeline — LLM orchestrates'
+                  }
+                  aria-label={`Pipeline mode: ${pipelineModeState}`}
+                >
+                  {pipelineModeState === 'strict' ? '🔄 Strict' : '🤖 Auto'}
+                </button>
+              );
+            })()}
+
+            {/* Center: Model selector */}
+            <ModelSelector
+              threadId={threadId}
+              pendingModelId={pendingModelId}
+              onPendingModelChange={onPendingModelChange}
+              onModelStatusChange={onModelStatusChange}
+              onModelInfoChange={handleModelInfoChange}
+              lastAutoPick={lastAutoPick}
+              requireStrictSourceModel={preferences.sourcePolicy?.mode === 'selected'}
+            />
+
+  </>;
+  const tools = (
+        <div className={phone ? 'relative space-y-2' : compact ? 'hidden' : 'relative mt-1'}>
+          <span className="block text-xs text-slate-600 empty:hidden">
+            {preferences.sourcePolicy?.mode === 'selected'
+              ? 'Selected sources only · Web search off'
+              : preferences.desktopGrant
+                ? 'Tab sharing active · Public search paused'
+                : preferences.webSearchEnabled ? 'Web search · Tavily' : 'Web search off'}
+            {showWebSearch && preferences.browserMode && preferences.browserMode !== 'auto' &&
+              ' · Interactive browser ' + preferences.browserMode}
+            {mode==='autonomous' && ' · Advanced mode'}
+          </span>
+          <div className={phone ? 'float-right [&>button>span]:inline' : 'float-right'}>
+            <PlusMenu
+              mode={mode}
+              onModeChange={setMode}
+              autonomousAdminDisabled={autonomousAdminDisabled}
+              webSearchEnabled={preferences.webSearchEnabled}
+              webSearchRestriction={webSearchRestriction}
+              onWebSearchToggle={handleWebSearchToggle}
+              selectedLanguage={preferences.targetLanguage}
+              onLanguageChange={handleLanguageChange}
+              selectedTone={preferences.responseTone}
+              onToneChange={handleToneChange}
+              selectedVerbosity={preferences.verbosity}
+              onVerbosityChange={handleVerbosityChange}
+              customToneName={preferences.customToneName}
+              customToneInstruction={preferences.customToneInstruction}
+              onCustomToneChange={handleCustomToneChange}
+              showCitationTrajectory={preferences.showCitationTrajectory}
+              onCitationTrajectoryToggle={handleCitationTrajectoryToggle}
+              showSources={preferences.showSources}
+              onSourcesToggle={handleSourcesToggle}
+              adminSourcesDisabled={adminSourcesDisabled}
+              adminCitationTrajectoryDisabled={adminCitationTrajectoryDisabled}
+            />
+          </div>
+        <details open={requireSources || !!preferences.desktopGrant || undefined}
+          className="max-w-full text-sm open:pb-1">
+          <summary className="w-fit cursor-pointer py-2 text-sm font-medium text-slate-600 hover:text-blue-700">Tools &amp; sources</summary>
+          <div className="mt-2 max-h-[32dvh] space-y-2 overflow-y-auto rounded-xl bg-slate-50 p-2">
+            {sourceControls}
+            <BrowserControls onOpen={onOpenBrowser} key={threadId ?? 'new'} threadId={threadId} disabled={!!disabled}
+              preferences={preferences} change={onPreferencesChange} />
+          </div>
+        </details>
+        </div>
+  );
+
   // Unified layout for both mobile and desktop
   return (
-    <div ref={composerRef} className={isStreaming ? 'bg-white pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'bg-white pt-2'}
+    <div ref={composerRef} className={phone ? 'bg-white pt-2' : isStreaming ? 'bg-white pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'bg-white pt-2'}
       onBlur={handleBlur} data-state={inputState}>
       {/* Screen reader state announcements */}
       <span role="status" aria-live="polite" className="sr-only">
         {stateAnnouncement}
       </span>
-      <div className={`relative rounded-2xl border border-slate-200 bg-white shadow-[0_4px_22px_rgba(30,55,90,0.06)] focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-50 ${
+      {phone && <>
+        <Portal>
+          <MobileMenuDrawer sheet side="right" title="Chat options" isOpen={options} onClose={closeOptions}>
+            <div className="space-y-4 px-5 py-4">
+              <div className="flex flex-wrap items-center gap-3 [&_button]:min-h-11 [&_select]:min-h-11">{selectors}</div>
+              {tools}
+              <details>
+                <summary className="cursor-pointer py-2 text-sm font-medium text-slate-700">
+                  <Lightbulb className="mx-1 inline" size={17}/> Prompt ideas
+                </summary>
+                {phoneIdeas}
+              </details>
+            </div>
+          </MobileMenuDrawer>
+        </Portal>
+        <div className="flex max-h-[23dvh] flex-wrap items-center gap-1 overflow-auto pb-1 text-xs empty:hidden">
+          {categoryName && <button className="max-w-full truncate rounded-full bg-blue-50 px-3 py-2 text-blue-800" onClick={()=>setOptions(true)}>{categoryName}</button>}
+          {(requireSources || preferences.desktopGrant || !modelReady || mode==='autonomous' || !preferences.webSearchEnabled) &&
+            <button className="rounded-lg bg-slate-100 px-2 py-2 text-left text-slate-800" onClick={()=>setOptions(true)}>
+              {preferences.desktopGrant && 'Tab sharing active · '}
+              {requireSources && (preferences.sourcePolicy?.mode==='selected' ? 'Selected sources only · ' : 'Check sources · ')}
+              {!modelReady && 'Check model · '}
+              {mode==='autonomous' && 'Advanced mode · '}
+              {!preferences.webSearchEnabled && 'Web search off · '}
+              Settings
+            </button>}
+          {attachmentChipsSlot}
+          {artifactCommentsSlot}
+        </div>
+      </>}
+      <div className={phone
+        ? 'relative flex items-center gap-1 rounded-[30px] border border-slate-200 bg-white p-1.5 shadow-[0_4px_22px_rgba(30,55,90,0.08)] focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-50'
+        : `relative rounded-2xl border border-slate-200 bg-white shadow-[0_4px_22px_rgba(30,55,90,0.06)] focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-50 ${
         compact ? 'flex items-center gap-1 py-1.5 pl-3 pr-2' : welcome ? 'p-3 md:p-4' : 'p-3'
       }`}>
 
         {/* Chip slots: CategoryChip + AttachmentChipsRow + ArtifactComments (visible in EXPANDED state) */}
         {/* On mobile FOCUSED-WRITE, chips are shown in the ChipSheet instead */}
-        {(categoryChipSlot || attachmentChipsSlot || artifactCommentsSlot) && (!compact || artifactComments.length > 0) && (
+        {!phone && (categoryChipSlot || attachmentChipsSlot || artifactCommentsSlot) && (!compact || artifactComments.length > 0) && (
           <div className="flex flex-wrap items-center gap-2 empty:hidden">
             {/* On mobile focused-write, show ChipSheet collapsed pill instead of inline chips */}
             {isMobile && inputState === 'focused-write' ? (
@@ -712,6 +868,10 @@ const MessageInput = memo(function MessageInput({
           />
         )}
 
+        {phone && <button type="button" aria-label="Chat options" aria-haspopup="dialog" aria-expanded={options}
+          className="grid size-11 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-700" onClick={()=>setOptions(true)}>
+          <Plus size={22}/>
+        </button>}
         {/* Textarea - responsive sizing */}
         <textarea
           ref={textareaRef}
@@ -754,82 +914,21 @@ const MessageInput = memo(function MessageInput({
           onFocus={handleFocus}
           onClick={() => { if (!isFocused) handleFocus(); }}
           aria-label="Message"
-          placeholder={isStreaming ? 'Draft a follow-up…' : compact ? 'Message…' : 'Ask a question or describe what you need…'}
+          placeholder={phone ? (isStreaming ? 'Draft a reply' : welcome ? 'Ask anything' : 'Ask a follow-up') : isStreaming ? 'Draft a follow-up…' : compact ? 'Message…' : 'Ask a question or describe what you need…'}
           disabled={isUploading}
           rows={1}
           enterKeyHint={isMobile || isStreaming ? 'enter' : 'send'}
           className={`block min-w-0 w-full bg-transparent resize-none focus:outline-none text-gray-900 placeholder-slate-500 ${
-            compact ? 'flex-1 leading-7 max-h-[30dvh]' : welcome ? 'min-h-[72px] text-base md:min-h-[92px] md:text-lg' : isMobile ? 'min-h-[28px] max-h-[84px] leading-7' : 'min-h-[28px] leading-7 max-h-[30dvh]'
+            phone ? 'min-h-11 flex-1 px-1 py-2.5 text-base leading-6' : compact ? 'flex-1 leading-7 max-h-[30dvh]' : welcome ? 'min-h-[72px] text-base md:min-h-[92px] md:text-lg' : isMobile ? 'min-h-[28px] max-h-[84px] leading-7' : 'min-h-[28px] leading-7 max-h-[30dvh]'
           }`}
         />
 
-        <div className={compact ? 'contents' : 'mt-2 flex flex-wrap items-center gap-2'}>
+        <div className={phone || compact ? 'contents' : 'mt-2 flex flex-wrap items-center gap-2'}>
           <div className={compact ? 'hidden' : 'contents'}>
-            <FileUpload threadId={threadId} currentUploads={currentUploads} onUploadComplete={onUploadComplete}
-              onUrlSourceAdded={onUrlSourceAdded} disabled={creating || disabled || preferences.sourcePolicy?.mode==='selected'}
-              onPrepare={async()=>{
-                if (startingThread.current) return false;
-                startingThread.current=true;
-                setCreating(true);
-                try {
-                  const thread=await onStartThread();
-                  if (!thread) {
-                    startingThread.current=false;
-                    addToast('Could not start a chat. Check the category and try again.', 'error');
-                  }
-                  return !!thread;
-                } finally { setCreating(false); }
-              }}/>
-            {inputState!=='focused-write' && categoryChipSlot}
-            {currentModelInfo && (
-              <label className="inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300" title={effortHint}>
-                <Brain size={16} />
-                <select aria-label="Reasoning effort" className="max-w-24 bg-transparent py-1"
-                  disabled={disabled || !modelReady} value={preferences.effortMode ?? 'auto'}
-                  onChange={e => onPreferencesChange({ ...preferences, effortMode: readEffort(e.target.value), thinkingEnabled: e.target.value !== 'off' })}>
-                  {effortModes.map(mode => <option key={mode} value={mode}>{mode === 'off' ? 'Minimum' : mode[0].toUpperCase()+mode.slice(1)}</option>)}
-                </select>
-              </label>
-            )}
-            {/* Phase 5: pipeline mode toggle — visible only when a pipeline is detected */}
-            {knownAgentIds.size > 0 && message.includes('@') && (() => {
-              const parsed = parsePipelinePrompt(message, knownAgentIds, knownCommandKeys);
-              if (parsed.steps.length < 2) return null;
-              return (
-                <button
-                  type="button"
-                  onClick={() => setPipelineModeState((s) => (s === 'strict' ? 'auto' : 'strict'))}
-                  className={`p-2 rounded-lg text-xs font-medium transition-colors ${
-                    pipelineModeState === 'strict'
-                      ? 'bg-orange-100 text-orange-700 hover:bg-orange-200'
-                      : 'bg-purple-100 text-purple-700 hover:bg-purple-200'
-                  }`}
-                  title={
-                    pipelineModeState === 'strict'
-                      ? 'Strict pipeline — guaranteed order'
-                      : 'Auto pipeline — LLM orchestrates'
-                  }
-                  aria-label={`Pipeline mode: ${pipelineModeState}`}
-                >
-                  {pipelineModeState === 'strict' ? '🔄 Strict' : '🤖 Auto'}
-                </button>
-              );
-            })()}
-
-            {/* Center: Model selector */}
-            <ModelSelector
-              threadId={threadId}
-              pendingModelId={pendingModelId}
-              onPendingModelChange={onPendingModelChange}
-              onModelStatusChange={onModelStatusChange}
-              onModelInfoChange={handleModelInfoChange}
-              lastAutoPick={lastAutoPick}
-              requireStrictSourceModel={preferences.sourcePolicy?.mode === 'selected'}
-            />
-
+            {!phone && selectors}
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            {(compact || (canFold && isStreaming)) && <button type="button" title="Message options" aria-label="Message options"
+            {!phone && (compact || (canFold && isStreaming)) && <button type="button" title="Message options" aria-label="Message options"
               aria-expanded={!compact}
               className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
               onClick={() => {
@@ -839,22 +938,24 @@ const MessageInput = memo(function MessageInput({
               }}>
               <SlidersHorizontal size={18} />
             </button>}
-            <VoiceInput onTranscript={handleVoiceTranscript}/>
+            {phone ? <div className={message.trim() || isStreaming ? '[&>button[title]]:hidden' : '[&>button]:min-h-11 [&>button]:min-w-11 [&>button]:text-blue-600'}>
+              <VoiceInput onTranscript={handleVoiceTranscript}/>
+            </div> : <VoiceInput onTranscript={handleVoiceTranscript}/>}
             {/* Right action: Send or Stop (during streaming) */}
             {isStreaming ? (
               <button
                 onClick={onAbort}
-                className="p-2.5 rounded-full text-white transition-all bg-red-500 hover:bg-red-600 flex-shrink-0"
+                className={phone ? 'grid size-11 place-items-center rounded-full bg-slate-900 text-white' : 'p-2.5 rounded-full text-white transition-all bg-red-500 hover:bg-red-600 flex-shrink-0'}
                 title="Stop generation"
                 aria-label="Stop generation"
               >
                 <Square size={18} fill="currentColor" />
               </button>
-            ) : (
+            ) : phone && !message.trim() ? null : (
               <button
                 onClick={handleSubmit}
                 disabled={creating || isSubmitDisabled || !message.trim()}
-                className="p-2.5 rounded-full text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+                className={(phone ? 'grid size-11 place-items-center ' : '')+'p-2.5 rounded-full text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0'}
                 style={{
                   backgroundColor: 'var(--accent-color)',
                 }}
@@ -874,52 +975,7 @@ const MessageInput = memo(function MessageInput({
             )}
           </div>
         </div>
-        <div className={compact ? 'hidden' : 'relative mt-1'}>
-          <span className="block text-xs text-slate-600 empty:hidden">
-            {preferences.sourcePolicy?.mode === 'selected'
-              ? 'Selected sources only · Web search off'
-              : preferences.desktopGrant
-                ? 'Tab sharing active · Public search paused'
-                : preferences.webSearchEnabled ? 'Web search · Tavily' : 'Web search off'}
-            {showWebSearch && preferences.browserMode && preferences.browserMode !== 'auto' &&
-              ' · Interactive browser ' + preferences.browserMode}
-            {mode==='autonomous' && ' · Advanced mode'}
-          </span>
-          <div className="float-right">
-            <PlusMenu
-              mode={mode}
-              onModeChange={setMode}
-              autonomousAdminDisabled={autonomousAdminDisabled}
-              webSearchEnabled={preferences.webSearchEnabled}
-              webSearchRestriction={webSearchRestriction}
-              onWebSearchToggle={handleWebSearchToggle}
-              selectedLanguage={preferences.targetLanguage}
-              onLanguageChange={handleLanguageChange}
-              selectedTone={preferences.responseTone}
-              onToneChange={handleToneChange}
-              selectedVerbosity={preferences.verbosity}
-              onVerbosityChange={handleVerbosityChange}
-              customToneName={preferences.customToneName}
-              customToneInstruction={preferences.customToneInstruction}
-              onCustomToneChange={handleCustomToneChange}
-              showCitationTrajectory={preferences.showCitationTrajectory}
-              onCitationTrajectoryToggle={handleCitationTrajectoryToggle}
-              showSources={preferences.showSources}
-              onSourcesToggle={handleSourcesToggle}
-              adminSourcesDisabled={adminSourcesDisabled}
-              adminCitationTrajectoryDisabled={adminCitationTrajectoryDisabled}
-            />
-          </div>
-        <details open={requireSources || !!preferences.desktopGrant || undefined}
-          className="max-w-full text-sm open:pb-1">
-          <summary className="w-fit cursor-pointer py-2 text-sm font-medium text-slate-600 hover:text-blue-700">Tools &amp; sources</summary>
-          <div className="mt-2 max-h-[32dvh] space-y-2 overflow-y-auto rounded-xl bg-slate-50 p-2">
-            {sourceControls}
-            <BrowserControls onOpen={onOpenBrowser} key={threadId ?? 'new'} threadId={threadId} disabled={!!disabled}
-              preferences={preferences} change={onPreferencesChange} />
-          </div>
-        </details>
-        </div>
+        {!phone && tools}
       </div>
     </div>
   );

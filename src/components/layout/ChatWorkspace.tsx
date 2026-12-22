@@ -2,7 +2,9 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { History, Plus } from 'lucide-react';
+import type { ReaderPosition } from '@/components/mobile/PhoneReader';
+import { usePhoneChat } from '@/components/mobile/PhoneChat';
+import { Files, ChevronDown, History, Plus, SquarePen } from 'lucide-react';
 import ChatSplitter, { clampWidth, DIVIDER, MIN_ARTIFACTS, MIN_CHAT, useLayoutWidth, usePanelPreference } from './ChatSplitter';
 import Portal from '@/components/ui/Portal';
 import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
@@ -64,13 +66,18 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
     [searchParams]
   );
   const [activeThread, setActiveThread] = useState<Thread | null>(null);
+  const positions = useMemo(() => new Map<string, ReaderPosition>(), [activeThread?.id]);
   const [userSubscriptions, setUserSubscriptions] = useState<UserSubscription[]>([]);
   const [brandingName, setBrandingName] = useState<string>('AI Assistant');
   const [brandingSubtitle, setBrandingSubtitle] = useState<string>('Ask questions about policy documents');
   const [globalWelcome, setGlobalWelcome] = useState<WelcomeConfig>({});
   const [globalStarterPrompts, setGlobalStarterPrompts] = useState<StarterPrompt[]>([]);
+  const phone = usePhoneChat();
   const isMobile = useIsMobile();
   const mobileMenu = useMobileMenuOptional();
+  const closeMenus = mobileMenu?.closeAllMenus;
+  const phoneActive = !!phone;
+  useEffect(() => () => { if (phoneActive) closeMenus?.(); }, [phoneActive, closeMenus]);
   const canvasState = useCanvasState();
   // Destructure openCanvas for a stable dependency in handleOpenCanvas below.
   // Depending on the whole canvasState object (a fresh literal every render)
@@ -85,6 +92,9 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
   },[visible,searchParams,openCanvas]);
 
   const [pendingArtifactComments, setPendingArtifactComments] = useState<ArtifactComment[]>([]);
+  // A phone comment can remain attached while the viewport changes. Keep
+  // ownership with that thread until sent or removed, even after rotation.
+  const [commentThread, setCommentThread] = useState<string>();
 
   // A preview has its own size. Closing it returns to the exact list or rail the user left.
   const viewing = canvasState.mode === 'browser' || canvasState.mode === 'canvas';
@@ -117,6 +127,7 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
   });
 
   // Artifacts state (lifted from ChatWindow)
+  const [pendingFile, setPendingFile] = useState<string>();
   const [artifactsData, setArtifactsData] = useState<{
     threadId: string | null;
     uploads: ThreadUploadItem[];
@@ -277,16 +288,22 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
   }, [openCanvas]);
 
   const handleSendComments = useCallback((comments: ArtifactComment[]) => {
+    if (phoneActive) setCommentThread(activeThread?.id);
     setPendingArtifactComments(prev => [...prev, ...comments.filter(comment => !prev.some(existing => existing.commentId === comment.commentId))]);
-  }, []);
+  }, [phoneActive, activeThread?.id]);
 
   const handleRemoveArtifactComment = useCallback((commentId: string) => {
     setPendingArtifactComments(prev => prev.filter(c => c.commentId !== commentId));
   }, []);
 
   const handleClearArtifactComments = useCallback(() => {
+    setCommentThread(undefined);
     setPendingArtifactComments([]);
   }, []);
+
+  useEffect(() => {
+    if (commentThread && commentThread !== activeThread?.id) handleClearArtifactComments();
+  }, [activeThread?.id, commentThread, handleClearArtifactComments]);
 
   // Clear pending comments once the user sends a message.
   useEffect(() => {
@@ -357,7 +374,30 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
   }, [mobileMenu]);
 
   return (
-    <div className="flex h-[calc(100dvh-7.25rem-env(safe-area-inset-top))] min-h-0 flex-col bg-white md:h-[calc(100dvh-4rem-env(safe-area-inset-top))]">
+    <div data-phone-chat={phone ? 'true' : undefined} className={phone
+      ? 'flex h-dvh min-h-0 flex-col bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+      : 'flex h-[calc(100dvh-7.25rem-env(safe-area-inset-top))] min-h-0 flex-col bg-white md:h-[calc(100dvh-4rem-env(safe-area-inset-top))]'}>
+      {phone ? <header className={'flex items-center px-3 py-1.5 text-slate-700 shrink-0 ' + (activeThread ? 'border-b border-slate-100' : '')}>
+        <button aria-label="Chat, open workspace menu" aria-haspopup="dialog" onClick={phone.openWorkspace}
+          className="flex min-h-11 items-center gap-1 px-2 text-lg font-semibold text-slate-900">
+          Chat <ChevronDown size={17}/>
+        </button>
+        <div className="ml-auto flex items-center">
+          {activeThread && activeThread.id === artifactsData.threadId &&
+            (pendingFile || artifactsData.generatedDocs.length > 0 || viewableCanvasSiblings.length > 0 || artifactsData.urlSources.length > 0) &&
+            <button type="button" onClick={mobileMenu?.openArtifactsMenu}
+              className="flex min-h-11 items-center gap-1 px-2 text-sm font-semibold text-blue-700">
+              <Files size={18}/> Files
+            </button>}
+          <button aria-label="Recent chats" onClick={mobileMenu?.openThreadsMenu}
+            className="flex min-h-11 min-w-11 items-center justify-center gap-2 px-2 text-sm">
+            <History size={19}/>{!activeThread && 'Recent chats'}
+          </button>
+          {activeThread && <button aria-label="New chat" className="grid size-11 place-items-center" onClick={()=>handleThreadSelect(null)}>
+            <SquarePen size={19}/>
+          </button>}
+        </div>
+      </header> :
       <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 px-4 text-sm text-slate-600 md:px-7 md:pt-3">
         <button type="button" onClick={()=>handleThreadSelect(null)} className="flex min-h-11 items-center gap-1 hover:text-blue-700">
           <Plus size={16}/> New chat
@@ -366,8 +406,8 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
         <button type="button" className="flex min-h-11 items-center gap-2 hover:text-blue-700" onClick={mobileMenu?.openThreadsMenu}>
           <History size={16}/> Recent chats
         </button>
-      </div>
-      {visible && <ChatCleanup noticeOnly current={activeThread?.id} onDeleted={()=>handleThreadSelect(null)}/>}
+      </div>}
+      {!phone && visible && <ChatCleanup noticeOnly current={activeThread?.id} onDeleted={()=>handleThreadSelect(null)}/>}
       {mobileMenu?.isThreadsMenuOpen && visible && <Portal><MobileMenuDrawer isOpen historyDrawer onClose={closeHistory} title={chooseFiles?"Choose a chat to see its files":"Recent chats"} side="left">
         <ThreadSidebar historyOnly onThreadSelect={handleThreadSelect} selectedThreadId={activeThread?.id}/>
       </MobileMenuDrawer></Portal>}
@@ -387,11 +427,12 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
               globalWelcome={globalWelcome}
               globalStarterPrompts={globalStarterPrompts}
               onArtifactsChange={handleArtifactsChange}
+              onPendingFile={phone ? setPendingFile : undefined}
               onInputFocus={handleInputFocus}
               onInputBlur={handleInputBlur}
               initialDraft={siteDraft ?? shareDraft}
               onOpenCanvas={handleOpenCanvas}
-              artifactComments={pendingArtifactComments}
+              artifactComments={commentThread && commentThread !== activeThread?.id ? [] : pendingArtifactComments}
               onRemoveArtifactComment={handleRemoveArtifactComment}
               onClearArtifactComments={handleClearArtifactComments}
               browserSessionId={canvasState.browserSessionId}
@@ -415,6 +456,11 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
                 <ArtifactCanvas
                   artifact={canvasState.artifact}
                   onClose={canvasState.closeCanvas}
+                  positions={phone ? positions : undefined}
+                  onSwitchFile={phone ? () => {
+                    canvasState.closeCanvas();
+                    mobileMenu?.openArtifactsMenu();
+                  } : undefined}
                   threadId={artifactsData.threadId}
                   siblings={canvasState.siblings}
                   onNavigate={canvasState.navigateTo}
@@ -452,6 +498,8 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
 
       {isMobile && !viewing && (
         <MobileArtifactsMenu
+          pendingFile={pendingFile}
+          diagrams={artifactsData.generatedDiagrams}
           threadId={artifactsData.threadId}
           uploads={artifactsData.uploads}
           generatedDocs={artifactsData.generatedDocs}

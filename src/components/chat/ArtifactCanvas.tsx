@@ -7,6 +7,9 @@ import { useArtifactComments } from '@/hooks/useArtifactComments';
 import { useTextSelection } from '@/hooks/useTextSelection';
 import type { TextSelection } from '@/hooks/useTextSelection';
 import {ReviewSummary} from '@/components/reviews/Chat';
+import dynamic from 'next/dynamic';
+import type { ReaderPosition } from '@/components/mobile/PhoneReader';
+import { MessageSquarePlus, MessageSquare } from 'lucide-react';
 import CanvasToolbar from './CanvasToolbar';
 import HtmlViewer from './viewers/HtmlViewer';
 import DocumentViewer from './viewers/DocumentViewer';
@@ -20,7 +23,11 @@ import CommentSidebar from './CommentSidebar';
 import CommentInputBox from './CommentInputBox';
 import MobileArtifactComments from '@/components/mobile/MobileArtifactComments';
 
+const PhoneReaderHeader = dynamic(() => import('@/components/mobile/PhoneReader').then(m=>m.PhoneReaderHeader), {ssr:false});
+
 interface ArtifactCanvasProps {
+  positions?: Map<string, ReaderPosition>;
+  onSwitchFile?: () => void;
   artifact: ArtifactCanvasItem;
   onClose: () => void;
   threadId: string | null;
@@ -35,12 +42,14 @@ interface ArtifactCanvasProps {
 const TEXT_SELECTABLE_TYPES: ArtifactCanvasItem['artifactType'][] = ['md', 'pdf', 'docx', 'html', 'pptx', 'xlsx'];
 
 function ArtifactViewer({
-  artifact,
+  position, sourceVersion, artifact,
   onReady,
   onPage,
   containerRef,
   onAddImageComment,
 }: {
+  position?: ReaderPosition;
+  sourceVersion?: string;
   artifact: ArtifactCanvasItem;
   onReady: (preview: ArtifactPreviewReady) => void;
   onPage: (page: number) => void;
@@ -58,7 +67,7 @@ function ArtifactViewer({
     case 'md':
       return (
         <div ref={containerRef} className="w-full h-full">
-          <DocumentViewer
+          <DocumentViewer position={position} sourceVersion={sourceVersion}
             key={`${artifact.artifactType}:${artifact.artifactId}:${artifact.downloadUrl}`}
             artifact={artifact}
           />
@@ -67,7 +76,7 @@ function ArtifactViewer({
     case 'pdf':
     case 'pptx':
     case 'xlsx':
-      return <div ref={containerRef} className="w-full h-full"><PdfViewer artifact={artifact} onReady={onReady} onPage={onPage}/></div>;
+      return <div ref={containerRef} className="w-full h-full"><PdfViewer position={position} artifact={artifact} onReady={onReady} onPage={onPage}/></div>;
     case 'image':
       return <ImageViewer artifact={artifact} onAddImageComment={onAddImageComment} />;
     case 'diagram':
@@ -97,7 +106,7 @@ function ArtifactCanvasContent({
   threadId,
   siblings,
   onNavigate,
-  onSendComments,
+  onSendComments, positions, onSwitchFile,
 }: ArtifactCanvasProps) {
   const hasNav = Boolean(siblings && siblings.length > 1 && onNavigate);
   const currentIndex = siblings && siblings.length > 0
@@ -108,10 +117,17 @@ function ArtifactCanvasContent({
   const hasPrev = hasNav && safeIndex > 0;
   const hasNext = hasNav && siblings ? safeIndex < siblings.length - 1 : false;
 
+  const office = !!positions && (artifact.artifactType==='docx' || artifact.artifactType==='pptx');
+  const positionKey = JSON.stringify([threadId, artifact.source?.kind, artifact.source?.id, artifact.artifactId]);
+  const [localPosition] = useState<ReaderPosition>(()=>positions?.get(positionKey) ?? {});
+  useEffect(() => {
+    if (office && positions) positions.set(positionKey, localPosition);
+  }, [office, positions, positionKey, localPosition]);
+
   const [preview, setPreview] = useState<ArtifactPreviewReady>();
   const [currentPage, setCurrentPage] = useState(1);
   const [pageComment, setPageComment] = useState<number>();
-  const { comments, addTextComment, addImageComment, removeComment, commentCount, error, loading, saving } =
+  const { comments, addTextComment, addImageComment, removeComment, commentCount, error, loading, saving, sourceVersion } =
     useArtifactComments(artifact, preview);
 
   const isMobile = useIsMobile();
@@ -139,7 +155,7 @@ function ArtifactCanvasContent({
   // Close on Escape + arrow navigation (when focus is not in a text input).
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || (office && document.querySelector('[role="dialog"][aria-modal="true"]:not([aria-hidden="true"])'))) return;
       const target = e.target as HTMLElement | null;
       if (e.key === 'Escape') {
         if (commentInputOpen) {
@@ -155,7 +171,7 @@ function ArtifactCanvasContent({
           target.tagName === 'TEXTAREA' ||
           target.isContentEditable ||
           target.tagName === 'SELECT');
-      if (isTypingTarget) return;
+      if (isTypingTarget || office) return;
       if (e.key === 'ArrowLeft' && hasPrev) {
         e.preventDefault();
         handlePrev();
@@ -167,7 +183,7 @@ function ArtifactCanvasContent({
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose, hasPrev, hasNext, safeIndex, siblings, onNavigate, commentsOpen, commentInputOpen]);
+  }, [onClose, hasPrev, hasNext, safeIndex, siblings, onNavigate, commentsOpen, commentInputOpen, office]);
 
   const [pendingSelection, setPendingSelection] = useState<TextSelection | null>(null);
 
@@ -181,6 +197,7 @@ function ArtifactCanvasContent({
     setFlipCommentInput(captured.position.y < 205);
     setCommentsOpen(false);
     setPendingSelection(captured);
+    setPageComment(undefined);
     setCommentInputPosition(captured.position);
     setCommentInputOpen(true);
   }, [captureSelection]);
@@ -205,22 +222,25 @@ function ArtifactCanvasContent({
         pageNumber: source.pageNumber,
       });
       if (!saved) return;
+      if (office && onSendComments) { onSendComments([saved]); onClose(); return; }
       setPendingSelection(null);
       clearSelection();
       setCommentInputOpen(false);
       if (!isMobile) setCommentsOpen(true);
     },
-    [pendingSelection, selection, addTextComment, clearSelection, isMobile]
+    [pendingSelection, selection, addTextComment, clearSelection, isMobile, office, onSendComments, onClose]
   );
 
 
   const handleSaveImageComment = useCallback(
     async (commentText: string) => {
-      if (!(await addImageComment({ commentText, pageNumber: pageComment }))) return;
+      const saved = await addImageComment({ commentText, pageNumber: pageComment });
+      if (!saved) return;
+      if (office && onSendComments) { onSendComments([saved]); onClose(); return; }
       setCommentInputOpen(false);
       if (!isMobile) setCommentsOpen(true);
     },
-    [addImageComment, isMobile, pageComment]
+    [addImageComment, isMobile, pageComment, office, onSendComments, onClose]
   );
 
   const handleCancelComment = useCallback(() => {
@@ -241,6 +261,8 @@ function ArtifactCanvasContent({
   const reader = (
     <div ref={containerRef} className="flex-1 min-w-0 min-h-0 relative">
       <ArtifactViewer
+        position={office ? localPosition : undefined}
+        sourceVersion={sourceVersion}
         artifact={artifact}
         onReady={setPreview}
         onPage={setCurrentPage}
@@ -265,6 +287,7 @@ function ArtifactCanvasContent({
 
       {commentInputOpen && (
         <CommentInputBox
+          attachLabel={office ? artifact.title + (pageComment ? ' · Slide '+pageComment : '') : undefined}
           position={commentInputPosition}
           flipBelow={commentInputPosition ? flipCommentInput : false}
           onSave={commentInputPosition ? handleSaveTextComment : handleSaveImageComment}
@@ -278,15 +301,23 @@ function ArtifactCanvasContent({
   );
 
   return (
-    <div className="artifact-canvas flex flex-col h-full min-h-0 bg-white">
+    <div className={'artifact-canvas flex flex-col h-full min-h-0 bg-white'+(office ? ' pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]' : '')}>
       {(loading || saving || error) && <p role={error ? 'alert' : 'status'} className="p-2 text-sm border-b">{error || (saving ? 'Saving comment…' : 'Loading saved comments…')}</p>}
       {mobileComments ? (
         <MobileArtifactComments
+          phoneFile={office ? (artifact.artifactType==='pptx' ? 'pptx' : 'docx') : undefined}
           comments={comments}
           onRemove={removeComment}
           onBackToDocument={() => setCommentsOpen(false)}
           onSendAll={handleSendAll}
         />
+      ) : office && onSwitchFile ? (
+        <>
+          <PhoneReaderHeader file={artifact} close={onClose} files={onSwitchFile}
+            comments={()=>setCommentsOpen(true)} count={commentCount} general={handleAddImageComment}/>
+          {preview && comments.some(c=>c.renderVersion && c.renderVersion!==preview.renderVersion) &&
+            <p className="px-3 py-1 text-xs text-amber-800">Some comments refer to an earlier preview.</p>}
+        </>
       ) : (
         <>
           <CanvasToolbar
@@ -324,7 +355,7 @@ function ArtifactCanvasContent({
       )}
       {/* Hide the PDF reader during mobile review so page, zoom and scroll position survive. */}
       <div className={mobileComments ? 'hidden' : 'artifact-reader flex min-h-0 flex-1 flex-col overflow-hidden'}>
-        {(!mobileComments || preview) && reader}
+        {(!mobileComments || preview || office) && reader}
         {!isMobile && commentsOpen && (
           <CommentSidebar
             comments={comments}
@@ -334,6 +365,16 @@ function ArtifactCanvasContent({
           />
         )}
       </div>
+      {office && !mobileComments && !commentInputOpen &&
+        <div className="flex shrink-0 gap-2 border-t border-slate-100 px-4 py-2">
+          <button type="button" className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-blue-50 text-sm font-semibold text-blue-700 disabled:opacity-50"
+            disabled={loading || saving || (artifact.artifactType==='pptx' && !preview)}
+            onClick={()=>{ handleAddImageComment(); if (preview) setPageComment(currentPage); }}>
+            <MessageSquarePlus size={18}/> {artifact.artifactType==='pptx' ? 'Comment on slide '+currentPage : 'Comment on document'}
+          </button>
+          {commentCount > 0 && <button className="flex min-h-11 items-center gap-1 px-2" aria-label="Review comments"
+            onClick={()=>setCommentsOpen(true)}><MessageSquare size={17}/>{commentCount}</button>}
+        </div>}
     </div>
   );
 }

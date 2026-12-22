@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import type { ReaderPosition } from '@/components/mobile/PhoneReader';
+import { BookOpen, FileText } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { renderAsync } from 'docx-preview';
 import remarkGfm from 'remark-gfm';
@@ -12,6 +14,8 @@ const ReactMarkdown = dynamic(() => import('react-markdown'), { ssr: false });
 const DEBUG_ARTIFACT_RENDERING = process.env.NODE_ENV === 'development';
 
 interface DocumentViewerProps {
+  position?: ReaderPosition;
+  sourceVersion?: string;
   artifact: ArtifactCanvasItem;
 }
 
@@ -54,7 +58,12 @@ function MarkdownTable({ children }: React.PropsWithChildren) {
   );
 }
 
-export default function DocumentViewer({ artifact }: DocumentViewerProps) {
+export default function DocumentViewer({ artifact, position, sourceVersion }: DocumentViewerProps) {
+  const [pageLayout, setPageLayout] = useState(false);
+  const [readable, setReadable] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const reading = !!position && readable && !pageLayout;
+  const retry = () => { setError(null); setAttempt(n=>n+1); };
   const [content, setContent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [docxLoading, setDocxLoading] = useState(artifact.artifactType === 'docx');
@@ -106,9 +115,19 @@ export default function DocumentViewer({ artifact }: DocumentViewerProps) {
           page.setAttribute('data-page-number', String(index + 1));
         });
 
+        if (position) {
+          const hasText = Array.from(pages).some(page=>page.querySelector('article')?.textContent?.trim());
+          setReadable(hasText);
+          for (const paragraph of container.querySelectorAll('article p')) {
+            const span = paragraph.querySelector('span') || paragraph;
+            const size = parseFloat(getComputedStyle(span).fontSize);
+            if (size >= 23) paragraph.setAttribute('data-heading','title');
+            else if (size >= 18 || /heading/i.test(paragraph.className)) paragraph.setAttribute('data-heading','section');
+          }
+        }
         const measureLayout = () => {
           const viewport = docxViewportRef.current;
-          if (!viewport || cancelled) return;
+          if (!viewport || cancelled || !viewport.clientWidth || viewport.dataset.reading==='true') return;
 
           // docx-preview keeps the original Word page dimensions on the
           // section elements. Measure their layout width (not the transformed
@@ -177,7 +196,27 @@ export default function DocumentViewer({ artifact }: DocumentViewerProps) {
       cancelled = true;
       resizeObserver?.disconnect();
     };
-  }, [artifact.downloadUrl, artifact.artifactType, artifact.artifactId, isMobile]);
+  }, [artifact.downloadUrl, artifact.artifactType, artifact.artifactId, isMobile, attempt, position]);
+
+  // Keep a single docx-preview tree for layout, reading and text selection.
+  useEffect(() => {
+    if (!position || docxLoading || !sourceVersion) return;
+    if (position.version !== sourceVersion) {
+      position.version = sourceVersion;
+      position.readTop = position.pageTop = 0;
+      position.layout = !readable || !!docxContainerRef.current?.querySelector('table,svg,img,[style*="column-count"]');
+    }
+    setPageLayout(!!position.layout);
+  }, [position, sourceVersion, docxLoading, readable]);
+
+  useEffect(() => {
+    const viewport = docxViewportRef.current;
+    if (!position || !viewport || docxLoading) return;
+    const frame = requestAnimationFrame(()=>{
+      viewport.scrollTop = (reading ? position.readTop : position.pageTop) ?? 0;
+    });
+    return ()=>cancelAnimationFrame(frame);
+  }, [reading, position, docxLoading, sourceVersion]);
 
   // ── Markdown: fetch text content
   useEffect(() => {
@@ -213,6 +252,7 @@ export default function DocumentViewer({ artifact }: DocumentViewerProps) {
     return (
       <div className="flex items-center justify-center h-full p-4 text-red-600">
         <p className="text-sm">{error}</p>
+        {position && <button className="ml-2 underline" onClick={retry}>Retry preview</button>}
       </div>
     );
   }
@@ -235,20 +275,44 @@ export default function DocumentViewer({ artifact }: DocumentViewerProps) {
       : undefined;
 
     return (
-      <div ref={docxViewportRef} className="relative h-full w-full overflow-x-hidden overflow-y-auto bg-gray-100 py-3">
+      <>
+      {position && readable && <div className="mx-5 flex h-12 items-center gap-5 border-b text-sm">
+        {[{label:'Read',Icon:BookOpen},{label:'Page layout',Icon:FileText}].map(({label,Icon},i)=>
+          <button key={label} aria-pressed={pageLayout===!!i} className="flex h-full items-center gap-2 border-b-2 border-transparent text-slate-600 aria-pressed:border-blue-600 aria-pressed:font-semibold aria-pressed:text-blue-700"
+            onClick={()=>{position.layout = !!i; setPageLayout(!!i);}}><Icon size={17}/>{label}</button>)}
+      </div>}
+      <div ref={docxViewportRef} data-reading={reading || undefined}
+        onScroll={position ? e=>{if(position.version && !docxLoading) position[reading ? 'readTop' : 'pageTop'] = e.currentTarget.scrollTop;} : undefined}
+        className={reading ? 'phone-docx h-[calc(100%-3rem)] w-full overflow-auto px-5 py-3' :
+          (position && readable ? 'h-[calc(100%-3rem)] ' : 'h-full ')+'relative w-full overflow-x-hidden overflow-y-auto bg-gray-100 py-3'}>
+        {reading && <style>{`
+          .phone-docx .docx-viewer-wrapper, .phone-docx section.docx-viewer, .phone-docx section.docx-viewer article {
+            display:block!important; width:auto!important; height:auto!important; min-height:0!important;
+            padding:0!important; margin:0!important; box-shadow:none!important; background:white!important; column-count:1!important;
+          }
+          .phone-docx section.docx-viewer p {margin:0 0 .8rem!important; text-indent:0!important; text-align:left!important; line-height:1.5!important}
+          .phone-docx section.docx-viewer p, .phone-docx section.docx-viewer p span {
+            font-family:inherit!important; font-size:1rem!important; line-height:1.5!important; overflow-wrap:anywhere;
+          }
+          .phone-docx section.docx-viewer p[data-heading] {margin:1.2rem 0 .35rem!important}
+          .phone-docx section.docx-viewer p[data-heading] span {font-size:1.125rem!important; font-weight:600!important}
+          .phone-docx section.docx-viewer p[data-heading=title] span {font-size:1.8rem!important; line-height:1.15!important}
+          .phone-docx img {max-width:100%!important; height:auto!important}
+        `}</style>}
         {docxLoading && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-100">
             <div className="animate-pulse text-sm text-gray-400">Loading document…</div>
           </div>
         )}
-        <div className="mx-auto min-w-full" style={mobileFrameStyle}>
+        <div className={position && !reading ? 'mx-auto' : 'mx-auto min-w-full'} style={reading ? undefined : mobileFrameStyle}>
           <div
             ref={docxContainerRef}
             className="docx-viewer-container min-h-full"
-            style={mobileDocumentStyle}
+            style={reading ? undefined : mobileDocumentStyle}
           />
         </div>
       </div>
+      </>
     );
   }
 

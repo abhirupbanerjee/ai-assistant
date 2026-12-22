@@ -51,7 +51,7 @@ export function useArtifactComments(artifact: ArtifactCanvasItem, preview?: Arti
           imageUrl:artifact.artifactType==='image'?artifact.downloadUrl:undefined};
       }
       if(current!==generation.current)return false;
-      setComments(prev=>prev.some(c=>c.commentId===comment.commentId)?prev:[...prev,comment]);pending.current=null;return true;
+      setComments(prev=>prev.some(c=>c.commentId===comment.commentId)?prev:[...prev,comment]);pending.current=null;return comment;
     } catch(e){if(current===generation.current)setError(e instanceof Error?e.message:'Comment could not be saved.');return false;}
     finally{busy.current=false;if(current===generation.current)setSaving(false);}
   },[endpoint,sourceVersion,preview,artifact]);

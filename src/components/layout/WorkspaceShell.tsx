@@ -9,6 +9,8 @@ import { Files, FolderOpen, HelpCircle, LogOut, Menu, PanelLeftClose, PanelLeftO
 import BotIcon from '@/components/ui/BotIcon';
 import TaskCenter from '@/components/chat/TaskCenter';
 import ChatSplitter, { clampWidth, DIVIDER, MIN_ARTIFACTS, MIN_CHAT, useLayoutWidth, usePanelPreference } from './ChatSplitter';
+import { PhoneChatContext, usePhoneLayout } from '@/components/mobile/PhoneChat';
+import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
 import WorkspaceNav from './WorkspaceNav';
 
 const ChatWorkspace = dynamic(() => import('./ChatWorkspace'));
@@ -23,6 +25,7 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
   const [menu, setMenu] = useState(false);
   const [thread, setThread] = useState<string>();
   const chat = pathname === '/chat';
+  const phone = usePhoneLayout(chat);
   const [layoutRef, width] = useLayoutWidth();
   const navigation = usePanelPreference('navigation');
   const maxNavigation = Math.max(168, Math.min(352, width - MIN_CHAT - MIN_ARTIFACTS - 2 * DIVIDER));
@@ -42,17 +45,38 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
   useEffect(() => {
     if (chat) setVisited(true);
     setMenu(false);
-  }, [chat, pathname]);
+  }, [chat, pathname, phone]);
 
   if (changed || status !== 'authenticated') return <p className="p-6" role="status">Opening workspace…</p>;
 
-  return <div className="min-h-dvh bg-white text-slate-900" onClickCapture={event=>{
+  const actions = <>
+        <WorkspaceNav pathname={pathname} thread={thread}/>
+        <div id="workspace-actions" className={phone ? 'flex flex-col px-4 pb-4' : (menu?'flex':'hidden')+' absolute inset-x-0 top-[calc(7.25rem+env(safe-area-inset-top))] max-h-[65dvh] flex-1 flex-col overflow-y-auto border-b bg-slate-50 px-4 pb-3 shadow-md md:static md:flex md:max-h-none md:overflow-visible md:border-0 md:p-0 md:shadow-none'}>
+          <p className="mb-1 mt-5 px-2 text-xs font-medium uppercase tracking-widest text-slate-500 md:mt-8">Shared workspace</p>
+          <Link className={item} onClick={()=>setMenu(false)} href={thread && chat ? '/projects?thread='+encodeURIComponent(thread) : '/projects'}><FolderOpen size={17}/>Private projects</Link>
+          <TaskCenter/>
+          <Link className={item} onClick={()=>setMenu(false)} href="/chat?files=1"><Files size={17}/>Files & outputs</Link>
+          <div className="mt-auto pt-6">
+            <Link href="/help" className={item}><HelpCircle size={17}/>Help</Link>
+            {(admin || role==='superuser') && <Link className={item} href={admin?'/admin':'/superuser'}><Settings size={17}/>{admin?'Admin dashboard':'Manage'}</Link>}
+            <div className="flex items-center border-t border-slate-200 pt-2">
+              <Link className={item+' min-w-0'} href="/profile"><User className="shrink-0" size={17}/>
+                <span className="min-w-0"><span className="block truncate font-semibold">{session.user?.name || email}</span>Profile & settings</span>
+              </Link>
+              <button className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-white" aria-label="Sign out" onClick={()=>signOut({callbackUrl:'/auth/signin'})}><LogOut size={16}/></button>
+            </div>
+          </div>
+        </div>
+  </>;
+
+  return <PhoneChatContext.Provider value={phone ? { brand, icon, openWorkspace: () => setMenu(true) } : null}>
+    <div className="min-h-dvh bg-white text-slate-900" onClickCapture={event=>{
     // Client-side navigation bypasses the browser's beforeunload warning.
     if (event.target instanceof Element && event.target.closest('a[href]') &&
         document.querySelector('[data-unsaved-dev-draft]') &&
         !window.confirm('Leave this draft? Download it first to keep your edits.')) event.preventDefault();
   }}>
-    <header className="pt-[env(safe-area-inset-top)] sticky top-0 z-30 border-b border-slate-200 bg-white">
+    {!phone && <header className="pt-[env(safe-area-inset-top)] sticky top-0 z-30 border-b border-slate-200 bg-white">
       <div className="flex h-[55px] items-center gap-4 px-4 md:h-[63px] md:px-6">
         {chat && <button type="button" aria-controls="workspace-navigation" aria-expanded={!navHidden}
           aria-label={navHidden ? 'Show navigation' : 'Hide navigation'}
@@ -71,27 +95,14 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
           {menu?<X size={19}/>:<Menu size={19}/>}
         </button>
       </div>
-    </header>
+    </header>}
+    {phone && menu && <MobileMenuDrawer isOpen sheet side="left" title={organization || 'My workspace'} onClose={() => setMenu(false)}>
+      <div onClick={event => { if ((event.target as Element).closest('a')) setMenu(false); }}>{actions}</div>
+    </MobileMenuDrawer>}
     <div ref={layoutRef} className="flex min-w-0 flex-col md:flex-row">
-      <aside id="workspace-navigation" style={chat && width >= 768 ? {width:navWidth, display:navHidden ? 'none' : undefined} : undefined}
+      <aside id="workspace-navigation" style={phone ? {display:'none'} : chat && width >= 768 ? {width:navWidth, display:navHidden ? 'none' : undefined} : undefined}
         className="z-20 flex shrink-0 flex-col border-slate-200 bg-slate-50 md:sticky md:top-[calc(4rem+env(safe-area-inset-top))] md:h-[calc(100dvh-4rem-env(safe-area-inset-top))] md:w-[clamp(12rem,21vw,17rem)] md:overflow-y-auto md:border-r md:p-4">
-        <WorkspaceNav pathname={pathname} thread={thread}/>
-        <div id="workspace-actions" className={(menu?'flex':'hidden')+' absolute inset-x-0 top-[calc(7.25rem+env(safe-area-inset-top))] max-h-[65dvh] flex-1 flex-col overflow-y-auto border-b bg-slate-50 px-4 pb-3 shadow-md md:static md:flex md:max-h-none md:overflow-visible md:border-0 md:p-0 md:shadow-none'}>
-          <p className="mb-1 mt-5 px-2 text-xs font-medium uppercase tracking-widest text-slate-500 md:mt-8">Shared workspace</p>
-          <Link className={item} onClick={()=>setMenu(false)} href={thread && chat ? '/projects?thread='+encodeURIComponent(thread) : '/projects'}><FolderOpen size={17}/>Private projects</Link>
-          <TaskCenter/>
-          <Link className={item} onClick={()=>setMenu(false)} href="/chat?files=1"><Files size={17}/>Files & outputs</Link>
-          <div className="mt-auto pt-6">
-            <Link href="/help" className={item}><HelpCircle size={17}/>Help</Link>
-            {(admin || role==='superuser') && <Link className={item} href={admin?'/admin':'/superuser'}><Settings size={17}/>{admin?'Admin dashboard':'Manage'}</Link>}
-            <div className="flex items-center border-t border-slate-200 pt-2">
-              <Link className={item+' min-w-0'} href="/profile"><User className="shrink-0" size={17}/>
-                <span className="min-w-0"><span className="block truncate font-semibold">{session.user?.name || email}</span>Profile & settings</span>
-              </Link>
-              <button className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-white" aria-label="Sign out" onClick={()=>signOut({callbackUrl:'/auth/signin'})}><LogOut size={16}/></button>
-            </div>
-          </div>
-        </div>
+        {!phone && actions}
       </aside>
       {chat && !navHidden && <ChatSplitter side="left" label="Resize navigation" controls="workspace-navigation"
         width={navWidth} min={168} max={maxNavigation} onResize={navigation.change} />}
@@ -104,5 +115,5 @@ export default function WorkspaceShell({scope,email,organization,brand,icon,chil
         {children}
       </div>
     </div>
-  </div>;
+  </div></PhoneChatContext.Provider>;
 }

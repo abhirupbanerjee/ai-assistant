@@ -12,6 +12,7 @@ interface CommentInputBoxProps {
   /** Mobile composition pins the composer above browser chrome and the keyboard. */
   mobile?: boolean;
   saving?: boolean;
+  attachLabel?: string;
 }
 
 export default function CommentInputBox({
@@ -22,6 +23,7 @@ export default function CommentInputBox({
   placeholder = 'Add a comment…',
   mobile = false,
   saving = false,
+  attachLabel,
 }: CommentInputBoxProps) {
   const [text, setText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -31,7 +33,7 @@ export default function CommentInputBox({
   }, []);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (!attachLabel && e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       const trimmed = text.trim();
       if (trimmed && !saving) {
@@ -79,9 +81,9 @@ export default function CommentInputBox({
           />
         )}
         <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-medium text-gray-500 flex items-center gap-1">
-            <CornerDownLeft size={12} />
-            Enter to save
+          <span className={attachLabel ? 'min-w-0 truncate text-sm font-medium text-slate-600' : 'text-xs font-medium text-gray-500 flex items-center gap-1'}>
+            {!attachLabel && <CornerDownLeft size={12} />}
+            {attachLabel || 'Enter to save'}
           </span>
           <button
             onClick={onCancel}
@@ -100,7 +102,7 @@ export default function CommentInputBox({
           rows={3}
           maxLength={4000}
           disabled={saving}
-          className="w-full text-sm text-gray-900 placeholder-gray-400 bg-gray-50 rounded-md border border-gray-200 p-2 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+          className={(attachLabel ? 'text-base ' : 'text-sm ')+'w-full text-gray-900 placeholder-gray-400 bg-gray-50 rounded-md border border-gray-200 p-2 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none'}
         />
         <div className="flex justify-end mt-2 gap-2">
           <button
@@ -115,9 +117,9 @@ export default function CommentInputBox({
               if (trimmed) onSave(trimmed);
             }}
             disabled={!text.trim() || saving}
-            className="px-2.5 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-md transition-colors"
+            className={attachLabel ? 'min-h-11 flex-1 rounded-xl bg-blue-600 text-white disabled:opacity-40' : 'px-2.5 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-md transition-colors'}
           >
-            {saving ? 'Saving…' : 'Save'}
+            {saving ? 'Saving…' : attachLabel ? 'Add to chat' : 'Save'}
           </button>
         </div>
       </div>
