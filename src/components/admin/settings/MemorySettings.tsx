@@ -5,7 +5,14 @@ import { Save } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
 
+interface ExtractionModel {
+  id: string;
+  displayName: string;
+  strictSourceCompatible: boolean;
+}
+
 interface MemorySettings {
+  extractionModel: string | null;
   enabled: boolean;
   automaticPreferenceExtractionEnabled: boolean;
   automaticInterestExtractionEnabled: boolean;
@@ -29,6 +36,9 @@ interface MemorySettings {
 export default function MemorySettingsTab() {
   const [settings, setSettings] = useState<MemorySettings | null>(null);
   const [editedSettings, setEditedSettings] = useState<Omit<MemorySettings, 'updatedAt' | 'updatedBy'> | null>(null);
+  const [models, setModels] = useState<ExtractionModel[] | null>(null);
+  const [systemModel, setSystemModel] = useState('');
+  const [canManageModel, setCanManageModel] = useState(false);
   const [isModified, setIsModified] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -48,7 +58,22 @@ export default function MemorySettingsTab() {
       if (!res.ok) throw new Error('Failed to fetch settings');
       const data = await res.json();
 
+      setSystemModel(data.llm?.model ?? '');
+      setCanManageModel(Boolean(data.canManageMemoryExtractionModel));
+      if (data.canManageMemoryExtractionModel) {
+        // /api/models marks models supported by the internal completion client.
+        const choices = await fetch('/api/models')
+          .then(async (response) => {
+            if (!response.ok) return null;
+            const { models }: { models: ExtractionModel[] } = await response.json();
+            return models.filter((model) => model.strictSourceCompatible && model.id !== 'auto');
+          })
+          .catch(() => null);
+        setModels(choices);
+      }
+
       const memoryData = data.memory || {
+        extractionModel: null,
         enabled: false,
         automaticPreferenceExtractionEnabled: true,
         automaticInterestExtractionEnabled: true,
@@ -69,6 +94,7 @@ export default function MemorySettingsTab() {
 
       setSettings(memoryData);
       setEditedSettings({
+        extractionModel: memoryData.extractionModel ?? null,
         enabled: memoryData.enabled,
         automaticPreferenceExtractionEnabled: memoryData.automaticPreferenceExtractionEnabled,
         automaticInterestExtractionEnabled: memoryData.automaticInterestExtractionEnabled,
@@ -103,13 +129,22 @@ export default function MemorySettingsTab() {
 
     try {
       setIsSaving(true);
+      const payload = {
+        ...editedSettings,
+        extractionModel: editedSettings.extractionModel === (settings?.extractionModel ?? null)
+          ? undefined
+          : editedSettings.extractionModel,
+      };
       const res = await fetch('/api/admin/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'memory', settings: editedSettings }),
+        body: JSON.stringify({ type: 'memory', settings: payload }),
       });
 
-      if (!res.ok) throw new Error('Failed to save settings');
+      if (!res.ok) {
+        const detail = await res.json().catch(() => null);
+        throw new Error(detail?.error || 'Failed to save settings');
+      }
 
       await fetchSettings();
       setIsModified(false);
@@ -125,6 +160,7 @@ export default function MemorySettingsTab() {
   const handleReset = () => {
     if (settings) {
       setEditedSettings({
+        extractionModel: settings.extractionModel ?? null,
         enabled: settings.enabled,
         automaticPreferenceExtractionEnabled: settings.automaticPreferenceExtractionEnabled,
         automaticInterestExtractionEnabled: settings.automaticInterestExtractionEnabled,
@@ -156,14 +192,17 @@ export default function MemorySettingsTab() {
     }
   };
 
+  const selectedModel = editedSettings?.extractionModel;
+  const missingModel = selectedModel && !models?.some(({ id }) => id === selectedModel);
+
   return (
     <div className="bg-white rounded-lg border shadow-sm">
       <div className="px-6 py-4 border-b">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-semibold text-gray-900">Personal Memory</h2>
+            <h2 className="font-semibold text-gray-900">Memory settings</h2>
             <p className="text-sm text-gray-500">
-              Independent controls for private response preferences and interests
+              Personal preferences, interests and shared category knowledge
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -199,6 +238,39 @@ export default function MemorySettingsTab() {
         </div>
       ) : editedSettings ? (
         <div className="p-6 space-y-6">
+          {canManageModel && (
+            <div className="border-b pb-5">
+              <label htmlFor="memory-extraction-model" className="block font-medium text-gray-900">
+                Memory extraction model
+              </label>
+              <p id="memory-model-help" className="mt-1 text-sm text-gray-500">
+                Personal and Category Memory use this model to extract information from conversations.
+                Chat and summarization keep their own settings.
+              </p>
+              <select
+                id="memory-extraction-model"
+                aria-describedby="memory-model-help"
+                className="mt-3 w-full max-w-lg rounded-lg border bg-white px-3 py-2 text-sm text-gray-900 focus:ring-2 focus:ring-blue-500"
+                value={selectedModel ?? ''}
+                disabled={isSaving}
+                onChange={(event) => updateSetting('extractionModel', event.target.value || null)}
+              >
+                <option value="">Use system default{systemModel && ` (${systemModel})`}</option>
+                {missingModel && <option disabled value={selectedModel}>{selectedModel}</option>}
+                {models?.map(({ id, displayName }) => (
+                  <option key={id} value={id}>{displayName && displayName !== id ? `${displayName} (${id})` : id}</option>
+                ))}
+              </select>
+              {models === null ? (
+                <p role="alert" className="mt-2 text-sm text-amber-800">Could not load available models. Reload to try again.</p>
+              ) : missingModel ? (
+                <p role="alert" className="mt-2 text-sm text-amber-800">
+                  The selected model is unavailable. Extraction is paused until you enable it or save another choice.
+                </p>
+              ) : null}
+            </div>
+          )}
+
           {/* Enable/Disable Toggle */}
           <div className="flex items-center justify-between">
             <div>

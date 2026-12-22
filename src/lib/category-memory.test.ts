@@ -5,6 +5,7 @@ import { formatSharedCategoryContext } from './category-memory';
 import { resolveChatCategoryId } from './chat-category';
 import { detectCategoryMemoryAdvisories, lexicalSimilarity, normalizeCategoryMemoryText } from './category-memory-moderation';
 import {
+  CATEGORY_MEMORY_EXTRACTION_PROMPT,
   classifyCandidateRejection,
   describeCategoryCandidateRejection,
   isAutomaticCategoryExtractionEligible,
@@ -154,6 +155,14 @@ test('rejection classification reports the reason without exposing content', () 
   assert.equal(classify({
     memoryType: 'terminology', title: 'Valid', content: 'URCA is the Bahamian telecom regulator.', confidence: 0.99, reusable: true,
   }), null);
+});
+
+test('category extraction prompt demonstrates a valid object and allows an empty result', () => {
+  const example = CATEGORY_MEMORY_EXTRACTION_PROMPT.match(/\{"candidates":\[\{.*?\}\]\}/)?.[0];
+  assert.ok(example, 'Providers without schema support need a populated candidate example');
+  assert.deepEqual(parseCategoryMemoryExtractionCandidate(example, 0.85), JSON.parse(example).candidates[0]);
+  assert.ok(CATEGORY_MEMORY_EXTRACTION_PROMPT.includes('{"candidates":[]}'));
+  assert.equal(parseCategoryMemoryExtractionCandidate('{"candidates":["Project Cedar uses the Blue register."]}', 0.85), null);
 });
 
 test('category candidate parser accepts complete and fenced JSON objects', () => {

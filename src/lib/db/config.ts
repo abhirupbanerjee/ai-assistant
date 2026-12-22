@@ -182,6 +182,8 @@ export const DEFAULT_RERANKER_SETTINGS: RerankerSettings = {
 };
 
 export interface MemorySettings {
+  /** Shared by personal and category extraction. Null inherits the system model. */
+  extractionModel: string | null;
   /** Personal Memory master switch. */
   enabled: boolean;
   automaticPreferenceExtractionEnabled: boolean;
@@ -844,6 +846,7 @@ export function getRerankerSettings(): RerankerSettings {
  */
 export function getMemorySettings(): MemorySettings {
   const hardcoded: MemorySettings = {
+    extractionModel: null,
     enabled: true,
     automaticPreferenceExtractionEnabled: true,
     automaticInterestExtractionEnabled: true,

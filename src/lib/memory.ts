@@ -1,3 +1,5 @@
+import { memoryExtractionOptions } from '@/lib/memory-extraction-model';
+import { logger } from '@/lib/logger';
 import { createInternalCompletion } from '@/lib/llm-client';
 import {
   addPersonalInterest,
@@ -396,7 +398,14 @@ export async function extractAndPersistPersonalMemory(
   const profile = await getOrCreatePersonalPreferenceProfile(userId);
   if (!profile.learningEnabled || messages.length < settings.extractionThreshold) return;
 
+  const modelOptions = await memoryExtractionOptions(settings.extractionModel).catch(() => null);
+  if (!modelOptions) {
+    logger.warn('[PersonalMemory] Configured extraction model unavailable');
+    return;
+  }
+
   const raw = await createInternalCompletion({
+    ...modelOptions,
     messages: [
       {
         role: 'system',
@@ -407,6 +416,11 @@ export async function extractAndPersistPersonalMemory(
     temperature: 0,
     maxTokens: settings.extractionMaxTokens,
     responseFormat: { type: 'json_object' },
+  }).catch((error: unknown) => {
+    if (!modelOptions.model) throw error;
+    // A failed override must not interrupt the completed reply or trigger a provider switch.
+    logger.warn('[PersonalMemory] Selected extraction model failed');
+    return '';
   });
   const extracted = parseExtraction(raw);
   const chatToneSignal = signals?.responseTone;

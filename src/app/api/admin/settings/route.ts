@@ -40,6 +40,7 @@ import {
   getDisplaySettings,
   setDisplaySettings,
 } from '@/lib/db/compat';
+import { memoryExtractionOptions } from '@/lib/memory-extraction-model';
 import { getConfigValue } from '@/lib/config-loader';
 import { invalidateQueryCache, invalidateTavilyCache } from '@/lib/redis';
 import { isProviderConfigured } from '@/lib/provider-helpers';
@@ -179,6 +180,7 @@ export async function GET() {
         updatedAt: rerankerMeta?.updatedAt || new Date().toISOString(),
         updatedBy: rerankerMeta?.updatedBy || 'system',
       },
+      canManageMemoryExtractionModel: user.isAdmin,
       memory: {
         ...memorySettings,
         updatedAt: memoryMeta?.updatedAt || new Date().toISOString(),
@@ -247,7 +249,7 @@ export async function GET() {
         branding: await getBrandingSettings(),
         embedding: { model: 'text-embedding-3-large', dimensions: 3072 },
         reranker: { enabled: false, provider: 'cohere', topKForReranking: 50, minRerankerScore: 0.3, cacheTTLSeconds: 3600 },
-        memory: { enabled: true, automaticPreferenceExtractionEnabled: true, automaticInterestExtractionEnabled: true, extractionThreshold: 5, maxInterestsPerUser: 25, inferredPreferencesRequireConfirmation: false, categoryMemoryEnabled: true, categoryMemoryMaxActiveItems: 100, categoryMemoryMaxRetrievedItems: 5, categoryMemoryTokenBudget: 800, suggestionsEnabled: true, automaticCategoryCandidateExtractionEnabled: true, categoryCandidateExtractionThreshold: 6, categoryCandidateConfidenceThreshold: 0.85, categoryCandidateExtractionMaxTokens: 600, maxFactsPerCategory: 25, maxFactsPerQuery: 10, autoExtractOnThreadEnd: true, extractionMaxTokens: 1000, factMaxAgeDays: 0 },
+        memory: { extractionModel: null, enabled: true, automaticPreferenceExtractionEnabled: true, automaticInterestExtractionEnabled: true, extractionThreshold: 5, maxInterestsPerUser: 25, inferredPreferencesRequireConfirmation: false, categoryMemoryEnabled: true, categoryMemoryMaxActiveItems: 100, categoryMemoryMaxRetrievedItems: 5, categoryMemoryTokenBudget: 800, suggestionsEnabled: true, automaticCategoryCandidateExtractionEnabled: true, categoryCandidateExtractionThreshold: 6, categoryCandidateConfidenceThreshold: 0.85, categoryCandidateExtractionMaxTokens: 600, maxFactsPerCategory: 25, maxFactsPerQuery: 10, autoExtractOnThreadEnd: true, extractionMaxTokens: 1000, factMaxAgeDays: 0 },
         summarization: { enabled: false, tokenThreshold: 100000, keepRecentMessages: 10, summaryMaxTokens: 2000, archiveOriginalMessages: true },
         ocr: DEFAULT_OCR_SETTINGS,
       },
@@ -1046,6 +1048,7 @@ export async function PUT(request: NextRequest) {
 
       case 'memory': {
         const {
+          extractionModel,
           enabled,
           automaticPreferenceExtractionEnabled,
           automaticInterestExtractionEnabled,
@@ -1120,7 +1123,24 @@ export async function PUT(request: NextRequest) {
           );
         }
 
+        if (extractionModel !== undefined) {
+          if (!user.isAdmin) {
+            return NextResponse.json<ApiError>(
+              { error: 'Only administrators can select a memory extraction model', code: 'ADMIN_REQUIRED' },
+              { status: 403 },
+            );
+          }
+          if (!await memoryExtractionOptions(extractionModel)) {
+            return NextResponse.json<ApiError>(
+              { error: 'Choose an enabled, compatible memory extraction model or use the system default.', code: 'VALIDATION_ERROR' },
+              { status: 400 },
+            );
+          }
+        }
+
         const memoryResult = await setMemorySettings({
+          // Older clients omit this field. Only an explicit null clears it.
+          ...(extractionModel !== undefined ? { extractionModel } : {}),
           enabled,
           automaticPreferenceExtractionEnabled,
           automaticInterestExtractionEnabled,
@@ -1592,6 +1612,12 @@ export async function PUT(request: NextRequest) {
       }
 
       case 'restoreAllDefaults': {
+        if (!user.isAdmin && (await getMemorySettings()).extractionModel != null) {
+          return NextResponse.json<ApiError>(
+            { error: 'Only administrators can reset the memory extraction model', code: 'ADMIN_REQUIRED' },
+            { status: 403 },
+          );
+        }
         // Delete all settings from SQLite to fall back to JSON config defaults.
         // Phase F: the consolidated AI & API Setup page now owns LLM, embeddings,
         // reranker, OCR, and Tavily — those legacy rows are the rollback data
