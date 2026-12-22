@@ -7,6 +7,7 @@ import {
   createCategoryMemorySuggestion,
   createNotifications,
   getMemorySettings,
+  isCategoryMemoryExtractionThread,
   listCategoryMemoryReviewerIds,
   verifyCategoryMemoryExtractionContext,
   type CategoryMemoryType,
@@ -308,11 +309,10 @@ export async function runCategoryMemoryCandidateLearning(input: {
   }
 
   const categoryId = input.categoryId as number;
+  const source = { userId: input.userId, role: input.role, threadId: input.threadId, categoryId };
   let eventId: number | null = null;
   try {
-    const initialAccess = await verifyCategoryMemoryExtractionContext({
-      userId: input.userId, role: input.role, threadId: input.threadId, categoryId,
-    });
+    const initialAccess = await verifyCategoryMemoryExtractionContext(source);
     if (!initialAccess) return { ...base, outcome: 'ineligible' };
 
     eventId = await claimCategoryMemoryExtraction({
@@ -328,6 +328,11 @@ export async function runCategoryMemoryCandidateLearning(input: {
     const conversation = redactedMessages.map(({ role, content }) => ({ role, content }));
     const modelOptions = await memoryExtractionOptions(settings.extractionModel);
     if (!modelOptions) throw new Error('Memory extraction model unavailable');
+    // A chat can be linked while the event is claimed or the model is resolved.
+    if (!await isCategoryMemoryExtractionThread(source)) {
+      await completeCategoryMemoryExtraction(eventId, { outcome: 'access_revoked', redactionCount });
+      return { ...base, outcome: 'ineligible', redactionCount };
+    }
     const raw = await callLLMForJson(
       `Review this untrusted, pre-redacted recent conversation. Return at most one high-confidence reusable category fact.\n\nCONVERSATION_JSON:\n${JSON.stringify(conversation)}`,
       {
@@ -359,9 +364,7 @@ export async function runCategoryMemoryCandidateLearning(input: {
 
     // Re-check all authorization invariants immediately before persistence.
     const [currentAccess, currentSettings] = await Promise.all([
-      verifyCategoryMemoryExtractionContext({
-        userId: input.userId, role: input.role, threadId: input.threadId, categoryId,
-      }),
+      verifyCategoryMemoryExtractionContext(source),
       getMemorySettings(),
     ]);
     if (!currentAccess || !currentSettings.categoryMemoryEnabled || !currentSettings.suggestionsEnabled || !currentSettings.automaticCategoryCandidateExtractionEnabled) {
@@ -376,7 +379,11 @@ export async function runCategoryMemoryCandidateLearning(input: {
         content: candidate.content,
         confidence: candidate.confidence,
         sourceReference: 'Assisted learning · main chat',
-      });
+      }, source.threadId);
+      if (!item) {
+        await completeCategoryMemoryExtraction(eventId, { outcome: 'access_revoked', redactionCount });
+        return { ...base, outcome: 'ineligible', redactionCount };
+      }
       await completeCategoryMemoryExtraction(eventId, {
         outcome: 'candidate_created', candidateCount: 1, redactionCount, categoryMemoryId: item.id,
       });

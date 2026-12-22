@@ -202,21 +202,24 @@ export async function getCategoryMemoryAccess(userId: number, role: UserRole, ca
   };
 }
 
-export async function verifyCategoryMemoryExtractionContext(input: {
-  userId: number;
-  role: UserRole;
-  threadId: string;
-  categoryId: number;
-}): Promise<boolean> {
-  const db = await getDb();
+type ExtractionThread = { userId: number; threadId: string; categoryId: number };
+
+// Project membership is independent of category access, role and the Projects UI flag.
+export async function isCategoryMemoryExtractionThread(input: ExtractionThread, connection?: Kysely<DB>): Promise<boolean> {
+  const db = connection ?? await getDb();
   const threadCategory = await db.selectFrom('threads as t')
     .innerJoin('thread_categories as tc', 'tc.thread_id', 't.id')
     .select(['t.id'])
     .where('t.id', '=', input.threadId)
     .where('t.user_id', '=', input.userId)
     .where('tc.category_id', '=', input.categoryId)
+    .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM project_chats WHERE thread = t.id)`)
     .executeTakeFirst();
-  if (!threadCategory) return false;
+  return Boolean(threadCategory);
+}
+
+export async function verifyCategoryMemoryExtractionContext(input: ExtractionThread & { role: UserRole }): Promise<boolean> {
+  if (!await isCategoryMemoryExtractionThread(input)) return false;
   const access = await getCategoryMemoryAccess(input.userId, input.role, input.categoryId);
   return access.canRead && access.categoryEnabled;
 }
@@ -357,9 +360,24 @@ export async function createCategoryMemory(categoryId: number, actorId: number, 
   });
 }
 
-export async function createCategoryMemorySuggestion(categoryId: number, actorId: number, input: CategoryMemoryInput): Promise<CategoryMemoryItem> {
+// Manual suggestions are explicit. Only automatic suggestions have a server-supplied source thread.
+export function createCategoryMemorySuggestion(categoryId: number, actorId: number, input: CategoryMemoryInput): Promise<CategoryMemoryItem>;
+export function createCategoryMemorySuggestion(categoryId: number, actorId: number, input: CategoryMemoryInput, sourceThreadId: string): Promise<CategoryMemoryItem | null>;
+export async function createCategoryMemorySuggestion(
+  categoryId: number, actorId: number, input: CategoryMemoryInput, sourceThreadId?: string,
+): Promise<CategoryMemoryItem | null> {
   validateInput(input);
   return transaction(async (trx) => {
+    if (sourceThreadId !== undefined) {
+      // A project_chats insert needs a foreign-key lock on this thread. Lock first,
+      // then use a fresh statement so a link committed while waiting is visible.
+      const thread = await trx.selectFrom('threads').select('id')
+        .where('id', '=', sourceThreadId).where('user_id', '=', actorId).forUpdate().executeTakeFirst();
+      if (!thread || !await isCategoryMemoryExtractionThread({ threadId: sourceThreadId, userId: actorId, categoryId }, trx)) {
+        return null;
+      }
+    }
+
     const settingsRow = await trx.selectFrom('settings').select('value').where('key', '=', 'memory-settings').executeTakeFirst();
     let suggestionsEnabled = true;
     if (settingsRow) {

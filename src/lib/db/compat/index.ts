@@ -38,6 +38,7 @@ export {
   isCategoryMemoryActive,
   calculateCategoryMemoryPermission,
   getCategoryMemoryAccess,
+  isCategoryMemoryExtractionThread,
   verifyCategoryMemoryExtractionContext,
   claimCategoryMemoryExtraction,
   completeCategoryMemoryExtraction,
