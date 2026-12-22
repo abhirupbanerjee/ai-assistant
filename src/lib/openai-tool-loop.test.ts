@@ -1,3 +1,5 @@
+import { releasable } from './pptxgen/policy';
+import { architectureGuidance, architectureIntent } from './pptxgen/architecture';
 import {exportRetry,deckResearchLimit,exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 /**
  * Offline front-door contract tests. Compile the actual function declarations
@@ -115,6 +117,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     getHistoryForAPI: (ctx: { history: { all: unknown[] } }) => ctx.history.all,
     formatUserMessage: (_ctx: unknown, _context: unknown, user: string) => user,
     countTokens: (text: string) => text.length,
+    architectureGuidance, architectureIntent, releasable,
     exportRetry,deckResearchLimit,exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
     getToolDefinitions: async () => tools,
     resolveSkills: async () => ({}), resolveToolRouting: async () => ({ matches: [] }),
@@ -218,7 +221,8 @@ function claudeMock(replies: Anthropic.Message[]) {
   return { requests, client };
 }
 
-for (const model of ['claude-fable-5-1', 'claude-opus-5-5']) {
+for (const model of ['claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6',
+  'claude-opus-5-7', 'claude-sonnet-6', 'claude-haiku-6', 'claude-fable-6', 'claude-mythos-6']) {
   test(`actual main loop: ${model} replays two native turns, image and downgraded routing`, async () => {
     const mock = claudeMock([claudeMessage(1), claudeMessage(2), claudeMessage(3, 'end_turn')]);
     let display = '';
@@ -235,7 +239,7 @@ for (const model of ['claude-fable-5-1', 'claude-opus-5-5']) {
     for (const request of mock.requests) {
       assert.equal(request.thinking?.type, 'adaptive');
       assert.deepEqual(request.tool_choice, { type: 'auto' });
-      assert.deepEqual(request.output_config, { effort: model.includes('fable') ? 'high' : 'medium' });
+      assert.deepEqual(request.output_config, { effort: /fable|mythos/.test(model) ? 'high' : 'medium' });
       assert.ok(!('temperature' in request));
     }
     assert.deepEqual(mock.requests[2].messages[1].content, claudeMessage(1).content);
@@ -358,6 +362,27 @@ test('Auto applies the planned effort through optional Claude native tool replay
   }
   assert.deepEqual(mock.requests[0].tool_choice,{type:'auto'});
   assert.deepEqual(mock.requests[1].messages[1].content,claudeMessage(1).content);
+});
+
+test('Claude 5.6 presentation requests use adaptive effort even with stale model flags', async () => {
+  for (const model of ['anthropic/claude-opus-5-6', 'claude-sonnet-5-6']) {
+    for (const mode of ['auto', 'off']) {
+      const mock = claudeMock([claudeMessage(1, 'end_turn')]);
+      const api = harness({
+        getAnthropicClient: async () => mock.client,
+        getRequestContext: () => ({ effort: { mode, task: 'prepare a presentation' } }),
+        resolveToolRouting: async () => ({ matches: [{ toolName: 'inspect', forceMode: 'required' }] }),
+      });
+      await api.generateResponseWithTools('system', [], '', 'prepare a presentation', true, [],
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, model);
+      const [request] = mock.requests;
+      assert.equal(request.model, model.replace(/^anthropic\//, ''));
+      assert.equal(request.thinking?.type, 'adaptive');
+      assert.deepEqual(request.output_config, { effort: mode === 'off' ? 'low' : 'high' });
+      assert.deepEqual(request.tool_choice, { type: 'auto' });
+      for (const key of ['temperature', 'top_p', 'top_k']) assert.ok(!(key in request));
+    }
+  }
 });
 
 test('legacy Claude main tool turns still disable thinking', async () => {
@@ -503,10 +528,18 @@ test('direct PDF reports success only with a new matching receipt and emits one 
   }
 });
 
+const verifiedReview = {
+  passed: true, verified: 'render', issues: [], pages: 5, digest: 'a'.repeat(64),
+  checks: { content: 'passed', editability: 'passed', render: 'passed', layout: 'passed', design: 'passed' },
+};
+
 test('PowerPoint corrects pre-write failures once and never repeats uncertain writes', async () => {
   for (const scenario of ['fix', 'uncertain', 'invalid', 'twice', 'draft', 'duplicate']) {
     const mock = responsesMock();
-    for (const output of mock.outputs) output[2].name = 'pptx_gen';
+    for (const [index, output] of mock.outputs.entries()) {
+      output[2].name = 'pptx_gen';
+      output[2].arguments = JSON.stringify({ slides: [{ title: index ? 'Shorter' : 'Original title' }] });
+    }
     if (scenario === 'duplicate')
       mock.outputs[0].push({
         type: 'function_call',
@@ -549,9 +582,10 @@ test('PowerPoint corrects pre-write failures once and never repeats uncertain wr
           review:
             scenario === 'draft'
               ? { verified: 'draft', issues: ['Slide 5 overlaps'] }
-              : { passed: true, verified: 'render' },
+              : verifiedReview,
           document: {
             id: 13,
+            digest: verifiedReview.digest,
             filename: 'trial.pptx',
             fileSize: 201,
             downloadUrl: '/api/documents/13/download',
@@ -613,8 +647,8 @@ test('parallel web requests reserve export and repair slots and retain the first
         return JSON.stringify({ results: [{ url: 'https://example.org/report', content: '1200 orders' }] });
       return JSON.stringify({
         success: true,
-        review: { passed: true, verified: 'render' },
-        document: { id: 1, filename: 'trial.pptx', fileSize: 201, downloadUrl: '/api/documents/1/download' },
+        review: verifiedReview,
+        document: { id: 1, digest: verifiedReview.digest, filename: 'trial.pptx', fileSize: 201, downloadUrl: '/api/documents/1/download' },
       });
     },
   });

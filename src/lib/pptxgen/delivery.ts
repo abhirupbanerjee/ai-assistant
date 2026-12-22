@@ -1,3 +1,4 @@
+import { SlideProblem } from './problem';
 import { readFile } from 'node:fs/promises';
 import { getDb } from '../db/kysely';
 import { addThreadOutput, addWorkspaceOutput, type getThreadContext } from '../db/compat/threads';
@@ -67,6 +68,13 @@ export async function registerDeck(
 
 export type Stage = 'plan' | 'render' | 'write' | 'register';
 export function exportFailure(error: unknown, stage: Stage, requestId: string, hasImages: boolean) {
+  if (error instanceof SlideProblem && (stage === 'plan' || stage === 'render')) {
+    return {
+      success: false, requestId, stage: error.phase, errorCode: error.code,
+      slide: error.slide, affected: error.affected, object: error.field,
+      retryable: !hasImages, error: error.message,
+    };
+  }
   const message = error instanceof Error ? error.message : '';
   const slide = Number(message.match(/\bslide (\d+)\b/i)?.[1]) || undefined;
   const crowded =
@@ -95,7 +103,7 @@ export function exportFailure(error: unknown, stage: Stage, requestId: string, h
               : 'PLAN_FAILED';
   const retryable = !hasImages && ['SLIDE_LAYOUT', 'INVALID_INPUT'].includes(errorCode);
   const count = message.match(/(?:slide limit of |at least )(\d+) (?:pages|slides)/);
-  const reason = count
+  const reason = count && retryable
     ? /at least/.test(message)
       ? 'Supply at least ' + count[1] + ' slides after pagination.'
       : 'Use at most ' + count[1] + ' slides after pagination. Combine metrics or shorten the roadmap.'

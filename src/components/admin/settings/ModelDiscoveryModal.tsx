@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from 'react';
 import { Search, Wrench, Eye, Check, RefreshCw, AlertCircle, Brain, Sparkles, AlertTriangle, ArrowDownUp } from 'lucide-react';
+import type { ClaudeCheck } from '@/lib/services/claude-compatibility';
 import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
@@ -26,6 +27,7 @@ interface PendingChange {
 }
 
 interface DiscoveredModel {
+  compatibility?: ClaudeCheck;
   id: string;
   name: string;
   provider: string;
@@ -41,6 +43,10 @@ interface DiscoveredModel {
   status?: CatalogStatus;
   pendingChanges?: PendingChange[];
   snapshotHash?: string | null;
+}
+
+function canAdd(model: DiscoveredModel) {
+  return !model.isEnabled && (model.provider !== 'anthropic' || model.compatibility?.status === 'passed');
 }
 
 interface DiscoveryResult {
@@ -146,6 +152,18 @@ export default function ModelDiscoveryModal({
       }
 
       setDiscoveryResults(prev => new Map(prev).set(providerId, data));
+      // A refresh can invalidate a selection or change the limits we will save.
+      setSelectedModels(prev => {
+        const next = new Map(prev);
+        const current = new Map<string, DiscoveredModel>((data.models ?? []).map((m: DiscoveredModel) => [m.id, m]));
+        for (const [id, selected] of prev) {
+          if (selected.provider !== providerId) continue;
+          const model = current.get(id);
+          if (!model || !canAdd(model)) next.delete(id);
+          else next.set(id, model);
+        }
+        return next;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to discover models');
     } finally {
@@ -192,6 +210,7 @@ export default function ModelDiscoveryModal({
 
   // Toggle model selection (for new models to add) — stores full model object
   const toggleModel = (model: DiscoveredModel) => {
+    if (!canAdd(model)) return;
     const next = new Map(selectedModels);
     if (next.has(model.id)) {
       next.delete(model.id);
@@ -215,7 +234,7 @@ export default function ModelDiscoveryModal({
   // Select all visible non-enabled models in current provider
   const selectAll = () => {
     const next = new Map(selectedModels);
-    filteredModels.filter(m => !m.isEnabled).forEach(m => next.set(m.id, m));
+    filteredModels.filter(canAdd).forEach(m => next.set(m.id, m));
     setSelectedModels(next);
   };
 
@@ -238,7 +257,8 @@ export default function ModelDiscoveryModal({
 
   // Get output tokens for a model (override or default)
   const getModelOutputTokens = (model: DiscoveredModel): number => {
-    return outputTokenOverrides.get(model.id) ?? model.maxOutputTokens;
+    const tokens = outputTokenOverrides.get(model.id) ?? model.maxOutputTokens;
+    return model.provider === 'anthropic' ? Math.max(1, Math.min(tokens, model.maxOutputTokens)) : tokens;
   };
 
   // Save changes (add new models and remove deselected ones) across all providers
@@ -388,6 +408,15 @@ export default function ModelDiscoveryModal({
         {/* Models List */}
         {!isLoading && discoveryResult?.success && (
           <>
+            {selectedProvider === 'anthropic' && (
+              <div className="flex items-center justify-between gap-3 text-xs text-gray-600">
+                <span>New Claude models must pass Anthropic’s input checks before enabling. No responses are generated.</span>
+                <button type="button" className="shrink-0 text-blue-700 hover:underline"
+                  disabled={isSyncing || isSaving} onClick={() => discoverModels(selectedProvider)}>
+                  Recheck models
+                </button>
+              </div>
+            )}
             {/* Selection controls + Sync button */}
             <div className="flex items-center justify-between text-sm">
               <div className="text-gray-500">
@@ -476,7 +505,7 @@ export default function ModelDiscoveryModal({
                           {groupModels.map(model => (
                             <tr
                               key={model.id}
-                              className={`cursor-pointer ${
+                              className={`${!model.isEnabled && !canAdd(model) ? 'cursor-not-allowed' : 'cursor-pointer'} ${
                                 model.isEnabled && modelsToRemove.has(model.id)
                                   ? 'bg-red-50 hover:bg-red-100'
                                   : model.isEnabled
@@ -490,6 +519,8 @@ export default function ModelDiscoveryModal({
                               <td className="px-4 py-3">
                                 <input
                                   type="checkbox"
+                                  aria-label={model.name}
+                                  disabled={!model.isEnabled && !canAdd(model)}
                                   checked={model.isEnabled ? !modelsToRemove.has(model.id) : selectedModels.has(model.id)}
                                   onChange={() => model.isEnabled ? toggleRemoveModel(model.id) : toggleModel(model)}
                                   onClick={(e) => e.stopPropagation()}
@@ -506,6 +537,13 @@ export default function ModelDiscoveryModal({
                                   )}
                                 </div>
                                 <div className="text-xs text-gray-400">{model.id}</div>
+                                {model.compatibility && (
+                                  <p className={`mt-1 max-w-xs whitespace-normal text-xs ${
+                                    model.compatibility.status === 'passed' ? 'text-green-700' : 'text-amber-800'
+                                  }`}>
+                                    {model.compatibility.status === 'passed' ? 'Input checks passed' : model.compatibility.message}
+                                  </p>
+                                )}
                                 {/* Pending changes diff (self-describing providers only; hidden for Fireworks) */}
                                 {model.pendingChanges && model.pendingChanges.length > 0 && (
                                   <div className="mt-1 space-y-0.5">
@@ -554,7 +592,8 @@ export default function ModelDiscoveryModal({
                                     onChange={(e) => setModelOutputTokens(model.id, parseInt(e.target.value) || 0)}
                                     className="w-20 px-2 py-1 text-xs border rounded focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
                                     min={1}
-                                    max={100000}
+                                    disabled={!canAdd(model)}
+                                    max={model.provider === 'anthropic' ? model.maxOutputTokens : 100000}
                                   />
                                 )}
                               </td>
@@ -609,7 +648,7 @@ export default function ModelDiscoveryModal({
             </Button>
             <Button
               onClick={handleSaveChanges}
-              disabled={(selectedModels.size === 0 && modelsToRemove.size === 0) || isSaving}
+              disabled={(selectedModels.size === 0 && modelsToRemove.size === 0) || isSaving || isLoading || isSyncing}
               loading={isSaving}
             >
               Save Changes

@@ -1,3 +1,4 @@
+import { SlideProblem } from './problem';
 import { capabilities } from './features';
 import { manifest } from './manifest';
 import { conclude } from './policy';
@@ -90,6 +91,7 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
             images.get(key),
           );
       } catch (e) {
+        if (e instanceof SlideProblem) throw e;
         if (e instanceof Error && !e.message.startsWith('Slide '))
           throw Error('Slide ' + (i + 1) + ' · ' + e.message);
         throw e;
@@ -160,7 +162,8 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
   try {
     first = await attempt(false);
   } catch (error) {
-    if (!capabilities.repair || !(error instanceof Error && error.message.includes('needs more room')))
+    if (!capabilities.repair || !(error instanceof Error && (error.message.includes('needs more room') ||
+        (error instanceof SlideProblem && error.phase === 'render' && error.code === 'SLIDE_LAYOUT'))))
       throw error;
     repairs.push('Reflowed crowded text.');
     try {

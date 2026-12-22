@@ -348,6 +348,10 @@ describe('Classification parity — all spec-array model IDs', () => {
   // Test 3: Fireworks alias ↔ transport form equivalence
   test('alias ↔ transport form produce same capabilities', () => {
     const aliasPairs: [string, string][] = [
+      ['fireworks/glm-5p3', 'accounts/fireworks/models/glm-5p3'],
+      ['fireworks/glm-5p3-flash', 'accounts/fireworks/models/glm-5p3-flash'],
+      ['fireworks/minimax-m4', 'accounts/fireworks/models/minimax-m4'],
+      ['fireworks/kimi-k3p1-pro', 'accounts/fireworks/models/kimi-k3p1-pro'],
       ['fireworks/glm-5p2', 'accounts/fireworks/models/glm-5p2'],
       ['fireworks/kimi-k2p6', 'accounts/fireworks/models/kimi-k2p6'],
       ['fireworks/deepseek-v4-flash', 'accounts/fireworks/models/deepseek-v4-flash'],

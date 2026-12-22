@@ -4,6 +4,8 @@
  * Discovers available models from LLM provider APIs (OpenAI, Gemini, Mistral, Ollama)
  */
 
+import { checkClaudeModels, type ClaudeCheck } from './claude-compatibility';
+import { getModelCompatibility } from '../model-compatibility';
 import { getProviderApiKey, getProviderApiBase } from '../db/compat/llm-providers';
 import { getEnabledModel, getDeployedModelIds } from '../db/compat/enabled-models';
 import { isLikelyThinkingCapableModel, isClaudeAdaptiveThinkingModel } from '@/lib/llm-thinking';
@@ -14,6 +16,7 @@ import { applyModelMetadataSpecifications, getKnownModelMetadata } from '../mode
 // ============ Types ============
 
 export interface DiscoveredModel {
+  compatibility?: ClaudeCheck;
   id: string;
   name: string;           // Display name
   provider: string;       // 'openai', 'gemini', 'mistral', 'ollama'
@@ -454,6 +457,8 @@ function isThinkingCapable(modelId: string): boolean {
 function getContextWindow(modelId: string): number | null {
   const known = getKnownModelMetadata(modelId);
   if (known) return known.maxInputTokens;
+  const policy = getModelCompatibility(modelId);
+  if (policy?.useCatalogLimits) return policy.contextWindow;
   // Try exact match first
   if (CONTEXT_WINDOWS[modelId]) {
     return CONTEXT_WINDOWS[modelId];
@@ -737,44 +742,57 @@ async function discoverOllamaCloudModelsWithKey(apiKey: string, apiBase?: string
  * Uses the List Models endpoint: GET /v1/models
  */
 async function discoverAnthropicModels(apiKey: string): Promise<DiscoveredModel[]> {
-  const response = await fetch('https://api.anthropic.com/v1/models?limit=100', {
-    headers: {
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-  });
+  const models: DiscoveredModel[] = [];
+  const cursors = new Set<string>();
+  let cursor = '';
+  do {
+    const url = 'https://api.anthropic.com/v1/models?limit=100' + (cursor ? '&after_id=' + encodeURIComponent(cursor) : '');
+    const response = await fetch(url, {
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: {
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+    });
 
-  if (!response.ok) {
-    throw new Error(`Anthropic API error: ${response.status} ${response.statusText}`);
-  }
+    if (!response.ok) {
+      throw new Error(`Anthropic API error: ${response.status} ${response.statusText}`);
+    }
 
-  const data = await response.json() as {
-    data: Array<{
-      id: string;
-      display_name?: string;
-      max_input_tokens?: number | null;
-      max_tokens?: number | null;
-      capabilities?: {
-        image_input?: { supported?: boolean };
-        thinking?: { supported?: boolean };
-      } | null;
-    }>;
-  };
+    const data = await response.json() as {
+      has_more?: boolean;
+      last_id?: string;
+      data: Array<{
+        id: string;
+        display_name?: string;
+        max_input_tokens?: number | null;
+        max_tokens?: number | null;
+        capabilities?: {
+          image_input?: { supported?: boolean };
+          thinking?: { supported?: boolean };
+        } | null;
+      }>;
+    };
 
-  const filtered = data.data.filter(m => isChatModel(m.id));
-  const models = await Promise.all(filtered.map(async m => applyModelMetadataSpecifications(m.id, {
-    id: m.id,
-    name: generateDisplayName(m.id),
-    provider: 'anthropic',
-    toolCapable: isToolCapable(m.id),
-    visionCapable: m.capabilities?.image_input?.supported ?? isVisionCapable(m.id),
-    thinkingCapable: m.capabilities?.thinking?.supported ?? isThinkingCapable(m.id),
-    parallelToolCapable: isParallelToolCapable(m.id),
-    forcedToolCapable: isForcedToolCapable(m.id),
-    maxInputTokens: validTokenLimit(m.max_input_tokens) ?? getContextWindow(m.id),
-    maxOutputTokens: validTokenLimit(m.max_tokens) ?? getDefaultOutputTokens('anthropic'),
-    isEnabled: !!(await getEnabledModel(m.id)),
-  })));
+    const filtered = data.data.filter(m => isChatModel(m.id));
+    for (const m of filtered) models.push(applyModelMetadataSpecifications(m.id, {
+      id: m.id,
+      name: generateDisplayName(m.id),
+      provider: 'anthropic',
+      toolCapable: isToolCapable(m.id),
+      visionCapable: m.capabilities?.image_input?.supported ?? isVisionCapable(m.id),
+      thinkingCapable: m.capabilities?.thinking?.supported ?? isThinkingCapable(m.id),
+      parallelToolCapable: isParallelToolCapable(m.id),
+      forcedToolCapable: isForcedToolCapable(m.id),
+      maxInputTokens: validTokenLimit(m.max_input_tokens) ?? getContextWindow(m.id),
+      maxOutputTokens: validTokenLimit(m.max_tokens) ?? getModelCompatibility(m.id)?.maxOutputTokens ?? getDefaultOutputTokens('anthropic'),
+      isEnabled: false, // Resolved in the deployment batch below.
+    }));
+    cursor = data.has_more ? data.last_id ?? '' : '';
+    if (data.has_more && (!cursor || cursors.has(cursor))) throw new Error('Incomplete Anthropic model list');
+    if (cursors.size >= 100) throw new Error('Anthropic pagination limit exceeded');
+    cursors.add(cursor);
+  } while (cursor);
   return models.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -1067,8 +1085,9 @@ async function discoverMoonshotModels(apiKey: string): Promise<DiscoveredModel[]
 /**
  * Discover available models from a provider
  */
-export async function discoverModels(provider: string): Promise<DiscoveryResult> {
+export async function discoverModels(provider: string, checkCompatibility = true): Promise<DiscoveryResult> {
   try {
+    let anthropicKey: string | undefined;
     let models: DiscoveredModel[];
 
     switch (provider) {
@@ -1114,6 +1133,7 @@ export async function discoverModels(provider: string): Promise<DiscoveryResult>
           return { success: false, provider, models: [], error: 'API key not configured' };
         }
         models = await discoverAnthropicModels(apiKey);
+        anthropicKey = apiKey;
         break;
       }
 
@@ -1178,6 +1198,12 @@ export async function discoverModels(provider: string): Promise<DiscoveryResult>
     if (models.length > 0) {
       const deployedIds = await getDeployedModelIds(models.map(m => m.id));
       models = models.map(m => ({ ...m, isEnabled: deployedIds.has(m.id) }));
+      if (anthropicKey && checkCompatibility) {
+        const checks = await checkClaudeModels(models.filter(m => !m.isEnabled).map(m => m.id), anthropicKey);
+        for (const model of models) {
+          if (!model.isEnabled) model.compatibility = checks.get(model.id);
+        }
+      }
     }
 
     return { success: true, provider, models: models.map(m => applyModelMetadataSpecifications(m.id, m)) };
@@ -1197,7 +1223,7 @@ export async function testProviderConnection(provider: string): Promise<{
   message: string;
   modelCount?: number;
 }> {
-  const result = await discoverModels(provider);
+  const result = await discoverModels(provider, false);
 
   if (result.success) {
     return {

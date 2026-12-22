@@ -403,7 +403,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ isDefault: true }),
       });
-      if (!res.ok) throw new Error('Failed to set default model');
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Failed to set default model');
       await fetchModels();
       showSuccess('Default model updated');
     } catch (err) {
@@ -420,7 +420,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled }),
       });
-      if (!res.ok) throw new Error('Failed to update model');
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Failed to update model');
       await fetchModels();
       showSuccess(enabled ? 'Model enabled' : 'Model disabled');
     } catch (err) {

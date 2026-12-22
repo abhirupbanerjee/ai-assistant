@@ -57,26 +57,23 @@ export function applyAnthropicRequestPolicy<T extends {
   top_p?: number; top_k?: number; thinking?: Anthropic.ThinkingConfigParam;
   output_config?: Anthropic.OutputConfig; tool_choice?: Anthropic.ToolChoice;
 }>(params: T): T {
+  // The Messages API removed sampling controls. Strip them even for newly
+  // discovered models, before consulting model-specific thinking rules.
+  const result = { ...params };
+  delete result.temperature;
+  delete result.top_p;
+  delete result.top_k;
+
   const policy = getModelCompatibility(params.model);
   if (policy?.reasoningMode !== 'adaptive') {
-    if (!params.thinking || params.thinking.type === 'disabled') return params;
-    const enabled = { ...params };
-    delete enabled.temperature;
-    delete enabled.top_p;
-    delete enabled.top_k;
-    if (enabled.tool_choice?.type === 'any' || enabled.tool_choice?.type === 'tool') {
-      enabled.tool_choice = { type: 'auto' };
+    if (result.thinking && result.thinking.type !== 'disabled' &&
+        (result.tool_choice?.type === 'any' || result.tool_choice?.type === 'tool')) {
+      result.tool_choice = { type: 'auto' };
     }
-    return enabled;
+    return result;
   }
-  const result = { ...params };
   if (!policy.supportsPrefill && result.messages.at(-1)?.role === 'assistant') {
     throw new Error('This Claude model does not support assistant prefills; end the request with a user/tool-result turn');
-  }
-  if (policy.omitSampling) {
-    delete result.temperature;
-    delete result.top_p;
-    delete result.top_k;
   }
   if (policy.alwaysThinking) {
     result.thinking = params.thinking?.type === 'adaptive' ? { ...params.thinking } : { type: 'adaptive' };

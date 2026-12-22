@@ -6,7 +6,7 @@ import { getModelCompatibility, isGpt6GenerationModel, normalizeModelId } from '
 // capability/budget correction as their base tier.
 const METADATA_MODELS = new Set([
   'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',
-  'claude-fable-5-1', 'claude-opus-5-5',
+  'claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6',
 ]);
 
 export interface ModelMetadata {
@@ -43,10 +43,18 @@ export function getKnownModelMetadata(modelId: string): {
   };
 }
 
+// Only apply request restrictions for inferred releases. Keep provider-reported
+// capabilities, limits, and any smaller administrator-selected budgets.
+function applyFamilyRestrictions<T extends ModelMetadata>(modelId: string, metadata: T): T {
+  const policy = getModelCompatibility(modelId);
+  if (!policy?.useCatalogLimits) return metadata;
+  return { ...metadata, forcedToolCapable: policy.supportsForcedToolChoice };
+}
+
 /** Exact compatibility wins over API omissions and LLM-guessed specifications. */
 export function applyModelMetadataSpecifications<T extends ModelMetadata>(modelId: string, metadata: T): T {
   const known = getKnownModelMetadata(modelId);
-  return known ? { ...metadata, ...known } : metadata;
+  return known ? { ...metadata, ...known } : applyFamilyRestrictions(modelId, metadata);
 }
 
 /** Keep valid smaller admin budgets; repair missing/invalid or impossible limits. */
@@ -58,7 +66,7 @@ function correctBudget(value: number | null | undefined, maximum: number): numbe
 /** Read/full-create correction. Never resets pricing, scores, tier, or enablement. */
 export function applyPersistedModelMetadata<T extends ModelMetadata>(modelId: string, metadata: T): T {
   const known = getKnownModelMetadata(modelId);
-  if (!known) return metadata;
+  if (!known) return applyFamilyRestrictions(modelId, metadata);
   return {
     ...metadata,
     ...known,

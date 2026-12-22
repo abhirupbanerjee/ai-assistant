@@ -55,25 +55,8 @@ export function isTemperatureLockedModel(modelId: string): boolean {
 export function isClaudeAdaptiveThinkingModel(modelId: string): boolean {
   if (getModelCompatibility(modelId)?.reasoningMode === 'adaptive') return true;
   const id = normalizeModelId(modelId);
-  return (
-    /^claude-(opus-5|haiku-5-5|mythos-5(?:-[12])?)$/.test(id) ||
-    id.startsWith('claude-opus-4-7') ||
-    id.startsWith('claude-opus-4-8') ||
-    id.startsWith('claude-fable-5') ||
-    id.startsWith('claude-sonnet-4-6') ||
-    id.startsWith('claude-opus-4-6') ||
-    id.startsWith('claude-sonnet-5')
-  );
-}
-
-function isClaudeLegacyThinkingModel(modelId: string): boolean {
-  const id = normalizeModelId(modelId);
-  return (
-    (id.startsWith('claude-opus-4') ||
-     id.startsWith('claude-sonnet-4') ||
-     id.startsWith('claude-haiku-4'))
-    && !isClaudeAdaptiveThinkingModel(modelId)
-  );
+  // Older optional-thinking models are still gated by their saved capabilities.
+  return /^claude-(?:opus-4-[678]|sonnet-4-6|opus-5|sonnet-5(?:-5)?|haiku-5-5|mythos-5|fable-5)(?:-\d{8})?$/.test(id);
 }
 
 export function isTemperatureUnsupportedModel(modelId: string): boolean {
@@ -81,8 +64,8 @@ export function isTemperatureUnsupportedModel(modelId: string): boolean {
   const id = normalizeModelId(modelId);
   // OpenAI o-series does not accept temperature at all.
   // Temperature-locked models (kimi-k2, gpt-5, etc.) also reject custom temps.
-  // Claude adaptive-thinking models (Fable 5, Opus 4.7+) also reject temperature.
-  return isOpenAIOFamilyModel(id) || isTemperatureLockedModel(id) || isClaudeAdaptiveThinkingModel(modelId);
+  // The native Claude transport omits sampling across the provider.
+  return isOpenAIOFamilyModel(id) || isTemperatureLockedModel(id) || id.startsWith('claude-');
 }
 
 export function getEffectiveTemperature(modelId: string, requestedTemperature: number): number {
@@ -94,7 +77,7 @@ export function getEffectiveTemperature(modelId: string, requestedTemperature: n
 
 /**
  * Get the correct temperature value for a model.
- * - O-series models: undefined (strip entirely)
+ * - O-series, Claude and Kimi models: undefined (strip entirely)
  * - Temperature-locked models (kimi-k2, gpt-5, deepseek-reasoner): 1
  * - All others: requestedTemperature
  *
@@ -103,8 +86,8 @@ export function getEffectiveTemperature(modelId: string, requestedTemperature: n
 export function getTemperatureForModel(modelId: string, requestedTemperature: number | undefined): number | undefined {
   if (getModelCompatibility(modelId)?.omitSampling) return undefined;
   const id = normalizeModelId(modelId);
-  if (isOpenAIOFamilyModel(id) || isClaudeAdaptiveThinkingModel(id) || isKimiThinkingModel(id)) {
-    return undefined; // Strip entirely — o-series and Claude adaptive-thinking models reject temperature
+  if (isOpenAIOFamilyModel(id) || id.startsWith('claude-') || isKimiThinkingModel(id)) {
+    return undefined;
   }
   if (isTemperatureLockedModel(id)) {
     return 1; // Temperature-locked models require exactly 1
@@ -234,10 +217,14 @@ export function buildThinkingRequestProfile(options: {
     if (isClaudeAdaptiveThinkingModel(options.modelId)) {
       requestParams.thinking = { type: 'adaptive', display: 'summarized' };
       requestParams.output_config = { effort: compatibility?.defaultEffort ?? 'high' };
-    } else {
+    } else if (/^claude-(?:3-7-|(?:opus|sonnet|haiku)-4(?:-|$))/.test(normalizeModelId(options.modelId))) {
       const maxTokens = Math.max(options.maxTokens ?? 4096, 2048);
       const budgetTokens = Math.max(1024, Math.min(4096, maxTokens - 1024));
       requestParams.thinking = { type: 'enabled', budget_tokens: budgetTokens };
+    }
+    if (!requestParams.thinking) {
+      // Do not synthesize a legacy budget for unknown Claude families.
+      return { capable, enabled: false, defaultEnabled, requestParams, streamFields: [], requiresThinkingStatePreservation: false };
     }
     streamFields.add('thinking');
   } else if (isDeepSeekThinkingModel(options.modelId)) {

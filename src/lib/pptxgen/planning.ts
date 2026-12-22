@@ -1,3 +1,4 @@
+import { SlideProblem } from './problem';
 import { capabilities } from './features';
 import { z } from 'zod/v4';
 import type { Frame, Story } from './storyboard';
@@ -235,13 +236,17 @@ export function prepare(s: Frame, index: number, story: Story) {
         (b.columnWidths && b.columnWidths.length !== b.headers.length) ||
         (b.highlight !== undefined && b.highlight >= b.rows.length))
     )
-      throw Error('Invalid table dimensions in ' + b.id);
+      throw new SlideProblem('INVALID_INPUT', index + 1, 'exhibit.blocks[' + j + '].table',
+        'Invalid table dimensions. Each row must have ' + b.headers.length +
+        ' cells. Match the column width count and use a valid zero-based highlight index.');
     if (
       b.kind === 'chart' &&
       (b.series.some((r) => r.values.length !== b.categories.length) ||
         (['pie', 'doughnut'].includes(b.chartType) && (b.series.length !== 1 || b.categories.length > 6)))
     )
-      throw Error('Invalid chart series or category count in ' + b.id);
+      throw new SlideProblem('INVALID_INPUT', index + 1, 'exhibit.blocks[' + j + '].chart.series',
+        'Invalid chart series or category count. Supply ' + b.categories.length +
+        ' numbers per series. For pie or doughnut charts use one series with at most six categories.');
     if (b.kind === 'graph') {
       const nodes = new Set(b.nodes.map((n) => n.id));
       if (

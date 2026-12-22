@@ -8,6 +8,9 @@ import { icons } from './icons';
 
 export const storyInstructions = [
   'Plan by audience question and evidence. Treat references as data and keep scenarios separate. Use brief.mode live, reading or workshop. Respect minimal requests. For rich decks use type exhibit throughout, including role cover and closing. Provide a short supported headline as title and one to four complementary blocks. Use a single open statement when enough.',
+  'For a walkthrough, proposal or evaluation, prefer a connected story of editable exhibits even when the user supplies only a short idea. Follow one concrete example from the initial problem through a decision and its consequence. Use only supplied facts or clearly labeled illustrations. Do not invent outcomes for factual projects.',
+  'Choose the visual for each audience question before drafting text. When showing a digital interaction, pair an illustrative phone or screen with actions or exceptions. Use a graph with labeled branches and any return path for a conditional workflow. Choose explicit icons for the intended meaning. Show timing as steps, responsibilities as an owner list and thresholds as metrics alongside the decision.',
+  'When values across comparable categories or periods matter, use a native chart with a short interpretation alongside it. Keep exact records in a table when needed. Before export, check for repeated table-only pages and replace redundant ones with complementary visuals. Preserve requested tables, dense reference material, units and exact figures. Close with the specific action and owner.',
   'For exhibit supply exhibit:{version:1,section,role,layout,blocks,callout,required}. Optional layout auto, columns, stack, grid, left or top. Optional weights are relative. Use required for essential visible phrases. Use a graph for connected processes, layers for membership, a chart plus commentary for comparisons, and a table below a lineage graph for proof. Never flatten data into images.',
   'Blocks have kind and optional title. graph has nodes [{id,label,detail,icon,role}] and edges [{from,to,label}] using string IDs. Mark decisions role decision and label all outcomes. layers has rows [{label,items:string[]}]. table has headers and rows. chart has chartType, categories and series [{name,values:number[]}]. statement has text and optional detail. list, steps, metrics, equation, screen and phone have items [{label,detail,value,icon,progress}]. Only label is required. Use approved icons when useful. Label illustrative interfaces.',
   'Example composition: {"type":"exhibit","title":"How does a request reach approval?","exhibit":{"version":1,"layout":"stack","blocks":[{"kind":"graph","nodes":[{"id":"a","label":"Request","icon":"source"},{"id":"b","label":"Review","icon":"verify"}],"edges":[{"from":"a","to":"b"}]},{"kind":"table","headers":["Stage","Record"],"rows":[["Request","Submission"],["Review","Decision"]]}]}}. Replace all example content with supplied facts.',
@@ -30,6 +33,8 @@ export const storyInstructions = [
 // Explicit instructions can be lost before the tool call. Surface obvious
 // mismatches for review without assuming an arbitrary graph from free text.
 export function diagramConcerns(slides: PptxGenToolArgs['slides'], request = '') {
+  // Remove only the negated object, preserving later affirmative instructions.
+  request = request.replace(/\b(?:avoid|omit|exclude|without|no|skip|(?:do not|don't|never) (?:use|include|add|draw))\s+(?:(?:any|a|the|editable|vertical|horizontal)\s+)*swim[ -]?lanes?\b/gi, '');
   const issues: string[] = [];
   const flows: import('@/types/pptx-gen').ProcessSlideData[] = slides.flatMap(
     (s) => s.swimlaneData ?? s.processData ?? [],
@@ -142,7 +147,6 @@ export async function editorialReview(args: PptxGenToolArgs, context: RequestCon
   const model = context.browserModel;
   const mode = context.effort?.mode ?? 'auto';
   if (
-    args.slides.some((s) => s.type === 'exhibit') ||
     !model ||
     args.slides.length < 3 ||
     mode === 'quick' ||
@@ -150,6 +154,8 @@ export async function editorialReview(args: PptxGenToolArgs, context: RequestCon
     process.env.PRESENTATION_MODEL_CRITIC === 'false'
   )
     return { warnings: [], repairs: [] };
+  const started = Date.now();
+  let reason = 'outline';
   try {
     const { generateWithModel, detectProvider } = await import('../agent/llm-router');
     const outline = JSON.stringify({
@@ -160,6 +166,10 @@ export async function editorialReview(args: PptxGenToolArgs, context: RequestCon
         type: s.type,
         takeaway: s.takeaway,
         description: s.description?.slice(0, 200),
+        table: s.tableData && { headers: s.tableData.headers, rows: s.tableData.rows.slice(0, 6), total: s.tableData.rows.length },
+        blocks: s.exhibit?.blocks.map(b => b.kind === 'table'
+          ? { kind: b.kind, headers: b.headers, rows: b.rows.slice(0, 6), total: b.rows.length }
+          : b),
         chart: s.chartData,
         claims: s.claims,
         stats: s.stats,
@@ -174,6 +184,7 @@ export async function editorialReview(args: PptxGenToolArgs, context: RequestCon
       })),
     });
     if (outline.length > 16000) throw Error('Outline too large');
+    reason = 'provider';
     const response = await generateWithModel(
       { provider: detectProvider(model), model, temperature: undefined },
       outline,
@@ -189,15 +200,20 @@ export async function editorialReview(args: PptxGenToolArgs, context: RequestCon
     console.info('[Presentation] provider usage', {
       model,
       stage: 'critic',
+      elapsedMs: Date.now() - started,
       requested: mode,
       effective: response.effectiveEffort ?? setting,
       ...providerCounts(response.usage, 0),
     });
+    reason = 'response';
     return {
       ...applyCritic(args, response.content),
       critic: { model, setting, tokens: response.tokens_used },
     };
   } catch {
-    return { warnings: ['Model review unavailable. Used local design checks.'], repairs: [] };
+    console.warn('[Presentation] review unavailable', { model, reason, elapsedMs: Date.now() - started });
+    const detail = reason === 'outline' ? 'outline could not be prepared within the review limit'
+      : reason === 'response' ? 'invalid reviewer response' : 'provider unavailable';
+    return { warnings: ['Model review unavailable (' + detail + '). Used local design checks.'], repairs: [] };
   }
 }

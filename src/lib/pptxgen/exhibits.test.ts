@@ -223,3 +223,40 @@ test('server rollback controls respect dependencies and keep draft checks indepe
   );
   assert.throws(() => presentationFeatures({ PRESENTATION_RENDER_REVIEW: 'maybe' }), /true or false/);
 });
+
+test('ordinary tables keep unique object IDs, notes and navigation without any diagram', async () => {
+  const slides = [3, 5].map((count, index): Frame => ({
+    type: 'table',
+    title: 'Stock by location',
+    description: 'Count each item once.',
+    speakerNotes: 'Check inventory.',
+    jump: { label: 'Other locations', slide: index === 0 ? 2 : 1 },
+    tableData: {
+      headers: ['Location', 'Stock'],
+      rows: Array.from({ length: count }, (_, i) => ['Location ' + i, String(i)]),
+    },
+  }));
+  const result = await generate(...slides);
+  const zip = openPackage(result.buffer);
+  for (const i of [1, 2]) {
+    const path = 'ppt/slides/slide' + i + '.xml';
+    const xml = zip.readAsText(path);
+    const ids = [...xml.matchAll(/<p:cNvPr\b[^>]*\bid="(\d+)"/g)].map((m) => m[1]);
+    assert.ok(ids.length > 5);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.match(xml, /<a:tbl>/);
+    assert.match(xml, /hlinksldjump/);
+    assert.match(zip.readAsText('ppt/notesSlides/notesSlide' + i + '.xml'), /Check inventory/);
+    assert.ok(zip.readAsText('ppt/slides/_rels/slide' + i + '.xml.rels').includes('Target="slide' + (3 - i) + '.xml"'));
+  }
+  const path = 'ppt/slides/slide2.xml';
+  const broken = zip.readAsText(path).replace(/<p:cNvPr id="\d+" name="Evidence table"/, '<p:cNvPr id="1" name="Evidence table"');
+  zip.updateFile(path, Buffer.from(broken));
+  const review = await critique(zip.toBuffer(), result.plan.pages);
+  assert.ok(review.issues.some((v) => /Slide 2 .*duplicate shape ID/.test(v)));
+});
+
+test('verb phrases for issuing a document do not suggest a warning icon', () => {
+  assert.equal(concept('Issue new certificate'), undefined);
+  assert.equal(concept('Report an issue'), 'alert');
+});

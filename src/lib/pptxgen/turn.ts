@@ -9,13 +9,72 @@ export const researchTool = (name: string) =>
 // Reserve space for the export and one repair, including concurrent tool batches.
 export const deckResearchLimit = (total: number) => Math.min(8, Math.max(0, total - 2));
 
+export function illustrativeOnly(task: string) {
+  return /\b(fictional|imaginary|made[- ]up)\b/i.test(task) &&
+    /\b(illustrative|synthetic|simulated|hypothetical|invented|mock)\b/i.test(task) &&
+    !/https?:|\b(real|actual|current|latest|published|research|sources?|citations?|cite|search|browse|web|online|benchmark|verify|look up|compare with|based on)\b/i.test(task);
+}
+
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
+}
+
+function preservesFigures(original: unknown, corrected: unknown) {
+  // Geometry, links to other slides and schema versions are not business data.
+  const figures = (slide: unknown): string[] => {
+    const copy = JSON.stringify(slide, (key, value) =>
+      ['columnWidths', 'weights', 'highlight', 'version', 'jump', 'slide', 'id'].includes(key) ? undefined : value);
+    return copy?.match(/https?:[^"\s]+|[$£€]?[-+]?\d+(?:[.,]\d+)*%?/g) ?? [];
+  };
+  const counts = new Map<string, number>();
+  for (const value of figures(corrected)) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return figures(original).every(value => {
+    const remaining = counts.get(value) ?? 0;
+    counts.set(value, remaining - 1);
+    return remaining > 0;
+  });
+}
+
+// Compare authored slides, never the renderer's paginated or edited copy.
 export function deckResearch() {
+  let correction: { prior: Record<string, unknown>, affected: number[], requestId: string, layout: boolean } | undefined;
+  async function exportDeck(raw: string, invoke: (args: string) => Promise<string>) {
+    const args = JSON.parse(raw);
+    if (correction) {
+      const { prior, affected, requestId, layout } = correction;
+      const before = prior.slides;
+      const after = args.slides;
+      const changed = (key: string) => canonical(prior[key]) !== canonical(args[key]);
+      const invalid = canonical(prior) === canonical(args) ||
+        (layout && (changed('evidenceMap') || changed('decisionData'))) ||
+        (affected.length && Array.isArray(before) && (!Array.isArray(after) || before.length !== after.length ||
+          before.some((slide, i) => {
+            if (!affected.includes(i + 1)) return canonical(slide) !== canonical(after[i]);
+            if (!layout) return false;
+            return !preservesFigures(slide, after[i]);
+          })));
+      if (invalid) return JSON.stringify({ success: false, requestId, stage: 'plan', retryable: false,
+        errorCode: 'REPAIR_REJECTED', error: 'The correction repeated the failed deck or changed protected slides or evidence. No new file was written.' });
+    }
+    const result = await invoke(raw);
+    try {
+      const failure = JSON.parse(result);
+      if (failure?.success === false && failure.retryable && typeof failure.requestId === 'string' &&
+          ['plan', 'render'].includes(failure.stage) && ['SLIDE_LAYOUT', 'INVALID_INPUT'].includes(failure.errorCode)) {
+        correction = { prior: args, requestId: failure.requestId, layout: failure.errorCode === 'SLIDE_LAYOUT',
+          affected: Array.isArray(failure.affected) ? failure.affected : failure.slide ? [failure.slide] : [] };
+      }
+    } catch { /* The caller treats a missing receipt as terminal. */ }
+    return result;
+  }
   const seen = new Set<string>();
   const extracts = new Set<string>();
   const requests = new Map<string, Promise<string>>();
   let calls = 0,
     reused = 0;
   async function run(name: string, raw: string, invoke: (args: string) => Promise<string>) {
+    if (name === 'pptx_gen') return exportDeck(raw, invoke);
     if (!researchTool(name)) return invoke(raw);
     let args;
     try {
@@ -133,7 +192,7 @@ export function deckResearch() {
       throw e;
     }
   }
-  return { run, stats: () => ({ calls, reused }) };
+  return { run, illustrativeOnly, stats: () => ({ calls, reused }) };
 }
 
 export function providerCounts(raw: unknown, reported: number) {

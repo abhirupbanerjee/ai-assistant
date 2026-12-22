@@ -1,3 +1,4 @@
+import { planFailure } from './problem';
 import { reference, slideSource } from './evidence';
 import { z } from 'zod';
 import type { Frame, Story } from './storyboard';
@@ -88,7 +89,9 @@ export function reviewDecision(story: Story, pages: Frame[]) {
   const issues: string[] = [],
     warnings: string[] = [];
   const seen = new Map<string, number>();
-  const d = story.decisionData ? decisionSchema.parse(story.decisionData) : undefined;
+  const decision = decisionSchema.optional().safeParse(story.decisionData);
+  if (!decision.success) throw planFailure(decision.error, undefined, 'decisionData');
+  const d = decision.data;
   const content = pages.map((p) =>
     [
       p.title,
@@ -111,11 +114,36 @@ export function reviewDecision(story: Story, pages: Frame[]) {
                   ? b.rows.flatMap((r) => [r.label, ...r.items])
                   : b.items.flatMap((i) => [i.label, i.detail, i.value])),
       ]) ?? []),
-      ...(p.stats ?? []).flatMap((v) => [v.label, v.value]),
+      ...(p.stats ?? []).flatMap((v) => [v.label, v.value, v.caption]),
     ]
       .filter(Boolean)
       .join(' '),
   );
+  const copy = content.map((text, i) => [text, pages[i].speakerNotes].join(' '));
+  const caps = new Set<number>();
+  for (const text of copy) {
+    const match = text.match(/\b(?:cap|limit|maximum|max)\b[^.\n]{0,35}?\bdiscounts?\b[^\d.\n]{0,14}(\d+(?:\.\d+)?)\s*%/i);
+    if (match && Number(match[1]) <= 100) caps.add(Number(match[1]));
+  }
+  for (const [index, page] of pages.entries()) {
+    if (/\b(?:revenue|sales|income)\s+(?:per trial|for the (?:whole )?trial)\b\s*[:.–—-]?\s*average (?:across|per|over)\b/i.test(copy[index]))
+      issues.push('Clarify the trial total versus the per-event average on slide ' + (index + 1) + '.');
+    if (caps.size !== 1) continue;
+    const [limit] = caps;
+    const charts = [page.chartData, ...(page.exhibit?.blocks ?? []).flatMap(b => b.kind === 'chart' ? [b] : [])];
+    for (const chart of charts) {
+      if (!chart || chart.categories.length !== 2) continue;
+      const full = chart.categories.findIndex(c => /^(full|list|regular|original) price$/i.test(c.trim()));
+      if (full < 0 || !/\b(?:price|offer|discounted)\b/i.test(chart.categories[1 - full])) continue;
+      for (const series of chart.series) {
+        const base = series.values[full], price = series.values[1 - full];
+        if (base > 0 && price >= 0 && (base - price) * 100 > limit * base + 1e-8)
+          issues.push('Pricing on slide ' + (index + 1) + ' implies a ' +
+            ((base - price) * 100 / base).toFixed(2) + '% discount above the ' + limit +
+            '% cap. Check the offer and the applicable policy.');
+      }
+    }
+  }
   const narrative = content.join(' ');
   const decisionBrief = d || story.brief?.purpose === 'pitch';
   if (decisionBrief) {
@@ -211,11 +239,9 @@ export function reviewDecision(story: Story, pages: Frame[]) {
   for (const [index, p] of pages.entries()) {
     const at = 'Page ' + (index + 1) + ' · ';
     const source = slideSource(p);
-    const claims = z
-      .array(claimSchema)
-      .max(60)
-      .parse(p.claims ?? []);
-    for (const claim of claims) {
+    const claims = z.array(claimSchema).max(60).safeParse(p.claims ?? []);
+    if (!claims.success) throw planFailure(claims.error, (p.sourceIndex ?? index) + 1, 'claims');
+    for (const claim of claims.data) {
       const id = [claim.label, claim.unit, claim.period, claim.status].join('|').toLowerCase();
       const prefix = at + claim.label + ' · ';
       if (claim.status === 'unknown') {

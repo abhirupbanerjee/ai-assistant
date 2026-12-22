@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import * as claudeChecks from './services/claude-compatibility';
 
 // Deliberately dynamic at the test-only module boundary.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -26,7 +27,8 @@ const compatibility = load('./model-compatibility.ts');
 const metadata = load('./model-metadata-compatibility.ts', { './model-compatibility': compatibility });
 const effort = load('./effort.ts', { './model-compatibility': compatibility });
 const thinking = load('./llm-thinking.ts', { './model-compatibility': compatibility, './effort': effort });
-const ids = ['gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'claude-fable-5-1', 'claude-opus-5-5'];
+const ids = ['gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'claude-fable-5-1', 'claude-opus-5-5',
+  'claude-opus-5-6', 'claude-sonnet-5-6'];
 const stale = { toolCapable: false, visionCapable: false, parallelToolCapable: false,
   thinkingCapable: false, forcedToolCapable: true, maxInputTokens: 24000, maxOutputTokens: 4096,
   inputCostPer1M: 9.5, enabled: false, capabilityTier: 'swarm_limited', custom: 'keep' };
@@ -68,7 +70,7 @@ test('exact metadata specifications win; persisted budgets and unrelated values 
 
 test('unknown IDs and lookalikes retain their existing metadata without broad family corrections', () => {
   for (const id of ['gpt-6', 'gpt-6-astra-mini', 'gpt-6-sol-2026-09-01', 'gpt-5.6-sol',
-    'claude-fable-5', 'claude-fable-5-10', 'claude-opus-5-50', '__proto__']) {
+    'claude-fable-5', 'claude-fable-5-10-mini', 'claude-opus-5-50-beta', '__proto__']) {
     assert.equal(metadata.getKnownModelMetadata(id), undefined);
     assert.equal(metadata.applyPersistedModelMetadata(id, stale), stale);
     assert.equal(metadata.applyModelMetadataSpecifications(id, stale), stale);
@@ -76,18 +78,23 @@ test('unknown IDs and lookalikes retain their existing metadata without broad fa
   }
 });
 
-function discovery(apiModels: unknown[]) {
+function discovery(apiModels: unknown[], deployed: string[] = [], nextPage?: unknown[]) {
   const requested: string[] = [];
   const api = load('./services/model-discovery.ts', {
     '../db/compat/llm-providers': { getProviderApiKey: async () => 'offline-fake-key' },
-    '../db/compat/enabled-models': { getEnabledModel: async () => null, getDeployedModelIds: async () => new Set() },
+    '../db/compat/enabled-models': { getEnabledModel: async () => null, getDeployedModelIds: async () => new Set(deployed) },
     '@/lib/llm-thinking': thinking,
+    '../model-compatibility': compatibility,
+    './claude-compatibility': claudeChecks,
     '../llm-utils': { generateDisplayName: (id: string) => id },
     '../moonshot-config': {},
     '../model-metadata-compatibility': metadata,
   }, { fetch: async (url: string) => {
     requested.push(url);
-    return { ok: true, json: async () => ({ data: apiModels }) };
+    const first = !url.includes('after_id=');
+    return { ok: true, json: async () => ({
+      data: first ? apiModels : nextPage, has_more: first && !!nextPage, last_id: 'cursor',
+    }) };
   } });
   return { api, requested };
 }
@@ -106,7 +113,8 @@ test('mocked OpenAI discovery exposes exact GPT6 tools, vision, thinking, parall
   assert.equal(api.getContextWindow('gpt-6-astra-mini'), null);
 });
 
-test('Anthropic API metadata is consumed including explicit false; exact hard restrictions win', async () => {
+test('Anthropic API metadata is consumed including explicit false; exact hard restrictions win', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ input_tokens: 1 }));
   const { api } = discovery([
     { id: 'claude-future-test', max_input_tokens: 777777, max_tokens: 55555,
       capabilities: { image_input: { supported: false }, thinking: { supported: false } } },
@@ -184,7 +192,7 @@ test('versioned correction patches BOTH stores, preserves smaller budgets/extens
   const mem = memoryDb({ enabled_models: [...legacy, untouched], model_catalog: [...catalog, nonLLM] });
   const migration = load('./db/compat/model-metadata-migration.ts', { '../../model-metadata-compatibility': metadata });
   await migration.correctPersistedModelMetadata(mem.db);
-  assert.equal(mem.writes.length, 10);
+  assert.equal(mem.writes.length, ids.length * 2);
   assert.equal(legacy[0].max_input_tokens, 1050000);
   assert.equal(legacy[1].max_output_tokens, 128000);
   for (const row of [...legacy, ...catalog]) {
@@ -209,14 +217,14 @@ test('versioned correction patches BOTH stores, preserves smaller budgets/extens
   assert.deepEqual(untouched, { id: 'gpt-6-astra-mini', max_output_tokens: null, thinking_capable: 0 });
   assert.deepEqual(nonLLM.capabilities, { custom: true });
   await migration.correctPersistedModelMetadata(mem.db);
-  assert.equal(mem.writes.length, 10, 'second application does not rewrite timestamps or rows');
+  assert.equal(mem.writes.length, ids.length * 2, 'second application does not rewrite timestamps or rows');
 });
 
 function enabledModels(catalogReads: boolean, row: Dynamic) {
   const mem = memoryDb({ enabled_models: [row] });
   const api = load('./db/compat/enabled-models.ts', {
     '../kysely': { getDb: async () => mem.db, sql: () => ({ execute: async () => ({ rows: [row] }) }) },
-    './llm-providers': {}, '../../model-metadata-compatibility': metadata,
+    './llm-providers': {}, '../../model-metadata-compatibility': metadata, '../../services/claude-compatibility': {},
   }, { process: { env: { MODEL_CATALOG_READS: catalogReads ? 'on' : 'off' } } });
   return api;
 }
@@ -289,7 +297,7 @@ test('actual partial updates mirror restrictions into both stores and preserve o
           return { execute: async () => ({ rows: [catalog] }) };
         },
       },
-      './llm-providers': {}, '../../model-metadata-compatibility': metadata,
+      './llm-providers': {}, '../../model-metadata-compatibility': metadata, '../../services/claude-compatibility': {},
     }, { process: { env: { MODEL_CATALOG_READS: catalogReads ? 'on' : 'off' } } });
     await api.updateEnabledModel(id, { displayName: 'admin label', thinkingCapable: false, forcedToolCapable: true });
     assert.equal(legacy.thinking_capable, 1);
@@ -347,4 +355,57 @@ test('new correction is registered after catalog seed through transactional vers
   assert.equal(transactions, 2, 'the marker check is protected by a transaction on every call');
   assert.deepEqual(events, ['lock', 'check', 'lock', 'check']);
   assert.equal(corrections, 1);
+});
+
+test('discovery checks undeployed Claude models across pages, keeps failed rows and honors provider limits', async t => {
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const { model } = JSON.parse(String(init.body));
+    calls.push(model);
+    return model === 'claude-opus-6' ? Response.json({}, { status: 400 }) : Response.json({ input_tokens: 7 });
+  });
+  const { api, requested } = discovery([{ id: 'claude-opus-5-6' }, { id: 'claude-opus-6' }],
+    ['claude-opus-5-6'], [{ id: 'claude-sonnet-6', max_tokens: 55000, max_input_tokens: 600000,
+      capabilities: { image_input: { supported: false } } }]);
+  const result = await api.discoverModels('anthropic');
+  assert.equal(result.success, true);
+  assert.equal(result.models.length, 3);
+  assert.match(requested[1], /after_id=cursor/);
+  const find = (id: string) => result.models.find((m: Dynamic) => m.id === id);
+  assert.equal(find('claude-opus-5-6').isEnabled, true);
+  assert.equal(find('claude-opus-5-6').compatibility, undefined);
+  assert.equal(find('claude-opus-6').compatibility.status, 'rejected');
+  const sonnet = find('claude-sonnet-6');
+  assert.equal(sonnet.compatibility.status, 'passed');
+  assert.equal(sonnet.maxOutputTokens, 55000);
+  assert.equal(sonnet.maxInputTokens, 600000);
+  assert.equal(sonnet.forcedToolCapable, false);
+  assert.equal(sonnet.visionCapable, false);
+  assert.deepEqual(new Set(calls), new Set(['claude-sonnet-6','claude-opus-6']));
+  calls.length = 0;
+  await api.testProviderConnection('anthropic');
+  assert.equal(calls.length, 0);
+});
+
+test('failed checks stop batch, direct and reactivation writes before a transaction in either database view', async t => {
+  const id = 'claude-opus-6';
+  const model = { id, providerId: 'anthropic', displayName: 'Opus' };
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}, { status: 422 }));
+  for (const catalog of ['off','on']) {
+    const mem = memoryDb({ enabled_models: [{ id, provider_id: 'anthropic', enabled: 0 }] });
+    const api = load('./db/compat/enabled-models.ts', {
+      '../kysely': {
+        getDb: async () => mem.db, transaction: () => assert.fail('unexpected transaction'),
+        sql: () => ({ execute: async () => ({ rows: [{ mc_id: id, mc_provider_id: 'anthropic', od_enabled: false }] }) }),
+      },
+      './llm-providers': { getProviderApiKey: async () => 'fixture', getProvider: () => assert.fail('unexpected upsert') },
+      '../../model-metadata-compatibility': metadata, '../../services/claude-compatibility': claudeChecks,
+    }, { process: { env: { MODEL_CATALOG_READS: catalog } } });
+    await assert.rejects(api.createEnabledModelsBatch([{ id: 'gpt-6-sol', providerId: 'openai' }, model]), claudeChecks.ClaudeCompatibilityError);
+    await assert.rejects(api.createEnabledModel(model), claudeChecks.ClaudeCompatibilityError);
+    await assert.rejects(api.enableModel(id), claudeChecks.ClaudeCompatibilityError);
+    await assert.rejects(api.setDefaultModel(id), claudeChecks.ClaudeCompatibilityError);
+    assert.deepEqual(mem.writes, []);
+  }
+  assert.equal(fetch.mock.callCount(), 8);
 });

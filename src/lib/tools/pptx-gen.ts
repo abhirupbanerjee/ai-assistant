@@ -1,3 +1,6 @@
+import Ajv, { type ValidateFunction } from 'ajv';
+import { SlideProblem } from '../pptxgen/problem';
+import { storyboard } from '../pptxgen/storyboard';
 import { exhibitSchema, evidenceSchema, toolSchema } from '../pptxgen/planning';
 import { slideBounds } from '../pptxgen/constraints';
 import {randomUUID} from 'node:crypto';
@@ -208,6 +211,28 @@ const workflowSchema = {
   },
   required: ['steps'],
 };
+
+let validateArguments: ValidateFunction | undefined;
+
+// Check the same schema we advertise. Leave discriminated exhibit validation
+// to Zod so a missing steps label is not reported as a missing chart property.
+export function validatePresentationArguments(args: unknown) {
+  if (!validateArguments) {
+    const schema = structuredClone(pptxGenTool.definition!.function.parameters!);
+    const properties = schema.properties as { slides: { items: { properties: Record<string, unknown> } } };
+    delete properties.slides.items.properties.exhibit;
+    validateArguments = new Ajv({ strict: false, ownProperties: true }).compile(schema);
+  }
+  if (validateArguments(args)) return;
+  const issue = validateArguments.errors![0];
+  const path = issue.instancePath.split('/').slice(1);
+  const slide = path[0] === 'slides' && path.length > 1 ? Number(path[1]) + 1 : undefined;
+  if (slide) path.splice(0, 2);
+  if (issue.keyword === 'required') path.push(issue.params.missingProperty);
+  const field = path.map(v => /^\d+$/.test(v) ? '[' + v + ']' : '.' + v).join('').replace(/^\./, '');
+  throw new SlideProblem('INVALID_INPUT', slide, field || 'presentation',
+    'Check the ' + issue.keyword + ' constraint in the PowerPoint tool schema.');
+}
 
 export const pptxGenTool: ToolDefinition = {
   name: 'pptx_gen',
@@ -647,7 +672,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       const maxImageSlides = config.maxImageSlides ?? PPTX_GEN_DEFAULTS.maxImageSlides;
 
       // Step 2: Validate inputs
-      if (!args.title?.trim() || !args.slides || args.slides.length === 0) {
+      validatePresentationArguments(args);
+      if (typeof args?.title !== 'string' || !args.title.trim() || !args.slides || args.slides.length === 0) {
         return JSON.stringify({
           success: false,stage,requestId,
           error: 'A deck title and at least one slide are required.',retryable:true,
@@ -656,7 +682,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       }
 
       // Reject partial tool calls. Dropping a page invalidates both the narrative and slide links.
-      if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || !s.type || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
+      if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || typeof s.type !== 'string' || !s.type || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
         return JSON.stringify({success:false,stage,requestId,retryable:true,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
@@ -672,7 +698,7 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       // Validate image slide limit
       if(args.slides.some(s=>s.type==='exhibit')&&args.slides.some(s=>s.type==='image')){
-        return JSON.stringify({success:false,error:'Exhibit decks use local objects. Replace generated images with editable blocks.'})
+        return JSON.stringify({success:false,stage,requestId,retryable:true,errorCode:'INVALID_INPUT',error:'Exhibit decks use local objects. Replace generated images with editable blocks.'})
       }
       const imageSlides = args.slides.filter((s) => s.type === 'image');
       if (imageSlides.length > maxImageSlides) {
@@ -760,6 +786,8 @@ For image slides, provide an imagePrompt describing the visual.`,
         `[PptxGen] Generating presentation with ${slidesToProcess.length} slide(s)`
       );
 
+      // Check pagination and exhibit data before any paid model review.
+      storyboard({ ...args, slides: slidesToProcess, request, maxSlides });
       const diagramIssues = diagramConcerns(slidesToProcess, request);
       const editorial = await editorialReview({...args,slides:slidesToProcess},context);
       const logo=config.branding?.enabled && config.branding.logoUrl;

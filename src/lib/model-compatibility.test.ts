@@ -17,6 +17,8 @@ const MODELS = [
   ['gpt-6-luna', false, 'medium', 'effort'],
   ['claude-fable-5-1', true, 'high', 'adaptive'],
   ['claude-opus-5-5', true, 'medium', 'adaptive'],
+  ['claude-opus-5-6', true, 'medium', 'adaptive'],
+  ['claude-sonnet-5-6', true, 'medium', 'adaptive'],
 ] as const;
 
 for (const [model, mandatory, effort, mode] of MODELS) {
@@ -28,10 +30,8 @@ for (const [model, mandatory, effort, mode] of MODELS) {
       omitSampling: true,
       alwaysThinking: mandatory,
       defaultEffort: effort,
-      allowedEfforts: model === 'claude-opus-5-5' ? ['low', 'medium', 'high', 'xhigh', 'max']
-        : adaptive ? ['low', 'medium', 'high', 'xhigh', 'max']
-        : mandatory ? ['low', 'medium', 'high', 'xhigh', 'max']
-          : ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+      allowedEfforts: mandatory ? ['low', 'medium', 'high', 'xhigh', 'max']
+        : ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
       reasoningMode: mode,
       toolEndpoint: adaptive ? 'messages' : 'responses',
       supportsPrefill: false,
@@ -91,17 +91,17 @@ for (const [model, mandatory, effort, mode] of MODELS) {
   });
 }
 
-test('compatibility only overrides exact IDs, not unknown families, suffixes, or object keys', () => {
+test('unknown families, malformed versions, suffixes and object keys are not inferred', () => {
   for (const model of [
     '', 'gpt-6', 'gpt-6-astra-mini', 'gpt-6-astra-2026-09-01', 'gpt-6-sol-pro',
-    'gpt-6-luna-preview', 'claude-fable-5', 'claude-fable-5-10', 'claude-opus-5',
-    'claude-opus-5-50', 'claude-opus-5-5-latest', 'gpt-5.6', 'toString', '__proto__', 'constructor',
+    'gpt-6-luna-preview', 'claude-fable-5', 'claude-fable-5-01', 'claude-opus-5',
+    'claude-opus-5-50-beta', 'claude-opus-5-5-latest', 'gpt-5.6', 'toString', '__proto__', 'constructor',
   ]) {
     assert.equal(getModelCompatibility(model), undefined, model);
     assert.equal(getModelCompatibility(`provider/${model}`), undefined, model);
   }
   assert.equal(isLikelyThinkingCapableModel('gpt-6-astra-mini'), false);
-  assert.equal(isClaudeAdaptiveThinkingModel('claude-opus-5-50'), false);
+  assert.equal(isClaudeAdaptiveThinkingModel('claude-opus-5-50-beta'), false);
 });
 
 test('GPT-6 point releases resolve the generation family; lookalikes stay unresolved', () => {

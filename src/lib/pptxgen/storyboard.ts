@@ -1,9 +1,11 @@
+import { illustrativeOnly } from './turn';
+import { SlideProblem, planFailure } from './problem';
 import { prepare, validateInventory, type Evidence } from './planning';
 import { architectureIssues } from './architecture';
 import { hasSources, missingReleases } from './evidence';
 import { slideBounds, planAgenda } from './constraints';
 import { chooseIcons, reviewDecision, type Decision } from './decision';
-import { fit, fontFor, lines, headerExtra } from './measure';
+import { fit, fontFor, lines, headerExtra, tableWidths } from './measure';
 export { fit, fontFor, lines } from './measure';
 import { diagramPages, type Diagram } from './diagram';
 import type { PresentationBrief, SlideDefinition } from '@/types/pptx-gen';
@@ -54,19 +56,26 @@ function tables(slide: Frame, font: string, compact: boolean) {
   const table = slide.tableData!;
   if (!table.headers.length || !table.rows.length || table.rows.length > 2000 || table.headers.length > 16)
     throw Error('Provide a complete, readable table with 1–16 columns.');
-  const col = widths(slide);
-  const height = (row: string[], header = false) => {
-    if (row.length !== col.length) throw Error('Table cells do not match the header count.');
-    return Math.max(
-      ...row.map((cell, i) => {
-        const chunks = lines(String(cell), font, header ? 12 : 11, col[i] - 0.18, header || i === 0);
-        if (!chunks) throw Error('Widen column ' + (i + 1) + ' or shorten its longest word.');
-        return Math.max(0.4, chunks.length * 0.22 + 0.17);
-      }),
-    );
-  };
-  const head = height(table.headers, true);
+  const data = [table.headers, ...table.rows];
+  if (data.some(row => !Array.isArray(row) || row.length !== table.headers.length))
+    throw Error('Table cells do not match the header count.');
   const budget = (slide.description ? 2.84 : 3.39) - headerExtra(slide.title, font) - (compact ? 0.32 : 0);
+  const size = (i: number) => i ? 11 : 12;
+  const bold = (i: number, j: number) => !i || !j;
+  const measure = (col: number[]) => data.map((row, i) => Math.max(0.4, ...row.map((cell, j) => {
+    const parts = lines(String(cell), font, size(i), col[j] - 0.18, bold(i, j));
+    return parts ? parts.length * 0.22 + 0.17 : Infinity;
+  })));
+  const total = (values: number[]) => values.reduce((a, b) => a + b);
+  let col = widths(slide), measured = measure(col);
+  if (total(measured) > budget) {
+    for (const candidate of tableWidths(data, font, 9, 0.18, size, bold)) {
+      const next = measure(candidate);
+      if (total(next) < total(measured)) { col = candidate; measured = next; }
+      if (total(measured) <= budget) break;
+    }
+  }
+  const head = measured[0];
   const pages: Frame[] = [];
   let rows: string[][] = [],
     heights = [head],
@@ -74,17 +83,20 @@ function tables(slide: Frame, font: string, compact: boolean) {
   function flush() {
     pages.push({
       ...slide,
-      tableData: { ...table, rows },
+      tableData: { ...table, columnWidths: col, rows },
       rowHeights: heights.map((h) => h + Math.min(0.22, Math.max(0, (budget - used) / heights.length))),
     });
     heights = [head];
     rows = [];
     used = head;
   }
-  for (const row of table.rows) {
-    const h = height(row);
+  for (const [index, row] of table.rows.entries()) {
+    const h = measured[index + 1];
     if (head + h > budget)
-      throw Error('One table row needs a wider layout. Split the row or reduce the number of columns.');
+      throw new SlideProblem('SLIDE_LAYOUT', (slide.sourceIndex ?? 0) + 1, 'table.rows[' + index + ']',
+        'Table has ' + col.length + ' columns and ' + budget.toFixed(2) + ' inches of height. ' +
+        (Number.isFinite(head + h) ? 'Header and row need ' + (head + h).toFixed(2) + ' inches.' : 'Break long words.') +
+        ' Shorten labels or move explanatory text to notes. Preserve all values.');
     if (used + h > budget) flush();
     rows.push(row.map(String));
     heights.push(h);
@@ -231,7 +243,7 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
 }
 
 export function storyboard(story: Story, compact = false) {
-  story = { ...story, evidenceMap: validateInventory(story) };
+  try { story = { ...story, evidenceMap: validateInventory(story) }; } catch (e) { throw planFailure(e); }
   const bounds = slideBounds(story.request ?? '', story.maxSlides);
   if (bounds.min > bounds.max)
     throw Error('Invalid slide count. The requested minimum exceeds the slide limit.');
@@ -242,14 +254,18 @@ export function storyboard(story: Story, compact = false) {
     final = buildPlan(story, compact, 2);
     if (final.pages.length < bounds.min) final = buildPlan(story, compact, 1);
   }
-  if (final.pages.length > bounds.max)
-    throw Error(
-      'Readable pagination exceeds the slide limit of ' +
-        bounds.max +
-        ' pages. Reduce the scope or split the deck.',
-    );
+  if (final.pages.length > bounds.max) {
+    const expanded = story.slides.flatMap((_, i) =>
+      final.pages.filter(page => page.sourceIndex === i).length > 1 ? [i + 1] : []);
+    const affected = expanded.map(n => n + ' (' + story.slides[n - 1].type + ')').join(', ');
+    throw new SlideProblem('SLIDE_LAYOUT', expanded[0], 'pagination',
+      'Readable pagination exceeds the slide limit of ' + bounds.max + ' pages. Produced ' + final.pages.length +
+      ' pages.' + (affected ? ' Condense only expanded slides ' + affected + '.' : '') +
+      ' Move explanations to notes, shorten labels and keep every value and source.', 'plan', expanded);
+  }
   if (final.pages.length < bounds.min)
-    throw Error('Invalid slide count. Supply at least ' + bounds.min + ' slides.');
+    throw new SlideProblem('INVALID_INPUT', undefined, 'pagination',
+      'Invalid slide count. Supply at least ' + bounds.min + ' slides.');
   const moved = displaced(final.pages);
   if (moved)
     throw Error(
@@ -273,11 +289,20 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
       (raw.timelineData && raw.type !== 'timeline')
     )
       throw Error('Diagram data does not match the slide layout.');
+    if (raw.tableData && (!Array.isArray(raw.tableData.headers) || !Array.isArray(raw.tableData.rows) ||
+        raw.tableData.headers.some(h => typeof h !== 'string') ||
+        raw.tableData.rows.some(r => !Array.isArray(r) || r.length !== raw.tableData!.headers.length ||
+          r.some(v => typeof v !== 'string' && !Number.isFinite(v)))))
+      throw planFailure(Error('Invalid table dimensions'), i + 1);
+    if (raw.chartData && (!Array.isArray(raw.chartData.categories) || !Array.isArray(raw.chartData.series) ||
+        raw.chartData.categories.some(c => typeof c !== 'string') ||
+        raw.chartData.series.some(r => !Array.isArray(r?.values) || r.values.length !== raw.chartData!.categories.length)))
+      throw planFailure(Error('Invalid chart series'), i + 1);
     const s: Frame = { ...raw, placement: undefined, diagram: undefined, sourceIndex: i };
     try {
       prepare(s, i, story);
     } catch (e) {
-      throw Error('Slide ' + (i + 1) + ' · ' + String(e).slice(0, 700));
+      throw planFailure(e, i + 1);
     }
     if (
       /__preview=|https?:\/\/preview--/i.test(
@@ -321,7 +346,8 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
     try {
       parts = paginate(s, font, compact, pack);
     } catch (err) {
-      throw Error('Slide ' + (i + 1) + ' · ' + (err instanceof Error ? err.message : 'Invalid slide data'));
+      const root = s.type === 'timeline' ? 'timelineData' : s.swimlaneData ? 'swimlaneData' : 'processData';
+      throw planFailure(err, i + 1, root);
     }
     if (parts.length > 1) repairs.push('Split slide ' + (i + 1) + ' across ' + parts.length + ' pages.');
     parts.forEach((p, j) =>
@@ -399,6 +425,8 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
     if (
       ['stats', 'table', 'chart', 'comparison-matrix'].includes(p.type) &&
       !hasSources(p) &&
+      !(illustrativeOnly(story.request ?? '') && /\b(illustrative|fictional|synthetic|hypothetical|simulated)\b/i.test(
+        [p.title, p.description, p.speakerNotes, p.chartData?.series.map(v => v.name).join(' ')].join(' '))) &&
       !p.claims?.length
     )
       warnings.push('Check the source for slide ' + (index + 1) + '.');

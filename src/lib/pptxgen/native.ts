@@ -23,7 +23,7 @@ export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[])
     f.chartData ? [f.chartData] : (f.exhibit?.blocks.filter((b) => b.kind === 'chart') ?? []),
   );
   const zero = charts.some((list) => list.some((c) => c.series.some((s) => s.values.includes(0))));
-  if (!zero && !assets.some((a) => a.length) && !frames.some((f) => f.diagram)) return buffer;
+  let changed = zero;
   const zip = new AdmZip(buffer);
   // PptxGenJS 4 writes numeric zero as an empty <v/> in the embedded
   // workbook. Restore only planned zeros in this writer's active sheet.
@@ -58,29 +58,48 @@ export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[])
         zip.updateFile(workbook, book.toBuffer());
       }),
     );
-  const types = parse(zip, '[Content_Types].xml');
-  const svgType = types.createElementNS(types.documentElement.namespaceURI, 'Default');
-  svgType.setAttribute('Extension', 'svg');
-  svgType.setAttribute('ContentType', 'image/svg+xml');
-  if (!children(types, 'Default').some((e) => e.getAttribute('Extension') === 'svg'))
-    types.documentElement.appendChild(svgType);
-  write(zip, '[Content_Types].xml', types);
+  if (assets.some((list) => list.length)) {
+    const types = parse(zip, '[Content_Types].xml');
+    const svgType = types.createElementNS(types.documentElement.namespaceURI, 'Default');
+    svgType.setAttribute('Extension', 'svg');
+    svgType.setAttribute('ContentType', 'image/svg+xml');
+    if (!children(types, 'Default').some((e) => e.getAttribute('Extension') === 'svg'))
+      types.documentElement.appendChild(svgType);
+    write(zip, '[Content_Types].xml', types);
+  }
   assets.forEach((list, index) => {
     const diagram = frames[index].diagram;
-    if (!list.length && !diagram) return;
     const path = 'ppt/slides/slide' + (index + 1) + '.xml',
       relPath = 'ppt/slides/_rels/slide' + (index + 1) + '.xml.rels';
-    const doc = parse(zip, path),
-      rel = parse(zip, relPath);
+    const doc = parse(zip, path);
+    const tree = children(doc, 'p:spTree')[0];
+    const originals = children(tree, 'p:cNvPr');
+    // PptxGenJS can reuse a table ID for another object on the same slide.
+    // Resolve collisions before assigning groups and binding connectors by name.
+    const idsInUse = new Set<number>();
+    let serial = Math.max(0, ...originals.map((el) => attr(el, 'id'))) + 1;
+    let repaired = false;
+    for (const el of originals) {
+      const id = attr(el, 'id');
+      if (idsInUse.has(id)) {
+        el.setAttribute('id', String(serial++));
+        repaired = true;
+      } else idsInUse.add(id);
+    }
+    if (!list.length && !diagram) {
+      if (repaired) {
+        write(zip, path, doc);
+        changed = true;
+      }
+      return;
+    }
+    changed = true;
+    const rel = parse(zip, relPath);
     function make(ns: string, tag: string, attrs: Record<string, number | string> = {}) {
       const el = doc.createElementNS(ns, tag);
       for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, String(value));
       return el;
     }
-    const tree = children(doc, 'p:spTree')[0];
-    const originals = children(tree, 'p:cNvPr');
-    // PptxGenJS can reuse table and shape IDs on composite slides.
-    if (frames[index].exhibit) originals.forEach((el, i) => el.setAttribute('id', String(i + 1)));
     const registry = new Map<string, Element>();
     for (const el of originals) {
       const name = el.getAttribute('name');
@@ -89,7 +108,6 @@ export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[])
       registry.set(name, el.parentNode!.parentNode as Element);
     }
     const named = (name: string) => registry.get(name);
-    let serial = Math.max(...originals.map((el) => attr(el, 'id'))) + 1;
 
     list.forEach(({ name, svg }, i) => {
       const image = named(name);
@@ -160,5 +178,5 @@ export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[])
     write(zip, path, doc);
     write(zip, relPath, rel);
   });
-  return zip.toBuffer();
+  return changed ? zip.toBuffer() : buffer;
 }

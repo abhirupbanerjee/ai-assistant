@@ -5,7 +5,7 @@ import { icons } from './icons';
 
 type SymbolName = keyof typeof icons;
 const terms: Partial<Record<SymbolName, RegExp>> = {
-  alert: /\b(risk|issue|exception|alert|escalate|warning)\b/i,
+  alert: /\b(risk|issue(?!\s+(?:a|an|the|new|replacement)\b)|exception|alert|escalate|warning)\b/i,
   verify: /\b(verify|approve|approval|check|validate|close|confirm)\b/i,
   deadline: /\b(due|time|date|clock|schedule|deadline)\b/i,
   action: /\b(follow-up|action|respond)\b/i,

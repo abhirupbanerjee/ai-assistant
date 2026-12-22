@@ -13,7 +13,8 @@
  */
 
 import { getDb, sql, transaction } from '../kysely';
-import { getProvider } from './llm-providers';
+import { getProvider, getProviderApiKey } from './llm-providers';
+import { requireClaudeCompatibility } from '../../services/claude-compatibility';
 import { applyPersistedModelMetadata, applyModelMetadataUpdate, getKnownModelMetadata } from '../../model-metadata-compatibility';
 
 /**
@@ -503,6 +504,11 @@ function buildCapabilitiesJson(input: {
  * AND model_catalog + organization_deployment (catalog path).
  */
 export async function createEnabledModel(input: CreateEnabledModelInput): Promise<EnabledModel> {
+  if (input.enabled !== false || input.isDefault) await requireClaudeCompatibility([input], getProviderApiKey);
+  return writeEnabledModel(input);
+}
+
+async function writeEnabledModel(input: CreateEnabledModelInput): Promise<EnabledModel> {
   input = applyPersistedModelMetadata(input.id, input);
   // Validate provider exists
   const provider = await getProvider(input.providerId);
@@ -671,6 +677,8 @@ export async function createEnabledModel(input: CreateEnabledModelInput): Promis
  * Create multiple enabled models in a batch
  */
 export async function createEnabledModelsBatch(inputs: CreateEnabledModelInput[]): Promise<EnabledModel[]> {
+  // Preflight the whole selection before writing even the first non-Claude row.
+  await requireClaudeCompatibility(inputs.filter(m => m.enabled !== false || m.isDefault), getProviderApiKey);
   const results: EnabledModel[] = [];
 
   for (const input of inputs) {
@@ -681,7 +689,7 @@ export async function createEnabledModelsBatch(inputs: CreateEnabledModelInput[]
     // collide with the seeded row (Postgres 23505 on enabled_models_pkey) and
     // fail the whole POST. createEnabledModel now upserts: an existing
     // (seeded-disabled) row is updated in place — enabling the model.
-    results.push(await createEnabledModel(input));
+    results.push(await writeEnabledModel(input));
   }
 
   return results;
@@ -696,6 +704,9 @@ export async function updateEnabledModel(id: string, input: UpdateEnabledModelIn
   input = applyModelMetadataUpdate(id, input);
   const existing = await getEnabledModel(id);
   if (!existing) return null;
+  if ((input.enabled || input.isDefault) && !existing.enabled) {
+    await requireClaudeCompatibility([existing], getProviderApiKey);
+  }
 
   const updateObj: Record<string, unknown> = {};
 
@@ -1167,7 +1178,8 @@ export async function seedModelsFromConfig(models: CreateEnabledModelInput[]): P
 
   for (const model of models) {
     try {
-      await createEnabledModel(model);
+      // Bootstrap restores existing configuration. It must not depend on network access.
+      await writeEnabledModel(model);
     } catch (error) {
       console.warn(`[Enabled Models] Failed to seed model ${model.id}:`, error);
     }
@@ -1219,7 +1231,8 @@ export async function refreshModelCapabilities(modelId: string): Promise<Enabled
     parallelToolCapable: isParallelToolCapable(modelId),
     thinkingCapable: isThinkingCapable(modelId),
     forcedToolCapable: isForcedToolCapable(modelId),
-    maxInputTokens: newTokens ?? model.maxInputTokens ?? undefined,
+    maxInputTokens: model.providerId === 'anthropic' ? model.maxInputTokens ?? newTokens ?? undefined
+      : newTokens ?? model.maxInputTokens ?? undefined,
   });
 }
 

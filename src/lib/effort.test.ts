@@ -23,6 +23,8 @@ const ranges: Record<string, unknown[]> = {
   'gpt-6.2-sol': ['low', 'medium', 'high', 'low'],
   'gpt-6.1-terra': ['low', 'medium', 'high', 'none'],
   'anthropic/claude-opus-5-5': ['low', 'medium', 'high', 'low'],
+  'anthropic/claude-opus-5-6': ['low', 'medium', 'high', 'low'],
+  'claude-sonnet-5-6': ['low', 'medium', 'high', 'low'],
   'claude-sonnet-4-6': ['low', 'medium', 'high', 'none'],
   'claude-haiku-4-5': [1024, 2048, 3072, 'none'],
   'deepseek/deepseek-flash': ['low', 'high', 'high', 'none'],

@@ -88,7 +88,10 @@ test('internal OpenAI forwards none without removing real assistant history', as
   assert.equal(messages.length, 4);
 });
 
-for (const [model, effort] of [['claude-fable-5-1', 'high'], ['anthropic/claude-opus-5-5', 'medium']]) {
+for (const [model, effort] of [
+  ['claude-fable-5-1', 'high'], ['anthropic/claude-opus-5-5', 'medium'],
+  ['anthropic/claude-opus-5-6', 'medium'], ['claude-sonnet-5-6', 'medium'],
+]) {
   test(`internal ${model}: native schema merges effort, no sampling/prefill, all text`, async () => {
     let request: Anthropic.MessageCreateParamsNonStreaming | undefined;
     const api = internal({ getAnthropicClient: async () => ({ messages: { create: async (body: typeof request) => {
@@ -127,7 +130,7 @@ function router(overrides: Record<string, unknown> = {}) {
 }
 
 test('router Claude enforces mandatory defaults with forcePlain and copies native state', async () => {
-  for (const model of ['claude-fable-5-1', 'claude-opus-5-5']) {
+  for (const model of ['claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6']) {
     let request: Anthropic.MessageCreateParamsNonStreaming | undefined;
     const api = router({ getAnthropicClient: async () => ({ messages: { create: async (body: typeof request) => {
       request = body; return claudeMessage(1);
@@ -450,4 +453,62 @@ test('shared compatible stream never parameter-retries after hidden tool output'
     return true;
   });
   assert.equal(calls, 1);
+});
+
+test('Fireworks aliases and transport IDs use the same direct endpoint', () => {
+  const api = loadFunctions('./openai.ts', ['isFireworksModel', 'getFireworksModelId'], {}) as
+    { isFireworksModel: (id: string) => boolean; getFireworksModelId: (id: string) => string };
+  for (const model of ['glm-5p3', 'glm-5p3-flash', 'minimax-m4', 'kimi-k3p1-pro']) {
+    const full = 'accounts/fireworks/models/' + model;
+    for (const id of ['fireworks/' + model, full]) {
+      assert.ok(api.isFireworksModel(id));
+      assert.equal(api.getFireworksModelId(id), full);
+    }
+  }
+  assert.equal(api.isFireworksModel('moonshot/kimi-k3.1-pro'), false);
+});
+
+test('compatible tool stream validates fragments before execution and replay', async () => {
+  const api = loadFunctions('./openai.ts', ['streamOneCompletion', 'streamOneCompletionWithThinkingRetry'], {
+    ...base, logger: { warn: noop }, FIRST_CHUNK_TIMEOUT_MS: 1000, FIRST_CHUNK_TIMEOUT_OLLAMA_MS: 1000,
+    getStreamingConfigMs: async () => ({ TOOL_TIMEOUT_MS: 1000 }), isThinkTagModel: () => false,
+    recordProjectUsage: noop,
+  }) as { streamOneCompletionWithThinkingRetry: (...args: unknown[]) =>
+    Promise<{ tool_calls: { function: { arguments: string } }[], finishReason: string, regenerated?: boolean }> };
+  const call = (index: number, args: string, id = 'id' + index, name = 'pptx_gen') =>
+    ({ choices: [{ delta: { tool_calls: [{ index, id, function: { name, arguments: args } }] } }] });
+  const end = (finish_reason = 'tool_calls') => ({ choices: [{ finish_reason }] });
+  const sent: {messages: unknown[]}[] = [];
+  const prefix = [{role: 'user', content: 'Make slides'}];
+  const run = (batches: unknown[][], messages: unknown[] = prefix) => {
+    sent.length = 0;
+    const client = { chat: { completions: { create: async (params: {messages: unknown[]}) => {
+      sent.push(params);
+      return (async function* () { yield* batches.shift() ?? []; })();
+    } } } };
+    return api.streamOneCompletionWithThinkingRetry(client, { model: 'accounts/fireworks/models/minimax-m4',
+      messages, tools: [{type:'function', function:{name:'pptx_gen'}}] }, {requestParams:{}});
+  };
+  const valid = [call(0, '{"title":"A'), call(0, '\\"B"}'), end(), { choices: [], usage: { total_tokens: 21 } }];
+  const result = await run([[call(1, '{}', 'other', 'inspect'), ...valid]]);
+  assert.equal(result.finishReason, 'tool_calls');
+  assert.equal(JSON.parse(result.tool_calls[0].function.arguments).title, 'A"B');
+  for (const bad of [[call(0, '{"private":'), end()], [call(0, 'null'), end()], [call(0, '[]'), end()],
+    [call(0, '{}'), end('length')], [call(0, '{}')]]) {
+    assert.ok((await run([bad, valid])).regenerated);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[1].messages, prefix);
+    await assert.rejects(run([bad, bad, valid]), {code:'INVALID_TOOL_STREAM'});
+    assert.equal(sent.length, 2);
+  }
+  for (const bad of [[call(0, '{'), call(0, '}', 'changed'), end()],
+    [call(0, '{}'), call(1, '{}', 'id0'), end()], [call(0, '{}', 'id', ''), end()],
+    [call(0, '{}'), end('content_filter')], [call(0, '{}'), call(1, 'null'), end()]]) {
+    await assert.rejects(run([bad, valid]), {code:'INVALID_TOOL_STREAM'});
+    assert.equal(sent.length, 1);
+  }
+  await assert.rejects(run([[call(0, '{'), end()], valid], [...prefix, {
+    role: 'assistant', tool_calls: [{type:'function', function:{name:'pptx_gen'}}],
+  }]), {code:'INVALID_TOOL_STREAM'});
+  assert.equal(sent.length, 1);
 });

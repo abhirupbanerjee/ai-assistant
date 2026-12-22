@@ -66,7 +66,10 @@ test('native snapshots cannot be corrupted by input or replay mutations', () => 
   assert.throws(() => getAnthropicNativeContent(copied, 'claude-opus-5-5'), /different model/);
 });
 
-for (const [id, effort] of [['claude-fable-5-1', 'high'], ['anthropic/claude-opus-5-5', 'medium']]) {
+for (const [id, effort] of [
+  ['claude-fable-5-1', 'high'], ['anthropic/claude-opus-5-5', 'medium'],
+  ['anthropic/claude-opus-5-6', 'medium'], ['claude-sonnet-5-6', 'medium'],
+]) {
   test(`${id}: mandatory adaptive policy overrides disabled/manual thinking and forced tools`, () => {
     for (const thinking of [{ type: 'disabled' }, { type: 'enabled', budget_tokens: 1000 }] as const) {
       for (const choice of ['required', { type: 'function', function: { name: 'inspect' } }] as const) {
@@ -89,7 +92,7 @@ for (const [id, effort] of [['claude-fable-5-1', 'high'], ['anthropic/claude-opu
   });
 }
 
-test('auto/none and valid effort survive; invalid effort defaults; legacy policy is unchanged', () => {
+test('auto/none and valid effort survive; invalid effort defaults', () => {
   for (const type of ['auto', 'none'] as const) {
     const params = applyAnthropicRequestPolicy({ model, messages: [{ role: 'user', content: 'q' }],
       tool_choice: { type }, output_config: { effort: 'low' } });
@@ -98,9 +101,16 @@ test('auto/none and valid effort survive; invalid effort defaults; legacy policy
   }
   assert.deepEqual(applyAnthropicRequestPolicy({ model, messages: [],
     output_config: { effort: 'none' } as unknown as Anthropic.OutputConfig }).output_config, { effort: 'high' });
-  const legacy = { model: 'claude-sonnet-4-20250514', messages: [], temperature: 0.3,
-    thinking: { type: 'disabled' } as const, tool_choice: { type: 'any' } as const };
-  assert.equal(applyAnthropicRequestPolicy(legacy), legacy);
+});
+
+test('sampling is removed for legacy and unregistered Claude models even without thinking', () => {
+  for (const id of ['claude-opus-4-5-20251101', 'claude-unregistered', 'anthropic/claude-other']) {
+    for (const thinking of [undefined, { type: 'disabled' }] as const) {
+      const fields = { model: id, messages: [], thinking, tool_choice: { type: 'any' } as const };
+      const input = Object.freeze({ ...fields, temperature: 1, top_p: 0.9, top_k: 10 });
+      assert.deepEqual(applyAnthropicRequestPolicy(input), fields);
+    }
+  }
 });
 
 test('affected models reject prefills, not completed tool-result turns', () => {

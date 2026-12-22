@@ -5,6 +5,7 @@
  * POST - Enable new models (batch)
  */
 
+import { ClaudeCompatibilityError } from '@/lib/services/claude-compatibility';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser, requireElevated } from '@/lib/auth';
 import {
@@ -84,6 +85,13 @@ export async function POST(request: NextRequest) {
       skipped: body.models.length - created.length,
     });
   } catch (error) {
+    if (error instanceof ClaudeCompatibilityError) {
+      const rejected = error.check.status === 'rejected';
+      return NextResponse.json<ApiError>(
+        { error: error.message, code: rejected ? 'VALIDATION_ERROR' : 'SERVICE_ERROR' },
+        { status: rejected ? 422 : 503 },
+      );
+    }
     console.error('[Enabled Models] POST error:', error);
     return NextResponse.json<ApiError>(
       {

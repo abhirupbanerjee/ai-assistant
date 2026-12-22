@@ -29,6 +29,7 @@ export interface SyncResult {
   retiredModels: string[];
   unchanged: number;
   errors: string[];
+  compatibility?: { id: string; check: NonNullable<DiscoveredModel['compatibility']> }[];
 }
 
 // ─── Serialization ───────────────────────────────────────────────────
@@ -151,6 +152,9 @@ export async function syncProviderCatalog(providerId: string): Promise<SyncResul
     }
 
     const discoveredModels = discovery.models;
+    if (providerId === 'anthropic') {
+      result.compatibility = discoveredModels.flatMap(m => m.compatibility ? [{ id: m.id, check: m.compatibility }] : []);
+    }
     const discoveredByTransportId = new Map<string, DiscoveredModel>();
     for (const m of discoveredModels) {
       const transportId = toTransportId(providerId, m.id);
@@ -199,12 +203,19 @@ export async function syncProviderCatalog(providerId: string): Promise<SyncResul
             id, provider_id, capability_id, transport_model_id,
             max_input_tokens, max_output_tokens,
             catalog_source, catalog_seen_at, snapshot_hash,
-            status, pending_changes
+            status, pending_changes, capabilities
           ) VALUES (
             ${discovered.id}, ${providerId}, 'llm', ${transportId},
             ${discovered.maxInputTokens}, ${discovered.maxOutputTokens},
             'discovery', NOW(), ${snapshotHash},
-            'new', false
+            'new', false, ${JSON.stringify(providerId === 'anthropic' ? {
+              tool_capable: discovered.toolCapable, vision_capable: discovered.visionCapable,
+              parallel_tool_capable: discovered.parallelToolCapable, thinking_capable: discovered.thinkingCapable,
+              forced_tool_capable: discovered.forcedToolCapable,
+            } : providerId === 'fireworks' &&
+              /^fireworks\/(glm-5p3(?:-flash)?|minimax-m4|kimi-k3p1-pro)$/.test(discovered.id) ? {
+              tool_capable: discovered.toolCapable,
+            } : {})}::jsonb
           )
           ON CONFLICT (provider_id, transport_model_id) DO UPDATE
             SET catalog_seen_at = NOW()

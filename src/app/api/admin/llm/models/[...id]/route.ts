@@ -9,6 +9,7 @@
  * (e.g. fireworks/minimax-m2p5 → params.id = ['fireworks', 'minimax-m2p5'])
  */
 
+import { ClaudeCompatibilityError } from '@/lib/services/claude-compatibility';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import {
@@ -102,6 +103,13 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 
     return NextResponse.json({ model });
   } catch (error) {
+    if (error instanceof ClaudeCompatibilityError) {
+      const rejected = error.check.status === 'rejected';
+      return NextResponse.json<ApiError>(
+        { error: error.message, code: rejected ? 'VALIDATION_ERROR' : 'SERVICE_ERROR' },
+        { status: rejected ? 422 : 503 },
+      );
+    }
     console.error('[Enabled Model] PUT error:', error);
     return NextResponse.json<ApiError>(
       {

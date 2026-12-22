@@ -452,7 +452,7 @@ async function getAnthropicClient(): Promise<Anthropic> {
  * These models bypass LiteLLM and connect directly to api.fireworks.ai.
  */
 export function isFireworksModel(model: string): boolean {
-  return model.startsWith('fireworks/');
+  return model.startsWith('fireworks/') || model.startsWith('accounts/fireworks/models/');
 }
 
 function getFireworksModelId(model: string): string {
@@ -1135,7 +1135,7 @@ async function streamOneCompletion(
   onThinkingChunk?: (text: string) => void,
   interChunkTimeoutMsOverride?: number,
   firstChunkTimeoutMsOverride?: number,
-): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; thinkingContent: string | null; totalTokens: number; usage?:unknown; plainRetry?:boolean }> {
+): Promise<{ content: string | null; tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined; thinkingContent: string | null; totalTokens: number; usage?:unknown; finishReason?:string; regenerated?:boolean; plainRetry?:boolean }> {
   const controller = new AbortController();
   // OpenAI SDK v6+ silently swallows AbortError in its stream iterator
   // (returns instead of throwing), so we track abort state explicitly
@@ -1174,6 +1174,8 @@ async function streamOneCompletion(
   const thinkState = { inThink: false, tagBuf: '' };
   let outputStarted = false;
   const thinkModel = isThinkTagModel(params.model ?? '');
+  let finishReason: string | undefined;
+  let invalidDelta = false;
   const toolCallMap = new Map<number, { id: string; name: string; arguments: string }>();
 
   try {
@@ -1192,7 +1194,10 @@ async function streamOneCompletion(
         streamTotalTokens = chunk.usage.total_tokens;
       }
 
-      const delta = chunk.choices[0]?.delta;
+      const choice = chunk.choices[0];
+      if (finishReason && choice?.delta?.tool_calls?.length) invalidDelta = true;
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
+      const delta = choice?.delta;
       if (!delta) continue;
 
       const reasoningDelta = (delta as typeof delta & { reasoning_content?: string; reasoning?: string; thinking?: string }).reasoning_content
@@ -1220,11 +1225,15 @@ async function streamOneCompletion(
         outputStarted = true;
         for (const tc of delta.tool_calls) {
           const idx = tc.index;
+          if (!Number.isSafeInteger(idx) || idx < 0) { invalidDelta = true; continue; }
           if (!toolCallMap.has(idx)) {
             toolCallMap.set(idx, { id: '', name: '', arguments: '' });
           }
           const acc = toolCallMap.get(idx)!;
           // id and name arrive complete in the first chunk for each tool call
+          if ((tc.id && acc.id && acc.id !== tc.id) ||
+              (tc.function?.name && acc.name && acc.name !== tc.function.name) ||
+              (tc.function?.arguments != null && typeof tc.function.arguments !== 'string')) invalidDelta = true;
           if (tc.id) acc.id = tc.id;
           if (tc.function?.name) acc.name = tc.function.name;
           // arguments arrive as partial JSON fragments — concatenate
@@ -1256,14 +1265,38 @@ async function streamOneCompletion(
 
   const tool_calls: OpenAI.Chat.ChatCompletionMessageFunctionToolCall[] | undefined =
     toolCallMap.size > 0
-      ? [...toolCallMap.values()].map(tc => ({
+      ? [...toolCallMap.entries()].sort(([a], [b]) => a - b).map(([, tc]) => ({
           id: tc.id,
           type: 'function' as const,
           function: { name: tc.name, arguments: tc.arguments },
         }))
       : undefined;
 
-  return { content: content || null, tool_calls, thinkingContent: thinkingContent || null, totalTokens: streamTotalTokens, usage:streamUsage };
+  // Reject the entire batch before dispatch. Never replay repaired/truncated JSON.
+  const seenIds = new Set<string>();
+  const invalid = tool_calls?.some((call, index) => {
+    if (!toolCallMap.has(index) || !call.id?.trim() || seenIds.has(call.id) || !call.function.name?.trim()) return true;
+    seenIds.add(call.id);
+    try {
+      const args = JSON.parse(call.function.arguments);
+      return !args || typeof args !== 'object' || Array.isArray(args);
+    } catch { return true; }
+  });
+  if (invalidDelta || invalid || (tool_calls && !finishReason && /^(?:accounts\/fireworks\/models\/|fireworks\/|minimax-|kimi-|glm-|deepseek-)/i.test(params.model)) ||
+      (finishReason === 'tool_calls' && !tool_calls) ||
+      (tool_calls && finishReason && !['tool_calls', 'stop'].includes(finishReason))) {
+    const attemptId = crypto.randomUUID();
+    logger.warn('Rejected incomplete tool stream', {
+      model: params.model, attemptId, finishReason, count: toolCallMap.size,
+      bytes: tool_calls?.reduce((n, c) => n + Buffer.byteLength(c.function.arguments), 0),
+    });
+    throw Object.assign(new Error('Incomplete tool arguments. No tool in this batch ran. Reference ' + attemptId), {
+      outputStarted: true, code: 'INVALID_TOOL_STREAM', finishReason,
+      retryDeck: !invalidDelta && !content && !thinkingContent && tool_calls?.length === 1 &&
+        tool_calls[0].function.name === 'pptx_gen' && finishReason !== 'content_filter',
+    });
+  }
+  return { content: content || null, tool_calls, finishReason, thinkingContent: thinkingContent || null, totalTokens: streamTotalTokens, usage:streamUsage };
 }
 
 type StreamCompletionResult = Awaited<ReturnType<typeof streamOneCompletion>>;
@@ -1280,6 +1313,18 @@ async function streamOneCompletionWithThinkingRetry(
   try {
     return await streamOneCompletion(openai, params, onChunk, onThinkingChunk, interChunkTimeoutMsOverride, firstChunkTimeoutMsOverride);
   } catch (error) {
+    // Only repeat a hidden, isolated export before any prior export in this loop.
+    // Use the last budgeted prefix verbatim, without appending the rejected call.
+    if (error instanceof Error && 'retryDeck' in error && error.retryDeck === true &&
+        !params.messages.some(m => m.role === 'assistant' && m.tool_calls?.some(c =>
+          c.type === 'function' && c.function.name === 'pptx_gen'))) {
+      const deckTools = params.tools?.filter(t => t.type === 'function' && t.function.name === 'pptx_gen');
+      if (deckTools?.length === 1) {
+        const next = await streamOneCompletion(openai, { ...params, tools: deckTools, tool_choice: 'auto' },
+          onChunk, onThinkingChunk, interChunkTimeoutMsOverride, firstChunkTimeoutMsOverride);
+        return { ...next, regenerated: true };
+      }
+    }
     if ((error && typeof error === 'object' && 'outputStarted' in error && error.outputStarted === true)
       || getModelCompatibility(params.model)) throw error;
     if (Object.keys(thinkingProfile.requestParams).length > 0 && isUnsupportedThinkingParamError(error)) {
@@ -1851,7 +1896,11 @@ export async function generateResponseWithTools(
   const reusedEvidence = enableTools ? exportRetryEvidence(userMessage, conversationHistory) : '';
   const isDeck = enableTools && (!!retryDeck || deckTask(userMessage));
   if(enableTools && architectureIntent(userMessage).length) systemPrompt += "\n"+architectureGuidance;
-  if (isDeck)
+  const evidence = deckResearch();
+  const illustrative = isDeck && !retryDeck && evidence.illustrativeOnly(userMessage);
+  if (illustrative)
+    systemPrompt += '\nUse labeled illustrative data. Avoid web research and invented sources. Keep all amounts and units consistent across the slides and notes.';
+  else if (isDeck)
     systemPrompt +=
       '\nFor presentation research, target primary sources directly. Batch related URLs in web_extract. Use at most eight web calls including maps and crawls. Avoid broad crawls and repeat queries. Stop when the requested facts reconcile. Never guess source URLs. Reuse evidence on export retries and report gaps. Reserve calls for pptx_gen and any correction.';
   const browserContext = getRequestContext();
@@ -2076,6 +2125,10 @@ export async function generateResponseWithTools(
     (typeof toolChoice !== 'object' || researchTool(toolChoice.function.name) || toolChoice.function.name === 'pptx_gen') &&
     tools?.some((t) => t.function.name === 'pptx_gen')
   );
+  if (illustrative && tools?.some(t => t.function.name === 'pptx_gen') && !activeBrowser && !continuing &&
+      !desktopOnly && !cloudOnly && (typeof toolChoice !== 'object' || !researchTool(toolChoice.function.name))) {
+    tools = tools.filter(t => !researchTool(t.function.name));
+  }
   if (exportOnly && tools) {
     tools = tools.filter((t) => t.function.name === 'pptx_gen');
     toolChoice = {type:'function',function:{name:'pptx_gen'}};
@@ -2312,7 +2365,6 @@ export async function generateResponseWithTools(
   let responseMessage: StreamCompletionResult & ToolCompletionStateCarrier;
   let accumulatedTokens = 0;
   const deckTurn = !!(isDeck && tools?.some((t) => t.function.name === 'pptx_gen'));
-  const evidence = deckResearch();
   let pendingDeckError = '';
   let deckCalls = 0;
   const started = Date.now();
@@ -2320,7 +2372,8 @@ export async function generateResponseWithTools(
     if (!deckTurn) return;
     const names = responseMessage.tool_calls?.map((c) => c.function.name) ?? [];
     logger.info('[Presentation] provider usage', {
-      model: effectiveModel,
+      model: effectiveModel, finishReason: responseMessage.finishReason,
+      regenerated: !!responseMessage.regenerated,
       requested: browserContext.effort?.mode ?? null,
       effective: responseMessage.plainRetry ? {} : thinkingProfile.requestParams,
       round,
@@ -2484,6 +2537,18 @@ export async function generateResponseWithTools(
     iterations++;
     logger.debug(`Tool call iteration ${iterations}, total calls ${totalToolCalls}/${maxTotalToolCalls}`);
 
+    // Validate the full batch before replay or execution, including native adapters.
+    const batchIds = new Set<string>();
+    for (const call of responseMessage.tool_calls) {
+      let args;
+      try { args = JSON.parse(call.function.arguments); } catch { /* reject below */ }
+      if (!call.id || batchIds.has(call.id) || !call.function.name || !args ||
+          typeof args !== 'object' || Array.isArray(args)) {
+        throw Object.assign(new Error('Invalid tool arguments. No tool in this batch ran.'),
+          { code: 'INVALID_TOOL_STREAM', outputStarted: true });
+      }
+      batchIds.add(call.id);
+    }
     // Add assistant's tool call message (OpenAI format for fullHistory)
     const assistantToolMessage: OpenAI.Chat.ChatCompletionAssistantMessageParam & { reasoning_content?: string } = {
       role: 'assistant',
@@ -2563,22 +2628,26 @@ export async function generateResponseWithTools(
             if (
               deckFailure &&
               parsed.retryable === true &&
-              deckCalls === 1 &&
+              deckCalls === 1 && !responseMessage.regenerated &&
               ['INVALID_INPUT', 'SLIDE_LAYOUT'].includes(parsed.errorCode) &&
               ['plan', 'render'].includes(parsed.stage) &&
               totalToolCalls < maxTotalToolCalls
             ) {
               pendingDeckError = message;
               // Reuse this turn's evidence. A corrective call may only repair the deck.
-              tools = tools?.filter((t) => t.function.name === 'pptx_gen');
-              completionParams.tools = tools;
+              if (!useAnthropicDirect) {
+                tools = tools?.filter((t) => t.function.name === 'pptx_gen');
+                completionParams.tools = tools;
+                toolChoiceAppliedByRouting = true;
+              }
               result = JSON.stringify({
                 ...parsed,
                 suggestion:
-                  'Correct the slide once and call pptx_gen again. Keep the same evidence and do not research again.',
+                  'Correct only the reported defect once. Re-emit the entire pptx_gen payload. Preserve unaffected slides exactly, all data, sources and units. Do not research again.',
               });
             } else {
-              deliveryError = message;
+              deliveryError = pendingDeckError && pendingDeckError !== message
+                ? pendingDeckError + ' Correction failed. ' + message : message;
               terminalToolSucceeded = true;
               result = JSON.stringify({
                 success: false,
@@ -2891,7 +2960,7 @@ export async function generateResponseWithTools(
 
     // ── Execute tool calls: sequential or parallel based on model capability ──
     const useParallel =
-      parallelToolCapable &&
+      parallelToolCapable && !pendingDeckError &&
       responseMessage.tool_calls.length > 1 &&
       !responseMessage.tool_calls.some((c) => c.function.name === 'pptx_gen');
     const deckInBatch = new Set<string>();
@@ -2920,10 +2989,15 @@ export async function generateResponseWithTools(
       for (const toolCall of responseMessage.tool_calls) {
         const toolName = toolCall.function.name;
 
+        if (pendingDeckError && toolName !== 'pptx_gen') {
+          const content = 'Only the requested presentation correction can run.';
+          messages.push({ role: 'tool', tool_call_id: toolCall.id, content });
+          if (useAnthropicDirect) anthropicToolResults.push({ type: 'tool_result', tool_use_id: toolCall.id, content });
+          continue;
+        }
         if (toolName === 'pptx_gen') {
           if (
-            deckInBatch.has(toolCall.function.arguments) ||
-            (deckInBatch.size > 0 && pendingDeckError) ||
+            deckInBatch.size > 0 ||
             deliveryError
           ) {
             const content = 'Skipped the duplicate or blocked export. Check the preceding result.';
@@ -3122,7 +3196,7 @@ export async function generateResponseWithTools(
 
     if (totalToolCalls >= maxTotalToolCalls) break;
 
-    if(deckTurn && (pendingDeckError || totalToolCalls>=researchLimit)){
+    if(deckTurn && !useAnthropicDirect && (pendingDeckError || totalToolCalls>=researchLimit)){
       tools=tools?.filter(t=>!researchTool(t.function.name));
       completionParams.tools=tools;
     }

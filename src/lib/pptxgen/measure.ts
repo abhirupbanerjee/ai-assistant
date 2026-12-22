@@ -46,3 +46,29 @@ export function fit(
 export function headerExtra(title: string, font: string) {
   return fit(title, font, 9, 0.86, 26, 19, true) ? 0 : 0.22;
 }
+
+// Lower bound per column is its longest unbreakable word. Allocate spare
+// width by measured line demand. Keep original proportions when they fit.
+export function tableWidths(data: string[][], font: string, width: number, padding: number,
+  size: (row: number) => number, bold: (row: number, col: number) => boolean) {
+  const minimum = data[0].map(() => padding + 0.05);
+  const preferred = minimum.slice();
+  for (const [i, row] of data.entries()) {
+    for (const [j, text] of row.entries()) {
+      ctx.font = (bold(i, j) ? 'bold ' : '') + size(i) + 'px "' + font + '"';
+      const measure = (v: string) => ctx.measureText(v).width / (72 * 0.94) + padding + 0.01;
+      for (const line of String(text).split(/\r?\n/)) {
+        preferred[j] = Math.max(preferred[j], measure(line));
+        for (const word of line.split(/\s+/)) minimum[j] = Math.max(minimum[j], measure(word));
+      }
+    }
+  }
+  const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+  const spare = width - sum(minimum);
+  if (spare < 0) return [];
+  return [1, 0.5, 0].map(power => {
+    const weights = preferred.map((v, j) => Math.pow(Math.max(0.01, v - minimum[j]), power));
+    const total = sum(weights);
+    return minimum.map((v, j) => v + spare * weights[j] / total);
+  });
+}

@@ -50,6 +50,13 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
   for (const [i, frame] of frames.entries()) {
     const prefix = 'Slide ' + (i + 1) + ' · ';
     const doc = xml('ppt/slides/slide' + (i + 1) + '.xml');
+    // Check every shape tree, including standalone tables and the unnamed root.
+    const objectIds = all(doc, 'p:cNvPr').map((e) => Number(e.getAttribute('id')));
+    if (
+      objectIds.some((id) => !Number.isSafeInteger(id) || id < 1) ||
+      new Set(objectIds).size !== objectIds.length
+    )
+      issues.push(prefix + 'Invalid or duplicate shape ID.');
     const relationships = all(xml('ppt/slides/_rels/slide' + (i + 1) + '.xml.rels'), 'Relationship');
     const target = (type: string) =>
       relationships.filter((r) => r.getAttribute('Type')?.endsWith('/' + type));

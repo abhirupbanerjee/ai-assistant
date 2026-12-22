@@ -173,7 +173,9 @@ async function prepareGenerationOptions(
   const requestedTemperature = options.temperature ?? modelSpec.temperature;
   const temperature = getTemperatureForModel(modelSpec.model, requestedTemperature);
   const rawMaxTokens = options.maxTokens ?? modelSpec.max_tokens ?? 4096;
-  const maxTokens = Math.min(rawMaxTokens, 32000);
+  const spec = getModelCompatibility(modelSpec.model);
+  const maxTokens = Math.min(rawMaxTokens, 32000,
+    spec?.useCatalogLimits ? await getModelOutputLimit(modelSpec.model) : Infinity);
   const thinkingEnabled = options.thinkingEnabled ?? modelSpec.thinking_enabled ?? false;
 
   let requestParams: Record<string, unknown> = {};
@@ -855,12 +857,13 @@ export function getModelForRole(role: 'planner' | 'executor' | 'checker' | 'summ
  */
 export async function getModelContextLimit(modelId: string): Promise<number> {
   const compatibility = getModelCompatibility(modelId);
-  if (compatibility) return compatibility.contextWindow;
+  if (compatibility && !compatibility.useCatalogLimits) return compatibility.contextWindow;
   const { getEnabledModel } = await import('../db/compat/enabled-models');
   const model = await getEnabledModel(modelId);
   if (model?.maxInputTokens) {
     return model.maxInputTokens;
   }
+  if (compatibility) return compatibility.contextWindow;
   // Fallback heuristics by provider prefix
   if (modelId.startsWith('claude')) return 200_000;
   if (modelId.startsWith('gemini')) return 1_000_000;
@@ -880,12 +883,13 @@ export async function getModelContextLimit(modelId: string): Promise<number> {
  */
 export async function getModelOutputLimit(modelId: string): Promise<number> {
   const compatibility = getModelCompatibility(modelId);
-  if (compatibility) return compatibility.maxOutputTokens;
+  if (compatibility && !compatibility.useCatalogLimits) return compatibility.maxOutputTokens;
   const { getEnabledModel } = await import('../db/compat/enabled-models');
   const model = await getEnabledModel(modelId);
   if (model?.maxOutputTokens) {
     return model.maxOutputTokens;
   }
+  if (compatibility) return compatibility.maxOutputTokens;
   // Granular fallback by model family — values mirror the DB seed in
   // kysely.ts (nativeProviderSpecs + fireworksSpecs). These only fire when the
   // DB row is missing or max_output_tokens is NULL. Output limits vary widely

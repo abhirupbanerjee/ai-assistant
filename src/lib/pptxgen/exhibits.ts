@@ -1,8 +1,9 @@
+import { SlideProblem } from './problem';
 import { capabilities } from './features';
 import type Pptx from 'pptxgenjs';
 import type { Story, Frame } from './storyboard';
 import type { Diagram } from './diagram';
-import { fit, lines } from './measure';
+import { fit, lines, tableWidths } from './measure';
 import type { Block } from './planning';
 import { positions } from './graph-layout';
 import { geometry, concept } from './symbols';
@@ -86,6 +87,7 @@ export async function compose(
   const area = box(margin, header * u, width, H - (header + (e.callout ? 1.27 : 0.68)) * u);
   const mode = story.brief?.mode ?? (story.brief?.purpose === 'training' ? 'workshop' : 'reading');
   const rejected: string[] = [];
+  let tableFailure: SlideProblem | undefined;
   for (const { layout, boxes } of candidates(e, area, (mode === 'workshop' ? 0.4 : 0.31) * u)) {
     signal.throwIfAborted();
     const draws: Draw[] = [];
@@ -200,24 +202,35 @@ export async function compose(
         txt({ ...b, h }, block.text, b.w > 6 ? 30 : 23, 15, ink, true, 'left', 'statement');
         if (block.detail) txt(below(b, h), block.detail, 17, 13, muted);
       } else if (block.kind === 'table') {
-        const data = [block.headers, ...block.rows],
-          cols = split(b, block.headers.length, 0, false, block.columnWidths);
-        let heights: number[] = [],
-          pt = Math.floor(15 * u);
-        for (; pt >= Math.max(10, Math.round((mode === 'live' ? 14 : 11) * u)); pt--) {
-          heights = data.map((row, i) =>
-            Math.max(
-              0.36 * u,
-              ...row.map((v, j) => {
-                const parts = lines(v, font, pt, cols[j].w - 0.19 * u, i === 0 || j === 0);
-                return parts ? (parts.length * pt * 1.25) / 72 + 0.12 * u : Infinity;
-              }),
-            ),
-          );
-          if (heights.reduce((a, b) => a + b) <= b.h) break;
+        const data = [block.headers, ...block.rows];
+        const initial = split(b, block.headers.length, 0, false, block.columnWidths).map(c => c.w);
+        const bold = (i: number, j: number) => !i || !j || block.highlight === i - 1;
+        let heights: number[] = [], colW = initial, used = Infinity;
+        const floor = Math.max(10, Math.round((mode === 'live' ? 14 : 11) * u));
+        let pt = Math.max(floor, Math.floor(15 * u));
+        for (; pt >= floor; pt--) {
+          const measure = (widths: number[]) => {
+            const rows = data.map((row, i) => Math.max(0.36 * u, ...row.map((v, j) => {
+              const parts = lines(v, font, pt, widths[j] - 0.19 * u, bold(i, j));
+              return parts ? (parts.length * pt * 1.25) / 72 + 0.12 * u : Infinity;
+            })));
+            const total = rows.reduce((a, b) => a + b);
+            if (total < used) { used = total; colW = widths; heights = rows; }
+          };
+          measure(initial);
+          if (used > b.h) {
+            for (const candidate of tableWidths(data, font, b.w, 0.19 * u, () => pt, bold)) measure(candidate);
+          }
+          if (used <= b.h) break;
         }
-        const used = heights.reduce((a, b) => a + b);
-        if (used > b.h) throw new Crowded(prefix + ' table, ' + data.length + ' rows');
+        if (used > b.h) {
+          tableFailure = new SlideProblem('SLIDE_LAYOUT', (frame.sourceIndex ?? n - 1) + 1, 'exhibit.blocks[' + index + '].table',
+            block.rows.length + ' rows by ' + initial.length + ' columns, ' + b.w.toFixed(2) + ' × ' +
+            b.h.toFixed(2) + ' inches available at ' + floor + ' pt. ' +
+            (Number.isFinite(used) ? 'Needs ' + used.toFixed(2) + ' inches of height.' : 'Break long words.') +
+            ' Use a full-width table and move explanations to notes. Preserve every row and value.', 'render');
+          throw new Crowded('table');
+        }
         const rowH = heights.map((h) => h + (b.h - used) / data.length);
         const numeric = block.headers.map(
           (_, j) => j > 0 && block.rows.every((row) => /^[^\p{L}]*[\d%]|^[A-Z]?\$[\d,]+$/u.test(row[j])),
@@ -245,7 +258,7 @@ export async function compose(
               valign: 'middle',
               margin: [0.025 * u, 0.084 * u, 0.025 * u, 0.084 * u],
               rowH,
-              colW: cols.map((c) => c.w),
+              colW,
               border: { type: 'none' },
             },
           ),
@@ -511,5 +524,6 @@ export async function compose(
     };
     return;
   }
+  if (tableFailure) throw tableFailure;
   throw Error('Composition needs more room. ' + rejected.join(' / '));
 }

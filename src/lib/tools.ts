@@ -687,26 +687,16 @@ export async function executeTool(
           const positionMatch = syntaxError.message?.match(/position (\d+)/i);
           const position = positionMatch ? parseInt(positionMatch[1], 10) : undefined;
 
-          let errorContext = '';
-          if (position !== undefined) {
-            const contextStart = Math.max(0, position - 50);
-            const contextEnd = Math.min(args.length, position + 50);
-            errorContext = args.substring(contextStart, contextEnd);
-          }
-
           logger.error(`Function API JSON parse error [${name}]`, {
-            error: String(syntaxError.message ?? syntaxError),
             position,
-            context: errorContext || args.substring(0, 100),
           });
 
           return JSON.stringify({
             success: false,
-            error: `Invalid JSON in function arguments: ${syntaxError.message}`,
+            error: `Invalid JSON in function arguments.`,
             errorCode: 'INVALID_JSON_ARGUMENTS',
             details: {
               position: position ?? 'unknown',
-              context: errorContext || args.substring(0, 100),
               hint: 'Check for unescaped quotes, missing commas, or special characters in string values.',
             },
           });
@@ -747,7 +737,7 @@ export async function executeTool(
       parsedArgs = JSON.parse(args);
     } catch (parseError) {
       // Try JSON repair first (handles truncated arguments from streaming issues)
-      const repaired = attemptJsonRepair(args);
+      const repaired = name === 'pptx_gen' ? null : attemptJsonRepair(args);
       if (repaired) {
         logger.warn(`JSON repair succeeded for tool [${name}]`, { originalLen: args.length });
         parsedArgs = JSON.parse(repaired);
@@ -757,26 +747,16 @@ export async function executeTool(
         const positionMatch = syntaxError.message?.match(/position (\d+)/i);
         const position = positionMatch ? parseInt(positionMatch[1], 10) : undefined;
 
-        let errorContext = '';
-        if (position !== undefined) {
-          const contextStart = Math.max(0, position - 50);
-          const contextEnd = Math.min(args.length, position + 50);
-          errorContext = args.substring(contextStart, contextEnd);
-        }
-
         logger.error(`Tool JSON parse error [${name}]`, {
-          error: String(syntaxError.message ?? syntaxError),
           position,
-          context: errorContext || args.substring(0, 100),
         });
 
         return JSON.stringify({
           success: false,
-          error: `Invalid JSON in tool arguments: ${syntaxError.message}`,
+          error: `Invalid JSON in tool arguments.`,
           errorCode: 'INVALID_JSON_ARGUMENTS',
           details: {
             position: position ?? 'unknown',
-            context: errorContext || args.substring(0, 100),
             hint: 'Check for unescaped quotes, missing commas, or special characters in string values. Ensure all strings are properly JSON-escaped.',
           },
         });

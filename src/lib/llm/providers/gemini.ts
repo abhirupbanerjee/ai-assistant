@@ -1,3 +1,4 @@
+import { geminiSchema } from './gemini-schema';
 /**
  * Google Gemini Direct Provider (Route 2)
  *
@@ -211,7 +212,7 @@ function buildUserParts(content: string | any[]): GeminiPart[] {
  * Convert OpenAI tool definitions to Gemini function declarations.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function convertToolsToGemini(tools: any[] | undefined): any[] | undefined {
+export function convertToolsToGemini(tools: any[] | undefined): any[] | undefined {
   if (!tools || tools.length === 0) return undefined;
 
   const functionDeclarations: any[] = [];
@@ -220,7 +221,9 @@ function convertToolsToGemini(tools: any[] | undefined): any[] | undefined {
       functionDeclarations.push({
         name: tool.function.name,
         description: tool.function.description || '',
-        parameters: tool.function.parameters,
+        ...(tool.function.name === 'pptx_gen'
+          ? { parametersJsonSchema: geminiSchema(tool.function.parameters) }
+          : { parameters: tool.function.parameters }),
       });
     }
   }
