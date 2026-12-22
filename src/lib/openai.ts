@@ -3314,7 +3314,12 @@ export async function generateResponseWithTools(
     recordCall(iterations);
   }
 
-  if (!terminalToolSucceeded && (totalToolCalls >= maxTotalToolCalls || (deckTurn && iterations>=maxTotalToolCalls)) && responseMessage.tool_calls) {
+  const toolLimitReached = totalToolCalls >= maxTotalToolCalls || (deckTurn && iterations >= maxTotalToolCalls);
+  if (!terminalToolSucceeded && toolLimitReached && responseMessage.tool_calls && useAnthropicDirect && deckTurn) {
+    // Let the delivery handler report the failure. A final tools-free request
+    // would change the tool list bound to the signed Claude response.
+    responseMessage = { content: null, thinkingContent: null, tool_calls: undefined, totalTokens: 0 };
+  } else if (!terminalToolSucceeded && toolLimitReached && responseMessage.tool_calls) {
     logger.warn('[Tools] Max tool call iterations reached');
 
     const maxToolsMsg = 'You have reached the maximum number of tool calls. Based on all the information gathered so far, please provide a complete and helpful response to the original question.';

@@ -287,9 +287,16 @@ const { inflateRawSync } = require('node:zlib');
         const layout = workerData.layout ? {
           width:view.width,height:view.height,
           images:ops.fnArray.filter(op=>op===pdfjs.OPS.paintImageXObject||op===pdfjs.OPS.paintInlineImageXObject).length,
-          boxes:items.filter(i=>i.str && i.str.trim()).slice(0,1000).map(i=>({
-            text:i.str,x:i.transform[4],y:i.transform[5],width:i.width,height:i.height
-          }))
+          boxes:items.filter(i=>i.str && i.str.trim()).slice(0,1000).map(i=>{
+            const [a,b,c,d,x,y] = i.transform;
+            // PDF.js reports the advance along the baseline. For a quarter-turn
+            // axis title that advance runs vertically, starting at the baseline origin.
+            if (Math.abs(a)<1e-6 && Math.abs(d)<1e-6 && b*c<0 && i.dir!=='ttb') {
+              return {text:i.str, x:c<0 ? x-i.height : x, y:b<0 ? y-i.width : y,
+                width:i.height, height:i.width};
+            }
+            return {text:i.str, x, y, width:i.width, height:i.height};
+          })
         } : undefined;
         text.push({ pageNumber: n, text: value, layout, ...(ops.fnArray.length===0 && annotations.length===0 && !value.trim()?{blank:true}:{}) });
       }

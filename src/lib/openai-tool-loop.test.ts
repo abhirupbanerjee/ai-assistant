@@ -666,3 +666,60 @@ test('parallel web requests reserve export and repair slots and retain the first
   assert.equal(result.totalTokens, 18);
   assert.match(result.content, /rendering checked/);
 });
+
+for (const model of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+  test(model + ' preserves signed tools on PowerPoint correction and stops locally at the call limit', async () => {
+    for (const atLimit of [false, true]) {
+      const replies = atLimit ? [claudeMessage(1)] : [claudeMessage(1), claudeMessage(2)];
+      for (const [index, reply] of replies.entries()) {
+        reply.model = model;
+        for (const block of reply.content) {
+          if (block.type !== 'tool_use' || atLimit) continue;
+          block.name = 'pptx_gen';
+          block.input = { title: 'Trial', slides: [{ type: 'title', title: index ? 'Short' : 'Long title' }] };
+        }
+      }
+      const original = structuredClone(replies[0].content);
+      const mock = claudeMock(replies);
+      const calls: string[] = [];
+      const api = harness({
+        getAnthropicClient: async () => mock.client,
+        getRequestContext: () => ({ effort: { mode: 'standard', task: 'Create a PowerPoint' } }),
+        getToolDefinitions: async () => [...tools, {
+          type: 'function', function: { name: 'pptx_gen', parameters: { type: 'object', properties: {} } },
+        }],
+        getLimitsSettings: async () => ({
+          maxTotalToolCalls: atLimit ? 1 : 10, maxPerToolCalls: 10, conversationHistoryMessages: 20,
+        }),
+        isTerminalTool: async (name: string) => name === 'pptx_gen',
+        executeTool: async (name: string) => {
+          calls.push(name);
+          if (atLimit) return JSON.stringify({ success: true });
+          if (calls.length === 1) return JSON.stringify({
+            success: false, stage: 'render', errorCode: 'SLIDE_LAYOUT', retryable: true,
+            slide: 1, error: 'Shorten title.', requestId: 'ref',
+          });
+          return JSON.stringify({ success: true, review: verifiedReview, document: {
+            id: 13, digest: verifiedReview.digest, filename: 'trial.pptx', fileSize: 201,
+            downloadUrl: '/api/documents/13/download',
+          } });
+        },
+      });
+      const result = await api.generateResponseWithTools('system', [], '', 'Create a PowerPoint', true, [],
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, model);
+      assert.deepEqual(calls, atLimit ? ['inspect'] : ['pptx_gen', 'pptx_gen']);
+      assert.equal(mock.requests.length, atLimit ? 1 : 2);
+      assert.ok(mock.requests.every(r => !('temperature' in r)));
+      if (atLimit) {
+        assert.match(result.content, /tool budget was exhausted/);
+        assert.equal(result.toolCalls, undefined);
+      } else {
+        const [first, second] = mock.requests;
+        assert.deepEqual(second.tools, first.tools);
+        assert.deepEqual(second.messages[1].content, original);
+        assert.equal(second.system, first.system);
+        assert.match(result.content, /rendering checked/);
+      }
+    }
+  });
+}
