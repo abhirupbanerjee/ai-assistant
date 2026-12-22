@@ -25,6 +25,7 @@ export interface EnabledModel {
   outputCostPer1M?: number | null;
   isDefault: boolean;
   enabled: boolean;        // false = disabled/hidden
+  catalogStatus?: 'new' | 'active' | 'retired';
   providerEnabled?: boolean; // Whether the provider is enabled (for UI display)
   sortOrder: number;
   capabilityScores?: CapabilityScores | null;  // Auto model selection scores

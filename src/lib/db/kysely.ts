@@ -22,6 +22,7 @@ export { sql };
 import { Pool, types as pgTypes } from 'pg';
 import type { DB } from './db-types';
 import { assertFeatureFlagCombinations, readFeatureFlagCombinations } from '../feature-flag-combinations';
+import { activateDeployedModels } from './compat/catalog-activation-migration';
 import { correctPersistedModelMetadata } from './compat/model-metadata-migration';
 import { migrateArtifactPreviews } from './artifact-preview-migration';
 import { migrateSiteHosting, migrateSiteReleaseCoordination, migrateSiteStorageCheckpoint, migrateSiteRevisionInventory } from './site-hosting-migration';
@@ -2633,6 +2634,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   // Correct both read paths once, after the catalog exists. Runtime read/write
   // guards also protect rows created or edited after this migration.
   await runMigration(database, '2026-09-26-exact-model-metadata-v1', correctPersistedModelMetadata);
+  await runMigration(database, '2026-12-22-catalog-activation-v1', activateDeployedModels);
   await runMigration(database, '2026-09-27-artifact-preview-v1', migrateArtifactPreviews);
   await migrateHostedConnectors(database);
   await migrateKnowledgeReads(database);

@@ -143,11 +143,17 @@ export async function updateProvider(id: string, input: UpdateProviderInput): Pr
   if (Object.keys(updateObj).length === 0) return existing;
 
   const db = await getDb();
-  await db
-    .updateTable('llm_providers')
-    .set(updateObj)
-    .where('id', '=', id)
-    .execute();
+  await db.transaction().execute(async trx => {
+    await trx.updateTable('llm_providers').set(updateObj).where('id', '=', id).execute();
+
+    // Chat checks the catalog provider. Credential-only edits leave its state alone.
+    if (input.enabled !== undefined) {
+      await trx.updateTable('providers')
+        .set({ enabled: !!input.enabled, updated_at: new Date().toISOString() })
+        .where('id', '=', id)
+        .execute();
+    }
+  });
 
   return getProvider(id);
 }

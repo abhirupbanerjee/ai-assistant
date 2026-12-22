@@ -44,10 +44,15 @@ interface EnabledModel {
   outputCostPer1M?: number | null;
   isDefault: boolean;
   enabled: boolean;
+  catalogStatus?: 'new' | 'active' | 'retired';
   providerEnabled?: boolean;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
+}
+
+function needsActivation(model: EnabledModel) {
+  return model.catalogStatus === 'new' || model.catalogStatus === 'retired';
 }
 
 interface DetailsResult {
@@ -372,7 +377,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
         body: JSON.stringify(updates),
       });
       if (!res.ok) throw new Error('Failed to update provider');
-      await fetchProviders();
+      await Promise.all([fetchProviders(), fetchModels()]);
       showSuccess('Provider updated successfully');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update provider');
@@ -465,12 +470,12 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
       if (modelProviderFilter !== 'all' && m.providerId !== modelProviderFilter) return false;
       // Status filter (respect route-off and provider-off as "disabled")
       const routeOff = isModelOnDisabledRoute(m.id);
-      const isDisabled = !m.enabled || m.providerEnabled === false || routeOff;
+      const isDisabled = !m.enabled || needsActivation(m) || m.providerEnabled === false || routeOff;
       if (modelStatusFilter === 'enabled' && isDisabled) return false;
       if (modelStatusFilter === 'disabled' && !isDisabled) return false;
       return true;
     });
-  }, [enabledModels, modelStatusFilter, modelProviderFilter]);
+  }, [enabledModels, modelStatusFilter, modelProviderFilter, routesSettings, routeMap]);
 
   const handleClearAllModels = async () => {
     setClearAllError(null);
@@ -970,7 +975,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                       <React.Fragment key={model.id}>
                       <tr className={`${
                         routeOff ? 'bg-gray-50 opacity-40' :
-                        !model.enabled || model.providerEnabled === false ? 'bg-gray-50 opacity-60' : ''
+                        !model.enabled || needsActivation(model) || model.providerEnabled === false ? 'bg-gray-50 opacity-60' : ''
                       }`}>
                         {/* Provider */}
                         <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-900">{getProviderName(model.providerId)}</td>
@@ -1197,6 +1202,11 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                               title={`${isRoute5Model(model.id, routeMap) ? 'Route 5' : isRoute3Model(model.id, routeMap) ? 'Route 3' : isRoute2Model(model.id, routeMap) ? 'Route 2' : 'Route 1'} is disabled`}>Route Off</span>
                           ) : model.providerEnabled === false ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-700" title="Provider is disabled">Provider Off</span>
+                          ) : needsActivation(model) ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800"
+                              title="Unavailable in chat until explicitly enabled">
+                              {model.catalogStatus === 'retired' ? 'Retired' : 'New'}
+                            </span>
                           ) : model.enabled ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700">Active</span>
                           ) : (
@@ -1400,6 +1410,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
         const m = enabledModels.find(mo => mo.id === activeModelMenu);
         if (!m) return null;
         const menuRouteOff = isModelOnDisabledRoute(m.id);
+        const canDisable = m.enabled && !needsActivation(m);
         return createPortal(
           <>
             {/* Backdrop: captures outside clicks; unmounts with menu so no post-close scroll lock */}
@@ -1451,9 +1462,9 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
               className="w-full px-4 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2">
               <Edit2 size={14} />Edit Display Name
             </button>
-            <button onClick={() => handleToggleModel(m.id, !m.enabled)}
+            <button onClick={() => handleToggleModel(m.id, !canDisable)}
               className="w-full px-4 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2">
-              {m.enabled ? <><EyeOff size={14} />Disable</> : <><Eye size={14} />Enable</>}
+              {canDisable ? <><EyeOff size={14} />Disable</> : <><Eye size={14} />Enable</>}
             </button>
             <button onClick={() => handleDeleteModel(m.id)}
               className="w-full px-4 py-2 text-left text-sm hover:bg-red-50 text-red-600 flex items-center gap-2">

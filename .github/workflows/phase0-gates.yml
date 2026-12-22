@@ -45,6 +45,9 @@ jobs:
       - name: Golden-master parity harness
         run: npx tsx --test src/lib/db/compat/enabled-models.catalog-parity.test.ts
 
+      - name: Verify catalog activation and chat visibility in disposable PostgreSQL
+        run: PGBIN="$(pg_config --bindir)" node scripts/test-catalog-activation.cjs
+
       # Gate 2: Classification parity test (§7.2 item 6)
       - name: Classification parity test
         run: npx tsx --test src/lib/services/model-discovery.classification-parity.test.ts

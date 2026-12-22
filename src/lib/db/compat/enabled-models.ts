@@ -121,7 +121,7 @@ interface CatalogJoinRow {
   mc_output_cost_per_1m: number | null;
   mc_capability_tier: string;
   mc_capability_scores: unknown | null;
-  mc_status: string;
+  mc_status: 'new' | 'active' | 'retired';
   mc_created_at: string;
   mc_updated_at: string;
   // organization_deployment fields
@@ -155,6 +155,7 @@ function mapCatalogRowToModel(row: CatalogJoinRow): EnabledModel {
     outputCostPer1M: row.mc_output_cost_per_1m == null ? row.mc_output_cost_per_1m : Number(row.mc_output_cost_per_1m),
     isDefault: row.od_is_default_for_capability === true,
     enabled: row.od_enabled === true,
+    catalogStatus: row.mc_status,
     providerEnabled: row.p_enabled !== null && row.p_enabled !== undefined ? row.p_enabled : undefined,
     sortOrder: row.od_sort_order ?? 9900,
     capabilityScores: row.mc_capability_scores as CapabilityScores | null ?? null,
@@ -599,6 +600,9 @@ export async function createEnabledModel(input: CreateEnabledModelInput): Promis
         NOW()
       )
       ON CONFLICT (id) DO UPDATE SET
+        -- Add Models can target a discovered or previously removed model.
+        -- A disabled write must preserve its existing catalog status.
+        status = CASE WHEN ${enabled} THEN 'active' ELSE model_catalog.status END,
         transport_model_id = EXCLUDED.transport_model_id,
         capabilities = EXCLUDED.capabilities,
         max_input_tokens = EXCLUDED.max_input_tokens,
