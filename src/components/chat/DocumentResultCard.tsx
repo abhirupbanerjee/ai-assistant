@@ -129,6 +129,11 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
               <span className={isExpired ? 'text-gray-300' : 'text-green-400'}>•</span>
               <span>{document.fileSizeFormatted}</span>
             </div>
+            {document.artifactCheck&&<div className="mt-1 break-words text-xs text-gray-700">
+              <p>{document.artifactCheck.verified?'Review passed':'Draft · review before sharing'} {document.artifactCheck.reviewer}</p>
+              {!!document.artifactCheck.corrections&&<p>Corrections applied · {document.artifactCheck.corrections}</p>}
+              {document.artifactCheck.issue&&<p>{document.artifactCheck.issue}</p>}
+            </div>}
             {document.fileType==='pptx'&&document.presentationCheck&&(
               <div className="mt-1 text-xs text-gray-700">
                 <p>{document.presentationCheck.verified?'Rendering checked':'Draft · review before sharing'}{document.presentationCheck.design==='unavailable'?' · design review pending':''}</p>

@@ -485,6 +485,7 @@ export type SettingKey =
   // Agent Bots
   | 'agent-bots-settings'
   // LLM Fallback
+  | 'artifact-review'
   | 'llm-fallback-settings'
   // Credentials Authentication
   | 'credentials-auth-settings'

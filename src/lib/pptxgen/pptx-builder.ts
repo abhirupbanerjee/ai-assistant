@@ -7,11 +7,10 @@ import { produce } from './produce';
  * Supports optional AI image generation for image slides.
  */
 
-import * as fs from 'fs';
 import type { SlideDefinition, PptxResult, ThemeName } from '@/types/pptx-gen';
 import type { ImageGenToolArgs } from '@/types/image-gen';
 import { getTheme, mapLegacyTheme } from './themes';
-import { generateImage, isImageGenEnabled } from '../image-gen/provider-factory';
+import { generateImageBuffer, isImageGenEnabled } from '../image-gen/provider-factory';
 import { type DisclaimerConfig } from '../disclaimer';
 
 // ============ Builder Options ============
@@ -59,18 +58,23 @@ export class PptxBuilder {
         image: async (slide) => {
           if (enabled && slide.imagePrompt) {
             try {
-              const result = await generateImage({
+              const args:ImageGenToolArgs={
                 prompt:
                   slide.imagePrompt +
                   '\nRender only the standalone image. Omit page titles, logos, page numbers, overlays and borders.',
                 style: (slide.imageStyle as ImageGenToolArgs['style']) || 'infographic',
                 aspectRatio: '16:9',
                 resolution: (slide.imageResolution as ImageGenToolArgs['resolution']) || '1K',
-              });
-              if (result.success && result.imageHint?.filepath) {
-                const bytes = await fs.promises.readFile(result.imageHint.filepath);
-                imageSlides++;
-                return bytes;
+              };
+              // Embedded media is private to the draft until the deck passes.
+              const raw=await generateImageBuffer(args);
+              if(raw.success && !raw.error && raw.provider!=='ascii'){
+                const {reviewImage}=await import('../artifact-review/media');
+                const {candidate,review:check}=await reviewImage(raw,args,generateImageBuffer);
+                if(check.passed){
+                  imageSlides++;
+                  return candidate.buffer;
+                }
               }
             } catch {
               /* Keep the authored slide copy as the fallback. */

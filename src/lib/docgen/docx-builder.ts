@@ -739,6 +739,7 @@ export class DocxBuilder {
         return [
           new Paragraph({
             text: section.content as string,
+            keepNext:true, keepLines:true,
             heading: HeadingLevel.HEADING_1,
           }),
         ];
@@ -747,6 +748,7 @@ export class DocxBuilder {
         return [
           new Paragraph({
             text: section.content as string,
+            keepNext:true, keepLines:true,
             heading: HeadingLevel.HEADING_2,
           }),
         ];
@@ -755,6 +757,7 @@ export class DocxBuilder {
         return [
           new Paragraph({
             text: section.content as string,
+            keepNext:true, keepLines:true,
             heading: HeadingLevel.HEADING_3,
           }),
         ];
@@ -821,6 +824,7 @@ export class DocxBuilder {
       rows: rows.map((row, rowIndex) => {
         const isHeader = rowIndex === 0;
         return new TableRow({
+          tableHeader: isHeader, cantSplit:true,
           children: row.map(
             (cellText) =>
               new TableCell({

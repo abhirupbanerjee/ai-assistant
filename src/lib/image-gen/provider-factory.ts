@@ -431,6 +431,7 @@ async function saveImage(
     sizeBytes: number;
     enhancedPrompt?: string;
     revisedPrompt?: string;
+    review?: import("../artifact-review/agent").Report;
     generationTimeMs: number;
   }
 ): Promise<GeneratedImage> {
@@ -475,6 +476,7 @@ async function saveImage(
     width: metadata.width,
     height: metadata.height,
     format: metadata.format,
+    review:metadata.review,
     generationTimeMs: metadata.generationTimeMs,
     thumbnailFilename,
   });
@@ -721,7 +723,7 @@ export async function generateImage(args: ImageGenToolArgs): Promise<ImageGenRes
     };
   }
 
-  const rawResult = await generateImageBuffer(args);
+  let rawResult = await generateImageBuffer(args);
 
   if (!rawResult.success || rawResult.error) {
     return {
@@ -731,6 +733,9 @@ export async function generateImage(args: ImageGenToolArgs): Promise<ImageGenRes
   }
 
   try {
+    const {reviewImage}=await import('../artifact-review/media');
+    const {candidate,review}=await reviewImage(rawResult,args,generateImageBuffer);
+    rawResult=candidate;
     const savedImage = await saveImage(
       rawResult.buffer,
       rawResult.thumbnail,
@@ -739,7 +744,7 @@ export async function generateImage(args: ImageGenToolArgs): Promise<ImageGenRes
       rawResult.model,
       config,
       {
-        width: rawResult.metadata.width,
+        review,width: rawResult.metadata.width,
         height: rawResult.metadata.height,
         format: rawResult.metadata.format,
         sizeBytes: rawResult.metadata.sizeBytes,
@@ -756,14 +761,15 @@ export async function generateImage(args: ImageGenToolArgs): Promise<ImageGenRes
       thumbnailUrl: savedImage.thumbnailUrl,
       width: savedImage.width,
       height: savedImage.height,
-      alt: `Generated ${args.style || 'image'}: ${args.prompt.substring(0, 100)}`,
+      alt: (review.passed?"":"Draft · ")+`Generated ${args.style || 'image'}: ${args.prompt.substring(0, 100)}`,
     };
 
     const isAscii = rawResult.provider === 'ascii';
 
     return {
       success: true,
-      message: isAscii
+      review,digest:review.digest,
+      message: !review.passed?'Draft image. Report remaining review issues.':isAscii
         ? 'Image generation providers were unavailable. An ASCII placeholder has been generated instead.'
         : 'Image generated successfully. Do NOT call image_gen again unless the user explicitly requests another image.',
       imageHint,

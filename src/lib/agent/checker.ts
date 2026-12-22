@@ -39,6 +39,7 @@ function detectToolForTask(task: AgentTask): CheckerToolType | null {
 
   // Explicit type mappings
   const explicitMap: Record<string, CheckerToolType> = {
+    html_gen: 'html_gen', file_to_html: 'file_to_html',
     document: 'doc_gen', doc_gen: 'doc_gen', generate_document: 'doc_gen',
     image: 'image_gen', image_gen: 'image_gen', generate_image: 'image_gen',
     chart: 'chart_gen', chart_gen: 'chart_gen', generate_chart: 'chart_gen',
@@ -91,60 +92,23 @@ function verifyToolOutput(
 
   switch (toolType) {
     case 'doc_gen':
-    case 'xlsx_gen': {
-      try{
-        const {document,review}=JSON.parse(result);
-        if(document?.digest && document.digest===review?.digest && review.passed===true && review.verified==='render' && review.issues?.length===0)
-          return {status:'approved',confidence_score:100,notes:'File passed rendered review',tokens_used:0};
-      }catch{ /* Require evidence from the file itself. */ }
-      return {status:'needs_review',confidence_score:0,notes:'File content and layout need review.',tokens_used:0};
-    }
-
-    case 'image_gen': {
-      // Check for successful image generation
-      const hasImage = resultLC.includes('image generated') ||
-                       resultLC.includes('url:') ||
-                       resultLC.includes('.png') ||
-                       resultLC.includes('.jpg');
-      const hasFailed = resultLC.includes('failed') || resultLC.includes('error');
-
-      if (hasImage && !hasFailed) {
-        return {
-          status: 'approved',
-          confidence_score: 100,
-          notes: 'Image generated successfully',
-          tokens_used: 0,
-        };
-      }
-      return {
-        status: 'needs_review',
-        confidence_score: 0,
-        notes: hasFailed ? 'Image generation failed' : 'No image output detected',
-        tokens_used: 0,
-      };
-    }
-
+    case 'html_gen':
+    case 'file_to_html':
+    case 'xlsx_gen':
+    case 'diagram_gen':
+    case 'image_gen':
     case 'chart_gen': {
-      // Check for successful chart generation
-      const hasChart = resultLC.includes('chart') ||
-                       resultLC.includes('visualization') ||
-                       resultLC.includes('generated');
-      const hasFailed = resultLC.includes('failed') || resultLC.includes('error');
-
-      if (hasChart && !hasFailed) {
-        return {
-          status: 'approved',
-          confidence_score: 100,
-          notes: 'Chart generated successfully',
-          tokens_used: 0,
-        };
-      }
-      return {
-        status: 'needs_review',
-        confidence_score: 0,
-        notes: hasFailed ? 'Chart generation failed' : 'No chart output detected',
-        tokens_used: 0,
-      };
+      try{
+        const {success,document,review,digest,imageHint,diagramHint,visualizationHint}=JSON.parse(result);
+        const kind=toolType==='image_gen'?imageHint?.id&&'image':toolType==='diagram_gen'?diagramHint?.code&&'diagram':
+          toolType==='chart_gen'?visualizationHint?.chartType&&'chart':document?.id&&
+          (toolType==='xlsx_gen'?'xlsx':toolType==='doc_gen'?document.fileType:'html');
+        if(success&&kind&&kind===review?.format&&review.passed===true&&review.reviewer&&review.calls>0&&review.pages>0&&
+          /^[a-f0-9]{64}$/.test(review.digest)&&review.digest===(document?.digest??digest)&&
+          review.verified===(['md','chart'].includes(kind)?'structure':'render')&&review.issues?.length===0)
+          return {status:'approved',confidence_score:100,notes:'Artifact passed final review',tokens_used:0};
+      }catch{ /* Require evidence from the actual artifact. */ }
+      return {status:'needs_review',confidence_score:0,notes:'Artifact review incomplete or unresolved.',tokens_used:0};
     }
 
     case 'web_search': {
@@ -196,15 +160,6 @@ function verifyToolOutput(
         return { status: 'approved', confidence_score: 100, notes: 'Podcast generated successfully', tokens_used: 0 };
       }
       return { status: 'needs_review', confidence_score: 0, notes: hasFailed ? 'Podcast generation failed' : 'No podcast output detected', tokens_used: 0 };
-    }
-
-    case 'diagram_gen': {
-      const hasDiagram = resultLC.includes('diagram generated') || resultLC.includes('mermaid');
-      const hasFailed = resultLC.includes('failed') || resultLC.includes('error');
-      if (hasDiagram && !hasFailed) {
-        return { status: 'approved', confidence_score: 100, notes: 'Diagram generated successfully', tokens_used: 0 };
-      }
-      return { status: 'needs_review', confidence_score: 0, notes: hasFailed ? 'Diagram generation failed' : 'No diagram output detected', tokens_used: 0 };
     }
 
     default: {

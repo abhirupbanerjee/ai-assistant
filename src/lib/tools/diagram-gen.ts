@@ -1,3 +1,4 @@
+import { inReviewTurn } from '../artifact-review/turn';
 /**
  * Diagram Generation Tool Definition
  *
@@ -172,17 +173,20 @@ async function executeDiagramGen(args: DiagramGenToolArgs): Promise<string> {
     return JSON.stringify(response);
   }
 
+  const {reviewDiagram}=await import('../artifact-review/media');
+  const {candidate,review}=await reviewDiagram(result.code,args.description,result.model);
   // Success - return with diagramHint for frontend rendering
   const response: DiagramGenResponse = {
     success: true,
-    message: `Generated ${args.diagram_type} diagram successfully`,
+    review,digest:review.digest,
+    message: !review.passed?"Draft diagram. Report remaining review issues.":`Generated ${args.diagram_type} diagram successfully`,
     diagramHint: {
-      code: result.code,
+      code: candidate.buffer.toString(),
       type: args.diagram_type,
-      title: args.title,
+      title: review.passed?args.title:"Draft · "+(args.title||"Diagram"),
     },
     metadata: {
-      model: 'system-default', // Model is determined at runtime
+      model: result.model??'system-default', // Model is determined at runtime
       diagramType: args.diagram_type,
       processingTimeMs,
       retryCount: result.retryCount ?? 0,
@@ -309,9 +313,9 @@ Do NOT use this for:
     },
   },
 
-  execute: async (args: DiagramGenToolArgs): Promise<string> => {
+  execute: async (args: DiagramGenToolArgs): Promise<string> => inReviewTurn(async () => {
     return executeDiagramGen(args);
-  },
+  }),
 
   validateConfig,
 

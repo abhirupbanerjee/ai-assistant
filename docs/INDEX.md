@@ -11,6 +11,7 @@ Start with the [README](../README.md) to run the application locally. These guid
 | Monitor a public page or schedule a comparison | [Champ and background tasks](tech/champ.md) |
 | Inspect a revision or prepare a change | [Dev](tech/dev.md) and [review submissions](features/dev-reviews.md) |
 | Build and deploy a website | [Hosted Sites](features/site-hosting.md) and [Pocket Notes build example](examples/pocket-notes.build.json) |
+| Review generated files and configure reviewers | [Artifact review](features/artifact-review.md) |
 | Create a presentation or check editable diagrams | [Presentation workflow](presentation-workflow.md) |
 
 ## Administer and operate

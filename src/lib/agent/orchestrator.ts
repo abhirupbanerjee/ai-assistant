@@ -387,9 +387,9 @@ async function executeTasksInOrder(
       const taskSummary = generateTaskOutputSummary(updatedTask, result);
       callbacks?.onTaskSummary?.(updatedTask, taskSummary);
 
-      // The presentation already has a registered artifact and a final review.
+      // A registered draft has already exhausted its review budget.
       // Leave the draft in needs_review and account for this wave normally.
-      if (result.needsReview && result.presentationSaved) continue;
+      if (result.needsReview && (result.presentationSaved || result.artifactSaved)) continue;
       // === Retry Logic ===
       if (result.needsReview && (updatedTask.retry_count || 0) < 2) {
         const retrySuggestion = result.retry_suggestion || 'more_specific_prompt';
@@ -614,11 +614,13 @@ async function executeSingleTask(
       executor_model_used: effectiveModel,
     });
 
+    const receipts:{tool:string;raw:string}[]=[];
     const subagentResult = await runSubagentTaskLoop(
       task,
       plan,
       modelConfig,
       {
+        onReview:(tool,raw)=>receipts.push({tool,raw}),
         onStep: (event) => orchestratorCallbacks?.onArtifact?.(event),
         onThinking: (event) => orchestratorCallbacks?.onArtifact?.(event),
         onBudgetWarning: (event) => orchestratorCallbacks?.onArtifact?.(event),
@@ -637,13 +639,26 @@ async function executeSingleTask(
 
     // Quality check
     let checkResult: Awaited<ReturnType<typeof checkTaskQuality>> | undefined;
+    let artifactSaved=false, reviewTokens=0, reviewCalls=0;
     if (success) {
       orchestratorCallbacks?.onTaskChecking?.(task);
-      checkResult = await checkTaskQuality(task, subagentResult.content, modelConfig);
+      for(const {tool,raw} of receipts){
+        try{
+          const receipt=JSON.parse(raw);
+          if(!receipt.success||!receipt.review?.digest)continue;
+          artifactSaved=true;
+          const report=receipt.review.finalReview??receipt.review;
+          reviewTokens+=report.tokens??0;
+          reviewCalls+=report.calls??0;
+          const checked=await checkTaskQuality({...task,type:tool,tool_name:tool},raw,modelConfig);
+          if(!checkResult||checked.status==='needs_review')checkResult=checked;
+        }catch{ /* Invalid tool receipts cannot approve an artifact. */ }
+      }
+      checkResult??=await checkTaskQuality(task, subagentResult.content, modelConfig);
     }
 
-    const totalTokens = subagentResult.tokens_used + (checkResult?.tokens_used || 0);
-    const totalLlmCalls = subagentResult.iterations + 1 + (checkResult?.llm_calls || 0);
+    const totalTokens = subagentResult.tokens_used + reviewTokens+(checkResult?.tokens_used || 0);
+    const totalLlmCalls = subagentResult.iterations + 1 + reviewCalls+(checkResult?.llm_calls || 0);
 
     if (checkResult && checkResult.status === 'approved') {
       await transitionTaskState(plan.id, task.id, 'done', {
@@ -684,7 +699,7 @@ async function executeSingleTask(
       return {
         success: false,
         result: subagentResult.content,
-        needsReview: true,
+        needsReview: true,artifactSaved,
         confidence: checkResult.confidence_score,
         retry_suggestion: checkResult.retry_suggestion,
         tokens_used: totalTokens,

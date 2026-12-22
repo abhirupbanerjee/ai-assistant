@@ -1,3 +1,4 @@
+import { inReviewTurn } from '../artifact-review/turn';
 /**
  * Chart Generator Tool
  *
@@ -358,7 +359,7 @@ CRITICAL RULES:
 
   defaultConfig: CHART_GEN_DEFAULTS as unknown as Record<string, unknown>,
 
-  execute: async (args: Record<string, unknown>): Promise<string> => {
+  execute: async (args: Record<string, unknown>): Promise<string> => inReviewTurn(async () => {
     const typedArgs = args as unknown as ChartGenToolArgs;
     const config = await getChartGenConfig();
 
@@ -401,8 +402,12 @@ CRITICAL RULES:
       );
     }
 
-    return formatResponse(typedArgs, chartType);
-  },
+    const {reviewChart}=await import('../artifact-review/media');
+    const {candidate,review}=await reviewChart(typedArgs,chartType,config.enabledChartTypes,validation.warnings);
+    const output=JSON.parse(formatResponse(typedArgs,candidate.type));
+    if(!review.passed)output.chartTitle='Draft · '+output.chartTitle;
+    return JSON.stringify({...output,review,digest:review.digest});
+  }),
 
   validateConfig: validateChartGenConfig,
 };

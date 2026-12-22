@@ -1,3 +1,4 @@
+import { inReviewTurn } from '../artifact-review/turn';
 /**
  * HTML Generator Tool Definition
  *
@@ -499,7 +500,7 @@ export const htmlGenTool: ToolDefinition = {
     title: string;
     content: string;
     page_type?: HtmlGenPageType;
-  }): Promise<string> => {
+  }): Promise<string> => inReviewTurn(async () => {
     try {
       const context = getRequestContext();
       const { threadId, categoryIds } = context;
@@ -569,9 +570,10 @@ export const htmlGenTool: ToolDefinition = {
       const explicitPageType = mapPageType(requestedPageType);
 
       // Generate HTML
-      const htmlResult = await generateHtml({
+      const {reviewDocument}=await import('../artifact-review/documents');
+      const {candidate:htmlResult,review}=await reviewDocument('html',args.title,args.content,content=>generateHtml({
         title: args.title,
-        content: args.content,
+        content,
         branding,
         metadata: {
           author: branding.organizationName || undefined,
@@ -582,7 +584,7 @@ export const htmlGenTool: ToolDefinition = {
           }),
         },
         pageType: explicitPageType,
-      });
+      }));
 
       // Check file size limit
       const fileSizeMB = htmlResult.buffer.length / (1024 * 1024);
@@ -594,10 +596,10 @@ export const htmlGenTool: ToolDefinition = {
       }
 
       // Save to disk
-      const filename = generateDocumentFilename(args.title, 'html', threadId);
+      const filename = generateDocumentFilename((review.passed?'':'Draft - ')+args.title, 'html', threadId);
       const outputDir = getOutputDirectory();
       const filepath = path.join(outputDir, filename);
-      fs.writeFileSync(filepath, htmlResult.buffer);
+      fs.writeFileSync(filepath, htmlResult.buffer,{flag:'wx'});
 
       const expiresAt =
         htmlGenConfig.expirationDays > 0
@@ -614,7 +616,7 @@ export const htmlGenTool: ToolDefinition = {
         });
       }
 
-      const generationConfig = JSON.stringify({
+      const generationConfig = JSON.stringify({review,
         title: args.title,
         pageType: htmlResult.pageType,
         branding: branding.enabled
@@ -661,9 +663,9 @@ export const htmlGenTool: ToolDefinition = {
 
       return JSON.stringify({
         success: true,
-        message: 'HTML page generated successfully. Do NOT call html_gen again unless the user explicitly requests another page.',
+        review,message: !review.passed?'Saved a draft. Report outstanding review issues.':'HTML page generated successfully. Do NOT call html_gen again unless the user explicitly requests another page.',
         document: {
-          id: docId,
+          id: docId,digest:review.digest,
           filename,
           fileType: 'html',
           fileSize: htmlResult.buffer.length,
@@ -682,7 +684,7 @@ export const htmlGenTool: ToolDefinition = {
         errorCode: 'GENERATION_ERROR',
       });
     }
-  },
+  }),
 };
 
 // ============ Convenience Functions ============

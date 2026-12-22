@@ -1,3 +1,4 @@
+import { inReviewTurn } from '../artifact-review/turn';
 /**
  * XLSX Generation Tool
  *
@@ -13,7 +14,7 @@ import type { XlsxGenToolArgs, XlsxGenConfig, XlsxGenResponse } from '@/types/xl
 import { evidenceSheets } from '../browser/evidence';
 import { getRequestContext } from '../request-context';
 import { getToolConfig } from '../db/compat/tool-config';
-import { generateXlsx } from '../xlsxgen/xlsx-builder';
+
 import { getOutputDirectory, generateDocumentFilename } from '../docgen/branding';
 import { addThreadOutput, addWorkspaceOutput, getThreadContext } from '../db/compat/threads';
 import { checkPayloadSize, checkMemoryForXlsx } from '../memory-utils';
@@ -223,7 +224,7 @@ The generated file will be available for download.`,
   defaultConfig: XLSX_GEN_DEFAULTS as unknown as Record<string, unknown>,
   configSchema: xlsxGenConfigSchema,
 
-  execute: async (args: XlsxGenToolArgs): Promise<string> => {
+  execute: async (args: XlsxGenToolArgs): Promise<string> => inReviewTurn(async () => {
     try {
       // Get context from AsyncLocalStorage
       const context = getRequestContext();
@@ -315,35 +316,24 @@ The generated file will be available for download.`,
       // Step 3: Generate spreadsheet
       console.log(`[XlsxGen] Generating spreadsheet: "${args.filename}" with ${args.sheets.length} sheet(s)`);
 
-      const result = await generateXlsx({
-        filename: args.filename,
-        sheets: args.sheets,
-        organizationName,
-      });
+      const {reviewedWorkbook}=await import('../artifact-review/workbook');
+      const {candidate:result,review}=await reviewedWorkbook(args.filename,args.sheets,organizationName);
 
       // Step 4: Save file
       const outputDir = getOutputDirectory();
-      const filename = generateDocumentFilename(args.filename, 'xlsx', threadId);
+      const filename = generateDocumentFilename((review.passed?'':'Draft - ')+args.filename, 'xlsx', threadId);
       const filepath = path.join(outputDir, filename);
 
-      fs.writeFileSync(filepath, result.buffer);
+
 
       // Step 5: Determine context and save to database
       const threadContext = await getThreadContext(threadId);
 
       if (!threadContext.exists) {
         console.error('[XlsxGen] Thread not found in database:', threadId);
-        // File is saved, but we can't track it in DB
-        return JSON.stringify({
-          success: true,
-          document: {
-            filename,
-            fileSize: result.fileSize,
-            sheetCount: result.sheetCount,
-            downloadUrl: '', // Can't provide without DB entry
-          },
-        } as XlsxGenResponse);
+        return JSON.stringify({success:false,error:'Active thread required.',errorCode:'NO_CONTEXT'});
       }
+      fs.writeFileSync(filepath,result.buffer,{flag:'wx'});
 
       let docId: number;
       let downloadUrlPrefix: string;
@@ -357,7 +347,7 @@ The generated file will be available for download.`,
           filename,
           filepath,
           'xlsx',
-          result.fileSize
+          result.fileSize,JSON.stringify({review})
         );
         docId = wsResult.id;
         downloadUrlPrefix = '/api/workspace-documents';
@@ -369,7 +359,7 @@ The generated file will be available for download.`,
           filename,
           filepath,
           'xlsx',
-          result.fileSize
+          result.fileSize,JSON.stringify({review})
         );
         docId = outputResult.id;
         downloadUrlPrefix = '/api/documents';
@@ -377,11 +367,11 @@ The generated file will be available for download.`,
 
       console.log(`[XlsxGen] Spreadsheet generated: ${filename} (${formatFileSize(result.fileSize)})`);
 
-      const review=await (await import('../projects/file-review')).generatedReview(filename,result.buffer);
+
       return JSON.stringify({
-        success: true,review,
+        success: true,review,message:review.passed?'Workbook reviewed.':'Saved a draft. Report outstanding review issues.',
         document: {
-          id: docId,digest:review.digest,
+          id: docId,digest:review.digest,fileType:"xlsx",fileSizeFormatted:formatFileSize(result.fileSize),
           filename,
           fileSize: result.fileSize,
           sheetCount: result.sheetCount,
@@ -396,5 +386,5 @@ The generated file will be available for download.`,
         errorCode: 'GENERATION_ERROR',
       } as XlsxGenResponse);
     }
-  },
+  }),
 };

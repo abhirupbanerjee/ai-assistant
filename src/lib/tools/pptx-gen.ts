@@ -1,3 +1,4 @@
+import { inReviewTurn } from '../artifact-review/turn';
 import Ajv, { type ValidateFunction } from 'ajv';
 import { SlideProblem } from '../pptxgen/problem';
 import { failureInfo,saveReplay } from '../pptxgen/diagnostics';
@@ -659,7 +660,7 @@ For image slides, provide an imagePrompt describing the visual.`,
   defaultConfig: PPTX_GEN_DEFAULTS as unknown as Record<string, unknown>,
   configSchema: pptxGenConfigSchema,
 
-  execute: async (args: PptxGenToolArgs): Promise<string> => {
+  execute: async (args: PptxGenToolArgs): Promise<string> => inReviewTurn(async () => {
     const requestId=randomUUID();
     let stage:Stage="plan";
     let hasImages=false;
@@ -706,7 +707,11 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       // Step 1: Get tool configuration (needed for limit checks)
       const toolConfig = await getToolConfig('pptx_gen');
-      const config = (toolConfig?.config as Partial<PptxGenConfig>) || {};
+      const {getPolicy,deckSettings,recordSummary}=await import('../artifact-review/config');
+      const {peer,peers,conflicts,remember}=await import('../artifact-review/turn');
+      const policy=await getPolicy();
+      const related=peers(policy.crossFile);
+      const config = deckSettings((toolConfig?.config as Partial<PptxGenConfig>) || {},policy);
       const organizationName = config.branding?.organizationName || '';
 
       // Check if tool is enabled
@@ -854,8 +859,10 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(logo && !localLogo) editorial.warnings.push('Use a local PNG or JPEG data URL for the brand logo.');
       stage='render';
       hasImages=slidesToProcess.some(slide=>slide.type==='image');
+      const reviewer=presentationReviewer(config, context.browserModel, args.brief?.reviewRequired);
+      if(reviewer&&related.length)reviewer.related=related;
       const result = await generatePptx({
-        reviewer: presentationReviewer(config, context.browserModel, args.brief?.reviewRequired),
+        reviewer,
         figures:prepared.story.figures,
         logo:localLogo,evidenceMap:args.evidenceMap,decisionData:args.decisionData,brief:args.brief,font:args.font,maxSlides,request,
         title: args.title,
@@ -876,6 +883,22 @@ For image slides, provide an imagePrompt describing the visual.`,
           result.review.verified = 'draft';
         }
         result.review.repairs.push(...prepared.repairs, ...editorial.repairs);
+        const r=result.review,final=r.finalReview;
+        if(policy.crossFile&&r.passed&&r.digest){
+          try{
+            const {readSlides}=await import('../projects/office');
+            const entry=peer('pptx',r.digest,readSlides(result.buffer).map(p=>p.text).join('\n'));
+            const mismatch=conflicts(entry.facts,related);
+            if(mismatch.length)r.issues.push(...mismatch);
+            else remember(entry);
+          }catch{r.issues.push('Cross-file inspection unavailable.')}
+          if(r.issues.length){
+            r.passed=false;r.verified='draft';
+            if(r.checks)r.checks.content='failed';
+          }
+        }
+        recordSummary({at:new Date().toISOString(),format:'pptx',author:context.browserModel,reviewer:final?.model,passed:r.passed,calls:final?.calls??0,tokens:final?.tokens??0,durationMs:Date.now()-started,
+          edits:r.repairs.length,checks:r.attempts?.length??1,peers:related.length,backup:final?.fallback?.reason,costCeiling:final?.costCeiling});
       }
       stage='write';
       const filename = generateDocumentFilename((result.review?.passed?'':'Draft - ')+args.title, 'pptx', threadId)
@@ -933,5 +956,5 @@ For image slides, provide an imagePrompt describing the visual.`,
       await record(failure,location);
       return JSON.stringify(failure);
     }
-  },
+  }),
 };

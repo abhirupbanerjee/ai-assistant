@@ -15,6 +15,7 @@ import McpServersTab from '@/components/admin/McpServersTab';
 import SlashCommandsTab from '@/components/admin/SlashCommandsTab';
 // AgentsSection type removed - now separate L1 tabs for autonomous-mode and agent
 import ChatRetentionSettings from '@/components/admin/settings/ChatRetentionSettings';
+import ArtifactReviewSettings from '@/components/admin/settings/ArtifactReviewSettings';
 import FileUploadSettings from '@/components/admin/settings/FileUploadSettings';
 import CacheSettingsTab from '@/components/admin/CacheSettingsTab';
 import WorkspacesTab from '@/components/admin/WorkspacesTab';
@@ -125,7 +126,7 @@ type TabType = 'organizations' | 'dashboard' | 'categories' | 'documents' | 'use
 type DocumentsSection = 'documents' | 'acronyms';
 type UsersSection = 'management' | 'superuser' | 'credentials-auth';
 type PromptsSection = 'system-prompt' | 'category-prompts';
-type SettingsSection = 'autonomous-mode' | 'agent-registry' | 'branding' | 'tokens' | 'usage' | 'audit-logs' | 'ai-setup' | 'api-keys' | 'routes' | 'llm' | 'slash-commands' | 'rag' | 'reranker' | 'uploads' | 'chat-retention' | 'ocr' | 'speech' | 'cache' | 'backup' | 'display';
+type SettingsSection = 'autonomous-mode' | 'agent-registry' | 'branding' | 'tokens' | 'usage' | 'audit-logs' | 'ai-setup' | 'api-keys' | 'routes' | 'llm' | 'slash-commands' | 'rag' | 'reranker' | 'uploads' | 'chat-retention' | 'ocr' | 'artifact-review' | 'speech' | 'cache' | 'backup' | 'display';
 
 type TokensSection = 'memory' | 'summarization' | 'limits';
 
@@ -260,7 +261,7 @@ interface SystemStats {
   };
 }
 
-const VALID_SETTINGS_SECTIONS: SettingsSection[] = ['autonomous-mode', 'agent-registry', 'branding', 'tokens', 'usage', 'audit-logs', 'ai-setup', 'api-keys', 'routes', 'llm', 'slash-commands', 'rag', 'reranker', 'uploads', 'chat-retention', 'ocr', 'speech', 'cache', 'backup', 'display'];
+const VALID_SETTINGS_SECTIONS: SettingsSection[] = ['autonomous-mode', 'agent-registry', 'branding', 'tokens', 'usage', 'audit-logs', 'ai-setup', 'api-keys', 'routes', 'llm', 'slash-commands', 'rag', 'reranker', 'uploads', 'chat-retention', 'ocr', 'artifact-review', 'speech', 'cache', 'backup', 'display'];
 const VALID_TABS: TabType[] = ['organizations', 'dashboard', 'categories', 'documents', 'users', 'prompts', 'tools', 'browser', 'mcp', 'skills', 'workspaces', 'agents', 'settings'];
 
 function AdminPageContent() {
@@ -1263,6 +1264,7 @@ function AdminPageContent() {
 
               {/* Document Processing (OCR) Section */}
               {settingsSection === 'ocr' && <DocumentProcessingTab />}
+              {settingsSection === 'artifact-review' && <ArtifactReviewSettings />}
 
               {/* Speech (STT + TTS) Section */}
               {settingsSection === 'speech' && <SpeechSettingsTab />}

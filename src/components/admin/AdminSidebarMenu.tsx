@@ -40,7 +40,7 @@ type PromptsSection = 'system-prompt' | 'category-prompts';
 // Tools is now a flat L1 item (management only). ToolsSection retained for backward-compat
 // but no longer used as a sidebar submenu.
 type ToolsSection = 'management';
-type SettingsSection = 'autonomous-mode' | 'agent-registry' | 'branding' | 'tokens' | 'usage' | 'audit-logs' | 'ai-setup' | 'api-keys' | 'routes' | 'llm' | 'slash-commands' | 'rag' | 'reranker' | 'uploads' | 'chat-retention' | 'ocr' | 'speech' | 'cache' | 'backup' | 'display';
+type SettingsSection = 'autonomous-mode' | 'agent-registry' | 'branding' | 'tokens' | 'usage' | 'audit-logs' | 'ai-setup' | 'api-keys' | 'routes' | 'llm' | 'slash-commands' | 'rag' | 'reranker' | 'uploads' | 'chat-retention' | 'ocr' | 'artifact-review' | 'speech' | 'cache' | 'backup' | 'display';
 
 // Generic submenu item type
 interface SubmenuItem {
@@ -99,6 +99,7 @@ const MENU_CONFIG: MenuConfigItem[] = [
       { id: 'uploads', label: 'File Uploads' },
       { id: 'chat-retention', label: 'Chat Retention' },
       { id: 'ocr', label: 'Document Processing' },
+      { id: 'artifact-review', label: 'Artifact Review' },
       { id: 'speech', label: 'Speech' },
       { id: 'cache', label: 'Cache' },
       { id: 'backup', label: 'Backup' },

@@ -203,6 +203,8 @@ export interface ImageHint {
 }
 
 export interface ImageGenResponse {
+  review?: import('@/lib/artifact-review/agent').Report;
+  digest?: string;
   /** Whether generation succeeded */
   success: boolean;
   /** Status message for LLM context */

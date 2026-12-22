@@ -202,6 +202,7 @@ export interface AgentPlanStats {
 // ============ Execution Result Types ============
 
 export interface ExecutionResult {
+  artifactSaved?: boolean;
   presentationSaved?: boolean;
   success: boolean;
   result?: string;

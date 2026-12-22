@@ -46,7 +46,7 @@ export function reviewFile(
   if (type === 'docx') {
     const xml = openPackage(data).readAsText('word/document.xml');
     const missing = Array.from(xml.matchAll(/<w:tbl[ >][\s\S]*?<\/w:tbl>/g)).flatMap(([t], i) =>
-      /<w:tblHeader\b/.test(t) ? [] : ['Table ' + (i + 1) + ' · Enable repeating header'],
+      ((t.match(/<w:tr[ >]/g)?.length??0)<2 || /<w:tblHeader\b/.test(t)) ? [] : ['Table ' + (i + 1) + ' · Enable repeating header'],
     );
     check('Table headers', missing, 'No missing header flags detected');
   }

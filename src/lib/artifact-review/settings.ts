@@ -1,0 +1,50 @@
+import { z } from 'zod';
+
+export const formats = ['pptx', 'xlsx', 'docx', 'pdf', 'md', 'html', 'image', 'diagram', 'chart'] as const;
+export type Format = (typeof formats)[number];
+export const formatNames: Record<Format, string> = {
+  pptx: 'PowerPoint',
+  xlsx: 'Excel',
+  docx: 'Word',
+  pdf: 'PDF',
+  md: 'Markdown',
+  html: 'HTML',
+  image: 'Images',
+  diagram: 'Mermaid diagrams',
+  chart: 'Interactive charts',
+};
+export const policySchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    autoCorrect: z.boolean().default(true),
+    backupPinned: z.boolean().default(false),
+    crossFile: z.boolean().default(true),
+    cycles: z.number().int().min(0).max(2).default(2),
+    imageRetries: z.number().int().min(0).max(1).default(1),
+    reviewers: z
+      .record(
+        z.enum(formats),
+        z
+          .string()
+          .max(256)
+          .refine((s) => s === s.trim()),
+      )
+      .default({}),
+  })
+  .strict();
+export type Policy = z.infer<typeof policySchema>;
+export interface Summary {
+  at: string;
+  format: Format;
+  author?: string;
+  reviewer?: string;
+  passed: boolean;
+  calls: number;
+  tokens: number;
+  durationMs: number;
+  edits: number;
+  checks: number;
+  peers: number;
+  backup?: string;
+  costCeiling?: number;
+}

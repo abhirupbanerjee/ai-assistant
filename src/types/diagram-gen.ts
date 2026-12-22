@@ -60,6 +60,7 @@ export interface DiagramGenConfig {
 // ===== Generation Result =====
 
 export interface DiagramGenerationResult {
+  model?:string;
   /** Whether generation succeeded */
   success: boolean;
   /** Generated Mermaid code */
@@ -88,6 +89,8 @@ export interface DiagramHint {
 }
 
 export interface DiagramGenResponse {
+  review?: import('@/lib/artifact-review/agent').Report;
+  digest?: string;
   /** Whether generation succeeded */
   success: boolean;
   /** Status message for LLM context */

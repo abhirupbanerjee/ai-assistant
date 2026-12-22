@@ -162,6 +162,7 @@ export interface Message {
 
 // Generated document info returned by doc_gen tool
 export interface GeneratedDocumentInfo {
+  artifactCheck?: {verified:boolean;issue?:string;reviewer?:string;corrections?:number};
   presentationCheck?: {verified:boolean;issue?:string;design?:string;reviewer?:string;corrections?:number};
   id: string;
   filename: string;

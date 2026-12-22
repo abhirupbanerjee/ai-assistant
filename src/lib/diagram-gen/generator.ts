@@ -283,7 +283,7 @@ export async function generateMermaidDiagram(
         logger.info('[DiagramGen] repaired after retries', { diagramType, retryCount });
       }
       return {
-        success: true,
+        success: true, model,
         code,
         diagramType,
         retryCount,

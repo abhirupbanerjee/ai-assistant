@@ -1,3 +1,4 @@
+import { inReviewTurn } from '../artifact-review/turn';
 /**
  * File to HTML Converter Tool
  *
@@ -163,7 +164,7 @@ export const fileToHtmlTool: ToolDefinition = {
     filename?: string;
     title?: string;
     page_type?: 'documentation' | 'playbook' | 'roadmap' | 'gantt' | 'project_plan' | 'dashboard';
-  }): Promise<string> => {
+  }): Promise<string> => inReviewTurn(async () => {
     try {
       // Get context from AsyncLocalStorage
       const context = getRequestContext();
@@ -278,7 +279,7 @@ export const fileToHtmlTool: ToolDefinition = {
       const pageTitle = args.title || sourceFilename.replace(/\.[^/.]+$/, '');
 
       // Generate the HTML page — playbook or documentation layout
-      const htmlResult = await generateHtmlFromSource({
+      const original = await generateHtmlFromSource({
         title: pageTitle,
         sourceHtml,
         branding,
@@ -290,11 +291,16 @@ export const fileToHtmlTool: ToolDefinition = {
         pageType: args.page_type,
       });
 
+      // Preserve supplied content verbatim on conversions.
+      const {review:inspect}=await import('../artifact-review/agent');
+      const {browserView}=await import('../artifact-review/render');
+      const {candidate:htmlResult,review}=await inspect({format:'html',title:pageTitle,original,
+        inspect:({buffer},signal)=>browserView(buffer,false,signal)});
       // Save to disk
       const outputDir = getOutputDirectory();
-      const outputFilename = generateDocumentFilename(pageTitle, 'html', threadId);
+      const outputFilename = generateDocumentFilename((review.passed?'':'Draft - ')+pageTitle, 'html', threadId);
       const outputPath = path.join(outputDir, outputFilename);
-      fs.writeFileSync(outputPath, htmlResult.buffer);
+      fs.writeFileSync(outputPath, htmlResult.buffer,{flag:'wx'});
 
       // Calculate expiration
       const expiresAt = expirationDays > 0
@@ -310,7 +316,7 @@ export const fileToHtmlTool: ToolDefinition = {
         'html',
         htmlResult.buffer.length,
         JSON.stringify({
-          title: pageTitle,
+          review,title: pageTitle,
           sourceFilename,
           sourceFormat: isDocxFile ? 'docx' : 'pdf',
           tocCount: htmlResult.tocCount,
@@ -327,9 +333,9 @@ export const fileToHtmlTool: ToolDefinition = {
 
       return JSON.stringify({
         success: true,
-        message: `Converted "${sourceFilename}" to HTML page with ${htmlResult.tocCount} sections. Do NOT call file_to_html again unless the user explicitly asks for another conversion.`,
+        review,message: !review.passed?"Draft HTML. Review issues remain.":`Converted "${sourceFilename}" to HTML page with ${htmlResult.tocCount} sections. Do NOT call file_to_html again unless the user explicitly asks for another conversion.`,
         document: {
-          id: outputResult.id,
+          id: outputResult.id,digest:review.digest,
           filename: outputFilename,
           fileType: 'html',
           fileSize: htmlResult.fileSize,
@@ -348,7 +354,7 @@ export const fileToHtmlTool: ToolDefinition = {
         errorCode: 'CONVERSION_ERROR',
       });
     }
-  },
+  }),
 };
 
 // ============ Helper Functions ============

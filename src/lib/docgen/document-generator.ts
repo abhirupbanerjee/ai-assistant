@@ -53,6 +53,7 @@ export interface GenerateDocumentOptions {
 }
 
 export interface GeneratedDocument {
+  review?: import('../artifact-review/agent').Report;
   id: number;
   threadId: string;
   messageId: string | null;
@@ -101,50 +102,15 @@ export class DocumentGenerator {
     );
 
     // Generate document based on format
-    let buffer: Buffer;
-    let pageCount: number | undefined;
-
-    if (options.format === 'pdf') {
-      const result = await generatePdf({
-        title: options.title,
-        content: options.content,
-        branding,
-        metadata: options.metadata,
-      });
-      buffer = result.buffer;
-      pageCount = result.pageCount;
-    } else if (options.format === 'docx') {
-      const result = await generateDocx({
-        title: options.title,
-        content: options.content,
-        branding,
-        metadata: options.metadata,
-      });
-      buffer = result.buffer;
-    } else if (options.format === 'html') {
-      const result = await generateHtml({
-        title: options.title,
-        content: options.content,
-        branding,
-        metadata: {
-          author: options.metadata?.author,
-          date: new Date().toLocaleDateString(),
-        },
-      });
-      buffer = result.buffer;
-    } else {
-      // Markdown format
-      const result = await generateMd({
-        title: options.title,
-        content: options.content,
-        branding,
-        metadata: {
-          author: options.metadata?.author,
-          date: new Date().toLocaleDateString(),
-        },
-      });
-      buffer = result.buffer;
-    }
+    const {reviewDocument}=await import('../artifact-review/documents');
+    const {candidate:{buffer,pageCount},review}=await reviewDocument(options.format, options.title,options.content,async(content)=>{
+      const common={title:options.title,content,branding,metadata:options.metadata};
+      const printable={...common,metadata:{author:options.metadata?.author,date:new Date().toLocaleDateString()}};
+      const result=options.format==='pdf'?await generatePdf(common):
+        options.format==='docx'?await generateDocx(common):
+        options.format==='html'?await generateHtml(printable):await generateMd(printable);
+      return {buffer:result.buffer,pageCount:'pageCount' in result?result.pageCount:undefined};
+    });
 
     // Check file size limit
     const fileSizeMB = buffer.length / (1024 * 1024);
@@ -155,11 +121,11 @@ export class DocumentGenerator {
     }
 
     // Generate filename and save to disk
-    const filename = generateDocumentFilename(options.title, options.format, options.threadId);
+    const filename = generateDocumentFilename((review.passed?"":"Draft - ")+options.title, options.format, options.threadId);
     const outputDir = getOutputDirectory();
     const filepath = path.join(outputDir, filename);
 
-    fs.writeFileSync(filepath, buffer);
+    fs.writeFileSync(filepath, buffer,{flag:'wx'});
 
     // Calculate expiration date
     const expiresAt = this.config.expirationDays > 0
@@ -172,7 +138,7 @@ export class DocumentGenerator {
       console.warn('[DocGen] No threadId provided - document will not be saved to database');
       // Return early with in-memory result (no database persistence)
       return {
-        id: 0, // No database ID
+        id: 0, review, // No database ID
         threadId: undefined,
         messageId: options.messageId || null,
         filename,
@@ -199,7 +165,7 @@ export class DocumentGenerator {
         organizationName: branding.organizationName,
         primaryColor: branding.primaryColor,
       } : null,
-      pageCount,
+      pageCount, review,
     });
 
     // Store in appropriate database table based on context
@@ -243,7 +209,7 @@ export class DocumentGenerator {
     }
 
     return {
-      id: docId,
+      id: docId, review,
       threadId: effectiveThreadId,
       messageId: options.messageId || null,
       filename,

@@ -364,6 +364,7 @@ export class PdfBuilder {
    */
   private renderHeading(text: string, level: number): void {
     const { doc, primaryColor } = this;
+    if(doc.y+84>PAGE.height-PAGE.margin.bottom-(this.branding.footer?.enabled?PAGE.footerHeight:0))doc.addPage();
     const sizes = [20, 16, 14];
     const size = sizes[level - 1] || 12;
 
@@ -611,25 +612,22 @@ export class PdfBuilder {
 
     const { doc, primaryColor } = this;
     const contentWidth = PAGE.width - PAGE.margin.left - PAGE.margin.right;
-    const numCols = rows[0].length;
+    const numCols = Math.max(...rows.map(row=>row.length),1);
     const colWidth = contentWidth / numCols;
-    const cellPadding = 6;
-    const rowHeight = 24;
-
-    doc.moveDown(0.5);
-
-    // Check if we need a new page for the table
-    const tableHeight = rows.length * rowHeight + 10;
-    if (doc.y + tableHeight > PAGE.height - PAGE.margin.bottom - (this.branding.footer?.enabled ? PAGE.footerHeight : 0)) {
-      doc.addPage();
-    }
-
+    const cellPadding = Math.min(6,colWidth/5);
+    const bottom=PAGE.height-PAGE.margin.bottom-(this.branding.footer?.enabled?PAGE.footerHeight:0);
     const startX = PAGE.margin.left;
+    const measure=(row:string[],index:number)=>{
+      doc.font(index===0?FONTS.bold:FONTS.regular).fontSize(10);
+      return Math.ceil(Math.max(12,...row.map(cell=>doc.heightOfString(this.substituteUnicode(cell),{width:colWidth-2*cellPadding}))))+2*cellPadding;
+    };
+    const heights=rows.map(measure);
+    doc.moveDown(0.5);
+    if(doc.y+heights[0]+(heights[1]??0)>bottom)doc.addPage();
     let currentY = doc.y;
-
-    rows.forEach((row, rowIndex) => {
+    const draw=(row:string[],rowIndex:number)=>{
       const isHeader = rowIndex === 0;
-      const cellHeight = rowHeight;
+      const cellHeight = heights[rowIndex];
 
       // Draw row background
       if (isHeader) {
@@ -675,11 +673,19 @@ export class PdfBuilder {
           width: maxWidth,
           height: cellHeight - cellPadding,
           align: 'left',
-          lineBreak: false,
+          lineBreak: true,
         });
       });
 
       currentY += cellHeight;
+    };
+    rows.forEach((row,index)=>{
+      if(index && currentY+heights[index]>bottom){
+        doc.addPage();
+        currentY=doc.y;
+        draw(rows[0],0);
+      }
+      draw(row,index);
     });
 
     // Move doc position below the table and reset X position

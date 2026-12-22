@@ -1,3 +1,4 @@
+import { inReviewTurn } from '../artifact-review/turn';
 /**
  * Image Generation Tool Definition
  *
@@ -325,7 +326,7 @@ Guidelines:
 
   validateConfig: validateImageGenConfig,
 
-  execute: async (args: Record<string, unknown>): Promise<string> => {
+  execute: async (args: Record<string, unknown>): Promise<string> => inReviewTurn(async () => {
     const typedArgs = args as unknown as ImageGenToolArgs;
 
     if (!(await isImageGenEnabled())) {
@@ -404,7 +405,7 @@ Guidelines:
     const result = await generateImage(typedArgs);
 
     return JSON.stringify(result);
-  },
+  }),
 };
 
 // ===== Test Function =====

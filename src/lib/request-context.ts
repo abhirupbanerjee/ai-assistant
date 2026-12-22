@@ -13,6 +13,8 @@ import { AsyncLocalStorage } from 'async_hooks';
  * Context available during request processing
  */
 export interface RequestContext {
+  artifactPending?: {file?:import('./artifact-review/turn').Peer};
+  artifactTurn?: import('./artifact-review/turn').Turn;
   effort?: import('./effort').EffortRequest;
   browserSessionId?: string;
   /** Only set on authenticated interactive chat requests. */
@@ -87,6 +89,10 @@ export function runWithContext<T>(context: RequestContext, fn: () => T): T {
   // importantly `organizationId` — unless they explicitly override them.
   const parent = requestContextStorage.getStore();
   const scope = { ...parent, ...context };
+  // Share only work belonging to this request, including concurrently dispatched tools.
+  if (!parent || (['organizationId','threadId','userId','messageId'] as const).some(
+    key => scope[key] !== parent[key])) { scope.artifactTurn = undefined; scope.artifactPending = undefined; }
+  scope.artifactTurn ??= { files: [], queue: Promise.resolve() };
   if (scope.userMessage) scope.researchTurn ??= new ResearchTurn(scope.userMessage);
   return requestContextStorage.run(scope, fn);
 }

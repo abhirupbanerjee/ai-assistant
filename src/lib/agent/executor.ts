@@ -159,6 +159,7 @@ type ExecutorToolType = 'doc_gen' | 'image_gen' | 'web_search' | 'web_extract' |
 type ExecutorProfileUsed = NonNullable<AgentTask['executor_profile']>;
 type ExecutorRouting = { model: ModelSpec; profileUsed: ExecutorProfileUsed };
 type TaskExecutionPayload = {
+  artifactSaved?: boolean;
   presentationSaved?: boolean;
   content: string;
   tokens_used?: number;
@@ -502,7 +503,8 @@ export async function executeTask(
 
     // Perform task execution with timeout enforcement
     const result = await Promise.race([
-      performTaskExecution(task, plan, modelConfig, callbacks, executorSelection),
+      runWithContextAsync({threadId:plan.thread_id??(plan as any).threadId,userId:plan.user_id??(plan as any).userId,
+        agentTask:task.description},()=>performTaskExecution(task, plan, modelConfig, callbacks, executorSelection)),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error(`Task execution timed out after ${timeoutMinutes} minutes`)), timeoutMs)
       ),
@@ -548,6 +550,7 @@ export async function executeTask(
       return {
         success: false,
         needsReview: true,
+        artifactSaved:result.artifactSaved,
         presentationSaved: result.presentationSaved,
         result: result.content,
         confidence: checkResult.confidence_score,
@@ -752,8 +755,14 @@ async function executeToolForTask(
         result = { content: await executeImageGenTool(task, plan, callbacks) };
         break;
       case 'chart_gen':
-        // Charts are visual artifacts — route through image generation with chart context
-        result = { content: await executeImageGenTool(task, plan, callbacks) };
+        {
+          const content=await executeGenericTool(task,plan,'chart_gen',executorModel,callbacks);
+          result={content};
+          const chart=JSON.parse(content);
+          if(chart.success&&chart.visualizationHint){
+            callbacks?.onArtifact?.({type:'artifact',subtype:'visualization',data:{...chart.visualizationHint,data:chart.data,title:chart.chartTitle,notes:chart.notes,seriesMode:chart.seriesMode}});
+          }
+        }
         break;
       case 'xlsx_gen':
         result = await executeXlsxGenTool(task, plan, executorModel, callbacks);
@@ -782,6 +791,16 @@ async function executeToolForTask(
         }
     }
 
+    if(['doc_gen','xlsx_gen','image_gen','diagram_gen','chart_gen','html_gen','file_to_html'].includes(toolType)){
+      try{
+        const {success,review}=JSON.parse(result.content);
+        if(success&&review?.digest){
+          result.artifactSaved=true;
+          result.tokens_used=(result.tokens_used??0)+review.tokens;
+          result.llm_calls=(result.llm_calls??0)+review.calls;
+        }
+      }catch{ /* The checker rejects incomplete receipts. */ }
+    }
     const duration = Date.now() - startTime;
     callbacks?.onToolEnd?.(toolType, true, duration, undefined, task.id);
 
@@ -803,6 +822,9 @@ async function executeToolForTask(
 /**
  * Execute document generation tool
  */
+function artifactCheck(review?:import('../artifact-review/agent').Report){
+ return review?{verified:review.passed,issue:review.issues[0],reviewer:review.reviewer,corrections:review.edits}:undefined;
+}
 async function executeDocGenTool(
   task: AgentTask,
   plan: AgentPlan,
@@ -847,7 +869,7 @@ async function executeDocGenTool(
   let result: string;
   try {
     result = await runWithContextAsync(
-      { threadId, userId },
+      { threadId, userId, browserModel:contentResponse.model || executorModel.model },
       async () => {
         return await documentGenerationTool.execute({
           title,
@@ -871,7 +893,7 @@ async function executeDocGenTool(
     const parsed = JSON.parse(result);
     if (parsed.success && parsed.document) {
       const docInfo: GeneratedDocumentInfo = {
-        id: parsed.document.id,
+        artifactCheck:artifactCheck(parsed.review),id: parsed.document.id,
         filename: parsed.document.filename,
         fileType: parsed.document.fileType,
         fileSize: parsed.document.fileSize,
@@ -887,7 +909,7 @@ async function executeDocGenTool(
       });
 
       return {
-        content: `Document generated: ${parsed.document.filename} (${parsed.document.fileSizeFormatted})\nDownload: ${parsed.document.downloadUrl}`,
+        content: result,
         tokens_used: contentResponse.tokens_used,
         llm_calls: 1,
         model_used: contentResponse.model || executorModel.model,
@@ -958,7 +980,7 @@ async function executeImageGenTool(
         data: imageInfo,
       });
 
-      return `Image generated: ${style} style\nURL: ${parsed.imageHint.url}`;
+      return JSON.stringify({success:true,imageHint:imageInfo,digest:parsed.digest,review:parsed.review});
     } else {
       return `Image generation failed: ${parsed.error?.message || parsed.error || 'Unknown error'}`;
     }
@@ -1094,7 +1116,7 @@ async function executeGenericTool(
           const args = JSON.parse(parsed.json);
           if (typeof args === 'object' && args !== null) {
             console.log(`[Executor] Generic tool bridge: ${toolName} with schema-driven args`);
-            return await tool.execute(args);
+            return await runWithContextAsync({browserModel:argResponse.model||executorModel.model},()=>tool.execute(args));
           }
         } catch {
           // Invalid JSON from extraction, fall through to fallback
@@ -1157,7 +1179,7 @@ async function executeXlsxGenTool(
 ): Promise<TaskExecutionPayload> {
   // Use LLM to generate structured spreadsheet data from task context
   const depContext = buildDependencyContext(task, plan);
-  const prompt = `Generate spreadsheet data for: ${task.description}\n\n${depContext}\n\nRespond with JSON: { "filename": "...", "sheets": [{ "name": "...", "headers": [...], "rows": [[...], ...] }] }`;
+  const prompt = `Use Excel formulas only in formulas, leave their target cells null, and use numeric values for inputs. Omit formulas if unnecessary. Generate spreadsheet data for: ${task.description}\n\n${depContext}\n\nRespond with JSON: { "filename": "...", "sheets": [{ "name": "...", "headers": [...], "rows": [[...], ...], "formulas": [{"cell":"C2","formula":"=A2*B2"}] }] }`;
   const response = await generateWithModelFallback(executorModel, prompt, { temperature: 0.3 });
 
   try {
@@ -1203,15 +1225,15 @@ async function executeXlsxGenTool(
     const userId = (plan as any).user_id || (plan as any).userId;
 
     const result = await runWithContextAsync(
-      { threadId, userId },
+      { threadId, userId, browserModel:response.model || executorModel.model },
       () => xlsxGenTool.execute(data)
     );
 
     const parsed = JSON.parse(result);
     if (parsed.success && parsed.document) {
-      callbacks?.onArtifact?.({ type: 'artifact', subtype: 'document', data: parsed.document });
+      callbacks?.onArtifact?.({ type: 'artifact', subtype: 'document', data: {...parsed.document,fileType:'xlsx',artifactCheck:artifactCheck(parsed.review)} });
       return {
-        content: `Spreadsheet generated: ${parsed.document.filename} (${parsed.document.fileSizeFormatted})`,
+        content: result,
         tokens_used: response.tokens_used,
         llm_calls: 1,
         model_used: response.model || executorModel.model,
@@ -1384,45 +1406,16 @@ async function executeDiagramGenTool(
   callbacks?: ExecutorCallbacks
 ): Promise<TaskExecutionPayload> {
   const depContext = buildDependencyContext(task, plan);
-  const prompt = `Generate a Mermaid diagram definition for: ${task.description}\n\n${depContext}\n\nRespond with valid Mermaid syntax only (no markdown fences).`;
-  const response = await generateWithModelFallback(executorModel, prompt, { temperature: 0.3 });
-
-  try {
-    const threadId = (plan as any).thread_id || (plan as any).threadId;
-    const userId = (plan as any).user_id || (plan as any).userId;
-
-    const result = await runWithContextAsync(
-      { threadId, userId },
-      () => diagramGenTool.execute({
-        mermaidCode: response.content.replace(/```mermaid\n?/g, '').replace(/```\n?/g, '').trim(),
-        title: task.target || task.description.substring(0, 50),
-      })
-    );
-
-    const parsed = JSON.parse(result);
-    if (parsed.success && parsed.diagram) {
-      callbacks?.onArtifact?.({ type: 'artifact', subtype: 'diagram', data: parsed.diagram });
-      return {
-        content: `Diagram generated: ${parsed.diagram.title || 'diagram'}`,
-        tokens_used: response.tokens_used,
-        llm_calls: 1,
-        model_used: response.model || executorModel.model,
-      };
-    }
-    return {
-      content: `Diagram generation failed: ${parsed.error || 'Unknown error'}`,
-      tokens_used: response.tokens_used,
-      llm_calls: 1,
-      model_used: response.model || executorModel.model,
-    };
-  } catch (error) {
-    return {
-      content: `Diagram generation failed: ${error instanceof Error ? error.message : String(error)}`,
-      tokens_used: response.tokens_used,
-      llm_calls: 1,
-      model_used: response.model || executorModel.model,
-    };
-  }
+  const title=task.target || task.description.substring(0,50);
+  const text=title+' '+task.description;
+  const diagram_type=/sequence/i.test(text)?'sequence':/mind\s*map/i.test(text)?'mindmap':
+    /gantt/i.test(text)?'gantt':/entity.relationship/i.test(text)?'erDiagram':
+    /state diagram/i.test(text)?'stateDiagram':/class diagram/i.test(text)?'classDiagram':'flowchart';
+  const content=await diagramGenTool.execute({title,description:task.description+'\n'+depContext,diagram_type});
+  const parsed=JSON.parse(content);
+  if(parsed.success && parsed.diagramHint)
+    callbacks?.onArtifact?.({type:'artifact',subtype:'diagram',data:parsed.diagramHint});
+  return {content, llm_calls:1+(parsed.metadata?.retryCount??0),model_used:parsed.metadata?.model??executorModel.model};
 }
 
 /**

@@ -1,3 +1,4 @@
+import { inReviewTurn } from '../artifact-review/turn';
 /**
  * Document Generation Tool Definition
  *
@@ -273,7 +274,7 @@ export const documentGenerationTool: ToolDefinition = {
     title: string;
     content: string;
     format: DocumentFormat;
-  }): Promise<string> => {
+  }): Promise<string> => inReviewTurn(async () => {
     try {
       // Get context from AsyncLocalStorage (set by chat API route)
       const context = getRequestContext();
@@ -364,8 +365,7 @@ export const documentGenerationTool: ToolDefinition = {
 
       console.log(`[DocGen] Document generated: ${result.filename} (${formatFileSize(result.fileSize)})`);
 
-      const review=format==='html'?undefined:await (await import('../projects/file-review')).generatedReview(
-         result.filename,await (await import('node:fs/promises')).readFile(result.filepath));
+      const review=result.review;
       return JSON.stringify({
         success: true,review,
         message: review?.passed===false?'Saved a draft. Report outstanding review issues.':'Document generated successfully. Preserve this file unless edits are requested.',
@@ -386,7 +386,7 @@ export const documentGenerationTool: ToolDefinition = {
         errorCode: 'GENERATION_ERROR',
       });
     }
-  },
+  }),
 };
 
 // ============ Helper Functions ============

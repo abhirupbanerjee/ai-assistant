@@ -194,6 +194,8 @@ export class XlsxBuilder {
 
   private addFormulas(worksheet: ExcelJS.Worksheet, formulas: FormulaDefinition[]): void {
     formulas.forEach(({ cell, formula }) => {
+      if(!/^[A-Y][1-9]\d{0,3}$/i.test(cell)||Number(cell.slice(1))>1001||typeof formula!=='string'||!formula.trim()||formula.length>2000)
+        throw Error('Invalid formula target or length.');
       // Validate formula starts with =
       const safeFormula = formula.startsWith('=') ? formula : `=${formula}`;
       worksheet.getCell(cell).value = { formula: safeFormula.substring(1) };

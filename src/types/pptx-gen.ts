@@ -17,6 +17,7 @@ export interface PresentationBrief {
 }
 export interface PresentationReview {
   finalReview?: {
+    costCeiling?:number;
     model?: string;
     status: 'passed' | 'failed' | 'unavailable';
     digest: string;

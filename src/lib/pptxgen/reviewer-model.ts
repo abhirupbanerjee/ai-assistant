@@ -25,6 +25,7 @@ export function presentationReviewer(
   config: Partial<PptxGenConfig>,
   author?: string,
   independent = false,
+  stage = 'presentation-review',
 ): ReviewOptions | undefined {
   if (config.reviewEnabled === false) return;
   return {
@@ -37,6 +38,7 @@ export function presentationReviewer(
         eligible.map((m) => ({
           id: m.id,
           priced: fallbackCost(m) !== null,
+          ceiling: fallbackCost(m)===null ? undefined : Math.max(m.inputCostPer1M!,m.outputCostPer1M!),
           maxInputTokens: m.maxInputTokens ?? 32768,
           maxOutputTokens: m.maxOutputTokens ?? 4096,
         })),
@@ -63,6 +65,7 @@ export function presentationReviewer(
       if (!backup) return;
       return {
         id: backup.id,
+        ceiling: fallbackCost(backup)===null ? undefined : Math.max(backup.inputCostPer1M!,backup.outputCostPer1M!),
         maxInputTokens: backup.maxInputTokens ?? 32768,
         maxOutputTokens: backup.maxOutputTokens ?? 4096,
       };
@@ -106,7 +109,7 @@ export function presentationReviewer(
         model: model.id,
         totalTokens: result.tokens_used,
         credentialId: credential.credentialId,
-        metadata: { stage: 'presentation-review' },
+        metadata: { stage },
       });
       return result;
     },
@@ -118,5 +121,6 @@ export async function configuredPresentationReviewer() {
   const { getRequestContext } = await import('../request-context');
   const context = getRequestContext();
   const tool = await getToolConfig('pptx_gen');
-  return presentationReviewer(tool?.config ?? {}, context.browserModel ?? context.projectModel);
+  const {deckSettings,getPolicy}=await import('../artifact-review/config');
+  return presentationReviewer(deckSettings(tool?.config ?? {},await getPolicy()), context.browserModel ?? context.projectModel);
 }

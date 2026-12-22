@@ -2826,6 +2826,10 @@ export async function generateResponseWithTools(
                 const derivedFileType = parsed.document.fileType || parsed.document.filename?.split('.').pop()?.toLowerCase();
                 const doc: GeneratedDocumentInfo = {
                   id: docId,
+                  ...(toolName!=='pptx_gen'&&parsed.review?{artifactCheck:{
+                    verified:parsed.review.passed===true&&parsed.review.digest===parsed.document.digest,
+                    issue:parsed.review.issues?.[0],reviewer:parsed.review.reviewer,corrections:parsed.review.edits
+                  }}:{}),
                   ...(toolName==='pptx_gen'&&parsed.review?{presentationCheck:{
                     verified:releasable(parsed.review,parsed.document.digest),
                     issue:parsed.review.issues?.[0]??parsed.review.warnings?.[0],
@@ -3635,13 +3639,16 @@ export async function generateResponseWithTools(
   } else if (terminalToolSucceeded && terminalToolResults.length > 0) {
     const count = terminalToolResults.filter(r => TERMINAL_TOOLS.has(r.toolName)).length;
     const decks = terminalToolResults.filter((r) => r.toolName === 'pptx_gen');
-    const statusLine = decks.length
+    const drafts = terminalToolResults.filter(r=>r.toolName!=='pptx_gen'&&
+      (r.parsedResult.review as {passed?:boolean}|undefined)?.passed===false);
+    const statusLine = (decks.length
       ? decks.map((r) => deckStatus(r.parsedResult)).join('\n')
       : count === 0
         ? 'Tool run completed.'
         : count === 1
           ? 'Tool run completed — 1 artifact generated below.'
-          : `Tool run completed — ${count} artifacts generated below.`;
+          : `Tool run completed — ${count} artifacts generated below.`) +
+          (drafts.length?'\nDrafts requiring review before sharing · '+drafts.map(r=>(r.parsedResult.review as {format:string}).format).join(', '):'');
     logger.info(`[Tools] Terminal turn completed with ${count} artifact(s); streaming status marker (no summary LLM call)`);
     emitChunk?.(statusLine);
     // Ensure responseMessage.content carries the marker so callers that read

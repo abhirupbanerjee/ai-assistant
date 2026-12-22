@@ -32,6 +32,7 @@ import { getModelCompatibility } from '@/lib/model-compatibility';
 import { SubagentBudget, createSubagentBudget, checkBudget } from './subagent-budget';
 
 export interface SubagentCallbacks {
+  onReview?: (tool:string,receipt:string)=>void;
   onStep?: (event: Extract<StreamEvent, { type: 'subagent_step' }>) => void;
   onThinking?: (event: Extract<StreamEvent, { type: 'subagent_thinking' }>) => void;
   onBudgetWarning?: (event: Extract<StreamEvent, { type: 'subagent_budget_warning' }>) => void;
@@ -571,9 +572,11 @@ export async function runSubagentTaskLoop(
       let result: string;
       const startTime = Date.now();
       try {
-        result = toolName === 'pptx_gen'
-          ? await runWithContextAsync({browserModel: actualModelUsed}, () => tool.execute(approvedArgs))
+        const artifact = ['doc_gen','xlsx_gen','pptx_gen','html_gen','file_to_html','chart_gen','diagram_gen','image_gen'].includes(toolName);
+        result = artifact
+          ? await runWithContextAsync({browserModel: actualModelUsed,agentTask:task.description}, () => tool.execute(approvedArgs))
           : await tool.execute(approvedArgs);
+        if(artifact)callbacks?.onReview?.(toolName,result);
         callbacks?.onToolEnd?.(toolName, true, Date.now() - startTime, undefined, task.id);
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);
