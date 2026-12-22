@@ -125,6 +125,7 @@ const nextConfig: NextConfig = {
     // pulls in cytoscape/dagre/elkjs — without externalization the standalone
     // Docker build fails to resolve these from the bundled server chunk.
     'mermaid',
+    'elkjs',
     // docx-preview renders .docx files in the browser (DocumentViewer). It
     // depends on jszip (CJS/ESM hybrid) — externalize to keep the standalone
     // Docker build from failing to resolve it.
@@ -165,6 +166,7 @@ const nextConfig: NextConfig = {
       './node_modules/chart.js/dist/chart.umd.min.js',
       './node_modules/chartjs-plugin-datalabels/dist/chartjs-plugin-datalabels.min.js',
       './node_modules/mermaid/dist/mermaid.min.js',
+      './node_modules/elkjs/lib/elk.bundled.js',
       // officeparser loads these via `new Function('s', 'return import(s)')(...)` to
       // defeat bundler analysis, which also defeats Next's outputFileTracing. Force
       // them into the standalone image so PPTX/legacy-Office extraction works at runtime.

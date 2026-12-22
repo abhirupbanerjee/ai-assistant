@@ -704,6 +704,10 @@ export default function Projects() {
                               ))}
                             </details>
                           )}
+                          {s.report?.presentation?.checks && <div className="text-xs">
+                            {Object.entries(s.report.presentation.checks).map(([key,state])=><span className="mr-3" key={key}>{key} · {state.replaceAll('_',' ')}</span>)}
+                            {s.report.presentation.issues.slice(0,5).map((v,i)=><p key={i}>{v}</p>)}
+                          </div>}
                           {s.report?.presentation?.attempts?.map((run,i)=><details key={i}>
                             <summary>Presentation check {i+1} · {run.verified} · {run.passed?'Passed':'Needs review'}</summary>
                             <code className="break-all">{run.digest}</code>

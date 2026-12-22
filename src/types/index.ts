@@ -160,6 +160,7 @@ export interface Message {
 
 // Generated document info returned by doc_gen tool
 export interface GeneratedDocumentInfo {
+  presentationCheck?: {verified:boolean;issue?:string;design?:string};
   id: string;
   filename: string;
   fileType: 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'md' | 'html' | 'zip';

@@ -129,6 +129,12 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
               <span className={isExpired ? 'text-gray-300' : 'text-green-400'}>•</span>
               <span>{document.fileSizeFormatted}</span>
             </div>
+            {document.fileType==='pptx'&&document.presentationCheck&&(
+              <div className="mt-1 text-xs text-gray-700">
+                <p>{document.presentationCheck.verified?'Rendering checked':'Draft · review before sharing'}{document.presentationCheck.design==='unavailable'?' · design review pending':''}</p>
+                {document.presentationCheck.issue&&<p>{document.presentationCheck.issue}</p>}
+              </div>
+            )}
             {expirationText && (
               <div className={`flex items-center gap-1 text-xs mt-1 ${
                 isExpired ? 'text-red-500' : isWarning ? 'text-amber-600' : 'text-green-600'

@@ -1,4 +1,5 @@
-import {architectureIssues} from './architecture';
+import { prepare, validateInventory, type Evidence } from './planning';
+import { architectureIssues } from './architecture';
 import { hasSources, missingReleases } from './evidence';
 import { slideBounds, planAgenda } from './constraints';
 import { chooseIcons, reviewDecision, type Decision } from './decision';
@@ -12,11 +13,14 @@ export type Frame = SlideDefinition & {
   capture?: Buffer;
   hero?: { value: string; label: string };
   diagram?: Diagram;
+  replaceableIcons?: boolean;
+  placement?: import('./regions').Placement;
   rowHeights?: number[];
   sourceIndex?: number;
   agendaColumns?: number;
 };
 export interface Story {
+  evidenceMap?: Evidence[];
   decisionData?: Decision;
   title: string;
   slides: Frame[];
@@ -91,6 +95,40 @@ function tables(slide: Frame, font: string, compact: boolean) {
 }
 
 function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame[] {
+  if (s.exhibit) {
+    const e = s.exhibit;
+    const block = e.blocks[0];
+    if (e.blocks.length === 1 && !e.required?.length && !block.refs?.length) {
+      const cap = block.kind === 'chart' ? 10 : block.kind === 'table' ? (compact ? 5 : 9) : 0;
+      const length =
+        block.kind === 'chart' ? block.categories.length : block.kind === 'table' ? block.rows.length : 0;
+      if (cap && length > cap) {
+        return Array.from({ length: Math.ceil(length / cap) }, (_, i) => {
+          const from = i * cap,
+            end = from + cap;
+          const part =
+            block.kind === 'chart'
+              ? {
+                  ...block,
+                  categories: block.categories.slice(from, end),
+                  series: block.series.map((v) => ({ ...v, values: v.values.slice(from, end) })),
+                }
+              : block.kind === 'table'
+                ? {
+                    ...block,
+                    rows: block.rows.slice(from, end),
+                    highlight:
+                      block.highlight !== undefined && block.highlight >= from && block.highlight < end
+                        ? block.highlight - from
+                        : undefined,
+                  }
+                : block;
+          return { ...s, exhibit: { ...e, id: e.id + '-' + (i + 1), blocks: [part] } };
+        });
+      }
+    }
+    return [s];
+  }
   if (s.type === 'comparison-matrix' && s.comparisonMatrixData) {
     const m = s.comparisonMatrixData;
     return tables(
@@ -125,18 +163,27 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
       series.length > 5 ||
       categories.some((c) => !fit(c, font, 8.5 / categories.length, 0.43, 11, 10))
     ) {
-      return tables(
-        {
+      // Preserve native chart intent. Splitting pie categories changes their denominator.
+      if (['pie', 'doughnut'].includes(chartType) || series.length > 5)
+        throw Error(
+          'Use one series with up to six categories for parts of a whole, or at most five comparison series.',
+        );
+      const size = Array.from(
+        { length: Math.min(12, categories.length) },
+        (_, j) => Math.min(12, categories.length) - j,
+      ).find((n) => categories.every((c) => fit(c, font, 8.5 / n, 0.43, 11, 10)));
+      if (!size) throw Error('Shorten chart category labels to preserve the editable chart.');
+      return Array.from({ length: Math.ceil(categories.length / size) }, (_, i) => {
+        const start = i * size;
+        return {
           ...s,
-          type: 'table',
-          tableData: {
-            headers: ['Category', ...series.map((x) => x.name)],
-            rows: categories.map((c, i) => [c, ...series.map((x) => String(x.values[i]))]),
+          chartData: {
+            ...s.chartData!,
+            categories: categories.slice(start, start + size),
+            series: series.map((v) => ({ ...v, values: v.values.slice(start, start + size) })),
           },
-        },
-        font,
-        compact,
-      );
+        };
+      });
     }
   }
   if (s.type === 'content' && s.content && !s.capture) {
@@ -184,6 +231,7 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
 }
 
 export function storyboard(story: Story, compact = false) {
+  story = { ...story, evidenceMap: validateInventory(story) };
   const bounds = slideBounds(story.request ?? '', story.maxSlides);
   if (bounds.min > bounds.max)
     throw Error('Invalid slide count. The requested minimum exceeds the slide limit.');
@@ -225,7 +273,12 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
       (raw.timelineData && raw.type !== 'timeline')
     )
       throw Error('Diagram data does not match the slide layout.');
-    const s: Frame = { ...raw, diagram: undefined, sourceIndex: i };
+    const s: Frame = { ...raw, placement: undefined, diagram: undefined, sourceIndex: i };
+    try {
+      prepare(s, i, story);
+    } catch (e) {
+      throw Error('Slide ' + (i + 1) + ' · ' + String(e).slice(0, 700));
+    }
     if (
       /__preview=|https?:\/\/preview--/i.test(
         [s.speakerNotes, s.title, s.content, s.description, s.evidence, s.takeaway].join(' '),
@@ -271,8 +324,6 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
       throw Error('Slide ' + (i + 1) + ' · ' + (err instanceof Error ? err.message : 'Invalid slide data'));
     }
     if (parts.length > 1) repairs.push('Split slide ' + (i + 1) + ' across ' + parts.length + ' pages.');
-    if (s.type === 'chart' && parts[0]?.type === 'table')
-      repairs.push('Used an editable data table for dense chart ' + (i + 1));
     parts.forEach((p, j) =>
       pages.push({
         ...p,
@@ -284,6 +335,8 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
     if (pages.length > 100)
       throw Error('Readable pagination exceeds the slide limit. Reduce the scope or split the deck.');
   });
+  const ids = pages.flatMap((p) => (p.exhibit?.id ? [p.exhibit.id] : []));
+  if (new Set(ids).size !== ids.length) throw Error('Duplicate exhibit ID.');
   for (const p of pages) {
     // References in authored notes use source slide numbers. Resolve after all
     // page splits, including ranges whose final slide has continuations.
@@ -299,6 +352,14 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
           return word + first + (end ? sep + ((starts[Number(end)] ?? pages.length + 1) - 1) : '');
         },
       );
+    for (const block of p.exhibit?.blocks ?? [])
+      if ('items' in block)
+        for (const item of block.items)
+          if (item.slide) {
+            const target = starts[item.slide - 1];
+            if (!target) throw Error('Invalid item navigation target.');
+            item.slide = target;
+          }
     if (p.speakerNotes) p.speakerNotes = resolveReferences(p.speakerNotes);
     if (p.agendaData)
       p.agendaData = {
@@ -327,7 +388,11 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
     warnings.push('Confirm the audience and decision for this presentation.');
   if (pages.length >= 4 && pages.every((p) => ['title', 'content', 'closing'].includes(p.type)))
     warnings.push('Text-only narrative. Consider a process or data exhibit.');
-  if (story.brief && !pages.some((p) => p.type === 'closing'))
+  if (
+    story.brief &&
+    ['pitch', 'review'].includes(story.brief.purpose) &&
+    !pages.some((p) => p.type === 'closing' || p.exhibit?.role === 'closing')
+  )
     warnings.push('Review the closing decision against the brief.');
   if (story.font && story.font !== font) warnings.push('Font unavailable. Used ' + font + '.');
   for (const [index, p] of pages.entries()) {
@@ -339,7 +404,7 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
       warnings.push('Check the source for slide ' + (index + 1) + '.');
   }
   const review = reviewDecision(story, pages);
-  review.issues.push(...architectureIssues(story.request||'',pages));
+  review.issues.push(...architectureIssues(story.request || '', pages));
   review.issues.push(...missingReleases(story.request ?? '', pages));
   warnings.push(...review.warnings);
   return { pages, font, repairs, warnings, issues: review.issues, brief: story.brief };

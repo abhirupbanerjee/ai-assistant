@@ -1,0 +1,515 @@
+import { capabilities } from './features';
+import type Pptx from 'pptxgenjs';
+import type { Story, Frame } from './storyboard';
+import type { Diagram } from './diagram';
+import { fit, lines } from './measure';
+import type { Block } from './planning';
+import { positions } from './graph-layout';
+import { geometry, concept } from './symbols';
+import { normalizeAccent } from './palette';
+import { route, type Box } from './routing';
+import { split, candidates } from './regions';
+import type { icons } from './icons';
+
+const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
+const pad = (b: Box, x: number, y = x) => box(b.x + x, b.y + y, b.w - 2 * x, b.h - 2 * y);
+const below = (b: Box, d: number) => box(b.x, b.y + d, b.w, b.h - d);
+const masters = ['cover', 'section', 'body', 'comparison', 'diagram', 'closing'];
+export function canvas(story: Story) {
+  const all = story.slides.every((s) => s.type === 'exhibit');
+  if (story.brief?.canvas === 'standard' && !all)
+    throw Error('Use exhibit blocks on every page for a standard canvas.');
+  const wide = all && story.brief?.canvas !== 'compact';
+  const standard = wide && story.brief?.canvas === 'standard';
+  return {
+    w: wide && !standard ? 40 / 3 : 10,
+    h: wide ? 7.5 : 5.625,
+    layout: standard ? 'LAYOUT_4x3' : wide ? 'LAYOUT_WIDE' : 'LAYOUT_16x9',
+  };
+}
+export function mastersFor(deck: Pptx, story: Story, font: string) {
+  const { w, h } = canvas(story),
+    s = h / 7.5;
+  for (const role of masters)
+    deck.defineSlideMaster({
+      title: role,
+      objects: [
+        {
+          placeholder: {
+            options: {
+              name: 'headline',
+              type: 'title',
+              ...{ objectName: 'Headline' },
+              x: 0.55 * s,
+              y: 0.42 * s,
+              w: w - 1.1 * s,
+              h: ['cover', 'section'].includes(role) ? 1.39 * s : 0.82 * s,
+            },
+            text: '',
+          },
+        },
+      ],
+    });
+}
+class Crowded extends Error {}
+type Draw = (page: Pptx.Slide) => void;
+// Plan every object before adding a page. Failed candidates leave no shapes,
+// relationships, notes or changes in the destination deck.
+export async function compose(
+  deck: Pptx,
+  story: Story,
+  frame: Frame,
+  font: string,
+  n: number,
+  count: number,
+  compact: boolean,
+  signal: AbortSignal,
+) {
+  const e = frame.exhibit!,
+    { w: W, h: H } = canvas(story),
+    u = H / 7.5;
+  const role =
+    e.role ??
+    (e.blocks.some((b) => b.kind === 'graph' || b.kind === 'layers')
+      ? 'diagram'
+      : e.blocks.length > 1
+        ? 'comparison'
+        : 'body');
+  const cover = role === 'cover' || role === 'section',
+    dark = cover || story.theme === 'dark';
+  const { background: bg, ink, accent, muted, tint } = normalizeAccent(story.accentColor ?? '007368', dark);
+  const line = dark ? '395361' : 'CFDDE1',
+    panel = dark ? '1B3A4B' : 'F1F6F7';
+  const margin = 0.55 * u,
+    width = W - 2 * margin,
+    header = cover ? 2.66 : frame.description ? 1.78 : 1.35;
+  const area = box(margin, header * u, width, H - (header + (e.callout ? 1.27 : 0.68)) * u);
+  const mode = story.brief?.mode ?? (story.brief?.purpose === 'training' ? 'workshop' : 'reading');
+  const rejected: string[] = [];
+  for (const { layout, boxes } of candidates(e, area, (mode === 'workshop' ? 0.4 : 0.31) * u)) {
+    signal.throwIfAborted();
+    const draws: Draw[] = [];
+    const d: Diagram = { font, groups: new Map(), wires: [], parts: [] };
+    let group: string | undefined,
+      serial = 0,
+      step = 0,
+      prefix = 'Page';
+    const register = (b: Box, kind: 'text' | 'rect' | 'icon', role: string, text?: string) => {
+      const name =
+        role === 'headline'
+          ? 'Headline'
+          : role === 'Navigation'
+            ? role
+            : prefix + ' ' + role + ' ' + ++serial;
+      d.parts.push({ ...b, group, kind, color: 'ink', name, text });
+      return name;
+    };
+    function rect(b: Box, color: string, r = 'fill') {
+      const objectName = register(b, 'rect', r);
+      draws.push((p) =>
+        p.addShape(deck.ShapeType.rect, {
+          ...b,
+          objectName,
+          fill: { color },
+          line: { color, transparency: 100 },
+        }),
+      );
+    }
+    function txt(
+      b: Box,
+      v: string,
+      size: number,
+      min: number,
+      color = ink,
+      bold = false,
+      align: 'left' | 'center' | 'right' = 'left',
+      r = 'label',
+      link?: number,
+    ) {
+      const live =
+        mode === 'live' && ['label', 'detail', 'statement', 'value', 'node title', 'node detail'].includes(r);
+      const floor = Math.max(10, Math.round((live ? Math.max(min, 15) : min) * u));
+      const max = Math.max(floor, min, Math.round((size + (live ? 2 : 0)) * u) - (compact ? 1 : 0));
+      const t = fit(v, font, b.w, b.h, max, floor, bold);
+      if (!t || b.h <= 0 || b.w <= 0) throw new Crowded(prefix + ' ' + r + ' “' + v.slice(0, 45) + '”');
+      const objectName = register(b, 'text', r, v);
+      d.parts.at(-1)!.size = t.size;
+      draws.push((p) =>
+        p.addText(t.text, {
+          ...b,
+          objectName,
+          fontFace: font,
+          margin: 0,
+          paraSpaceAfter: 0,
+          paraSpaceBefore: 0,
+          align,
+          valign: 'middle',
+          bold,
+          fontSize: t.size,
+          color,
+          placeholder: r === 'headline' ? 'headline' : undefined,
+          hyperlink: link ? { slide: link } : undefined,
+          rtlMode: /^(ar|he|fa|ur)\b/i.test(story.brief?.language ?? ''),
+        }),
+      );
+    }
+    function symbol(key: keyof typeof icons, x: number, y: number, size: number, color = accent) {
+      const b = box(x, y, size, size),
+        objectName = register(b, 'icon', 'symbol ' + key);
+      draws.push((p) =>
+        p.addShape('custGeom' as Pptx.ShapeType, {
+          ...b,
+          objectName,
+          points: geometry(key, size),
+          line: { color, width: Math.max(1, size * 5.2) },
+          fill: { color, transparency: 100 },
+        }),
+      );
+    }
+    async function draw(block: Block, b: Box, index: number) {
+      prefix = 'Region ' + (index + 1);
+      if (b.w < 1.15 || b.h < 0.42) throw new Crowded(prefix + ' minimum bounds');
+      const device = block.kind === 'screen' || block.kind === 'phone';
+      if (block.kind === 'phone' && b.w > 3.9 * u) b = box(b.x + (b.w - 3.9 * u) / 2, b.y, 3.9 * u, b.h);
+      if (device) {
+        group = prefix + ' ' + block.kind;
+        d.groups.set(group, b);
+        rect(b, ink, 'bezel');
+        b = pad(b, 0.062 * u);
+        rect(b, bg, 'screen');
+      }
+      if (block.title) {
+        const h = (device ? 0.57 : 0.46) * u;
+        if (device) rect({ ...b, h }, accent, 'toolbar');
+        txt(
+          box(b.x + (device ? 0.16 * u : 0), b.y, b.w - (device ? 0.32 * u : 0), h),
+          block.title,
+          device ? 16 : 17,
+          12,
+          device ? bg : accent,
+          true,
+          'left',
+          'caption',
+        );
+        b = below(b, h + 0.08 * u);
+      }
+      if (device) b = pad(b, 0.15 * u, 0.07 * u);
+      if (block.kind === 'statement') {
+        if (block.detail && b.h > 3.35 * u) b = pad(b, 0, (b.h - 3.35 * u) / 2);
+        const h = block.detail ? b.h * 0.53 : b.h;
+        txt({ ...b, h }, block.text, b.w > 6 ? 30 : 23, 15, ink, true, 'left', 'statement');
+        if (block.detail) txt(below(b, h), block.detail, 17, 13, muted);
+      } else if (block.kind === 'table') {
+        const data = [block.headers, ...block.rows],
+          cols = split(b, block.headers.length, 0, false, block.columnWidths);
+        let heights: number[] = [],
+          pt = Math.floor(15 * u);
+        for (; pt >= Math.max(10, Math.round((mode === 'live' ? 14 : 11) * u)); pt--) {
+          heights = data.map((row, i) =>
+            Math.max(
+              0.36 * u,
+              ...row.map((v, j) => {
+                const parts = lines(v, font, pt, cols[j].w - 0.19 * u, i === 0 || j === 0);
+                return parts ? (parts.length * pt * 1.25) / 72 + 0.12 * u : Infinity;
+              }),
+            ),
+          );
+          if (heights.reduce((a, b) => a + b) <= b.h) break;
+        }
+        const used = heights.reduce((a, b) => a + b);
+        if (used > b.h) throw new Crowded(prefix + ' table, ' + data.length + ' rows');
+        const rowH = heights.map((h) => h + (b.h - used) / data.length);
+        const numeric = block.headers.map(
+          (_, j) => j > 0 && block.rows.every((row) => /^[^\p{L}]*[\d%]|^[A-Z]?\$[\d,]+$/u.test(row[j])),
+        );
+        const objectName = prefix + ' table';
+        draws.push((p) =>
+          p.addTable(
+            data.map((row, i) =>
+              row.map((text, j) => ({
+                text,
+                options: {
+                  bold: i === 0 || j === 0 || block.highlight === i - 1,
+                  color: !i ? bg : ink,
+                  fill: { color: !i ? ink : block.highlight === i - 1 ? tint : i % 2 ? panel : bg },
+                  align: numeric[j] ? ('right' as const) : ('left' as const),
+                },
+              })),
+            ),
+            {
+              ...b,
+              objectName,
+              autoPage: false,
+              fontFace: font,
+              fontSize: pt,
+              valign: 'middle',
+              margin: [0.025 * u, 0.084 * u, 0.025 * u, 0.084 * u],
+              rowH,
+              colW: cols.map((c) => c.w),
+              border: { type: 'none' },
+            },
+          ),
+        );
+      } else if (block.kind === 'chart') {
+        const legend =
+          block.series.length > 1 || block.showLegend || ['pie', 'doughnut'].includes(block.chartType);
+        if (
+          b.w < 3 * u ||
+          b.h < 2.2 * u ||
+          block.categories.some(
+            (c) => !fit(c, font, b.w / Math.min(block.categories.length, 8), 0.52, 12, 10),
+          )
+        )
+          throw new Crowded(prefix + ' chart labels');
+        draws.push((p) =>
+          p.addChart(
+            deck.ChartType[block.chartType],
+            block.series.map((v) => ({ ...v, labels: block.categories })),
+            {
+              ...b,
+              objectName: prefixFor(index) + ' chart',
+              barDir: 'col',
+              showLegend: !!legend,
+              legendPos: 'b',
+              showValue: block.showValues ?? true,
+              chartColors: [accent, dark ? '69E2D2' : '3462AA', 'C46B2C', '8557A1', '9F465B', '477151'],
+              catAxisLabelColor: ink,
+              valAxisLabelColor: muted,
+              legendColor: ink,
+              dataLabelColor: ink,
+              dataLabelPosition: block.chartType === 'bar' ? 'outEnd' : undefined,
+              dataLabelFormatCode: '#,##0.##',
+              catAxisLabelFontSize: 13 * u,
+              valAxisLabelFontSize: 12 * u,
+              dataLabelFontBold: true,
+              dataLabelFontSize: 14 * u,
+              showValAxisTitle: !!block.yAxisLabel,
+              valAxisTitle: block.yAxisLabel,
+              valAxisTitleColor: ink,
+              valGridLine: { color: line, size: 0.7 },
+            },
+          ),
+        );
+      } else if (block.kind === 'layers') {
+        const rows = split(b, block.rows.length, 0.12 * u, true);
+        block.rows.forEach((row, j) => {
+          const r = rows[j];
+          group = prefix + ' layer ' + (j + 1);
+          d.groups.set(group, r);
+          const [head, body] = split(r, 2, 0.06 * u, false, [1, 4]);
+          rect(head, j === 0 ? accent : ink);
+          txt(pad(head, 0.11 * u, 0.03 * u), row.label, 15, 12, bg, true);
+          split(body, row.items.length, 0.06 * u).forEach((cell, k) => {
+            rect(cell, j % 2 ? tint : panel);
+            txt(pad(cell, 0.06 * u), row.items[k], 15, 11, ink, true, 'center', 'component');
+          });
+          group = undefined;
+        });
+      } else if (block.kind === 'graph') {
+        const nodeBoxes = await positions(block, b, signal);
+        const nodes = new Map<number, Box>(),
+          ids = new Map<string, number>();
+        block.nodes.forEach((node, j) => {
+          const r = nodeBoxes[j];
+          if (r.w < 1.05 * u || r.h < 0.43 * u) throw new Crowded(prefix + ' graph ' + node.label);
+          ids.set(node.id, ++step);
+          nodes.set(step, r);
+          group = 'Step ' + step;
+          d.groups.set(group, r);
+          const focus = node.role === 'decision' || node.role === 'join';
+          rect(r, focus ? accent : panel, 'node');
+          rect({ ...r, h: 0.046 * u }, focus ? ink : accent, 'rule');
+          const key = node.icon ?? (capabilities.icons ? concept(node.label) : undefined);
+          let a = pad(r, 0.095 * u, 0.065 * u);
+          if (key && a.h > 0.94 * u) {
+            a = below(a, 0.055 * u);
+            symbol(key, a.x + (a.w - 0.31 * u) / 2, a.y, 0.31 * u, focus ? bg : accent);
+            a = below(a, 0.36 * u);
+          } else if (key) {
+            symbol(key, a.x, a.y + (a.h - 0.24 * u) / 2, 0.24 * u, focus ? bg : accent);
+            a = box(a.x + 0.31 * u, a.y, a.w - 0.31 * u, a.h);
+          }
+          const h = node.detail ? a.h * 0.48 : a.h;
+          txt({ ...a, h }, node.label, 17, 12, focus ? bg : ink, true, 'center', 'node title');
+          if (node.detail)
+            txt(below(a, h), node.detail, 14, 11, focus ? bg : muted, false, 'center', 'node detail');
+          group = undefined;
+        });
+        const wires = route(
+          block.edges.map(({ from, to, label }) => ({ from: ids.get(from)!, to: ids.get(to)!, label })),
+          nodes,
+          b,
+          font,
+        );
+        for (const [i, wire] of wires.entries()) {
+          wire.name = prefix + ' edge ' + (i + 1);
+          d.wires.push(wire);
+          draws.push((p) =>
+            p.addShape(deck.ShapeType.line, {
+              x: 0.5,
+              y: 1,
+              w: 0.1,
+              h: 0,
+              objectName: wire.name,
+              line: { color: accent, width: 1.65, endArrowType: 'triangle' },
+            }),
+          );
+          if (wire.labelBox && wire.label)
+            txt(wire.labelBox, wire.label, 11, 10, accent, true, 'center', 'edge label');
+        }
+      } else {
+        const horizontal =
+          block.kind === 'metrics' ||
+          block.kind === 'equation' ||
+          (block.kind === 'steps' && b.w > b.h * 2.2);
+        const cells = split(
+          b,
+          block.items.length,
+          (horizontal ? 0.19 : 0.075) * u,
+          !horizontal,
+          device ? block.items.map((it) => 1 + (it.detail?.length ?? 0) / 85) : undefined,
+        );
+        block.items.forEach((item, j) => {
+          let c = cells[j];
+          const key =
+            item.icon ??
+            (capabilities.icons && block.kind === 'list' && !item.slide ? concept(item.label) : undefined);
+          if (horizontal) {
+            if (c.h > 3.1 * u) c = pad(c, 0, (c.h - 3.1 * u) / 2);
+            rect({ ...c, h: 0.037 * u }, j === cells.length - 1 ? accent : line);
+            c = below(c, 0.07 * u);
+            const val = item.value ?? (block.kind === 'steps' ? String(j + 1).padStart(2, '0') : undefined);
+            if (val) {
+              const h = c.h * (item.detail ? 0.4 : 0.56);
+              txt({ ...c, h }, val, 32, 17, accent, true, 'left', 'value');
+              c = below(c, h);
+            } else if (key) {
+              symbol(key, c.x, c.y, 0.35 * u);
+              c = below(c, 0.43 * u);
+            }
+          } else {
+            if (j) rect({ ...c, h: 0.011 * u }, line, 'divider');
+            if (block.kind === 'steps' || key) {
+              const side = Math.min(0.42 * u, c.h * 0.64);
+              if (key) symbol(key, c.x, c.y + (c.h - side) / 2, side);
+              else txt({ ...c, w: 0.47 * u }, String(j + 1).padStart(2, '0'), 20, 12, accent, true);
+              c = box(c.x + 0.61 * u, c.y, c.w - 0.61 * u, c.h);
+            }
+            if (item.value) {
+              const [a, v] = split(c, 2, 0.08 * u, false, [3, 2]);
+              txt(v, item.value, 17, 11, accent, true, 'right', 'value');
+              c = a;
+            }
+          }
+          if (item.progress !== undefined) {
+            const track = box(c.x, c.y + c.h - 0.07 * u, c.w, 0.066 * u);
+            rect(track, line, 'track');
+            if (item.progress) rect({ ...track, w: track.w * item.progress }, accent, 'progress');
+            c = { ...c, h: c.h - 0.14 * u };
+          }
+          const h = item.detail ? Math.min(c.h * 0.48, 0.72 * u) : c.h;
+          txt({ ...c, h }, item.label, device ? 15 : 18, 12, ink, true, 'left', 'label', item.slide);
+          if (item.detail)
+            txt(below(c, h), item.detail, device ? 14 : 16, 11, muted, false, 'left', 'detail');
+        });
+      }
+      group = undefined;
+    }
+    function prefixFor(i: number) {
+      return 'Region ' + (i + 1);
+    }
+    try {
+      const brand = e.section || story.organizationName;
+      if (brand)
+        txt(box(margin, 0.12 * u, width - 1.2 * u, 0.29 * u), brand, 12, 10, accent, true, 'left', 'section');
+      if (story.logo)
+        draws.push((p) =>
+          p.addImage({
+            data: 'data:image/png;base64,' + story.logo!.toString('base64'),
+            x: W - margin - 0.54 * u,
+            y: 0.08 * u,
+            w: 0.54 * u,
+            h: 0.34 * u,
+            objectName: 'Brand',
+          }),
+        );
+      txt(
+        box(margin, 0.42 * u, width, (cover ? 1.39 : 0.82) * u),
+        frame.title,
+        cover ? 44 : 29,
+        cover ? 26 : 19,
+        ink,
+        true,
+        'left',
+        'headline',
+      );
+      if (frame.description)
+        txt(
+          box(margin, (cover ? 1.84 : 1.22) * u, width, (cover ? 0.62 : 0.46) * u),
+          frame.description,
+          cover ? 21 : 16,
+          12,
+          muted,
+          false,
+          'left',
+          'subtitle',
+        );
+      for (const [i, block] of e.blocks.entries()) await draw(block, boxes[i], i);
+      prefix = 'Footer';
+      if (e.callout) {
+        const a = box(margin, H - 1.12 * u, width, 0.59 * u);
+        rect(a, tint);
+        rect({ ...a, w: 0.058 * u }, accent);
+        txt(pad(a, 0.15 * u, 0.028 * u), e.callout, 15, 12, ink, true, 'left', 'action');
+      }
+      const foot = box(margin, H - 0.415 * u, width, 0.28 * u);
+      const footer = frame.evidence && !frame.evidence.includes('\n') ? frame.evidence : story.footer;
+      if (footer)
+        txt({ ...foot, w: width - (frame.jump ? 3 : 1) * u }, footer, 11, 10, muted, false, 'left', 'source');
+      if (frame.jump)
+        txt(
+          { ...foot, x: W - margin - 2.8 * u, w: 2.15 * u },
+          frame.jump.label,
+          11,
+          10,
+          accent,
+          true,
+          'right',
+          'Navigation',
+          frame.jump.slide,
+        );
+      txt(
+        { ...foot, x: W - margin - 0.54 * u, w: 0.54 * u },
+        String(n).padStart(2, '0'),
+        12,
+        10,
+        muted,
+        true,
+        'right',
+        'page',
+      );
+    } catch (err) {
+      if (!(err instanceof Crowded) && !(err instanceof Error && err.message.startsWith('No clear route')))
+        throw err;
+      rejected.push(layout + ' · ' + err.message);
+      continue;
+    }
+    const page = deck.addSlide({ masterName: role });
+    page.background = { color: bg };
+    draws.forEach((fn) => fn(page));
+    page.addNotes([frame.speakerNotes, frame.evidence].filter(Boolean).join('\n'));
+    frame.diagram = d;
+    frame.placement = {
+      layout,
+      rejected,
+      regions: boxes.map((b, i) => ({
+        ...b,
+        id: e.blocks[i].id!,
+        kind: e.blocks[i].kind,
+        refs: e.blocks[i].refs ?? [],
+      })),
+    };
+    return;
+  }
+  throw Error('Composition needs more room. ' + rejected.join(' / '));
+}

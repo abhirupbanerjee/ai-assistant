@@ -96,6 +96,21 @@ export function reviewDecision(story: Story, pages: Frame[]) {
       p.content,
       p.leftContent,
       p.rightContent,
+      p.exhibit?.callout,
+      ...(p.exhibit?.blocks.flatMap((b) => [
+        b.title,
+        ...(b.kind === 'statement'
+          ? [b.text, b.detail]
+          : b.kind === 'table'
+            ? [...b.headers, ...b.rows.flat()]
+            : b.kind === 'chart'
+              ? b.categories
+              : b.kind === 'graph'
+                ? b.nodes.flatMap((n) => [n.label, n.detail])
+                : b.kind === 'layers'
+                  ? b.rows.flatMap((r) => [r.label, ...r.items])
+                  : b.items.flatMap((i) => [i.label, i.detail, i.value])),
+      ]) ?? []),
       ...(p.stats ?? []).flatMap((v) => [v.label, v.value]),
     ]
       .filter(Boolean)

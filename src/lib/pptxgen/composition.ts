@@ -1,6 +1,7 @@
 import { headerExtra } from './measure';
 import Pptx from 'pptxgenjs';
 import sharp from 'sharp';
+import { geometry } from './symbols';
 import { icons } from './icons';
 import { fit, widths, type Story, type Frame } from './storyboard';
 import { normalizeAccent } from './palette';
@@ -290,8 +291,23 @@ export function renderFrame(
         for (const p of s.diagram.parts) {
           const { x, y, w, h, name } = p,
             color = palette[p.color];
-          if (p.kind === 'icon') await icon(p.text!, x, y, w, name);
-          else if (p.kind === 'text') {
+          if (p.kind === 'icon') {
+            const requested = (s.processData ?? s.swimlaneData)?.steps.find(
+              (step) => 'Step ' + step.number === p.group,
+            )?.icon;
+            if (requested && !s.replaceableIcons)
+              page.addShape('custGeom' as Pptx.ShapeType, {
+                objectName: name,
+                x,
+                y,
+                w,
+                h,
+                points: geometry(requested, w),
+                line: { color: p.color === 'background' ? background : accent, width: 1.45 },
+                fill: { color: background, transparency: 100 },
+              });
+            else await icon(p.text!, x, y, w, name);
+          } else if (p.kind === 'text') {
             page.addText(p.text!, {
               x,
               y,

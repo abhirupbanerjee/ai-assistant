@@ -354,7 +354,8 @@ const mainChat: HelpTab = {
             ['/chart, /bar-chart, /line-chart', 'Data visualization'],
             ['/diagram, /flowchart, /sequence, /c4, /gantt', 'Mermaid diagram'],
             ['/image, /infographic, /photo', 'Generated visual'],
-            ['/slide, /sheet', 'PowerPoint presentation or Excel spreadsheet'],
+            ['/slide', 'Editable PowerPoint with charts, connected diagrams, tables and layouts'],
+            ['/sheet', 'Excel spreadsheet'],
             ['/html, /site', 'Interactive HTML page or multi-page site'],
           ],
         },
@@ -363,6 +364,12 @@ const mainChat: HelpTab = {
           language: 'text',
           label: 'Example request',
           code: '/docx Create an executive summary of the attached policy. Include key decisions, owners, risks, and source citations.',
+        },
+        {
+          type: 'callout',
+          tone: 'info',
+          title: 'Editable presentations',
+          text: 'Give /slide the audience, source version and purpose. Ask for a live talk, reading deck or workshop. For example, request a connected approval flow above a table of controls, with editable icons. Keep key figures on the page. After moving a group, check its separate branch labels. A rendering check covers layout and file integrity. Confirm the facts and design before release.',
         },
         {
           type: 'callout',

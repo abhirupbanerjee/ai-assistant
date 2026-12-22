@@ -98,13 +98,14 @@ export function projectStory(
   const workflow: Frame = {
     type: 'process',
     title: 'How a reported figure leads to a decision',
+    replaceableIcons:true,
     description: s.objective,
     processData: {
       steps: [
-        { number: 1, title: 'Source', description: record.evidence },
-        { number: 2, title: primary.name, description: focus + ' · ' + result },
-        { number: 3, title: primary.owner, description: primary.decision },
-        { number: 4, title: 'Follow-up', description: primary.action },
+        { number: 1, icon:'source', title: 'Source', description: record.evidence },
+        { number: 2, icon:'measure', title: primary.name, description: focus + ' · ' + result },
+        { number: 3, icon:'owner', title: primary.owner, description: primary.decision },
+        { number: 4, icon:'action', title: 'Follow-up', description: primary.action },
       ],
     },
     speakerNotes: s.flows

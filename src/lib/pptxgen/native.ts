@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import type { Frame } from './storyboard';
 import { connectorGeometry } from './routing';
 import AdmZip from 'adm-zip';
@@ -18,8 +19,45 @@ const children = (node: Element | Document, tag: string) => Array.from(node.getE
 const attr = (e: Element, name: string) => Number(e.getAttribute(name));
 
 export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[]) {
-  if (!assets.some((a) => a.length) && !frames.some((f) => f.diagram)) return buffer;
+  const charts = frames.map((f) =>
+    f.chartData ? [f.chartData] : (f.exhibit?.blocks.filter((b) => b.kind === 'chart') ?? []),
+  );
+  const zero = charts.some((list) => list.some((c) => c.series.some((s) => s.values.includes(0))));
+  if (!zero && !assets.some((a) => a.length) && !frames.some((f) => f.diagram)) return buffer;
   const zip = new AdmZip(buffer);
+  // PptxGenJS 4 writes numeric zero as an empty <v/> in the embedded
+  // workbook. Restore only planned zeros in this writer's active sheet.
+  const related = (source: string, id: string) => {
+    const rels = parse(zip, posix.join(posix.dirname(source), '_rels', posix.basename(source) + '.rels'));
+    const target = children(rels, 'Relationship')
+      .find((el) => el.getAttribute('Id') === id)
+      ?.getAttribute('Target');
+    if (!target) throw Error('Missing chart relationship.');
+    return posix.resolve('/', posix.dirname(source), target).slice(1);
+  };
+  if (zero)
+    charts.forEach((list, i) =>
+      list.forEach((chart, j) => {
+        if (!chart.series.some((s) => s.values.includes(0))) return;
+        const slide = 'ppt/slides/slide' + (i + 1) + '.xml';
+        const path = related(slide, children(parse(zip, slide), 'c:chart')[j].getAttribute('r:id')!);
+        const workbook = related(path, children(parse(zip, path), 'c:externalData')[0].getAttribute('r:id')!);
+        const book = new AdmZip(zip.readFile(workbook)!);
+        const sheet = 'xl/worksheets/sheet1.xml',
+          doc = parse(book, sheet);
+        const rows = children(doc, 'row');
+        chart.series.forEach((s, col) =>
+          s.values.forEach((number, row) => {
+            if (number !== 0) return;
+            const cell = children(rows[row + 1], 'c')[col + 1];
+            const value = children(cell, 'v')[0];
+            if (value && value.textContent === '') value.textContent = '0';
+          }),
+        );
+        write(book, sheet, doc);
+        zip.updateFile(workbook, book.toBuffer());
+      }),
+    );
   const types = parse(zip, '[Content_Types].xml');
   const svgType = types.createElementNS(types.documentElement.namespaceURI, 'Default');
   svgType.setAttribute('Extension', 'svg');
@@ -41,8 +79,16 @@ export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[])
     }
     const tree = children(doc, 'p:spTree')[0];
     const originals = children(tree, 'p:cNvPr');
-    const named = (name: string) =>
-      originals.find((el) => el.getAttribute('name') === name)?.parentNode?.parentNode as Element | undefined;
+    // PptxGenJS can reuse table and shape IDs on composite slides.
+    if (frames[index].exhibit) originals.forEach((el, i) => el.setAttribute('id', String(i + 1)));
+    const registry = new Map<string, Element>();
+    for (const el of originals) {
+      const name = el.getAttribute('name');
+      if (!name) continue;
+      if (registry.has(name) && frames[index].exhibit) throw Error('Duplicate export object ' + name);
+      registry.set(name, el.parentNode!.parentNode as Element);
+    }
+    const named = (name: string) => registry.get(name);
     let serial = Math.max(...originals.map((el) => attr(el, 'id'))) + 1;
 
     list.forEach(({ name, svg }, i) => {

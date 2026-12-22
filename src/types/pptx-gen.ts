@@ -7,11 +7,18 @@
 // ============ Tool Arguments ============
 
 export interface PresentationBrief {
+  mode?: 'live'|'reading'|'workshop';
+  language?: string;
+  canvas?: 'wide'|'standard'|'compact';
+  reviewRequired?: boolean;
   audience: string;
   purpose: 'pitch' | 'review' | 'walkthrough' | 'training' | 'solution' | 'performance';
   decision: string;
 }
 export interface PresentationReview {
+  checks?:Record<'content'|'editability'|'layout'|'render'|'design','passed'|'failed'|'not_requested'|'unavailable'>;
+  manifest?:{page:number;id:string;source:number;layout:string;regions:import('../lib/pptxgen/regions').Placement['regions'];rejected:string[];objects:{id:number;name:string;kind:string;region?:string}[]}[];
+  production?:{version:1;mode:string;pages:number;components:number;elapsedMs:number;pdfDigest?:string};
   attempts?:{digest:string;passed:boolean;issues:string[];verified:string}[];
   digest?: string;
   brief?: PresentationBrief;
@@ -25,6 +32,7 @@ export interface PresentationReview {
   verified: 'structure' | 'render' | 'draft';
 }
 export interface PptxGenToolArgs {
+  evidenceMap?: import('../lib/pptxgen/planning').Evidence[];
   decisionData?: import('../lib/pptxgen/decision').Decision;
   brief?: PresentationBrief;
   font?: string;
@@ -45,6 +53,7 @@ export type SlideLayout = 'full' | 'split-left' | 'split-right' | 'split-top';
 // ============ Slide Types ============
 
 export type SlideType =
+  | 'exhibit'
   | 'title'
   | 'content'
   | 'two-column'
@@ -72,6 +81,7 @@ export type SlideType =
   | 'geo';
 
 export interface SlideDefinition {
+  exhibit?: import('../lib/pptxgen/planning').Exhibit;
   claims?: import('../lib/pptxgen/decision').Claim[];
   takeaway?: string;
   evidence?: string;
@@ -285,6 +295,7 @@ export interface ProcessEdge {
   label?: string;
 }
 export interface ProcessStep {
+  icon?: keyof typeof import('../lib/pptxgen/icons').icons;
   lane?: string;
   kind?: 'task' | 'decision' | 'fork' | 'join';
   /** Step number (1-based) */
@@ -480,6 +491,7 @@ export interface PptxGenResponse {
   review?: PresentationReview;
   success: boolean;
   document?: {
+    digest?: string;
     /** thread_outputs/workspace_outputs row id (needed for private preview identity) */
     id?: number;
     fileType?: 'pptx';

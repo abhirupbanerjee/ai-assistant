@@ -32,16 +32,32 @@ export function architectureIntent(request: string) {
   return [...views];
 }
 export const architectureGuidance =
-  'Default new solution design and architecture deliverables to pptx_gen unless the user specifies another format. Keep requested Excel catalogues separate. Preserve existing formats for edits and do not regenerate on review alone. Use a dedicated Solution architecture process or swimlane slide with connected native steps, interfaces and boundaries. For performance architecture include separate Performance map and KPI tree process slides, calculation inputs, owners, comparative data and decision workflow.';
+  'Default new solution design and architecture deliverables to pptx_gen unless the user specifies another format. Keep requested Excel catalogues separate. Preserve existing formats for edits and do not regenerate on review alone. Use a dedicated Solution architecture exhibit graph, process or swimlane slide with connected native steps, interfaces and boundaries. For performance architecture include separate Performance map and KPI tree process slides, calculation inputs, owners, comparative data and decision workflow.';
 export function architectureIssues(request: string, pages: Frame[]) {
   const required = architectureIntent(request);
   const diagrams = pages.filter(
-    (p) => (p.type === 'process' || p.type === 'swimlane') && p.diagram?.wires.length,
+    (p) =>
+      p.exhibit?.blocks.some(
+        (b) => (b.kind === 'graph' && b.edges.length) || (b.kind === 'layers' && b.rows.length >= 3),
+      ) ||
+      ((p.type === 'process' || p.type === 'swimlane') && p.diagram?.wires.length),
   );
   const issues: string[] = [];
   if (
     required.includes('solution') &&
-    !diagrams.some((p) => /architecture/i.test(p.title) && !/performance|kpi/i.test(p.title))
+    !diagrams.some(
+      (p) =>
+        !/performance|kpi/i.test(p.title) &&
+        (p.exhibit?.blocks.some(
+          (b) =>
+            (b.kind === 'layers' && b.rows.length >= 3) ||
+            (b.kind === 'graph' &&
+              b.nodes.every((n) => n.detail || n.role) &&
+              b.edges.length >= b.nodes.length - 1),
+        ) ||
+          (/architecture/i.test(p.title) &&
+            !!(p.processData ?? p.swimlaneData)?.steps.every((s) => s.description || s.lane))),
+    )
   )
     issues.push(
       'Include a dedicated solution architecture slide with editable components and attached connectors.',

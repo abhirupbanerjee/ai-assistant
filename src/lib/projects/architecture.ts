@@ -28,17 +28,45 @@ export function architectureFrames(s: Solution, purpose: 'solution' | 'performan
       },
     });
   };
-  const first = s.flows[0];
+
   const component = (id: string) => s.components.find((x) => x.id === id)!;
   const root = s.fields.find((f) => metric.fields.includes(f.id));
   const dataset = s.datasets.find((d) => d.id === root?.dataset);
   if (purpose === 'solution') {
-    process('Solution architecture', 'Proposed flow from restricted inputs to authorised views', [
-      [component(first.from).name, component(first.from).boundary],
-      ['Validate and store', dataset?.name || 'Versioned inputs'],
-      ['Calculate', metric.id + ' · ' + metric.unit],
-      [component(s.flows.at(-1)!.to).name, component(s.flows.at(-1)!.to).boundary],
-    ]);
+    // Keep every modeled interface, including feedback and multiple sources.
+    // Partition at interface boundaries and repeat shared endpoints.
+    const connected = new Set(s.flows.flatMap((f) => [f.from, f.to]));
+    for (let start = 0; start < s.flows.length;) {
+      const ids = new Set<string>();
+      let end = start;
+      while (end < s.flows.length) {
+        const f = s.flows[end];
+        if (new Set([...ids, f.from, f.to]).size > 4 || end - start >= 4) break;
+        ids.add(f.from);
+        ids.add(f.to);
+        end++;
+      }
+      const nodes = s.components
+        .filter((c) => ids.has(c.id))
+        .map((c) => ({ id: c.id, label: c.name, detail: c.boundary }));
+      const edges = s.flows.slice(start, end).map(({ from, to }) => ({ from, to }));
+      frames.push({
+        type: 'exhibit',
+        title:
+          'Solution architecture' +
+          (end === s.flows.length && !start ? '' : ' · interfaces ' + (start + 1) + '–' + end),
+        description: 'Component boundaries and direction of exchange. See the interface register for status.',
+        exhibit: { version: 1, role: 'diagram', blocks: [{ kind: 'graph', nodes, edges }] },
+      });
+      start = end;
+    }
+    const isolated = s.components.filter((c) => !connected.has(c.id));
+    if (isolated.length)
+      frames.push({
+        type: 'table',
+        title: 'Components without modeled interfaces',
+        tableData: { headers: ['Component', 'Boundary'], rows: isolated.map((c) => [c.name, c.boundary]) },
+      });
     frames.push({
       type: 'table',
       title: 'Interfaces and trust boundaries',

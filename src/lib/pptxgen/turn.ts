@@ -1,3 +1,4 @@
+import {releasable} from './policy';
 import {architectureIntent} from './architecture';
 import type { Message } from '@/types';
 // The cache belongs to one tool loop. No source content crosses turns or threads.
@@ -173,9 +174,9 @@ export function providerCounts(raw: unknown, reported: number) {
 
 export function deckStatus(data: Record<string, unknown>) {
   const review = data.review as
-    { verified?: string; passed?: boolean; issues?: string[]; warnings?: string[] } | undefined;
-  const verified = review?.passed && review.verified === 'render';
-  const concerns = [...(review?.issues ?? []), ...(review?.warnings ?? [])].filter(
+    import('@/types/pptx-gen').PresentationReview|undefined;
+  const verified = releasable(review,(data.document as {digest?:string}|undefined)?.digest);
+  const concerns = [...(Array.isArray(review?.issues)?review.issues:[]), ...(Array.isArray(review?.warnings)?review.warnings:[])].filter(
     (s) => typeof s === 'string',
   );
   return (

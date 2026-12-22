@@ -2,9 +2,62 @@
 
 ## Using the two workflows
 
-* In Chat choose **Auto** or a manual setting beside the composer. The tooltip estimates the setting for the selected model and current message. Give the audience, decision, sources, visual comparisons and any required slide order in the request. The presentation tool records the audience, purpose and decision, with evidence and notes on individual slides. Chat and autonomous generation can use the selected model for an additional outline review. The review receives a bounded outline, including series names and source presence. It cannot independently authenticate source facts. Only existing takeaways, approved icons and legend changes can be applied. The result includes the brief, slide outline, output digest, repairs, issues and warnings.
+* In Chat choose **Auto** or a manual setting beside the composer. The tooltip estimates the setting for the selected model and current message. Give the audience, decision, sources, visual comparisons and any required slide order in the request. The presentation tool records the audience, purpose and decision, with evidence and notes on individual slides. For legacy decks, Chat and autonomous generation can use the selected model for an additional outline review. The review receives a bounded outline, including series names and source presence. It cannot independently authenticate source facts. Only existing takeaways, approved icons and legend changes can be applied. The result includes the brief, slide outline, output digest, repairs, issues and warnings.
 * In Projects approve a design, link the Site and run browser verification. Choose **Create leadership pitch** or **Create operational review**. The plan uses measured results, action deadlines, ownership and workbook evidence. The refresh keeps the purpose and requires a current Site revision. This path does not call an LLM. **Prepare private demo** requests a fresh owner-authorized Site preview. The presentation contains a still image, walkthrough instructions and internal links. It works offline. Live filters and drill-downs run in the separate dashboard.
 * Enable the existing preview service using `ARTIFACT_PREVIEW_ENABLED=true` and the configured `ARTIFACT_GOTENBERG_URL` for verified output. With no converter the result stays a draft. Set `PRESENTATION_MODEL_CRITIC=false` to skip the extra outline call. Quick, Minimum and decks under three slides skip it too.
+
+## Composing an editable page
+
+The same [versioned schema](../src/lib/pptxgen/planning.ts) is accepted through Chat and Champ. The Projects adapter uses actual component IDs, trust boundaries and flows. Bots recognize standalone Markdown tables and lists. A bullet list stays unordered. Use the existing single-visual slide types for simpler pages.
+
+For example, this slide keeps the process connected and its evidence table independently editable.
+
+```json
+{
+  "type": "exhibit",
+  "title": "How a purchase request reaches dispatch",
+  "exhibit": {
+    "version": 1,
+    "id": "purchase",
+    "layout": "stack",
+    "weights": [2, 3],
+    "blocks": [
+      {
+        "kind": "graph",
+        "nodes": [
+          {"id":"a","label":"Receive order","icon":"source"},
+          {"id":"b","label":"Confirm stock","icon":"verify"},
+          {"id":"c","label":"Dispatch","icon":"transport"}
+        ],
+        "edges": [{"from":"a","to":"b"},{"from":"b","to":"c"}]
+      },
+      {
+        "kind":"table",
+        "headers":["Stage","Evidence"],
+        "rows":[["Order","Request ID"],["Stock","Allocation"],["Dispatch","Carrier receipt"]]
+      }
+    ]
+  }
+}
+```
+
+Use one to four blocks. Available kinds are statement, list, steps, table, chart, graph, layers, metrics, equation, screen and phone. Use columns, stack, grid, left or top for a preferred composition. Auto measures alternatives. Describe the relationship using actual IDs and labels. A layers block records membership only. Use graph for explicit dependencies. A graph uses the local ELK worker for branching placement and the native router for attached connectors. A linear flow needs no worker. A graph that cannot be routed or fitted must be simplified or split at a meaningful boundary.
+
+The brief supports live, reading and workshop modes. All-exhibit decks use the wide canvas by default, with standard (4:3) and compact options. Mixed decks keep the existing compact canvas. Cover, section, body, comparison, diagram and closing layouts provide a title placeholder. Native icons come from the bundled Lucide subset. Existing SVG artwork can be replaced. User-provided XML, drawing instructions and remote assets are outside this schema. Existing deck templates cannot be imported as masters.
+
+Use block refs to bind evidenceMap entries. Every entry identifies its source, revision, locator, scenario, entity, period, unit, status and display text. Put inputs before calculated entries. Difference means first less second. The ratio is a fraction. Use required to keep essential phrases visible. The checks establish consistency with supplied values and do not authenticate the underlying source. External links are excluded by preview policy. Cite public URLs as text in the notes.
+
+The exhibit renderer uses installed open-source libraries and skips image generation and the optional model critic. Existing upstream text planning still uses the configured model in Chat and Champ. Both render and structural checks are required for technical release. Setting brief.reviewRequired keeps a deck in draft pending independent review. There is no automatic design approval.
+
+For trusted local output bundles use `node scripts/review-presentation.cjs /path/to/base` with matching `.pptx`, `.pdf` and `-review.json` files. The local script needs Poppler. It checks both hashes and creates an overview, individual page images and an index in a digest-specific directory. Keep the folder with the private project. Run `node -r tsx/cjs --test src/lib/pptxgen/*.test.ts` for the shared planner, routing, export and negative checks. Keep private customer examples outside the repository.
+
+### Server controls
+
+Set any of the following environment variables to `false` to disable the capability at server startup. Unset children inherit their parent. A child explicitly enabled while its parent is disabled causes a configuration error.
+
+* `PRESENTATION_EXHIBITS` controls versioned input. `PRESENTATION_REGIONS` controls composition underneath it.
+* `PRESENTATION_GRAPHS` and `PRESENTATION_NATIVE_ICONS` depend on regions. Unavailable explicit objects return an error. Existing files remain readable.
+* `PRESENTATION_AUTO_REPAIR` controls the extra export attempt. `PRESENTATION_RENDER_REVIEW` controls conversion and rendered checks. Disabling rendering leaves a draft.
 
 ## Editable diagrams
 
@@ -45,9 +98,9 @@ Deep review stages with at least 16,000 output tokens may select xhigh or, on sp
 
 ## Composition and release checks
 
-The [storyboard](../src/lib/pptxgen/storyboard.ts) measures fonts, paginates text and tables, preserves headers, splits crowded collections and remaps slide destinations. Dense charts can become editable tables. The [renderer](../src/lib/pptxgen/composition.ts) uses contrasting brand colors, locally supplied PNG or JPEG logo data, offline Lucide SVG icons with PNG fallbacks, native editable charts, tables, and grouped process steps with attached connectors. Specialized slide types continue to use the existing builders.
+The [storyboard](../src/lib/pptxgen/storyboard.ts) measures fonts, paginates text and tables, preserves headers, splits crowded collections and remaps slide destinations. Long comparison charts split by category. An overloaded parts-of-a-whole chart requires a smaller input to preserve its denominator. The [renderer](../src/lib/pptxgen/composition.ts) uses contrasting brand colors, locally supplied PNG or JPEG logo data, offline Lucide SVG icons with PNG fallbacks, native editable charts, tables, and grouped process steps with attached connectors. Specialized slide types continue to use the existing builders.
 
-The [critic](../src/lib/pptxgen/critic.ts) compares planned content with PPTX objects and rendered PDF text and geometry. It checks page count, chart data and workbook presence, cells, diagram connections, internal destinations, missing content, page bounds and text collisions. The [production pass](../src/lib/pptxgen/produce.ts) permits one compact reflow for supported layouts. Unsupported or impossible inputs can require rewriting. Projects store the review with the workbook, screenshot, Site revision and deck digest. Drafts have a separate filename and do not advance the verified revision. An autonomous task with unresolved warnings requires review.
+The [critic](../src/lib/pptxgen/critic.ts) compares planned content with PPTX objects and rendered PDF text and geometry. It checks page count, chart caches and cells in the active embedded workbook, cells, diagram connections, internal destinations, missing content, page bounds and text collisions. The [production pass](../src/lib/pptxgen/produce.ts) permits one compact reflow for supported layouts. Unsupported or impossible inputs can require rewriting. Projects store the review with the workbook, screenshot, Site revision and deck digest. Drafts have a separate filename and do not advance the verified revision. An autonomous task with unresolved warnings requires review.
 
 ## Reproduction and remaining checks
 

@@ -1,3 +1,7 @@
+import { capabilities } from './features';
+import { manifest } from './manifest';
+import { conclude } from './policy';
+import { canvas, compose, mastersFor } from './exhibits';
 import { createHash } from 'node:crypto';
 import Pptx from 'pptxgenjs';
 import { storyboard, type Story, type Frame } from './storyboard';
@@ -11,15 +15,41 @@ export interface ProductionOptions {
   image?: (slide: Frame) => Promise<Buffer | undefined>;
 }
 export async function produce(story: Story, options: ProductionOptions = {}) {
+  const started = Date.now();
   const signal = options.signal ?? new AbortController().signal;
   const repairs: string[] = [];
-  const attempts:NonNullable<import('@/types/pptx-gen').PresentationReview['attempts']>=[];
+  const attempts: NonNullable<import('@/types/pptx-gen').PresentationReview['attempts']> = [];
   const images = new Map<number, Buffer | undefined>();
+  let affected: Set<number> | undefined;
   async function attempt(compact: boolean) {
     signal.throwIfAborted();
     const plan = storyboard(story, compact);
+    const hasExhibits = plan.pages.some((page) => page.exhibit);
+    if (hasExhibits && !capabilities.regions) throw Error('Exhibit rendering is disabled.');
+    if (hasExhibits && plan.pages.some((page) => page.type === 'image'))
+      throw Error('Use local editable blocks for exhibit decks.');
+    for (const page of plan.pages) {
+      if (
+        !capabilities.icons &&
+        !page.replaceableIcons &&
+        (page.swimlaneData ?? page.processData)?.steps.some((step) => step.icon)
+      )
+        throw Error('Native icons are disabled.');
+      for (const block of page.exhibit?.blocks ?? []) {
+        if (!capabilities.graphs && block.kind === 'graph')
+          throw Error('Exhibit graph rendering is disabled.');
+        if (
+          !capabilities.icons &&
+          (block.kind === 'graph'
+            ? block.nodes.some((n) => n.icon)
+            : 'items' in block && block.items.some((v) => v.icon))
+        )
+          throw Error('Native icons are disabled.');
+      }
+    }
     const deck = new Pptx();
-    deck.layout = 'LAYOUT_16x9';
+    deck.layout = canvas(story).layout;
+    if (plan.pages.some((p) => p.exhibit)) mastersFor(deck, story, plan.font);
     deck.title = story.title;
     deck.author = story.organizationName || 'AI Assistant';
     deck.subject = story.brief?.decision || story.title;
@@ -36,17 +66,29 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
         plan.warnings.push('Slide ' + (i + 1) + ' used text because no image was available.');
       }
       try {
-        await renderFrame(
-          deck,
-          story,
-          frame,
-          plan.font,
-          i + 1,
-          plan.pages.length,
-          assets[i],
-          compact,
-          images.get(key),
-        );
+        if (frame.exhibit)
+          await compose(
+            deck,
+            story,
+            frame,
+            plan.font,
+            i + 1,
+            plan.pages.length,
+            compact && (!affected || affected.has(key)),
+            signal,
+          );
+        else
+          await renderFrame(
+            deck,
+            story,
+            frame,
+            plan.font,
+            i + 1,
+            plan.pages.length,
+            assets[i],
+            compact,
+            images.get(key),
+          );
       } catch (e) {
         if (e instanceof Error && !e.message.startsWith('Slide '))
           throw Error('Slide ' + (i + 1) + ' · ' + e.message);
@@ -58,14 +100,44 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
       assets,
       plan.pages,
     );
-    const { review, pdf } = await reviewExport(buffer, plan.pages, signal, options.convert);
+    const digest = createHash('sha256').update(buffer).digest('hex');
+    const { review, pdf, structure } = await reviewExport(buffer, plan.pages, signal, options.convert);
+    signal.throwIfAborted();
+    review.digest = digest;
+    review.manifest = manifest(buffer, plan.pages);
+    review.production = {
+      version: 1,
+      mode: story.brief?.mode ?? (story.brief?.purpose === 'training' ? 'workshop' : 'reading'),
+      pages: plan.pages.length,
+      components: review.manifest!.reduce((a, v) => a + v.regions.length, 0),
+      elapsedMs: Date.now() - started,
+      pdfDigest: pdf ? createHash('sha256').update(pdf).digest('hex') : undefined,
+    };
+    for (const [i, f] of plan.pages.entries())
+      if (f.placement?.rejected.length)
+        plan.repairs.push(
+          'Slide ' + (i + 1) + ' · Selected ' + f.placement.layout + ' after measuring alternatives.',
+        );
+    if (
+      plan.pages.length >= 5 &&
+      plan.pages.every(
+        (f) =>
+          f.exhibit?.role !== 'comparison' &&
+          f.placement?.layout &&
+          f.placement.layout === plan.pages[0].placement?.layout,
+      ) &&
+      new Set(plan.pages.map((f) => f.exhibit?.blocks[0].kind)).size > 2
+    )
+      plan.warnings.push('Check repeated layout across different topics.');
+
     if (plan.issues.length) {
       review.passed = false;
       review.verified = 'draft';
       review.issues.push(...plan.issues);
     }
-    review.digest = createHash('sha256').update(buffer).digest('hex');
+
     review.brief = plan.brief;
+    conclude(review, structure, !!pdf, plan.issues);
     review.outline = plan.pages.map((p) => ({
       title: p.title,
       type: p.type,
@@ -73,8 +145,13 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
     }));
     review.warnings.push(...plan.warnings);
     review.repairs = [...new Set([...repairs, ...plan.repairs])];
-    attempts.push({digest:review.digest,passed:review.passed,issues:[...review.issues],verified:review.verified});
-    review.attempts=attempts;
+    attempts.push({
+      digest: review.digest,
+      passed: review.passed,
+      issues: [...review.issues],
+      verified: review.verified,
+    });
+    review.attempts = attempts;
     return { buffer, review, pdf, plan };
   }
   // Never retry a generative image operation or a write to the document store.
@@ -83,7 +160,8 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
   try {
     first = await attempt(false);
   } catch (error) {
-    if (!(error instanceof Error && error.message.includes('needs more room'))) throw error;
+    if (!capabilities.repair || !(error instanceof Error && error.message.includes('needs more room')))
+      throw error;
     repairs.push('Reflowed crowded text.');
     try {
       return await attempt(true);
@@ -94,14 +172,31 @@ export async function produce(story: Story, options: ProductionOptions = {}) {
       throw retry;
     }
   }
-  if (!first.review.passed && first.review.issues.some((i) => i.startsWith('Slide '))) {
+  const fixable = first.review.issues.filter((v) =>
+    /overlap|outside|clipped|placement|intersects|beyond|spillover|boundary/i.test(v),
+  );
+  if (
+    capabilities.repair &&
+    !first.review.passed &&
+    fixable.length &&
+    fixable.length === first.review.issues.length
+  ) {
+    affected = new Set(
+      fixable.map((v) => first.plan.pages[Number(/^Slide (\d+)/.exec(v)?.[1]) - 1]?.sourceIndex ?? -1),
+    );
     repairs.push('Re-rendered with additional spacing after review.');
     const next = await attempt(true).catch((err) => {
       signal.throwIfAborted();
       if (err instanceof Error && err.message.includes('pagination exceeds')) return first;
       throw err;
     });
-    if (next.review.passed || next.review.issues.length < first.review.issues.length) return next;
+    if (next.review.digest === first.review.digest) return first;
+    if (
+      next.review.passed ||
+      (next.review.issues.length < first.review.issues.length &&
+        next.review.issues.every((issue) => fixable.includes(issue)))
+    )
+      return next;
   }
   return first;
 }

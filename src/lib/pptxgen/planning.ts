@@ -1,0 +1,317 @@
+import { capabilities } from './features';
+import { z } from 'zod/v4';
+import type { Frame, Story } from './storyboard';
+import { icons } from './icons';
+
+const text = z
+  .string()
+  .trim()
+  .min(1)
+  .max(900)
+  .refine(
+    (s) => !/__preview=|https?:\/\/preview--|[\x00-\x08\x0b\x0c\x0e-\x1f]/i.test(s),
+    'Unsafe presentation text',
+  );
+const id = text.max(100);
+const icon = z.enum(Object.keys(icons) as [keyof typeof icons, ...(keyof typeof icons)[]]).optional();
+const item = z.strictObject({
+  label: text,
+  slide: z.number().int().positive().max(100).optional(),
+  detail: text.optional(),
+  value: text.optional(),
+  icon,
+  progress: z.number().min(0).max(1).optional(),
+});
+const base = { title: text.optional(), id: id.optional(), refs: z.array(id).max(40).optional() };
+const table = z.strictObject({
+  ...base,
+  kind: z.literal('table'),
+  headers: z.array(text).min(1).max(12),
+  rows: z
+    .array(z.array(text.or(z.literal(''))).max(12))
+    .min(1)
+    .max(160),
+  columnWidths: z.array(z.number().positive().max(1000)).max(12).optional(),
+  highlight: z.number().int().nonnegative().optional(),
+});
+const chart = z.strictObject({
+  ...base,
+  kind: z.literal('chart'),
+  chartType: z.enum(['bar', 'line', 'pie', 'doughnut', 'area']),
+  categories: z.array(text).min(1).max(120),
+  series: z
+    .array(z.strictObject({ name: text, values: z.array(z.number()).max(120) }))
+    .min(1)
+    .max(6),
+  showLegend: z.boolean().optional(),
+  showValues: z.boolean().optional(),
+  yAxisLabel: text.optional(),
+});
+const graph = z.strictObject({
+  ...base,
+  kind: z.literal('graph'),
+  direction: z.enum(['right', 'down']).optional(),
+  nodes: z
+    .array(
+      z.strictObject({
+        id,
+        label: text,
+        detail: text.optional(),
+        icon,
+        role: z.enum(['decision', 'input', 'output', 'task', 'join', 'fork']).optional(),
+      }),
+    )
+    .min(2)
+    .max(24),
+  edges: z
+    .array(z.strictObject({ from: id, to: id, label: text.optional() }))
+    .min(1)
+    .max(36),
+});
+const block = z.discriminatedUnion('kind', [
+  table,
+  chart,
+  graph,
+  z.strictObject({
+    ...base,
+    kind: z.literal('layers'),
+    rows: z
+      .array(z.strictObject({ label: text, items: z.array(text).min(1).max(6) }))
+      .min(2)
+      .max(7),
+  }),
+  z.strictObject({
+    ...base,
+    kind: z.enum(['list', 'steps', 'metrics', 'screen', 'phone', 'equation']),
+    items: z.array(item).min(1).max(12),
+  }),
+  z.strictObject({ ...base, kind: z.literal('statement'), text, detail: text.optional() }),
+]);
+export const exhibitSchema = z.strictObject({
+  version: z.literal(1),
+  id: id.optional(),
+  section: text.optional(),
+  question: text.optional(),
+  role: z.enum(['cover', 'section', 'body', 'comparison', 'diagram', 'closing']).optional(),
+  layout: z.enum(['auto', 'columns', 'stack', 'grid', 'left', 'top']).optional(),
+  weights: z.array(z.number().positive().max(100)).min(2).max(4).optional(),
+  required: z.array(text).max(50).optional(),
+  callout: text.optional(),
+  blocks: z.array(block).min(1).max(4),
+});
+export const evidenceSchema = z.strictObject({
+  id,
+  source: text,
+  revision: id,
+  entity: id,
+  period: id,
+  unit: id,
+  scenario: id,
+  status: z.enum(['observed', 'proposed', 'illustrative', 'calculated', 'unknown']),
+  locator: text,
+  value: z.number().optional(),
+  display: text,
+  operation: z.enum(['sum', 'difference', 'ratio']).optional(),
+  inputs: z.array(id).max(16).optional(),
+});
+export type Evidence = z.infer<typeof evidenceSchema>;
+export type Exhibit = z.infer<typeof exhibitSchema>;
+export type Block = Exhibit['blocks'][number];
+export type Graph = z.infer<typeof graph>;
+export function toolSchema(schema: z.ZodType) {
+  const json = z.toJSONSchema(schema, { target: 'draft-7' });
+  delete json.$schema;
+  return json;
+}
+
+export function prepare(s: Frame, index: number, story: Story) {
+  if (s.exhibit && s.type !== 'exhibit') throw Error('Use type exhibit for a composition.');
+  if (s.type === 'exhibit' && !capabilities.planning)
+    throw Error('Editable exhibits are disabled. Use single-visual slides.');
+  if (
+    capabilities.regions &&
+    s.type !== 'exhibit' &&
+    s.layout &&
+    s.layout !== 'full' &&
+    (s.description || s.content)
+  ) {
+    const t = s.tableData,
+      c = s.chartData;
+    const primary: Block | undefined =
+      s.type === 'table' && t
+        ? { kind: 'table', headers: t.headers, rows: t.rows, columnWidths: t.columnWidths }
+        : s.type === 'chart' && c
+          ? {
+              kind: 'chart',
+              chartType: c.chartType,
+              series: c.series,
+              categories: c.categories,
+              showLegend: c.showLegend,
+              showValues: c.showValues,
+              yAxisLabel: c.yAxisLabel,
+            }
+          : undefined;
+    if (primary) {
+      const blocks: Block[] = [
+        primary,
+        {
+          kind: 'statement',
+          text: s.description || s.content!,
+          detail: s.description ? s.content : undefined,
+        },
+      ];
+      s.exhibit = {
+        version: 1,
+        layout: s.layout === 'split-top' ? 'stack' : 'columns',
+        weights: s.layout === 'split-right' ? [1, 2] : [2, 1],
+        blocks: s.layout === 'split-right' ? blocks.reverse() : blocks,
+      };
+      s.type = 'exhibit';
+      delete s.description;
+      delete s.content;
+      delete s.chartData;
+      delete s.tableData;
+    }
+  }
+  if (s.type !== 'exhibit') return;
+  if (s.chartData || s.tableData || s.content || s.capture || s.agendaData || s.stats || s.iconGridData)
+    throw Error('Move exhibit content into blocks.');
+  const e = (s.exhibit = exhibitSchema.parse(s.exhibit));
+  e.id ??= 'slide-' + (index + 1);
+  const ids = new Set<string>();
+  const citations = new Set<string>();
+  for (const [j, b] of e.blocks.entries()) {
+    b.id ??= 'region-' + (j + 1);
+    if (ids.has(b.id)) throw Error('Duplicate region ID ' + b.id);
+    ids.add(b.id);
+    for (const key of b.refs ?? []) {
+      const ev = story.evidenceMap?.find((v) => v.id === key);
+      if (!ev) throw Error('Missing evidence ' + key);
+      const clean = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
+      const matches = (value: string) => {
+        const v = clean(value),
+          token = clean(ev.display);
+        for (let i = v.indexOf(token); i !== -1; i = v.indexOf(token, i + 1)) {
+          const end = i + token.length;
+          if (/^\d/.test(token) && /\d/.test(v[i - 1] ?? '')) continue;
+          if (/\d$/.test(token) && /\d/.test(v[end] ?? '')) continue;
+          if (/^\d/.test(token) && /[.,-]$/.test(v.slice(0, i))) continue;
+          if (/\d$/.test(token) && /^[.,]\d/.test(v.slice(end))) continue;
+          return true;
+        }
+        return false;
+      };
+      const supplied =
+        b.kind === 'table'
+          ? [b.title, ...b.headers, ...b.rows.flat()]
+          : b.kind === 'graph'
+            ? [b.title, ...b.nodes.flatMap((n) => [n.label, n.detail]), ...b.edges.map((w) => w.label)]
+            : b.kind === 'layers'
+              ? [b.title, ...b.rows.flatMap((r) => [r.label, ...r.items])]
+              : b.kind === 'chart'
+                ? [b.title, ...b.categories, ...b.series.flatMap((s) => [s.name, ...s.values.map(String)])]
+                : b.kind === 'statement'
+                  ? [b.title, b.text, b.detail]
+                  : [b.title, ...b.items.flatMap((it) => [it.label, it.detail, it.value])];
+      if (!supplied.some((value) => value && matches(value)))
+        throw Error('Missing visible evidence ' + ev.id + ' in ' + b.id);
+      citations.add(
+        [
+          ev.source,
+          ev.revision,
+          ev.locator,
+          ev.entity,
+          ev.period,
+          ev.scenario,
+          ev.status,
+          ev.display,
+          ev.unit,
+        ].join(' · '),
+      );
+    }
+    if (
+      b.kind === 'table' &&
+      (b.rows.some((r) => r.length !== b.headers.length) ||
+        (b.columnWidths && b.columnWidths.length !== b.headers.length) ||
+        (b.highlight !== undefined && b.highlight >= b.rows.length))
+    )
+      throw Error('Invalid table dimensions in ' + b.id);
+    if (
+      b.kind === 'chart' &&
+      (b.series.some((r) => r.values.length !== b.categories.length) ||
+        (['pie', 'doughnut'].includes(b.chartType) && (b.series.length !== 1 || b.categories.length > 6)))
+    )
+      throw Error('Invalid chart series or category count in ' + b.id);
+    if (b.kind === 'graph') {
+      const nodes = new Set(b.nodes.map((n) => n.id));
+      if (
+        nodes.size !== b.nodes.length ||
+        b.edges.some((w) => !nodes.has(w.from) || !nodes.has(w.to) || w.from === w.to)
+      )
+        throw Error('Duplicate, missing or self-referential graph node in ' + b.id);
+      for (const node of b.nodes) {
+        const out = b.edges.filter((w) => w.from === node.id);
+        if (!out.length && !b.edges.some((w) => w.to === node.id)) throw Error('Detached node ' + node.id);
+        if (
+          node.role === 'decision' &&
+          (out.length < 2 ||
+            out.some((w) => !w.label) ||
+            new Set(out.map((w) => w.label)).size !== out.length)
+        )
+          throw Error('Give decision ' + node.id + ' distinct labeled outcomes.');
+      }
+    }
+  }
+  if (citations.size) s.speakerNotes = [s.speakerNotes, ...citations].filter(Boolean).join('\n');
+}
+export function validateInventory(story: Story) {
+  const rows = z
+    .array(evidenceSchema)
+    .max(500)
+    .parse(story.evidenceMap ?? []);
+  const seen = new Map<string, Evidence>();
+  for (const row of rows) {
+    if (seen.has(row.id)) throw Error('Duplicate evidence ' + row.id);
+    // A formatted currency or percentage cannot contradict its numeric input.
+    const normalized = row.display
+      .trim()
+      .replace(/^[A-Z]{0,3}[$£€¥]/, '')
+      .replaceAll(',', '')
+      .replace('−', '-');
+    if (row.value != null && /^-?\d+(?:\.\d+)?%?$/.test(normalized)) {
+      const numeric = Number(normalized.replace('%', ''));
+      if (numeric !== row.value && !(normalized.endsWith('%') && Math.abs(numeric / 100 - row.value) < 1e-8))
+        throw Error('Display disagrees with evidence value for ' + row.id);
+    }
+    if (row.status === 'calculated') {
+      const inputs = (row.inputs ?? []).map((id) => seen.get(id));
+      if (
+        !row.operation ||
+        inputs.length < 2 ||
+        (row.operation !== 'sum' && inputs.length !== 2) ||
+        inputs.some(
+          (v) =>
+            !v ||
+            v.value == null ||
+            v.entity !== row.entity ||
+            v.period !== row.period ||
+            v.scenario !== row.scenario ||
+            v.unit !== inputs[0]?.unit ||
+            (row.operation !== 'ratio' && v.unit !== row.unit),
+        )
+      )
+        throw Error('Missing or incomparable evidence for ' + row.id);
+      const values = inputs.map((v) => v!.value!);
+      const result =
+        row.operation === 'sum'
+          ? values.reduce((a, b) => a + b)
+          : row.operation === 'difference'
+            ? values[0] - values[1]
+            : values[0] / values[1];
+      if (!Number.isFinite(result) || row.value == null || Math.abs(result - row.value) > 1e-8)
+        throw Error('Incorrect calculation for ' + row.id);
+    }
+    seen.set(row.id, row);
+  }
+  return rows;
+}

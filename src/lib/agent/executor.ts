@@ -1258,35 +1258,11 @@ async function executePptxGenTool(
 
 ${depContext}\n\n${storyInstructions}
 
-SLIDE-TYPE SELECTION PRIORITY — prefer visual/structured slides over plain text.
-Plain "content" slides are a LAST-RESORT fallback, never the default.
-
-Tier 1 — Structured visual slides (PREFER THESE):
-  chart, table, timeline, metric-cards, swot, funnel, before-after, process, swimlane,
-  kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats,
-  comparison, two-column, quote, agenda, team, geo
-
-Tier 2 — AI-generated image slide (use when no Tier 1 type fits):
-  image (requires image_gen; provide imagePrompt + imageStyle)
-
-Tier 3 — Last-resort text fallback (narrative/transition only; include an "icon" emoji):
-  content
-
-Special:
-  title   — first slide only
-  closing — final slide only
-
-SELECTION RULES (enforce strictly):
-- Numeric data → use stats, metric-cards, or chart — NEVER content.
-- Comparisons → use comparison, comparison-matrix, or before-after — NEVER content.
-- Steps/process → use process or timeline — NEVER content.
-- 4-6 discrete points → use icon-grid — NEVER content.
-- Do NOT produce consecutive "content" slides.
-
+Use the shared exhibit format above. For single visual slides these legacy types are also available.
 Available slide types and required fields:
 - title: { title, description }                                   — first slide only
-- content: { title, content, icon }                               — last resort; include an icon emoji
-- chart: { title, chartData: { categories:[...], series:[{name,data:[...]}], chartType:"bar"|"line"|"pie"|"doughnut"|"area" } }
+- content: { title, content, icon }                               — last resort; use an approved icon name
+- chart: { title, chartData: { categories:[...], series:[{name,values:[...]}], chartType:"bar"|"line"|"pie"|"doughnut"|"area" } }
 - table: { title, tableData: { headers:[...], rows:[[...],...] } }
 - timeline: { title, timelineData: { events:[{date,title,description}] } }
 - metric-cards: { title, metricCardsData: { cards:[{label,value,trend:"up"|"down"|"flat",trendValue}] } }

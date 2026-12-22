@@ -1,3 +1,4 @@
+import { exhibitSchema, evidenceSchema, toolSchema } from '../pptxgen/planning';
 import { slideBounds } from '../pptxgen/constraints';
 import {randomUUID} from 'node:crypto';
 import { registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
@@ -12,7 +13,7 @@ import { diagramConcerns, editorialReview, storyInstructions } from '../pptxgen/
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ToolDefinition, ValidationResult } from '../tools';
-import { numInRange } from '../tools';
+import { numInRange } from '../tool-number';
 import type {
   PptxGenToolArgs,
   PptxGenConfig,
@@ -191,6 +192,7 @@ const workflowSchema = {
         type: 'object',
         properties: {
           lane:{type:'string',description:'Exact owner name from lanes'},
+          icon:{type:'string'},
           kind:{type:'string',enum:['task','decision','fork','join']},
           number: { type: 'integer', description: 'Step number (1-based)' },
           title: { type: 'string', description: 'Step title' },
@@ -224,10 +226,7 @@ Slide and image limits are configured by the administrator. If the request excee
 
 Available themes: "light" (white background, best for screens/print) or "dark" (black background, best for projectors). Use accentColor for brand colors.
 
-SLIDE-TYPE SELECTION PRIORITY — always prefer visual/structured slides over plain text.
-Plain "content" text slides are a LAST-RESORT fallback, never the default choice.
-
-Tier 1 — Structured visual slides (PREFER THESE for any data, comparisons, steps, frameworks):
+Choose an exhibit for combined evidence and editable diagrams. Keep a single native slide type where it fits the purpose.
 - chart: Data visualization (bar, line, pie, doughnut, area). Provide chartData with categories, series, chartType. Use the full width for readable labels.
 - table: Structured data with headers and rows. Provide tableData. Long tables continue with repeated headers.
 - timeline: Roadmap or milestone events. Provide timelineData with events array (date, title, description). Supports horizontal or vertical orientation.
@@ -260,15 +259,6 @@ Special:
 - title: Opening slide with title and optional description/subtitle (first slide only)
 - closing: Decision and next actions in content, one action per line (final slide only)
 
-SELECTION RULES (enforce strictly):
-- Numeric data → use stats, metric-cards, or chart — NEVER content.
-- Comparisons (pros/cons, A vs B) → use comparison, comparison-matrix, or before-after — NEVER content.
-- Steps, workflow, phases → use process or timeline — NEVER content.
-- 4-6 discrete feature points → use icon-grid — NEVER content.
-- Hierarchy, levels, framework → use pyramid — NEVER content.
-- Do NOT produce consecutive "content" slides. If two slides in a row would both be content, restructure one into a Tier 1 visual type.
-- Use a semantic icon name from the approved set for each content slide.
-
 All slide types support an optional "description" field — a 1-2 sentence explanatory paragraph below the title.
 All slide types support optional "speakerNotes" for presenter notes.
 
@@ -280,7 +270,8 @@ For image slides, provide an imagePrompt describing the visual.`,
             owner:{type:'string'},approver:{type:'string'},action:{type:'string'},fundingRequested:{type:'boolean'},spendingCap:{type:'string'},
             capacity:{type:'object',properties:{unit:{type:'string'},unitsPerRun:{type:'number'},targetPerDay:{type:'number'},loadPercent:{type:'number'},runsPerDay:{type:'integer'},minutesPerRun:{type:'number'},minutesPerDay:{type:'number'}},required:['unit','unitsPerRun','targetPerDay','loadPercent']},
           }},
-          brief:{type:'object',properties:{audience:{type:'string'},purpose:{type:'string',enum:['pitch','review','walkthrough','training','solution','performance']},decision:{type:'string'}},required:['audience','purpose','decision']},
+          evidenceMap:{type:'array',items:toolSchema(evidenceSchema)},
+          brief:{type:'object',properties:{mode:{type:'string',enum:['live','reading','workshop']},language:{type:'string'},canvas:{type:'string',enum:['wide','standard','compact']},reviewRequired:{type:'boolean'},audience:{type:'string'},purpose:{type:'string',enum:['pitch','review','walkthrough','training','solution','performance']},decision:{type:'string'}},required:['audience','purpose','decision']},
           font:{type:'string',description:'Requested brand font. Use only when supplied.'},
           title: {
             type: 'string',
@@ -294,8 +285,8 @@ For image slides, provide an imagePrompt describing the visual.`,
               properties: {
                 type: {
                   type: 'string',
-                  enum: ['title', 'content', 'two-column', 'comparison', 'stats', 'image', 'closing', 'chart', 'table', 'timeline', 'metric-cards', 'swot', 'funnel', 'before-after', 'process', 'swimlane', 'kanban', 'pyramid', 'radial-progress', 'icon-grid', 'comparison-matrix', 'quote', 'agenda', 'team', 'geo'],
-                  description: 'Slide layout type. Prefer Tier 1 visual types (chart, table, timeline, metric-cards, swot, funnel, before-after, process, swimlane, kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats, comparison, two-column, quote, agenda, team, geo). Use "image" (Tier 2) only when no visual type fits. Use "content" (Tier 3) only as a last-resort narrative fallback.',
+                  enum: ['exhibit', 'title', 'content', 'two-column', 'comparison', 'stats', 'image', 'closing', 'chart', 'table', 'timeline', 'metric-cards', 'swot', 'funnel', 'before-after', 'process', 'swimlane', 'kanban', 'pyramid', 'radial-progress', 'icon-grid', 'comparison-matrix', 'quote', 'agenda', 'team', 'geo'],
+                  description: 'Choose exhibit for editable compositions. Other visual types include (chart, table, timeline, metric-cards, swot, funnel, before-after, process, swimlane, kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats, comparison, two-column, quote, agenda, team, geo). Use "image" (Tier 2) only when no visual type fits. Use "content" (Tier 3) only as a last-resort narrative fallback.',
                 },
                 claims:{type:'array',items:{type:'object',properties:{
                   label:{type:'string'},period:{type:'string'},unit:{type:'string'},source:{type:'string'},status:{type:'string',enum:['observed','calculated','assumption','unknown']},value:{type:'number'},
@@ -501,6 +492,7 @@ For image slides, provide an imagePrompt describing the visual.`,
                   },
                   required: ['left', 'right'],
                 },
+                exhibit: toolSchema(exhibitSchema),
                 processData: workflowSchema,
                 swimlaneData: {...workflowSchema,required:['lanes','steps']},
                 kanbanData: {
@@ -664,7 +656,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       }
 
       // Reject partial tool calls. Dropping a page invalidates both the narrative and slide links.
-      if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || !s.type || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
+      if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || !s.type || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
         return JSON.stringify({success:false,stage,requestId,retryable:true,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
@@ -679,6 +671,9 @@ For image slides, provide an imagePrompt describing the visual.`,
       }
 
       // Validate image slide limit
+      if(args.slides.some(s=>s.type==='exhibit')&&args.slides.some(s=>s.type==='image')){
+        return JSON.stringify({success:false,error:'Exhibit decks use local objects. Replace generated images with editable blocks.'})
+      }
       const imageSlides = args.slides.filter((s) => s.type === 'image');
       if (imageSlides.length > maxImageSlides) {
         return JSON.stringify({
@@ -774,7 +769,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       stage='render';
       hasImages=slidesToProcess.some(slide=>slide.type==='image');
       const result = await generatePptx({
-        logo:localLogo,decisionData:args.decisionData,brief:args.brief,font:args.font,maxSlides,request,
+        logo:localLogo,evidenceMap:args.evidenceMap,decisionData:args.decisionData,brief:args.brief,font:args.font,maxSlides,request,
         title: args.title,
         slides: slidesToProcess as SlideDefinition[],
         theme: args.theme??config.defaultTheme,
@@ -787,6 +782,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         result.review.warnings.push(...editorial.warnings);
         if (diagramIssues.length) {
           result.review.issues.push(...diagramIssues);
+          if(result.review.checks)result.review.checks.content='failed';
           result.review.passed = false;
           result.review.verified = 'draft';
         }
@@ -805,9 +801,10 @@ For image slides, provide an imagePrompt describing the visual.`,
       // Build response
       const response: PptxGenResponse = {
         success: true, requestId,
-        review: result.review,
+        review: result.review?{...result.review,manifest:undefined}:undefined,
         document: {
           id: docId,
+          digest:result.review?.digest,
           fileType:'pptx',
           filename,
           fileSize: result.fileSize,

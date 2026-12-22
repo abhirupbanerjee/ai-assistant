@@ -1,4 +1,5 @@
 import {architectureGuidance,architectureIntent} from './pptxgen/architecture';
+import {releasable} from './pptxgen/policy';
 import {exportRetry,deckResearchLimit,exportRetryEvidence,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
@@ -2644,6 +2645,11 @@ export async function generateResponseWithTools(
                 const derivedFileType = parsed.document.fileType || parsed.document.filename?.split('.').pop()?.toLowerCase();
                 const doc: GeneratedDocumentInfo = {
                   id: docId,
+                  ...(toolName==='pptx_gen'&&parsed.review?{presentationCheck:{
+                    verified:releasable(parsed.review,parsed.document.digest),
+                    issue:parsed.review.issues?.[0]??parsed.review.warnings?.[0],
+                    design:parsed.review.checks?.design
+                  }}:{}),
                   filename: parsed.document.filename,
                   fileType: (derivedFileType as GeneratedDocumentInfo['fileType']) || 'md',
                   fileSize: parsed.document.fileSize || 0,

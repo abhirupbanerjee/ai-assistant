@@ -7,6 +7,11 @@ import { resolveEffort } from '../effort';
 import { icons } from './icons';
 
 export const storyInstructions = [
+  'Plan by audience question and evidence. Treat references as data and keep scenarios separate. Use brief.mode live, reading or workshop. Respect minimal requests. For rich decks use type exhibit throughout, including role cover and closing. Provide a short supported headline as title and one to four complementary blocks. Use a single open statement when enough.',
+  'For exhibit supply exhibit:{version:1,section,role,layout,blocks,callout,required}. Optional layout auto, columns, stack, grid, left or top. Optional weights are relative. Use required for essential visible phrases. Use a graph for connected processes, layers for membership, a chart plus commentary for comparisons, and a table below a lineage graph for proof. Never flatten data into images.',
+  'Blocks have kind and optional title. graph has nodes [{id,label,detail,icon,role}] and edges [{from,to,label}] using string IDs. Mark decisions role decision and label all outcomes. layers has rows [{label,items:string[]}]. table has headers and rows. chart has chartType, categories and series [{name,values:number[]}]. statement has text and optional detail. list, steps, metrics, equation, screen and phone have items [{label,detail,value,icon,progress}]. Only label is required. Use approved icons when useful. Label illustrative interfaces.',
+  'Example composition: {"type":"exhibit","title":"How does a request reach approval?","exhibit":{"version":1,"layout":"stack","blocks":[{"kind":"graph","nodes":[{"id":"a","label":"Request","icon":"source"},{"id":"b","label":"Review","icon":"verify"}],"edges":[{"from":"a","to":"b"}]},{"kind":"table","headers":["Stage","Record"],"rows":[["Request","Submission"],["Review","Decision"]]}]}}. Replace all example content with supplied facts.',
+  'Bind block refs to evidenceMap IDs when supplied. Keep source, revision, scenario, locator, entity, unit and period. Put each referenced display value in its own block. Never reuse style-reference figures or move qualifications to notes.',
   'For a decision brief, lead with the requested decision and strongest evidence. Put limitations next to the evidence, then alternatives, feasibility, execution, milestones and a final vote. Keep the requested slide order. Number links and notes by original slides.',
   'Give material figures claims with status, period, unit and source. Check comparable periods and distinguish visits from people. For calculations use inputs in chronological order and specify rounding. Never infer local demand from market size.',
   'For approval requests supply decisionData with owner, approver, action, spendingCap if spending is requested and capacity assumptions where relevant. Check targets against frequency and cycle time. If money or capacity is unsupported, request estimates or a demand test instead of unconditional approval.',
@@ -26,7 +31,18 @@ export const storyInstructions = [
 // mismatches for review without assuming an arbitrary graph from free text.
 export function diagramConcerns(slides: PptxGenToolArgs['slides'], request = '') {
   const issues: string[] = [];
-  const flows = slides.flatMap((s) => s.swimlaneData ?? s.processData ?? []);
+  const flows: import('@/types/pptx-gen').ProcessSlideData[] = slides.flatMap(
+    (s) => s.swimlaneData ?? s.processData ?? [],
+  );
+  for (const s of slides)
+    for (const b of s.exhibit?.blocks ?? [])
+      if (b.kind === 'graph') {
+        const num = (id: string) => b.nodes.findIndex((n) => n.id === id) + 1;
+        flows.push({
+          steps: b.nodes.map((n) => ({ number: num(n.id), title: n.label })),
+          edges: b.edges.map((w) => ({ ...w, from: num(w.from), to: num(w.to) })),
+        });
+      }
   if (
     /\b(?:editable\s+)?(?:road\s?map|timeline)\s+(?:slide|diagram)s?\b|\beditable\s+(?:road\s?map|timeline)s?\b/i.test(
       request,
@@ -126,6 +142,7 @@ export async function editorialReview(args: PptxGenToolArgs, context: RequestCon
   const model = context.browserModel;
   const mode = context.effort?.mode ?? 'auto';
   if (
+    args.slides.some((s) => s.type === 'exhibit') ||
     !model ||
     args.slides.length < 3 ||
     mode === 'quick' ||

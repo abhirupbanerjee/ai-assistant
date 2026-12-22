@@ -1,3 +1,5 @@
+import { concept } from './symbols';
+import { icons } from './icons';
 import { z } from 'zod';
 import type { SlideDefinition, ProcessSlideData, ProcessStep, ProcessEdge } from '@/types/pptx-gen';
 import type { Frame } from './storyboard';
@@ -33,6 +35,7 @@ const flow = z
             number,
             title: label,
             description: optionalText,
+            icon: z.enum(Object.keys(icons) as [keyof typeof icons, ...(keyof typeof icons)[]]).optional(),
             lane: label.optional(),
             kind: z.enum(['task', 'decision', 'fork', 'join']).optional(),
           })
@@ -125,7 +128,7 @@ export function layoutDiagram(s: SlideDefinition, font: string): Diagram {
   const parts: Part[] = [],
     groups = new Map<string, Box>();
   const diagram: Diagram = { font, parts, groups, wires: [] };
-  const top = (s.description ? 2.03 : 1.56)+headerExtra(s.title,font),
+  const top = (s.description ? 2.03 : 1.56) + headerExtra(s.title, font),
     height = 5 - top;
   const add = (
     name: string,
@@ -244,21 +247,23 @@ export function layoutDiagram(s: SlideDefinition, font: string): Diagram {
         : box(0.5 + pitch * i, top + 0.12, pitch - gap, height - 0.16);
       groups.set(name, b);
       nodes.set(step.number, b);
-      const icon = vertical ? 0.34 : 0.43;
+      const key = step.icon ?? concept(step.title);
+      const icon = key ? (vertical ? 0.34 : 0.43) : 0;
       const slot = box(b.x, vertical ? b.y + (b.h - icon) / 2 : b.y, icon, icon);
-      parts.push({
-        ...slot,
-        group: name,
-        name: name + ' symbol',
-        kind: 'icon',
-        color: 'accent',
-        text: ['source', 'measure', 'owner', 'verify'][i],
-      });
+      if (key)
+        parts.push({
+          ...slot,
+          group: name,
+          name: name + ' symbol',
+          kind: 'icon',
+          color: 'accent',
+          text: key,
+        });
       if (d.showNumbers !== false)
         text(
           name + ' number',
           String(step.number),
-          box(b.x + icon + 0.12, slot.y, 0.52, icon),
+          box(b.x + (icon ? icon + 0.12 : 0), key ? slot.y : b.y, 0.52, icon || 0.43),
           16,
           11,
           'accent',
@@ -343,7 +348,16 @@ export function layoutDiagram(s: SlideDefinition, font: string): Diagram {
       add(name + ' body', b, 'rect', decision ? 'accent' : 'background', name, true);
       const color = decision ? 'background' : 'ink';
       const num = d.showNumbers !== false,
-        left = num ? 0.31 : 0.055;
+        left = (num ? 0.31 : 0.055) + (step.icon?.length ? 0.31 : 0);
+      if (step.icon)
+        parts.push({
+          ...box(x + left - 0.3, y + (h - 0.24) / 2, 0.24, 0.24),
+          name: name + ' symbol',
+          group: name,
+          kind: 'icon',
+          text: step.icon,
+          color: decision ? 'background' : 'accent',
+        });
       if (num)
         text(
           name + ' number',

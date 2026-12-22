@@ -9,6 +9,7 @@
  * - Smart tool detection: verifies tool output without LLM evaluation
  */
 
+import {releasable} from '../pptxgen/policy';
 import type { AgentTask, CheckerResult, AgentModelConfig } from '@/types/agent';
 import { generateWithModelFallback, getModelForRole } from './llm-router';
 import { resolveModelForRole } from './auto-role';
@@ -182,7 +183,7 @@ function verifyToolOutput(
     case 'pptx_gen': {
       try {
         const {document,review}=JSON.parse(result);
-        if(document?.id && review?.verified==='render' && review.passed===true && review.pages===document.slideCount && review.issues?.length===0 && review.warnings?.length===0)
+        if(document?.id && releasable(review,document.digest) && review.pages===document.slideCount && review.warnings?.length===0)
           return {status:'approved',confidence_score:100,notes:'Presentation passed rendered review',tokens_used:0};
       } catch { /* A filename alone cannot establish quality. */ }
       return {status:'needs_review',confidence_score:0,notes:'Inspect the presentation and its design review.',tokens_used:0};

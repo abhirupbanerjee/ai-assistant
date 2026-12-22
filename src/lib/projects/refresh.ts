@@ -1,3 +1,4 @@
+import {releasable} from '../pptxgen/policy';
 import { preview } from '../dev/website-storage';
 import { updateOn } from '../db/compat/site-projects';
 import { prepareHostedBuild } from '../site-hosting/assemble';
@@ -140,6 +141,7 @@ export async function buildDeck(
       review.passed = false;
       review.verified = 'draft';
       review.issues.push(...final.issues);
+      if(review.checks)review.checks.content='failed';
     }
   }
   const title=purpose==='solution'?'Solution design and architecture':purpose==='performance'?'Performance and KPI architecture':'Executive review';
@@ -151,8 +153,9 @@ export async function buildDeck(
     origin,
     d.revision,
   );
+  if(deck.digest!==review.digest)throw Error('Saved presentation differs from reviewed bytes.');
   const {saveReview}=await import('./file-review');
-  await saveReview(tx,deck.id,{digest:deck.digest,policy:1,head,source:d.digest,verified:review.passed&&review.verified==='render'&&!!pdf,results:[
+  await saveReview(tx,deck.id,{digest:deck.digest,policy:1,head,source:d.digest,verified:releasable(review,deck.digest)&&!!pdf,results:[
     {name:'Presentation and source review',status:review.passed?'passed':'failed',detail:review.passed?review.pages+' pages · '+review.verified:review.issues.slice(0,10).join(' · ')},
     ...review.repairs.map((detail,i)=>({name:'Repair '+(i+1),status:'passed' as const,detail}))
   ]});
@@ -172,7 +175,7 @@ export async function buildDeck(
     origin,
     d.revision,
   );
-  await sql`UPDATE project_sites SET refresh_deck=true,deck_head=CASE WHEN ${review.passed} THEN ${head} ELSE deck_head END,report=report || ${JSON.stringify({ purpose, presentation: review })}::jsonb WHERE site=${site}`.execute(
+  await sql`UPDATE project_sites SET refresh_deck=true,deck_head=CASE WHEN ${review.passed} THEN ${head} ELSE deck_head END,report=report || ${JSON.stringify({ purpose, presentation: {...review,manifest:undefined} })}::jsonb WHERE site=${site}`.execute(
     tx,
   );
   return review;

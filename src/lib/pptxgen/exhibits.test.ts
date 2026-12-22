@@ -1,0 +1,225 @@
+import { presentationFeatures } from './features';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openPackage, readWorkbook } from '../projects/office';
+import { produce } from './produce';
+import { critique } from './critic';
+import { structuredSection } from './markdown';
+import { releasable } from './policy';
+import { exhibitSchema, toolSchema, type Block, type Evidence } from './planning';
+import { geometry, concept } from './symbols';
+import { icons } from './icons';
+import { storyboard, type Frame, type Story } from './storyboard';
+function page(...blocks: Block[]): Frame {
+  return { title: 'Weekly dispatch', type: 'exhibit', exhibit: { version: 1, blocks } };
+}
+const chart: Block = {
+  kind: 'chart',
+  chartType: 'bar',
+  categories: ['Early', 'Late'],
+  series: [{ name: 'Orders', values: [0, 4] }],
+};
+const table: Block = { kind: 'table', headers: ['Area', 'Count'], rows: [['West', '4']] };
+const graph: Block = {
+  kind: 'graph',
+  nodes: [
+    { id: 'a', label: 'File', icon: 'source' },
+    { id: 'b', label: 'Archive', icon: 'data' },
+  ],
+  edges: [{ from: 'a', to: 'b' }],
+};
+const story = (...slides: Frame[]): Story => ({ title: 'Dispatch', slides });
+async function generate(...slides: Frame[]) {
+  const enabled = process.env.ARTIFACT_PREVIEW_ENABLED;
+  try {
+    process.env.ARTIFACT_PREVIEW_ENABLED = 'false';
+    const result = await produce(story(...slides));
+    assert.equal(result.review.verified, 'draft');
+    assert.deepEqual((await critique(result.buffer, result.plan.pages)).issues, []);
+    return result;
+  } finally {
+    if (enabled === undefined) delete process.env.ARTIFACT_PREVIEW_ENABLED;
+    else process.env.ARTIFACT_PREVIEW_ENABLED = enabled;
+  }
+}
+test('bounded semantic schema rejects drawing commands, private URLs, broken edges and unknown symbols', () => {
+  assert.ok(JSON.stringify(toolSchema(exhibitSchema)).includes('graph'));
+  for (const bad of [
+    { ...graph, x: 1 },
+    { ...graph, nodes: [{ id: 'a', label: '1', icon: '<svg>' }, graph.nodes[1]] },
+    { ...graph, edges: [{ from: 'a', to: 'missing' }] },
+    { ...graph, title: 'https://preview--private' },
+  ]) {
+    assert.throws(() => storyboard(story(page(bad as Block))));
+  }
+  assert.equal(concept('Validate'), 'verify');
+  assert.equal(concept('Unclassified'), undefined);
+  for (const k of Object.keys(icons) as (keyof typeof icons)[])
+    for (const size of [0.18, 0.4, 0.85]) assert.ok(geometry(k, size).length > 1);
+});
+test('preserves semantic Markdown types without guessing a workflow from bullet points', () => {
+  assert.equal(
+    structuredSection('Lab', ['|Day|Mass|', '|---|---|', '|Tue|10|'])?.exhibit?.blocks[0].kind,
+    'table',
+  );
+  assert.equal(structuredSection('Lab', ['- Tools', '- Parts'])?.exhibit?.blocks[0].kind, 'list');
+  assert.equal(structuredSection('Lab', ['1. Wash', '2. Dry'])?.exhibit?.blocks[0].kind, 'steps');
+  assert.equal(structuredSection('Lab', ['1. Note', '- Other']), undefined);
+});
+test('evidence must resolve, agree on context and appear in its assigned region', () => {
+  const base: Evidence = {
+    id: 'ordered',
+    entity: 'Dispatch',
+    period: 'April',
+    source: 'Ledger',
+    revision: 'v3',
+    unit: 'items',
+    scenario: 'baseline',
+    locator: 'B2',
+    status: 'observed',
+    value: 120,
+    display: '120',
+  };
+  const input = {
+    ...story(page({ kind: 'statement', refs: ['gap'], text: '20 outstanding items' })),
+    evidenceMap: [
+      base,
+      { ...base, id: 'sent', value: 100, display: '100' },
+      {
+        ...base,
+        id: 'gap',
+        operation: 'difference' as const,
+        inputs: ['ordered', 'sent'],
+        value: 20,
+        display: '20',
+        status: 'calculated' as const,
+      },
+    ],
+  };
+  assert.match(storyboard(input).pages[0].speakerNotes!, /Ledger · v3/);
+  input.evidenceMap[1].period = 'March';
+  assert.throws(() => storyboard(input), /incomparable/);
+  input.evidenceMap[1].period = 'April';
+  input.evidenceMap[2].display = '30';
+  assert.throws(() => storyboard(input), /disagrees/);
+  input.evidenceMap[2].display = '20';
+  input.slides[0] = page({ kind: 'statement', refs: ['gap'], text: '120 outstanding items' });
+  assert.throws(() => storyboard(input), /visible evidence/);
+});
+test('editable charts retain zero, check each active workbook and reject an unrelated replacement', async () => {
+  const r = await generate(
+    page(chart, { ...chart, series: [{ name: 'Other', values: [3, 7] }] }),
+    page(table, table),
+  );
+  const zip = openPackage(r.buffer);
+  const books = zip.getEntries().filter((e) => e.entryName.endsWith('.xlsx'));
+  assert.equal(books.length, 2);
+  assert.match((await readWorkbook(books[0].getData()))[0].text, /Early\t0/);
+  zip.addFile('ppt/embeddings/stale.xlsx', books[1].getData());
+  zip.updateFile(books[1].entryName, books[0].getData());
+  assert.match((await critique(zip.toBuffer(), r.plan.pages)).issues.join(' '), /Embedded workbook data/);
+  assert.equal(r.review.manifest![1].objects.filter((o) => o.kind === 'table').length, 2);
+});
+test('independent diagrams may reuse source IDs and display labels, but not endpoint IDs', async () => {
+  const r = await generate(page(graph, graph));
+  const zip = openPackage(r.buffer),
+    path = 'ppt/slides/slide1.xml',
+    xml = zip.readAsText(path);
+  assert.equal(xml.match(/<p:cxnSp>/g)?.length, 2);
+  assert.equal(xml.match(/<a:custGeom>/g)?.length, 4);
+  zip.updateFile(path, Buffer.from(xml.replace(/<a:stCxn id="\d+"/, '<a:stCxn id="999"')));
+  assert.match((await critique(zip.toBuffer(), r.plan.pages)).issues.join(' '), /Detached/);
+});
+test('rejects inactive content and changed item destinations', async () => {
+  const r = await generate(page({ kind: 'list', items: [{ label: 'Schedule', slide: 2 }] }), page(table));
+  const zip = openPackage(r.buffer),
+    p = 'ppt/slides/_rels/slide1.xml.rels';
+  zip.updateFile(p, Buffer.from(zip.readAsText(p).replace('Target="slide2.xml"', 'Target="slide1.xml"')));
+  zip.addFile('ppt/slides/slide3.xml', zip.readFile('ppt/slides/slide2.xml')!);
+  const issues = (await critique(zip.toBuffer(), r.plan.pages)).issues.join(' ');
+  assert.match(issues, /Inactive/);
+  assert.match(issues, /Broken navigation/);
+});
+test('native charts paginate without losing values, headers, links or count constraints', () => {
+  const categories = Array.from({ length: 21 }, (_, j) => 'Day ' + j);
+  const input = story(
+    page({ ...chart, categories, series: [{ name: 'Count', values: categories.map((_, j) => j) }] }),
+    page(table),
+  );
+  const { pages } = storyboard(input);
+  assert.equal(pages.length, 4);
+  assert.ok(pages.slice(0, 3).every((p) => p.exhibit!.blocks[0].kind === 'chart'));
+  assert.throws(() => storyboard({ ...input, maxSlides: 2 }), /pagination/);
+});
+test('technical checks never grant missing independent review or accept a stale digest', async () => {
+  const { review } = await generate(page(table));
+  assert.equal(releasable(review, review.digest), false);
+  review.issues = [];
+  review.passed = true;
+  review.verified = 'render';
+  review.checks!.layout = 'passed';
+  review.checks!.render = 'passed';
+  assert.equal(releasable(review, review.digest), true);
+  assert.equal(releasable(review, 'stale'), false);
+  review.brief = { purpose: 'training', audience: 'Operators', decision: 'Practice', reviewRequired: true };
+  assert.equal(releasable(review, review.digest), false);
+});
+test('nonlinear decision graph attaches both outcomes and can be cancelled', async () => {
+  const flow: Block = {
+    kind: 'graph',
+    nodes: [
+      { id: 'a', label: 'Review', icon: 'view', role: 'decision' },
+      { id: 'b', label: 'Publish' },
+      { id: 'c', label: 'Revise' },
+    ],
+    edges: [
+      { from: 'a', to: 'b', label: 'Ready' },
+      { from: 'a', to: 'c', label: 'Changes' },
+    ],
+  };
+  const r = await generate(page(flow));
+  assert.equal(r.review.manifest![0].objects.filter((o) => o.kind === 'connector').length, 2);
+  const c = new AbortController();
+  c.abort();
+  await assert.rejects(() => produce(story(page(flow)), { signal: c.signal }), /abort/i);
+});
+test('preserves legacy chart intent and selects a measured alternative when the preferred layout is too narrow', async () => {
+  const split: Frame = {
+    title: 'Shipment',
+    type: 'chart',
+    chartData: chart,
+    layout: 'split-right',
+    description: 'Check receipts',
+  };
+  const mixed = page(chart, { kind: 'statement', text: 'Confirm the next delivery.' });
+  mixed.exhibit!.layout = 'columns';
+  mixed.exhibit!.weights = [1, 4];
+  const r = await generate(split, mixed);
+  assert.equal(r.plan.pages[0].exhibit?.blocks[1].kind, 'chart');
+  assert.equal(r.plan.pages[1].placement?.layout, 'stack');
+  assert.ok(r.plan.pages[1].placement?.rejected.length);
+});
+test('an explicit process symbol stays native on a legacy slide', async () => {
+  const result = await generate({
+    title: 'Application',
+    type: 'process',
+    processData: {
+      steps: [
+        { title: 'Collect', number: 1, icon: 'source' },
+        { title: 'Confirm', number: 2, icon: 'verify' },
+      ],
+    },
+  });
+  assert.equal(result.review.manifest![0].objects.filter((o) => o.kind === 'freeform').length, 2);
+});
+test('server rollback controls respect dependencies and keep draft checks independent', async () => {
+  const off = presentationFeatures({ PRESENTATION_EXHIBITS: 'false' });
+  assert.equal(off.graphs, false);
+  assert.equal(off.icons, false);
+  assert.equal(off.render, true);
+  assert.throws(
+    () => presentationFeatures({ PRESENTATION_REGIONS: 'false', PRESENTATION_GRAPHS: 'true' }),
+    /requires/,
+  );
+  assert.throws(() => presentationFeatures({ PRESENTATION_RENDER_REVIEW: 'maybe' }), /true or false/);
+});

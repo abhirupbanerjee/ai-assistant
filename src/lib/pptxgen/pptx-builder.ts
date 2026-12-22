@@ -16,6 +16,7 @@ import { type DisclaimerConfig } from '../disclaimer';
 // ============ Builder Options ============
 
 export interface PptxOptions {
+  evidenceMap?: import('./planning').Evidence[];
   decisionData?: import('./decision').Decision;
   brief?: import('@/types/pptx-gen').PresentationBrief;
   font?: string;
@@ -39,7 +40,7 @@ export class PptxBuilder {
       legacy = mapLegacyTheme(options.theme as string);
     const theme = getTheme(legacy.theme, options.accentColor || legacy.accentColor);
     const enabled =
-      options.slides.some((s) => s.type === 'image' && s.imagePrompt) && (await isImageGenEnabled());
+      !options.slides.some(s=>s.type==='exhibit') && options.slides.some((s) => s.type === 'image' && s.imagePrompt) && (await isImageGenEnabled());
     let imageSlides = 0,
       failedImages = 0;
     const { buffer, review, plan } = await produce(

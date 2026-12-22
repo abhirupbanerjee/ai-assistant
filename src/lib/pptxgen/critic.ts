@@ -1,9 +1,10 @@
+import { capabilities } from './features';
 import { inspectVisuals } from './visual-review';
 import { inspectDiagram } from './diagram-review';
 import { posix } from 'node:path';
 import { DOMParser } from '@xmldom/xmldom';
 import { extractPdfPages, inspect } from '../artifact-preview/validation';
-import { openPackage } from '../projects/office';
+import { openPackage, readWorkbook } from '../projects/office';
 import type { PresentationReview } from '@/types/pptx-gen';
 import { styled } from './composition';
 import type { Frame } from './storyboard';
@@ -29,10 +30,67 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
     height = pt(size, 'cy');
   const pages = pdf ? await extractPdfPages(pdf, true) : [];
   const count = all(xml('ppt/presentation.xml'), 'p:sldId').length;
+  const active = all(xml('ppt/_rels/presentation.xml.rels'), 'Relationship');
+  all(xml('ppt/presentation.xml'), 'p:sldId').forEach((s, i) => {
+    const rel = active.find((v) => v.getAttribute('Id') === s.getAttribute('r:id'));
+    if (
+      rel?.getAttribute('Target') !== 'slides/slide' + (i + 1) + '.xml' ||
+      !rel.getAttribute('Type')?.endsWith('/slide')
+    )
+      issues.push('Slide ' + (i + 1) + ' · Invalid active slide order.');
+  });
+  for (const folder of ['slides/slide', 'notesSlides/notesSlide']) {
+    if (
+      zip.getEntries().filter((e) => new RegExp('^ppt/' + folder + '[0-9]+[.]xml$').test(e.entryName))
+        .length !== count
+    )
+      issues.push('Inactive or missing ' + folder + ' parts.');
+  }
   if (count !== frames.length || (pdf && pages.length !== count)) issues.push('Slide count changed.');
   for (const [i, frame] of frames.entries()) {
     const prefix = 'Slide ' + (i + 1) + ' · ';
     const doc = xml('ppt/slides/slide' + (i + 1) + '.xml');
+    const relationships = all(xml('ppt/slides/_rels/slide' + (i + 1) + '.xml.rels'), 'Relationship');
+    const target = (type: string) =>
+      relationships.filter((r) => r.getAttribute('Type')?.endsWith('/' + type));
+    const notes = 'notesSlide' + (i + 1) + '.xml';
+    const layoutTarget = target('slideLayout')[0]?.getAttribute('Target');
+    if (
+      !layoutTarget ||
+      !zip.getEntry(posix.resolve('/ppt/slides', layoutTarget).slice(1)) ||
+      target('slideLayout').length !== 1
+    )
+      issues.push(prefix + 'Missing master layout.');
+    const back = 'ppt/notesSlides/_rels/' + notes + '.rels';
+    if (
+      target('notesSlide').length !== 1 ||
+      target('notesSlide')[0]?.getAttribute('Target') !== '../notesSlides/' + notes ||
+      !zip.getEntry(back) ||
+      !all(xml(back), 'Relationship').some(
+        (r) =>
+          r.getAttribute('Type')?.endsWith('/slide') &&
+          r.getAttribute('Target') === '../slides/slide' + (i + 1) + '.xml',
+      )
+    )
+      issues.push(prefix + 'Missing or stale source notes.');
+    const used = new Set(all(doc, 'a:hlinkClick').map((h) => h.getAttribute('r:id')));
+    if (
+      target('slide').some(
+        (r) =>
+          !used.has(r.getAttribute('Id')) ||
+          !Array.from({ length: count }, (_, j) => 'slide' + (j + 1) + '.xml').includes(
+            r.getAttribute('Target') ?? '',
+          ),
+      )
+    )
+      issues.push(prefix + 'Inactive slide link.');
+    if (frame.exhibit) {
+      const notesPath = 'ppt/notesSlides/' + notes;
+      const note = zip.getEntry(notesPath) ? compact(content(xml(notesPath).documentElement)) : '';
+      if ([frame.speakerNotes, frame.evidence].some((s) => s && !note.includes(compact(s))))
+        issues.push(prefix + 'Missing source evidence in notes.');
+      if (!frame.diagram) issues.push(prefix + 'Missing object plan for editability review.');
+    }
     const page = pages[i],
       layout = page?.layout;
     const parts = all(doc, 'a:t').map((v) => v.textContent || '');
@@ -87,9 +145,80 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
     }
     if (/https?:\/\/preview--|image prompt|lorem ipsum|\[Chart:|data missing/i.test(parts.join(' ')))
       issues.push(prefix + 'Unresolved placeholder or preview address.');
-    if (frame.type === 'table') {
-      const rows = all(doc, 'a:tr');
-      const expected = [frame.tableData!.headers, ...frame.tableData!.rows];
+    const blocks = frame.exhibit?.blocks ?? [];
+    const tables = frame.type === 'table' ? [frame.tableData!] : blocks.filter((b) => b.kind === 'table');
+    const charts = frame.type === 'chart' ? [frame.chartData!] : blocks.filter((b) => b.kind === 'chart');
+    if (frame.exhibit) {
+      if (frame.description) expect(frame.description);
+      if (frame.exhibit.callout) expect(frame.exhibit.callout);
+      for (const v of frame.exhibit.required ?? []) expect(v);
+      if (tables.length !== all(doc, 'a:tbl').length || charts.length !== all(doc, 'c:chart').length)
+        issues.push(prefix + 'Missing native exhibit.');
+      let offset = 0;
+      const groups = all(doc, 'p:grpSp');
+      for (const [index, b] of blocks.entries()) {
+        if (b.title) expect(b.title);
+        if (b.kind === 'graph') {
+          const ids = new Map(b.nodes.map((node, j) => [node.id, offset + j + 1]));
+          for (const node of b.nodes) {
+            const g = groups.find(
+              (g) => all(g, 'p:cNvPr')[0].getAttribute('name') === 'Step ' + ids.get(node.id),
+            );
+            if (
+              !g ||
+              !compact(content(g)).includes(compact(node.label)) ||
+              (node.icon && !all(g, 'a:custGeom').length)
+            )
+              issues.push(prefix + 'Missing graph node or icon ' + node.id);
+          }
+          for (const [k, w] of b.edges.entries()) {
+            const wire = frame.diagram?.wires.find(
+              (v) => v.name === 'Region ' + (index + 1) + ' edge ' + (k + 1),
+            );
+            if (wire?.from !== ids.get(w.from) || wire?.to !== ids.get(w.to))
+              issues.push(prefix + 'Incorrect graph endpoints.');
+            if (w.label) expect(w.label);
+          }
+          offset += b.nodes.length;
+        } else if (b.kind === 'layers')
+          b.rows.forEach((r, j) => {
+            const g = groups.find(
+              (g) =>
+                all(g, 'p:cNvPr')[0].getAttribute('name') === 'Region ' + (index + 1) + ' layer ' + (j + 1),
+            );
+            if (!g || compact(content(g)) !== compact(r.label + r.items.join('')))
+              issues.push(prefix + 'Changed layer ' + r.label);
+          });
+        else if ('items' in b)
+          for (const v of b.items) {
+            expect(v.label);
+            if (v.value) expect(v.value);
+            if (v.detail) expect(v.detail);
+            if (v.slide) {
+              const label = all(doc, 'p:sp').find(
+                (obj) =>
+                  compact(content(obj)) === compact(v.label) &&
+                  all(obj, 'a:hlinkClick').some((link) =>
+                    target('slide').some(
+                      (rel) =>
+                        rel.getAttribute('Id') === link.getAttribute('r:id') &&
+                        rel.getAttribute('Target') === 'slide' + v.slide + '.xml',
+                    ),
+                  ),
+              );
+              if (!label) issues.push(prefix + 'Broken navigation for ' + v.label.slice(0, 40));
+            }
+          }
+        else if (b.kind === 'statement') {
+          expect(b.text);
+          if (b.detail) expect(b.detail);
+        }
+      }
+    }
+    for (const [index, table] of tables.entries()) {
+      const tbl = all(doc, 'a:tbl')[index];
+      const rows = tbl ? all(tbl, 'a:tr') : [];
+      const expected = [table.headers, ...table.rows];
       if (expected.length !== rows.length) issues.push(prefix + 'Missing table rows.');
       expected.forEach((r, j) => {
         const cells = rows[j] ? all(rows[j], 'a:tc') : [];
@@ -97,22 +226,51 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
           issues.push(prefix + 'Table cells changed.');
       });
     }
-    if (frame.type === 'chart') {
+    for (const [index, expected] of charts.entries()) {
       const rels = all(xml('ppt/slides/_rels/slide' + (i + 1) + '.xml.rels'), 'Relationship');
-      const id = all(doc, 'c:chart')[0]?.getAttribute('r:id');
+      const id = all(doc, 'c:chart')[index]?.getAttribute('r:id');
       const target = rels.find((r) => r.getAttribute('Id') === id)?.getAttribute('Target');
       const path = target ? posix.resolve('/ppt/slides', target).slice(1) : '';
       if (!path || !zip.getEntry(path)) issues.push(prefix + 'Editable chart missing.');
       else {
         const chart = xml(path),
-          series = all(chart, 'c:ser'),
-          expected = frame.chartData!;
+          series = all(chart, 'c:ser');
         const chartRel = xml(posix.join(posix.dirname(path), '_rels', posix.basename(path) + '.rels'));
         const sheet = all(chartRel, 'Relationship')
-          .find((r) => r.getAttribute('Target')?.endsWith('.xlsx'))
+          .find(
+            (r) =>
+              r.getAttribute('Target')?.endsWith('.xlsx') &&
+              r.getAttribute('Id') === all(chart, 'c:externalData')[0]?.getAttribute('r:id'),
+          )
           ?.getAttribute('Target');
         if (!sheet || !zip.getEntry(posix.resolve('/', posix.dirname(path), sheet).slice(1)))
           issues.push(prefix + 'Editable workbook missing.');
+        else
+          try {
+            const book = await readWorkbook(
+              zip.readFile(posix.resolve('/', posix.dirname(path), sheet).slice(1))!,
+            );
+            const rows = book[0].text
+              .split('\n')
+              .slice(1)
+              .map((r) => r.split('\t'));
+            if (
+              rows.length !== expected.categories.length + 1 ||
+              expected.series.some(
+                (v, k) =>
+                  rows[0][k + 1] !== v.name ||
+                  expected.categories.some(
+                    (c, j) =>
+                      rows[j + 1][0] !== c ||
+                      rows[j + 1][k + 1] === '' ||
+                      Number(rows[j + 1][k + 1]) !== v.values[j],
+                  ),
+              )
+            )
+              issues.push(prefix + 'Embedded workbook data differs from the plan.');
+          } catch {
+            issues.push(prefix + 'Unreadable embedded workbook.');
+          }
         const labels = (e: Element, tag: string) =>
           all(e, tag).flatMap((a) => all(a, 'c:v').map((v) => v.textContent ?? ''));
         if (
@@ -134,7 +292,7 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
           issues.push(prefix + 'Chart data differs from the plan.');
       }
     }
-    if (['timeline', 'process', 'swimlane'].includes(frame.type)) {
+    if ((frame.exhibit && frame.diagram) || ['timeline', 'process', 'swimlane'].includes(frame.type)) {
       try {
         issues.push(...inspectDiagram(doc, frame).map((msg) => prefix + msg));
       } catch (error) {
@@ -227,25 +385,26 @@ export async function reviewExport(
   converter?: (b: Buffer) => Promise<Buffer>,
 ) {
   const review = await critique(bytes, frames);
-  if (!review.passed) return { review };
-  if (!converter && process.env.ARTIFACT_PREVIEW_ENABLED !== 'true') {
+  const structure = [...review.issues];
+  if (!review.passed) return { review, structure };
+  if (!capabilities.render || (!converter && process.env.ARTIFACT_PREVIEW_ENABLED !== 'true')) {
     review.passed = false;
     review.verified = 'draft';
     review.issues.push('Render service disabled. Check this draft before sharing.');
-    return { review };
+    return { review, structure };
   }
   try {
     await inspect(bytes, 'pptx', signal);
     const pdf = converter
-      ? await converter(bytes)
-      : await (await import('../artifact-preview/provider')).convert(bytes, 'pptx', signal);
-    return { review: await critique(bytes, frames, pdf), pdf };
+      ? await converter(Buffer.from(bytes))
+      : await (await import('../artifact-preview/provider')).convert(Buffer.from(bytes), 'pptx', signal);
+    return { review: await critique(bytes, frames, pdf), pdf, structure };
   } catch (error) {
     signal.throwIfAborted();
     if (converter) throw error;
     review.passed = false;
     review.verified = 'draft';
     review.issues.push('Render service could not verify this draft.');
-    return { review };
+    return { review, structure };
   }
 }

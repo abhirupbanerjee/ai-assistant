@@ -14,6 +14,8 @@ import { generatePdf } from '@/lib/docgen/pdf-builder';
 import { generateDocx } from '@/lib/docgen/docx-builder';
 import { generateMd } from '@/lib/docgen/md-builder';
 import { generateXlsx } from '@/lib/xlsxgen/xlsx-builder';
+import {structuredSection} from '../pptxgen/markdown'
+import {releasable} from '../pptxgen/policy'
 import { generatePptx } from '@/lib/pptxgen/pptx-builder';
 import type { SheetDefinition } from '@/types/xlsx-gen';
 import type { SlideDefinition } from '@/types/pptx-gen';
@@ -462,7 +464,9 @@ function parseMarkdownToSlides(content: string): SlideDefinition[] {
 
   function flushSlide() {
     if (currentTitle || currentContent.length > 0) {
-      if (slides.length === 0 && currentTitle) {
+      const structured=structuredSection(currentTitle,currentContent)
+      if(structured)slides.push(structured)
+      else if (slides.length === 0 && currentTitle) {
         // First slide is title slide
         slides.push({
           type: 'title',
@@ -523,8 +527,7 @@ async function generatePptxOutput(params: {
 }): Promise<GeneratedOutput> {
   const { content, jobId, title, branding } = params;
   const outputDir = getAgentBotOutputDirectory();
-  const filename = generateFilename(title || 'presentation', 'pptx', jobId);
-  const filepath = path.join(outputDir, filename);
+
 
   const slides = parseMarkdownToSlides(content);
 
@@ -536,9 +539,13 @@ async function generatePptxOutput(params: {
     organizationName: branding?.organizationName,
   });
 
-  fs.writeFileSync(filepath, result.buffer);
-
+  const verified=releasable(result.review,result.review?.digest)
+  const filename=generateFilename((verified?'':'Draft - ')+(title||'presentation'),'pptx',jobId)
+  const filepath=path.join(outputDir,filename)
+  fs.writeFileSync(filepath,result.buffer)
+  if(!fs.readFileSync(filepath).equals(result.buffer))throw Error('Presentation download differs from reviewed bytes.')
   return {
+    content:verified?'PowerPoint rendering checked.':'Draft PowerPoint. Review the exported file.',
     type: 'pptx',
     filename,
     filepath,

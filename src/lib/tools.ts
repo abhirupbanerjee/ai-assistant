@@ -56,16 +56,7 @@ export interface ValidationResult {
   errors: string[];
 }
 
-/**
- * Coerce a config value to a finite number and check it falls within [min, max].
- * Accepts numbers or numeric strings (e.g. "15" from legacy SQLite storage).
- * Returns false for NaN, Infinity, null, undefined, empty string, or out-of-range values.
- */
-export function numInRange(value: unknown, min: number, max: number): boolean {
-  if (value === null || value === undefined || value === '') return false;
-  const n = Number(value);
-  return Number.isFinite(n) && n >= min && n <= max;
-}
+export { numInRange } from './tool-number';
 
 /**
  * Coerce a config value to a finite number, or return undefined if not coercible.
@@ -216,7 +207,7 @@ export const AVAILABLE_TOOLS: Record<string, ToolDefinition> = {
     slashCommand: { commandKey: 'document', label: 'Generate Document', description: 'Create a formatted document (PDF or Word)', aliases: ['doc', 'document', 'pdf', 'docx'], icon: 'FileText' } },
   pptx_gen: { ...pptxGenTool, subagentSafe: false, tags: ['documents', 'pptx'],
     modelRequirements: { requiresToolCalling: true, prefersLargeContext: true, prefersInstructionFollowing: true },
-    slashCommand: { commandKey: 'slide', label: 'Generate Presentation', description: 'Create a PowerPoint presentation', aliases: ['slide', 'pptx', 'ppt'], icon: 'Presentation' } },
+    slashCommand: { commandKey: 'slide', label: 'Generate Presentation', description: 'Create an editable PowerPoint with diagrams, charts, tables and layouts', aliases: ['slide', 'pptx', 'ppt'], icon: 'Presentation' } },
   html_gen: { ...htmlGenTool, subagentSafe: false, tags: ['documents', 'html'],
     modelRequirements: { requiresToolCalling: true, prefersLargeContext: true, prefersCodeQuality: true },
     slashCommand: { commandKey: 'html', label: 'Generate HTML', description: 'Create an HTML page or report', aliases: ['html'], icon: 'Code' } },
