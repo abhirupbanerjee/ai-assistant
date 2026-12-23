@@ -19,7 +19,7 @@ function zoned(date:string|null,zone:string) {
   return date ? new Date(date).toLocaleString(undefined,{timeZone:zone}) : '—';
 }
 
-export default function TaskCenter() {
+export default function TaskCenter({ compact = false }: { compact?: boolean }) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [open,setOpen]=useState(false);
   const [badge,setBadge]=useState({available:false,unread:0,champ:false,dev:false});
@@ -74,13 +74,15 @@ export default function TaskCenter() {
     setTab(name);
     dialog.current?.showModal();
   }
-  const action="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm text-slate-700 hover:bg-white hover:text-blue-700";
+  const action="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm text-slate-700 hover:bg-white hover:text-blue-700"+(compact?" relative justify-center":"");
   return <div className="text-sm">
-    <button type="button" className={action} onClick={()=>showTab(badge.unread?'Inbox':'Approvals')}>
-      <ListChecks className="shrink-0" size={17}/> Tasks &amp; approvals
-      {badge.unread>0 && <span aria-live="polite" className="rounded-full bg-blue-700 px-2 text-xs text-white">{badge.unread}<span className="sr-only"> unread</span></span>}
+    <button type="button" className={action} title={compact ? 'Tasks & approvals' : undefined} onClick={()=>showTab(badge.unread?'Inbox':'Approvals')}>
+      <ListChecks className="shrink-0" size={compact ? 20 : 17}/><span className={compact ? 'sr-only' : undefined}>Tasks &amp; approvals</span>
+      {badge.unread>0 && <span aria-live="polite" className={compact ? 'absolute right-1 top-1 size-2 rounded-full bg-blue-700' : 'rounded-full bg-blue-700 px-2 text-xs text-white'}><span className={compact ? 'sr-only' : undefined}>{badge.unread}</span><span className="sr-only"> unread</span></span>}
     </button>
-    <button type="button" className={action} onClick={()=>showTab('Runs')}><History size={17}/> Activity</button>
+    <button type="button" className={action} title={compact ? 'Activity' : undefined} onClick={()=>showTab('Runs')}>
+      <History size={compact ? 20 : 17}/><span className={compact ? 'sr-only' : undefined}>Activity</span>
+    </button>
     <dialog ref={dialog} aria-label="My tasks" onClose={()=>{setOpen(false);setData(undefined);setSelected(undefined);setError('');}}
       className="m-auto max-h-[90dvh] w-[min(42rem,95vw)] rounded-2xl bg-slate-50 p-0 text-slate-800 shadow-xl backdrop:bg-slate-900/40">
       <div className="sticky top-0 z-10 space-y-3 border-b bg-white p-4">

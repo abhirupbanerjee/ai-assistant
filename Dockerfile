@@ -56,7 +56,10 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # Compile DTCG design tokens to CSS (required by site_gen tool at runtime)
 RUN npm run build:tokens
 
-RUN npm run build
+# Keep Next.js compiler and incremental TypeScript data across source changes.
+# The standalone output and static assets stay outside the cache mount.
+RUN --mount=type=cache,id=policybot-next-build,target=/app/.next/cache,sharing=locked \
+    npm run build
 
 # Stage 3: Runner
 FROM node:20-slim AS runner

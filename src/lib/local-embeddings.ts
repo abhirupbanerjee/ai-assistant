@@ -27,7 +27,7 @@ const LOCAL_MODELS: Record<string, { modelId: string; dimensions: number; maxTok
 export type LocalEmbeddingModel = keyof typeof LOCAL_MODELS;
 
 // Lazy-loaded embedding pipeline (same pattern as reranker)
-let localEmbedder: Awaited<ReturnType<typeof import('@xenova/transformers').pipeline>> | null = null;
+let localEmbedder: import('@xenova/transformers').FeatureExtractionPipeline | null = null;
 let currentModel: string | null = null;
 let loadFailed = false;
 

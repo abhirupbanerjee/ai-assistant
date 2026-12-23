@@ -14,7 +14,7 @@ import AdminSidebarMenu, { type SettingsSection as SidebarSettingsSection } from
 import McpServersTab from '@/components/admin/McpServersTab';
 import SlashCommandsTab from '@/components/admin/SlashCommandsTab';
 // AgentsSection type removed - now separate L1 tabs for autonomous-mode and agent
-import ChatRetentionSettings from '@/components/admin/settings/ChatRetentionSettings';
+import ChatRetentionSettings, { confirmDiscardRetention } from '@/components/admin/settings/ChatRetentionSettings';
 import ArtifactReviewSettings from '@/components/admin/settings/ArtifactReviewSettings';
 import FileUploadSettings from '@/components/admin/settings/FileUploadSettings';
 import CacheSettingsTab from '@/components/admin/CacheSettingsTab';
@@ -295,18 +295,23 @@ function AdminPageContent() {
   const [expandedPromptsSections, setExpandedPromptsSections] = useState<Set<PromptsSection>>(new Set(['system-prompt']));
   const [expandedTokensSections, setExpandedTokensSections] = useState<Set<TokensSection>>(new Set(['memory']));
 
-  // Handle tab change - updates both state and URL
+  const [retentionDirty, setRetentionDirty] = useState(false);
+  const canLeaveRetention = useCallback(() => !retentionDirty || confirmDiscardRetention(), [retentionDirty]);
+
+  // The sidebar calls both handlers for settings. Wait for the section before navigating.
   const handleTabChange = useCallback((tab: TabType) => {
+    if (retentionDirty && (tab === 'settings' || !canLeaveRetention())) return;
     setActiveTab(tab);
     router.push(`/admin?tab=${tab}`, { scroll: false });
-  }, [router]);
+  }, [router, retentionDirty, canLeaveRetention]);
 
   // Handle settings section change - updates both state and URL so section survives remounts
   const handleSettingsChange = useCallback((section: SettingsSection) => {
+    if (section !== 'chat-retention' && !canLeaveRetention()) return;
     setActiveTab('settings');
     setSettingsSection(section);
     router.push(`/admin?tab=settings&section=${section}`, { scroll: false });
-  }, [router]);
+  }, [router, canLeaveRetention]);
 
   const toggleUsersSection = (section: UsersSection) => {
     setExpandedUsersSections(prev => {
@@ -1016,7 +1021,7 @@ function AdminPageContent() {
         <div className="h-full px-4 flex items-center justify-between">
           <div className="flex items-center gap-4">
             <button
-              onClick={() => router.push('/chat')}
+              onClick={() => { if (canLeaveRetention()) router.push('/chat'); }}
               className="p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
             >
               <ArrowLeft size={20} />
@@ -1260,7 +1265,7 @@ function AdminPageContent() {
 
               {/* File Uploads Section */}
               {settingsSection === 'uploads' && <FileUploadSettings />}
-              {settingsSection === 'chat-retention' && <ChatRetentionSettings initialScope={searchParams.get('retentionScope')} />}
+              {settingsSection === 'chat-retention' && <ChatRetentionSettings initialScope={searchParams.get('retentionScope')} onDirtyChange={setRetentionDirty} />}
 
               {/* Document Processing (OCR) Section */}
               {settingsSection === 'ocr' && <DocumentProcessingTab />}

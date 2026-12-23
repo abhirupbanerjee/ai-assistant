@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const run = require('./test-phone-chat.cjs');
 
-async function desktop({page,message,click,comments,docComments,previewRequests}) {
+async function desktop({page,hasTouch,message,click,comments,docComments,previewRequests}) {
 
   const composer = page.locator('[data-desktop-composer]');
   const resize = async width => {
@@ -27,6 +27,68 @@ async function desktop({page,message,click,comments,docComments,previewRequests}
   await page.getByText(/due for deletion soon/).first().waitFor();
   const local = page.getByRole('button',{name:'Model · Local',exact:true});
   await local.waitFor();
+  const sidebar = page.locator('#workspace-navigation');
+  const toggle = async name => {
+    const button = page.getByRole('button',{name,exact:true});
+    if (hasTouch) await button.tap();
+    else await button.click();
+  };
+  const checkRail = async name => {
+    await page.getByRole('button',{name:'Expand navigation'}).waitFor();
+    await page.waitForFunction(()=>document.querySelector('#workspace-navigation').offsetWidth===72);
+    const bounds = await sidebar.boundingBox();
+    assert.equal(await page.getByLabel('Resize navigation').count(),0);
+    for (const label of ['Chat','Champ','Dev','Sites','Private projects','Tasks & approvals','Activity',
+                         'Files & outputs','Help','Admin dashboard','Profile & settings','Sign out']) {
+      const entry = sidebar.getByTitle(label,{exact:true});
+      await entry.locator('svg').waitFor();
+      const box = await entry.boundingBox();
+      assert.ok(box.width>=44 && box.height>=44 && box.x>=0 && box.x+box.width<=bounds.width,label);
+    }
+    assert.ok(await sidebar.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await capture(name);
+  };
+  const originalWidth = (await sidebar.boundingBox()).width;
+  await toggle('Collapse navigation');
+  await checkRail(hasTouch ? 'touch-rail' : 'rail');
+  if (hasTouch) {
+    await resize(768);
+    await checkRail('tablet-rail');
+    await sidebar.getByTitle('Activity').tap();
+    await page.getByRole('dialog',{name:'My tasks'}).waitFor();
+    await page.getByRole('button',{name:'Close tasks'}).tap();
+    await resize(767);
+    await page.locator('[data-phone-chat]').waitFor();
+    assert.equal(await sidebar.isVisible(),false);
+    await page.setViewportSize({width:1366,height:768});
+    await checkRail('touch-restored');
+  }
+  await toggle('Expand navigation');
+  await page.getByLabel('Resize navigation').waitFor();
+  await page.waitForFunction(width=>document.querySelector('#workspace-navigation').offsetWidth===width,originalWidth);
+  if (hasTouch) {
+    assert.ok(await page.evaluate(()=>matchMedia('(any-pointer: coarse)').matches));
+    assert.equal(await page.locator('[data-phone-chat]').count(),0);
+    await capture('touch-home');
+    const tap = name => page.getByRole('button',{name,exact:true}).tap();
+    await tap('Chat options');
+    await page.getByRole('button',{name:'Always show tools'}).waitFor();
+    await tap('Chat options');
+    await tap('Prompt ideas');
+    await tap('Research a topic');
+    assert.match(await message.inputValue(),/Research/);
+    await tap('Send message');
+    await page.locator('.streaming-live').waitFor();
+    await message.fill('Touch draft');
+    await resize(768);
+    await composer.waitFor();
+    await capture('touch-stream');
+    await tap('Stop generation');
+    await page.getByRole('button',{name:'Send message'}).waitFor();
+    assert.equal(await message.inputValue(),'Touch draft');
+    assert.equal(await page.evaluate(()=>window.turns.length),1);
+    return;
+  }
   await capture('home');
   assert.ok((await page.locator('.desktop-prompt').boundingBox()).height<=66);
   await message.fill('Preserve this draft.');

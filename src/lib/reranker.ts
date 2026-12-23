@@ -251,7 +251,7 @@ async function rerankWithFireworks(
 }
 
 // Lazy-loaded local reranker pipeline
-let localReranker: ReturnType<typeof import('@xenova/transformers').pipeline> | null = null;
+let localReranker: Promise<import('@xenova/transformers').FeatureExtractionPipeline> | null = null;
 
 /**
  * Rerank chunks using local @xenova/transformers
@@ -332,8 +332,8 @@ async function rerankWithLocal(
 }
 
 // Lazy-loaded BGE reranker pipelines
-let bgeRerankerLarge: Awaited<ReturnType<typeof import('@xenova/transformers').pipeline>> | null = null;
-let bgeRerankerBase: Awaited<ReturnType<typeof import('@xenova/transformers').pipeline>> | null = null;
+let bgeRerankerLarge: import('@xenova/transformers').TextClassificationPipeline | null = null;
+let bgeRerankerBase: import('@xenova/transformers').TextClassificationPipeline | null = null;
 
 /**
  * Reset the BGE reranker state (call to retry loading after fixing issues)

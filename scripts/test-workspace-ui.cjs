@@ -46,6 +46,7 @@ async function check() {
       const thread={id:'one',title:'Meeting notes',categories:[],createdAt:new Date(),updatedAt:new Date()};
       const models=[{id:'local',displayName:'Local',enabled:true,isDefault:true}];
       let policy={enabled:false,uncategorizedDays:30,categorizedDays:180,protectPinned:true,notify:true,warningDays:7,revision:0,graceUntil:null};
+      let reviewed, rejectSave=true;
       let manual=[{id:'old',title:'Old notes',categorized:false,due:new Date().toISOString()}];
       let site={id:'site-id',name:'Test website',subdomain:'qa-site',stage:'plan',version:1,revision_inventory:'{}',history_json:'[]'};
       const statuses=['not_run','failed','passed'];
@@ -72,10 +73,21 @@ async function check() {
           return route.fulfill({status:403,json:{}});
         }
         if(path==='/api/admin/settings/chat-retention') {
-          if(req.method()==='GET')return route.fulfill({json:{workspaces:[{id:7,name:'AB'}],scope:7,policy,audit:[]}});
+          if(req.method()==='GET')return route.fulfill({json:{workspaces:[{id:7,name:'AB'},{id:8,name:'Other'}],scope:7,policy,audit:[]}});
           const body=req.postDataJSON();
-          if(body.action==='preview')return route.fulfill({json:{token:'reviewed',grace:true,counts:{uncategorized:12,categorized:3,protected:6}}});
+          assert.equal(body.scope,7);
+          assert.equal(body.revision,policy.revision);
+          if(body.action==='preview'){
+            reviewed=body.policy;
+            return route.fulfill({json:{token:'reviewed',grace:reviewed.enabled,counts:{uncategorized:12,categorized:3,protected:6}}});
+          }
+          assert.equal(body.action,'save');
           assert.equal(body.token,'reviewed');
+          assert.deepEqual(body.policy,reviewed);
+          if(rejectSave){
+            rejectSave=false;
+            return route.fulfill({status:409,json:{error:'The preview changed. Preview the policy again.'}});
+          }
           policy={...body.policy,revision:1,graceUntil:null};
           return route.fulfill({json:{saved:true}});
         }
@@ -110,23 +122,62 @@ async function check() {
       const snap=async name=>{
         if(process.env.WORKSPACE_PREVIEWS)await page.screenshot({path:process.env.WORKSPACE_PREVIEWS+'/'+name+'-'+width+'.png',fullPage:true});
       };
-      await open('/admin?tab=settings&section=chat-retention&retentionScope=7');
+      const retentionUrl='/admin?tab=settings&section=chat-retention&retentionScope=7';
+      await open(retentionUrl);
       const field=name=>page.getByRole('spinbutton',{name,exact:true});
+      const save=page.getByRole('button',{name:'Save changes',exact:true});
       assert.equal(await field('Uncategorized chats · manual review').inputValue(),'30');
       assert.equal(await field('Categorized chats · automatic').inputValue(),'180');
-      await page.getByLabel('Automatically delete inactive categorized chats').check();
+      assert.ok(await save.isDisabled());
       await click('Preview affected chats');
+      await page.getByRole('dialog',{name:'Retention preview'}).waitFor();
+      assert.equal(await page.getByRole('button',{name:'Confirm save'}).count(),0);
+      await click('Close');
+      await page.getByLabel('Automatically delete inactive categorized chats').check();
+      await page.getByText(/Unsaved changes/).waitFor();
+      await field('Warning period').fill('');
+      assert.ok(await save.isDisabled());
+      await page.getByLabel('Show advance warnings in Chat').uncheck();
+      assert.ok(await save.isEnabled());
+      await page.getByLabel('Show advance warnings in Chat').check();
+      const prompts=[];
+      const dismissDiscard=async dialog=>{prompts.push(dialog.message());await dialog.dismiss();};
+      page.on('dialog',dismissDiscard);
+      await page.getByLabel('Retention workspace').selectOption('8');
+      assert.equal(await page.getByLabel('Retention workspace').inputValue(),'7');
+      if(width>=768) {
+        await click('Expand menu');
+        await click('Organization AI Setup & BYOK');
+        await click('Collapse menu');
+      }
+      page.off('dialog',dismissDiscard);
+      assert.deepEqual(prompts,Array(width>=768?2:1).fill('Discard unsaved chat retention changes?'));
+      await save.click();
       await page.getByText(/seven-day grace/).waitFor();
       await fits();
       await snap('retention');
+      await click('Cancel');
+      assert.equal(policy.revision,0);
       await field('Categorized chats · automatic').fill('120');
-      assert.equal(await page.getByRole('button',{name:'Save policy'}).count(),0);
       await field('Uncategorized chats · manual review').fill('45');
-      await click('Preview affected chats');
-      await click('Save policy');
+      await save.click();
+      await click('Confirm save');
+      await page.getByText(/The preview changed/).waitFor();
+      assert.equal(policy.revision,0);
+      assert.equal(await field('Categorized chats · automatic').inputValue(),'120');
+      await save.click();
+      await click('Confirm save');
       await page.getByText(/Policy saved/).waitFor();
+      assert.ok(await save.isDisabled());
       assert.equal(policy.uncategorizedDays,45);
       assert.equal(policy.categorizedDays,120);
+      await open('/chat');
+      await open(retentionUrl);
+      assert.equal(await field('Uncategorized chats · manual review').inputValue(),'45');
+      assert.equal(await field('Categorized chats · automatic').inputValue(),'120');
+      assert.ok(await page.getByLabel('Automatically delete inactive categorized chats').isChecked());
+      assert.ok(await save.isDisabled());
+      await snap('retention-saved');
       await open('/');
       await page.getByText(/meeting notes/).waitFor();
       const checkDev=async example=>{

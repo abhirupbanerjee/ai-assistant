@@ -333,17 +333,22 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
     [message.generatedDiagrams, message.id]
   );
 
-  // Measure user-message content height to decide if collapse toggle is needed
+  // Recheck wrapping when switching layouts or resizing the chat pane.
   useLayoutEffect(() => {
     if (!isUser || isStreaming || !contentRef.current) return;
     const el = contentRef.current;
-    const fullHeight = el.scrollHeight;
-    const computedLineHeight = parseFloat(getComputedStyle(el).lineHeight);
-    // Fallback when line-height is "normal" (parseFloat returns NaN)
-    const lineHeight = computedLineHeight || parseFloat(getComputedStyle(el).fontSize) * 1.5;
-    const clampHeight = Math.round(lineHeight * 3);
-    setNeedsClamp(fullHeight > clampHeight + 4);
-  }, [visibleDisplayContent, isUser, isStreaming]);
+    const measure = () => {
+      if (!el.clientWidth) return;
+      const style = getComputedStyle(el);
+      const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
+      // Measure the full text, independent of clipping and trailing paragraph margins.
+      setNeedsClamp(el.offsetHeight > Math.round(lineHeight * 3) + 4);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visibleDisplayContent, isUser, isStreaming, editMode]);
 
   // Sort sources by score (highest first) and limit to top sources
   const sortedSources = useMemo(() => {
@@ -478,16 +483,17 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
           <div className="markdown-content relative">
             {!suppressEmptyProse && (
             <div
-              ref={isUser ? contentRef : undefined}
               className={isUser && needsClamp && collapsed ? 'user-bubble-collapsed' : ''}
               style={isUser && needsClamp && collapsed ? { maxHeight: '4.5em', overflow: 'hidden' } : undefined}
             >
-              <StreamingMarkdown
-                content={visibleDisplayContent}
-                isStreaming={isStreaming}
-                isUser={isUser}
-                onOpenCanvas={onOpenCanvas}
-              />
+              <div ref={isUser ? contentRef : undefined}>
+                <StreamingMarkdown
+                  content={visibleDisplayContent}
+                  isStreaming={isStreaming}
+                  isUser={isUser}
+                  onOpenCanvas={onOpenCanvas}
+                />
+              </div>
             </div>
             )}
             {/* Show more / Show less toggle — user messages only, when content overflows 3 lines */}

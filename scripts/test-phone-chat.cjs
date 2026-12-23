@@ -86,7 +86,7 @@ async function run(desktopScenario) {
   const browser = await chromium.launch({ args:['--disable-gpu','--disable-threaded-animation','--disable-threaded-scrolling'], executablePath: process.env.TEST_CHROMIUM_PATH });
   try {
 
-    const sizes = desktopScenario ? [[1280,850,false]] : [[390,844,true],[320,568,true],[360,740,true],[767,850,true],[430,932,true]];
+    const sizes = desktopScenario ? [[1280,850,false],[1366,768,true]] : [[390,844,true],[320,568,true],[360,740,true],[767,850,true],[430,932,true]];
     for (const [width, height,hasTouch=false] of sizes) {
 
       const page = await browser.newPage({ viewport:{width,height}, deviceScaleFactor:1,isMobile:!desktopScenario,hasTouch,timezoneId:"UTC",locale:"en-US",reducedMotion:"reduce",serviceWorkers:"block" });
@@ -113,7 +113,7 @@ async function run(desktopScenario) {
         '/api/chat/languages': { languages: [{ code: 'en', name: 'English', nativeName: 'English' }] },
         '/api/auth/me': { role: 'user', membershipRole: 'org_admin' },
         '/api/branding': { botName: 'ABAI' },
-        '/api/task-runs': { available: true, champ: true, dev: false, unread: 0 },
+        '/api/task-runs': { available: true, champ: true, dev: false, unread: 0, runs: [], alerts: [], schedules: [] },
         '/api/user/subscriptions': { subscriptions:[{categoryId:1,categoryName:'AB',isActive:true},{categoryId:2,categoryName:'Research',isActive:true}] },
         '/api/transcribe/config': {enabled:true,minDurationSeconds:3,maxDurationSeconds:120},
         '/api/models': { models },
@@ -253,7 +253,7 @@ async function run(desktopScenario) {
         };
       }, filename);
       if (desktopScenario) {
-        await desktopScenario({page, message, click, comments, docComments, previewRequests:()=>previewRequests});
+        await desktopScenario({page, hasTouch, message, click, comments, docComments, previewRequests:()=>previewRequests});
         assert.deepEqual(errors,[]);
         await page.close();
         continue;
@@ -277,10 +277,12 @@ async function run(desktopScenario) {
       await page.getByRole('dialog',{name:'Recent chats'}).waitFor({state:'hidden'});
       await message.fill('My draft');
       await page.setViewportSize({width:768,height});
+      await page.locator('[data-desktop-composer]').waitFor();
       await page.getByText(/due for deletion soon/).first().waitFor();
       assert.equal(await message.inputValue(),'My draft');
-      assert.equal(await page.locator('[data-desktop-composer]').count(),0);
+      assert.equal(await page.locator('[data-phone-chat]').count(),0);
       await page.setViewportSize({width,height});await expectPhone();
+      assert.equal(await page.locator('[data-desktop-composer]').count(),0);
       assert.equal(await message.inputValue(),'My draft');await message.fill('');
       if(phase>=2){
         await page.getByPlaceholder('Ask anything').waitFor();
@@ -387,7 +389,8 @@ async function run(desktopScenario) {
         await click('Next slide');
         await page.getByText('Slide 2 of 2').waitFor();
         await page.setViewportSize({width:768,height});
-        await page.getByRole('group',{name:'PDF controls'}).waitFor();
+        await page.getByRole('group',{name:'Slide controls'}).waitFor();
+        assert.equal(await page.getByLabel('Slide number',{exact:true}).inputValue(),'2');
         await page.setViewportSize({width,height});
         await page.getByText('Slide 2 of 2').waitFor();
         assert.equal(previewRequests,1);
@@ -409,6 +412,7 @@ async function run(desktopScenario) {
         await page.getByText(/due for deletion soon/).first().waitFor();
         await page.setViewportSize({width,height});await expectPhone();
         await snapPhone('feedback');
+        assert.equal(await page.getByRole('button',{name:'Show more',exact:true}).count(),0);
         await click('Send message');
         await page.waitForFunction(()=>window.turns.length===2);
         const attached=await page.evaluate(()=>window.turns[1].artifactComments);

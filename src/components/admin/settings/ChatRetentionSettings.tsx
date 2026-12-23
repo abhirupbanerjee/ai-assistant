@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Modal from '@/components/ui/Modal';
 import { defaults, validPolicy, type Policy, type AdminView, type Impact } from '@/lib/retention-policy';
 
 const endpoint='/api/admin/settings/chat-retention';
@@ -16,7 +17,13 @@ async function request(url:string, init?:RequestInit) {
   return data;
 }
 
-export default function ChatRetentionSettings({auditOnly=false,initialScope}:{auditOnly?:boolean;initialScope?:string|null}) {
+export function confirmDiscardRetention() {
+  return window.confirm('Discard unsaved chat retention changes?');
+}
+
+type Props = {auditOnly?:boolean; initialScope?:string|null; onDirtyChange?:(dirty:boolean)=>void};
+
+export default function ChatRetentionSettings({auditOnly=false,initialScope,onDirtyChange}:Props) {
   const [scope,setScope]=useState<number|undefined>(initialScope && /^\d+$/.test(initialScope) ? Number(initialScope) : undefined);
   const [view,setView]=useState<AdminView>();
   const [form,setForm]=useState<Policy>(defaults);
@@ -25,6 +32,22 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope}:{au
   const [notice,setNotice]=useState('');
   const [busy,setBusy]=useState(false);
   const [version,reload]=useState(0);
+  const dirty=!!view && !auditOnly && (Object.keys(defaults) as (keyof Policy)[]).some(key=>form[key]!==view.policy[key]);
+  const valid=validPolicy(form);
+
+  useEffect(()=>{
+    if (!dirty) return;
+    onDirtyChange?.(true);
+    function warn(event:BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue=true;
+    }
+    window.addEventListener('beforeunload',warn);
+    return ()=>{
+      window.removeEventListener('beforeunload',warn);
+      onDirtyChange?.(false);
+    };
+  },[dirty,onDirtyChange]);
 
   useEffect(()=>{
     const controller=new AbortController();
@@ -49,7 +72,7 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope}:{au
   }
 
   async function submit(action:'preview'|'save') {
-    if (!view || busy || !validPolicy(form) || (action==='save' && !preview)) return;
+    if (!view || busy || !valid || (action==='save' && (!dirty || !preview))) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -58,6 +81,8 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope}:{au
         body:JSON.stringify({action,scope:view.scope,revision:view.policy.revision,policy:form,token:preview?.token})});
       if (action==='preview') setPreview(data);
       else {
+        setPreview(undefined);
+        setView(undefined);
         setNotice('Policy saved. '+(form.enabled?'Automatic cleanup is scheduled for categorized chats.':'Automatic cleanup is off.'));
         setScope(view.scope);
         reload(n=>n+1);
@@ -77,15 +102,26 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope}:{au
     </label>;
   }
 
-  return <section className="space-y-5 rounded-xl border bg-white p-5 text-sm text-slate-800">
+  const errorMessage=error && <p role="alert" className="text-red-700">
+    {error}{' '}
+    <button type="button" className="underline" onClick={()=>{
+      if (!dirty || confirmDiscardRetention()) reload(n=>n+1);
+    }}>Reload</button>
+  </p>;
+
+  return <section className="flex flex-col gap-5 rounded-xl border bg-white p-5 text-sm text-slate-800">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="text-lg font-semibold">{auditOnly?'Chat retention audit':'Chat Retention'}</h2>
       {view && <select aria-label="Retention workspace" disabled={busy} className={control+' max-w-full'} value={view.scope}
-        onChange={e=>{setScope(Number(e.target.value));setNotice('');}}>
+        onChange={e=>{
+          if (dirty && !confirmDiscardRetention()) return;
+          setScope(Number(e.target.value));
+          setNotice('');
+        }}>
         {view.workspaces.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
       </select>}
     </div>
-    {error && <p role="alert" className="text-red-700">{error} <button className="underline" onClick={()=>reload(n=>n+1)}>Reload</button></p>}
+    {!view && errorMessage}
     {notice && <p role="status" className="text-teal-800">{notice}</p>}
     {!error && !view && <p role="status">Loading retention settings…</p>}
     {view && !auditOnly && <>
@@ -106,25 +142,44 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope}:{au
           <input type="checkbox" checked={form.protectPinned} onChange={e=>change({protectPinned:e.target.checked})}/>Protect pinned categorized chats
         </label>
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={form.notify} onChange={e=>change({notify:e.target.checked})}/>Show advance warnings in Chat
+          <input type="checkbox" checked={form.notify} onChange={e=>change({
+            notify:e.target.checked,
+            warningDays:validPolicy({...defaults,warningDays:form.warningDays}) ? form.warningDays : view.policy.warningDays,
+          })}/>Show advance warnings in Chat
         </label>
         {form.notify && days('warningDays','Warning period')}
         <p className="text-slate-600">Enter whole days from 1 to 365. Owners can review and manually delete eligible uncategorized chats even when automatic deletion is off. Pinned uncategorized chats, shared chats and ongoing work are protected. Automatic cleanup runs daily.</p>
-        <button type="button" className={control} disabled={!validPolicy(form)} onClick={()=>void submit('preview')}>Preview affected chats</button>
+        {dirty && <p role="status" className="font-medium text-amber-800">
+          Unsaved changes. {valid?'You’ll review affected chats before confirming.':'Enter whole numbers from 1 to 365 to save.'}
+        </p>}
+        {errorMessage}
+        <div className="flex flex-wrap gap-3">
+          <button type="button" className={primary} disabled={!dirty || !valid} onClick={()=>void submit('preview')}>
+            {busy && !preview && dirty?'Loading preview…':'Save changes'}
+          </button>
+          {!dirty && <button type="button" className={control} onClick={()=>void submit('preview')}>Preview affected chats</button>}
+        </div>
       </fieldset>
-      {preview && <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4" aria-live="polite">
-        <h3 className="font-semibold">Retention preview</h3>
-        <p>{view.workspaces.find(w=>w.id===view.scope)?.name} · Counts show chats past each limit today, before any grace period. Protected chats include all ages.</p>
-        <dl className="grid gap-2 sm:grid-cols-3">
-          {(['uncategorized','categorized','protected'] as const).map(k=><div className="rounded-lg bg-white p-3" key={k}>
-            <dt>{{uncategorized:'Manual review only',categorized:'Categorized',protected:'Protected'}[k]}</dt><dd className="text-xl font-semibold">{preview.counts[k]}</dd>
-          </div>)}
-        </dl>
-        {preview.grace && <p className="font-medium">Saving starts a seven-day grace period. No automatic deletions will occur during that time.</p>}
-        {form.enabled ? <p className="text-red-800">Only categorized chats will be deleted automatically. Deletion is permanent. {!form.protectPinned && 'Pinned chats are included.'}</p> :
-          <p>Automatic deletion will remain off until enabled.</p>}
-        <button type="button" disabled={busy} className={primary} onClick={()=>void submit('save')}>Save policy</button>
-      </div>}
+      {preview && <Modal isOpen title={dirty?'Review retention changes':'Retention preview'} maxWidth="max-w-xl"
+        onClose={()=>{if (!busy) setPreview(undefined);}}>
+        <div className="space-y-4">
+          <p className="font-medium">{view.workspaces.find(w=>w.id===view.scope)?.name}</p>
+          <p>Counts show chats past each limit today, before any grace period. Protected chats include all ages.</p>
+          <dl className="grid gap-2 sm:grid-cols-3">
+            {(['uncategorized','categorized','protected'] as const).map(k=><div className="rounded-lg bg-slate-50 p-3" key={k}>
+              <dt>{{uncategorized:'Manual review only',categorized:'Categorized',protected:'Protected'}[k]}</dt>
+              <dd className="text-xl font-semibold">{preview.counts[k]}</dd>
+            </div>)}
+          </dl>
+          {preview.grace && <p className="font-medium">Saving starts a seven-day grace period. No automatic deletions will occur during that time.</p>}
+          {form.enabled ? <p className="text-red-800">Only categorized chats will be deleted automatically after {form.categorizedDays} {form.categorizedDays===1?'day':'days'} of inactivity. Deletion is permanent. {!form.protectPinned && 'Pinned chats are included.'}</p> :
+            <p>Automatic deletion {view.policy.enabled?'will be turned off.':'is off.'}</p>}
+          <div className="flex flex-wrap justify-end gap-3">
+            <button type="button" disabled={busy} className={control} onClick={()=>setPreview(undefined)}>{dirty?'Cancel':'Close'}</button>
+            {dirty && <button type="button" disabled={busy} className={primary} onClick={()=>void submit('save')}>{busy?'Saving…':'Confirm save'}</button>}
+          </div>
+        </div>
+      </Modal>}
     </>}
     {view && <div className="space-y-2 border-t pt-4">
       <h3 className="font-semibold">Recent retention activity</h3>
