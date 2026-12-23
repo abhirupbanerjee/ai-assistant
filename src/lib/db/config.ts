@@ -5,6 +5,7 @@
  * Priority: SQLite > JSON config > Hardcoded defaults
  */
 
+import type { ExtractionSettings } from '../tools/extraction-limits';
 import { execute, queryOne } from './index';
 import {
   loadConfig,
@@ -55,7 +56,7 @@ export interface LlmSettings {
   promptOptimizationMaxTokens: number;  // Max tokens for prompt optimization LLM call (default: 2000)
 }
 
-export interface TavilySettings {
+export interface TavilySettings extends ExtractionSettings {
   apiKey?: string;  // Stored encrypted, falls back to TAVILY_API_KEY env var
   enabled: boolean;
   defaultTopic: 'general' | 'news' | 'finance';

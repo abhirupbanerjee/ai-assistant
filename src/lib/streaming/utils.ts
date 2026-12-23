@@ -49,6 +49,8 @@ export function getSSEHeaders(): HeadersInit {
  */
 const TOOL_DISPLAY_NAMES: Record<string, string> = {
   web_search: 'Web Search',
+  web_extract: 'Web Extract',
+  kb_read: 'Read knowledge base',
   doc_gen: 'Document Generator',
   chart_gen: 'Chart Generator',
   data_source: 'Data Query',

@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { pendingHtml } from '@/lib/docgen/html/recovery';
+import { resolveUserOrganizationId } from '@/lib/org-membership';
 import { getCurrentUser } from '@/lib/auth';
 import { getThread, deleteThread, updateThreadTitle, setThreadCategories } from '@/lib/threads';
 import { getTaskPlansByThread } from '@/lib/db/compat/task-plans';
@@ -34,8 +36,12 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       p.status === 'completed' || p.status === 'failed' || p.status === 'active'
     );
 
+    const last = thread.messages.at(-1);
+    const htmlResume = last?.role === 'user'
+      ? await pendingHtml(threadId,last.id,await resolveUserOrganizationId(user)) : null;
     return NextResponse.json({
       ...thread,
+      htmlResume,
       taskPlan: completedPlan || null,
     });
   } catch (error) {

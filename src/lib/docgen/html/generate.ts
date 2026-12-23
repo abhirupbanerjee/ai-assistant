@@ -8,6 +8,7 @@ import { extractToc } from './parsing/toc';
 import { buildCss } from './styles';
 import { buildJs } from './client';
 import { escapeHtml } from './markdown/escape';
+import { createRenderContext } from './renderers/segment-renderers';
 import { renderSegments } from './renderers/render-segments';
 import { serverRenderAll, type ServerRenderResult } from './server-renderer';
 
@@ -21,7 +22,7 @@ import { buildBookFromConfig, buildBookTemplate } from './templates/book';
 import { buildReportFromConfig, buildReportTemplate } from './templates/report';
 import type { GanttSegment, RoadmapSegment, PlaybookSegment, BookSegment, ReportSegment } from './types';
 
-export async function generateHtml(options: HtmlOptions): Promise<HtmlResult> {
+export async function generateHtml(options: HtmlOptions, requireRenderedDiagrams = false): Promise<HtmlResult> {
   const { title, content, branding, disclaimerConfig, metadata } = options;
 
   // Parse content into segments
@@ -33,11 +34,26 @@ export async function generateHtml(options: HtmlOptions): Promise<HtmlResult> {
   // Extract TOC for book and report pages (documentation removed)
   const toc = (pageType === 'book' || pageType === 'report') ? extractToc(segments) : [];
 
+  // Parse each structured body independently. A single render batch provides
+  // unique diagram indices and keeps counts consistent with the actual file.
+  const bookSeg = pageType === 'book' ? segments.find((s): s is BookSegment => s.type === 'book') : undefined;
+  const reportSeg = pageType === 'report' ? segments.find((s): s is ReportSegment => s.type === 'report') : undefined;
+  const bodies = bookSeg ? bookSeg.config.chapters.flatMap(c => (c.sections ?? []).map(s => s.content || ''))
+    : reportSeg ? [reportSeg.config.executiveSummary || '', ...reportSeg.config.sections.map(s => s.content || ''),
+      ...(reportSeg.config.appendices ?? []).map(a => a.content || '')] : [];
+  const figures = segments.filter(s => s.type === 'chart' || s.type === 'mermaid');
+  const batch = bookSeg || reportSeg ? [...figures] : [...segments];
+  const fields = bodies.map(text => {
+    const parts = parseContent(text, false);
+    const offset = batch.length;
+    batch.push(...parts);
+    return {parts, offset};
+  });
   // ---- Server-side rendering of charts and diagrams ----
   const chartConfigs: Array<{ index: number; config: import('./types').ChartBlockConfig }> = [];
   const diagramCodes: Array<{ index: number; code: string }> = [];
 
-  segments.forEach((seg, i) => {
+  batch.forEach((seg, i) => {
     if (seg.type === 'chart') {
       // Dashboard charts are rendered client-side as interactive canvas — skip Playwright PNG
       if (pageType !== 'dashboard') chartConfigs.push({ index: i, config: seg.config });
@@ -56,6 +72,10 @@ export async function generateHtml(options: HtmlOptions): Promise<HtmlResult> {
     }
   }
 
+  if (requireRenderedDiagrams && diagramCodes.some(({ index }) => !serverResult?.diagrams.get(index)?.svg)) {
+    throw new Error('A diagram failed to render in the assembled document.');
+  }
+
   // Build CSS and JS
   const css = buildCss(branding, pageType);
   const js = buildJs();
@@ -66,7 +86,13 @@ export async function generateHtml(options: HtmlOptions): Promise<HtmlResult> {
     : '';
 
   // Render content segments to HTML (pass server-rendered results)
-  const contentHtml = renderSegments(segments, serverResult ?? undefined);
+  const ctx = createRenderContext();
+  const contentHtml = renderSegments(bookSeg || reportSeg ? figures : segments, serverResult ?? undefined, 0, ctx);
+  let fieldIndex = reportSeg && !reportSeg.config.executiveSummary ? 1 : 0;
+  const sectionHtml = () => {
+    const field = fields[fieldIndex++];
+    return renderSegments(field.parts, serverResult ?? undefined, field.offset, ctx);
+  };
 
   // Date for footer
   const date = metadata?.date || new Date().toLocaleDateString('en-US', {
@@ -84,17 +110,15 @@ export async function generateHtml(options: HtmlOptions): Promise<HtmlResult> {
     html = buildDashboardTemplate(title, contentHtml, branding, css, js, disclaimerHtml, date, dataSourceLabel, segments, serverResult ?? undefined);
   } else if (pageType === 'book') {
     // Prefer JSON-driven path if a ```book block was parsed
-    const bookSeg = segments.find((s): s is BookSegment => s.type === 'book');
     if (bookSeg) {
-      html = buildBookFromConfig(title, bookSeg.config, branding, css, js, date);
+      html = buildBookFromConfig(title, bookSeg.config, branding, css, js, date, sectionHtml, contentHtml);
     } else {
       html = buildBookTemplate(title, contentHtml, toc, branding, css, js, disclaimerHtml, date);
     }
   } else if (pageType === 'report') {
     // Prefer JSON-driven path if a ```report block was parsed
-    const reportSeg = segments.find((s): s is ReportSegment => s.type === 'report');
     if (reportSeg) {
-      html = buildReportFromConfig(title, reportSeg.config, branding, css, js, disclaimerHtml, date);
+      html = buildReportFromConfig(title, reportSeg.config, branding, css, js, disclaimerHtml, date, sectionHtml, contentHtml);
     } else {
       html = buildReportTemplate(title, contentHtml, toc, branding, css, js, disclaimerHtml, date);
     }
@@ -131,8 +155,8 @@ export async function generateHtml(options: HtmlOptions): Promise<HtmlResult> {
 
   const buffer = Buffer.from(html, 'utf-8');
 
-  const chartCount = segments.filter((s) => s.type === 'chart').length;
-  const diagramCount = segments.filter((s) => s.type === 'mermaid').length;
+  const chartCount = batch.filter((s) => s.type === 'chart').length;
+  const diagramCount = batch.filter((s) => s.type === 'mermaid').length;
 
   return {
     buffer,

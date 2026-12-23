@@ -1,3 +1,4 @@
+import { technicalDiagram } from './diagram-gen/catalog';
 import type OpenAI from 'openai';
 
 type Tool = OpenAI.Chat.ChatCompletionFunctionTool;
@@ -62,8 +63,9 @@ function classify(text: string): Profile | undefined {
   if (external.test(text) || scoped.test(text) || workflow.test(text)) return;
   const matches: Profile[] = [];
   if (/\b(?:knowledge base|kb|kb_read|kb_search|kb_summary)\b/i.test(text)) matches.push('knowledge');
-  if (/\b(?:charts?|chart_gen|bar graph|line graph)\b/i.test(text)) matches.push('chart');
-  if (/\b(?:diagrams?|flowcharts?|diagram_gen|mermaid)\b/i.test(text)) matches.push('diagram');
+  const specific = technicalDiagram(text);
+  if (!specific && /\b(?:charts?|chart_gen|bar graph|line graph)\b/i.test(text)) matches.push('chart');
+  if (specific || /\b(?:diagrams?|flowcharts?|diagram_gen|mermaid)\b/i.test(text)) matches.push('diagram');
   if (/\b(?:images?|image_gen|illustration|picture)\b/i.test(text)) matches.push('image');
   if (/\b(?:translate|translation)\b/i.test(text)) matches.push('translation');
   if (/\b(?:podcast|podcast_gen)\b/i.test(text)) matches.push('podcast');

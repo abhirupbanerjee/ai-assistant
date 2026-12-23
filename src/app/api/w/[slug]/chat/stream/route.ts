@@ -401,11 +401,11 @@ export async function POST(
               {
                 // Stream content tokens directly to the client as they are generated
                 onChunk: (text: string) => send({ type: 'chunk', content: text }),
-                onToolStart: (name, displayName) => {
-                  send({ type: 'tool_start', name, displayName });
+                onToolStart: (name, displayName, callId) => {
+                  send({ type: 'tool_start', name, displayName, callId });
                 },
-                onToolEnd: (name, success, duration, error) => {
-                  send({ type: 'tool_end', name, success, duration, error });
+                onToolEnd: (name, success, duration, error, callId) => {
+                  send({ type: 'tool_end', name, success, duration, error, callId });
                 },
                 onArtifact: (type, data) => {
                   // Embed mode: TEXT ONLY - do not send visual artifacts (charts, documents, images)

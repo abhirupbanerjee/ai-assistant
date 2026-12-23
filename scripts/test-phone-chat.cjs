@@ -31,7 +31,7 @@ async function slidePreview() {
   return finished;
 }
 
-async function run(desktopScenario) {
+async function run(desktopScenario, options = {}) {
   const fixtures = {
     'next/navigation':
       'const router={};export const useRouter=()=>router, usePathname=()=>location.pathname, useSearchParams=()=>new URLSearchParams(location.search);',
@@ -86,10 +86,10 @@ async function run(desktopScenario) {
   const browser = await chromium.launch({ args:['--disable-gpu','--disable-threaded-animation','--disable-threaded-scrolling'], executablePath: process.env.TEST_CHROMIUM_PATH });
   try {
 
-    const sizes = desktopScenario ? [[1280,850,false],[1366,768,true]] : [[390,844,true],[320,568,true],[360,740,true],[767,850,true],[430,932,true]];
+    const sizes = options.sizes ?? (desktopScenario ? [[1280,850,false],[1366,768,true]] : [[390,844,true],[320,568,true],[360,740,true],[767,850,true],[430,932,true]]);
     for (const [width, height,hasTouch=false] of sizes) {
 
-      const page = await browser.newPage({ viewport:{width,height}, deviceScaleFactor:1,isMobile:!desktopScenario,hasTouch,timezoneId:"UTC",locale:"en-US",reducedMotion:"reduce",serviceWorkers:"block" });
+      const page = await browser.newPage({ viewport:{width,height}, deviceScaleFactor:1,isMobile:width<768,hasTouch,timezoneId:"UTC",locale:"en-US",reducedMotion:"reduce",serviceWorkers:"block" });
       const errors = [];
       page.on('pageerror', (e) => {
         errors.push(e.message);
@@ -207,7 +207,7 @@ async function run(desktopScenario) {
       const click = (name) => page.getByRole('button', { name, exact: typeof name === 'string' }).click();
       await open('/chat');
       const message = page.getByRole('textbox', { name: 'Message', exact: true });
-      await page.evaluate((filename) => {
+      await page.evaluate(({filename, initialText}) => {
         const fallback = window.fetch;
         window.turns = [];
         window.fetch = async (url, options) => {
@@ -246,12 +246,13 @@ async function run(desktopScenario) {
               window.expired=()=>send({type:'artifact',subtype:'document',data:{id:'3',filename:'Old guide.docx',fileType:'docx',fileSizeFormatted:'1 KB',downloadUrl:'/expired',expiresAt:'2025-01-01T00:00:00Z'}});
               window.startSlide=()=>send({type:'tool_start',name:'pptx_gen',displayName:'Creating presentation'});
               window.endSlide=()=>send({type:'tool_end',name:'pptx_gen',success:true,duration:4100});
-              window.chunk('I’ll put together a facilitator guide and slides for a 45-minute workshop.');
+              window.diagram=data=>send({type:'artifact',subtype:'diagram',data});
+              if(initialText) window.chunk(initialText);
             },
           });
           return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
         };
-      }, filename);
+      }, {filename, initialText:options.initialText ?? 'I’ll put together a facilitator guide and slides for a 45-minute workshop.'});
       if (desktopScenario) {
         await desktopScenario({page, hasTouch, message, click, comments, docComments, previewRequests:()=>previewRequests});
         assert.deepEqual(errors,[]);

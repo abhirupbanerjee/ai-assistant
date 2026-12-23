@@ -1,3 +1,6 @@
+import { checkMermaid, nativeEquivalent } from './mermaid';
+import { MAX_SLIDES } from './budget';
+import { textHint } from './text-hint';
 import { illustrativeOnly } from './turn';
 import { SlideProblem, planFailure } from './problem';
 import { prepare, validateInventory, type Evidence } from './planning';
@@ -132,6 +135,20 @@ export function gridGeometry(s: Frame, font: string) {
 }
 
 function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame[] {
+  if (s.type === 'mermaid' && s.mermaidMode !== 'vector') {
+    const native = nativeEquivalent(s);
+    if (native) {
+      try {
+        const pages = paginate(native, font, compact, pack);
+        if (pages.length === 1 || s.mermaidMode === 'native') return pages;
+      } catch (e) {
+        if (s.mermaidMode === 'native') throw e;
+      }
+    }
+    if (s.mermaidMode === 'native')
+      throw Error('This diagram needs a vector. For editable objects provide process, timeline or chart data.');
+    return [s];
+  }
   if (s.exhibit) {
     const e = s.exhibit;
     const block = e.blocks[0];
@@ -273,14 +290,17 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
   return [s];
 }
 
-export function storyboard(story: Story, compact = false) {
+export function storyboard(story: Story, compact = false, hints?: ReadonlySet<number>) {
   try { story = { ...story, evidenceMap: validateInventory(story) }; } catch (e) { throw planFailure(e); }
   const bounds = slideBounds(story.request ?? '', story.maxSlides);
   if (bounds.min > bounds.max)
     throw Error('Invalid slide count. The requested minimum exceeds the slide limit.');
+  if (!story.slides.length || story.slides.length > bounds.max)
+    throw new SlideProblem('INVALID_INPUT', undefined, 'pagination',
+      'Expected 1–' + bounds.max + ' slides within the slide limit.');
   // A single corrective turn can only replace the authored pages in
   // affected. Surface all broken reference locations before that turn.
-  if (story.evidenceMap?.length && story.slides.length <= 50) {
+  if (story.evidenceMap?.length && story.slides.length <= MAX_SLIDES) {
     const failures: SlideProblem[] = [];
     story.slides.forEach((slide, i) => {
       if (slide?.type !== 'exhibit') return;
@@ -301,12 +321,12 @@ export function storyboard(story: Story, compact = false) {
   }
   // Do not repaginate an unrelated frame just because the renderer is
   // repairing one exhibit. Preserve page numbers and explicit slide bounds.
-  const plan = buildPlan(story, compact && bounds.max > story.slides.length, 0);
+  const plan = buildPlan(story, compact && bounds.max > story.slides.length, 0, hints);
   const displaced = (pages: Frame[]) => bounds.pinned.find((i) => pages[i - 1]?.sourceIndex !== i - 1);
   let final = plan;
   if (plan.pages.length > bounds.max || displaced(plan.pages)) {
-    final = buildPlan(story, false, 2);
-    if (final.pages.length < bounds.min) final = buildPlan(story, compact, 1);
+    final = buildPlan(story, false, 2, hints);
+    if (final.pages.length < bounds.min) final = buildPlan(story, compact, 1, hints);
   }
   if (final.pages.length > bounds.max) {
     const expanded = story.slides.flatMap((_, i) =>
@@ -328,14 +348,13 @@ export function storyboard(story: Story, compact = false) {
   return final;
 }
 
-function buildPlan(story: Story, compact: boolean, pack: number) {
+function buildPlan(story: Story, compact: boolean, pack: number, hints?: ReadonlySet<number>) {
   const font = fontFor(story.font),
     pages: Frame[] = [],
     repairs: string[] = [],
     warnings: string[] = [],
-    referenceIssues: string[] = [],
+    pageIssues: string[] = [],
     dataChecks: string[] = [];
-  if (!story.slides.length || story.slides.length > 50) throw Error('Expected 1–50 slides.');
   const starts: number[] = [],
     seen = new Set<string>();
   story.slides.forEach((raw, i) => {
@@ -354,11 +373,16 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
         raw.chartData.categories.some(c => typeof c !== 'string') ||
         raw.chartData.series.some(r => !Array.isArray(r?.values) || r.values.length !== raw.chartData!.categories.length)))
       throw planFailure(Error('Invalid chart series'), i + 1);
-    const s: Frame = { ...raw, placement: undefined, diagram: undefined, sourceIndex: i };
+    let s: Frame = { ...raw, placement: undefined, diagram: undefined, sourceIndex: i };
     try {
+      checkMermaid(s);
       prepare(s, i, story);
     } catch (e) {
       throw planFailure(e, i + 1);
+    }
+    if (hints?.has(i + 1)) {
+      s = textHint(s, font);
+      pageIssues.push('Page ' + (pages.length + 1) + ' uses a text hint because the original layout did not fit. Review the speaker notes.');
     }
     if (
       /__preview=|https?:\/\/preview--/i.test(
@@ -402,7 +426,7 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
     try {
       parts = paginate(s, font, compact, pack);
     } catch (err) {
-      const root = s.type === 'timeline' ? 'timelineData' : s.swimlaneData ? 'swimlaneData' : 'processData';
+      const root = s.type === 'mermaid' ? 'mermaid' : s.type === 'timeline' ? 'timelineData' : s.swimlaneData ? 'swimlaneData' : 'processData';
       throw planFailure(err, i + 1, root);
     }
     if (parts.length > 1) repairs.push('Split slide ' + (i + 1) + ' across ' + parts.length + ' pages.');
@@ -428,7 +452,7 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
         (match, word, start, sep, end) => {
           const first = starts[Number(start) - 1];
           if (!first || (end && !starts[Number(end) - 1])) {
-            referenceIssues.push('Invalid slide reference in notes · ' + match);
+            pageIssues.push('Invalid slide reference in notes · ' + match);
             return match;
           }
           return word + first + (end ? sep + ((starts[Number(end)] ?? pages.length + 1) - 1) : '');
@@ -479,7 +503,8 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
   if (story.font && story.font !== font) warnings.push('Font unavailable. Used ' + font + '.');
   for (const [index, p] of pages.entries()) {
     if (
-      ['stats', 'table', 'chart', 'comparison-matrix'].includes(p.type) &&
+      (['stats', 'table', 'chart', 'comparison-matrix'].includes(p.type) ||
+        (p.type === 'mermaid' && /^pie\b/i.test(p.mermaid?.trim() ?? ''))) &&
       !hasSources(p) &&
       !(illustrativeOnly(story.request ?? '') && /\b(illustrative|fictional|synthetic|hypothetical|simulated)\b/i.test(
         [p.title, p.description, p.speakerNotes, p.chartData?.series.map(v => v.name).join(' ')].join(' '))) &&
@@ -488,7 +513,7 @@ function buildPlan(story: Story, compact: boolean, pack: number) {
       dataChecks.push('Check the source for slide ' + (index + 1) + '.');
   }
   const review = reviewDecision(story, pages);
-  review.issues.push(...referenceIssues);
+  review.issues.push(...pageIssues);
   dataChecks.push(...review.dataChecks);
   review.issues.push(...architectureIssues(story.request || '', pages));
   review.issues.push(...missingReleases(story.request ?? '', pages));

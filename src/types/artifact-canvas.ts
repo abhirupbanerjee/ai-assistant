@@ -13,6 +13,7 @@ export interface ArtifactCanvasItem {
   driveFileId?: string;
   // For Mermaid diagrams (source of truth = DiagramHint source):
   mermaidCode?: string;
+  diagramDirection?: import('./diagram-gen').FlowDirection;
   // For charts (synthetic artifactId from MessageVisualization):
   chartData?: Record<string, unknown>[];
   chartType?: string;

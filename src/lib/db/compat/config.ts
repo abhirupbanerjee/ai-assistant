@@ -383,10 +383,10 @@ export async function getModelTokenLimits(): Promise<ModelTokenLimits> {
 
 // Request size is a policy, not the catalog's maximum. resolveRequestBudget
 // applies the actual catalog output and context ceilings on every dispatch.
-export async function getEffectiveMaxTokens(model: string, presentation = false): Promise<number> {
+export async function getEffectiveMaxTokens(model: string, largeDocument = false, retry = false): Promise<number> {
   const override = (await getModelTokenLimits())[model];
   if (typeof override === 'number' && Number.isSafeInteger(override) && override > 0) return override;
-  return presentation ? 32768 : 16000;
+  return largeDocument ? (retry ? 65536 : 32768) : 16000;
 }
 
 export async function getPWASettings(): Promise<PWASettings> {

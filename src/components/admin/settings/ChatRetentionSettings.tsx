@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import RetentionCleanupDialog from './RetentionCleanupDialog';
 import Modal from '@/components/ui/Modal';
 import { defaults, validPolicy, type Policy, type AdminView, type Impact } from '@/lib/retention-policy';
 
@@ -32,6 +33,7 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope,onDi
   const [notice,setNotice]=useState('');
   const [busy,setBusy]=useState(false);
   const [version,reload]=useState(0);
+  const finishedScope=useRef<number|undefined>(undefined);
   const dirty=!!view && !auditOnly && (Object.keys(defaults) as (keyof Policy)[]).some(key=>form[key]!==view.policy[key]);
   const valid=validPolicy(form);
 
@@ -55,9 +57,23 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope,onDi
     setView(undefined);
     setPreview(undefined);
     request(endpoint+(scope===undefined?'':'?scope='+scope),{signal:controller.signal})
-      .then((result:AdminView)=>{
+      .then(async (result:AdminView)=>{
         if (controller.signal.aborted) return;
         const {revision,graceUntil,...settings}=result.policy;
+        if (finishedScope.current===result.scope) {
+          try {
+            const refreshed:Preview=await request(endpoint,{method:'POST',signal:controller.signal,
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({action:'preview',scope:result.scope,revision,policy:settings})});
+            if (controller.signal.aborted) return;
+            setNotice('Updated policy preview · '+refreshed.counts.categorized+
+              ' categorized chats past the limit before grace and one-time exclusions.');
+          } catch {
+            if (controller.signal.aborted) return;
+            setNotice('Cleanup status updated. Preview affected chats again for current counts.');
+          }
+        }
+        finishedScope.current=undefined;
         setView(result);
         setForm(settings);
       }).catch(e=>{if (!controller.signal.aborted) setError(e.message);});
@@ -160,6 +176,10 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope,onDi
           {!dirty && <button type="button" className={control} onClick={()=>void submit('preview')}>Preview affected chats</button>}
         </div>
       </fieldset>
+      {view.cleanupEnabled && view.scope>0 && (dirty
+        ? <p className="border-t pt-4">Save or discard the policy edits before starting a one-time cleanup.</p>
+        : !busy && !preview && <RetentionCleanupDialog key={view.scope+'-'+view.policy.revision} view={view}
+          onFinish={()=>{finishedScope.current=view.scope;setScope(view.scope);reload(n=>n+1);}} />)}
       {preview && <Modal isOpen title={dirty?'Review retention changes':'Retention preview'} maxWidth="max-w-xl"
         onClose={()=>{if (!busy) setPreview(undefined);}}>
         <div className="space-y-4">
@@ -186,7 +206,7 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope,onDi
       {!view.audit.length && <p>No changes or cleanup runs yet.</p>}
       {view.audit.map((entry,i)=><div className="border-b pb-2" key={i}>
         <p className="font-medium">{entry.event} · {date(entry.created)}</p>
-        <p className="break-words text-slate-600">{entry.actor || 'System'} · {entry.details}{(entry.event==='Automatic cleanup' || entry.event==='Manual cleanup')?' · '+entry.deleted:''}</p>
+        <p className="break-words text-slate-600">{entry.actor || 'System'} · {entry.details}{(entry.event==='Automatic cleanup' || entry.event==='Manual cleanup' || ['Cleanup completed','Cleanup stopped','Cleanup batch'].includes(entry.event))?' · '+entry.deleted:''}</p>
       </div>)}
     </div>}
   </section>;

@@ -1,3 +1,4 @@
+import { longHtmlKind, outlineGuide } from './docgen/html/long-form';
 import { reviewNotices } from './artifact-review/notices';
 import { artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet } from './artifact-review/batch';
 import { EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools } from './chat-tool-selection';
@@ -73,7 +74,7 @@ test('delegated fallback stops after prior tools or an explicit post-compaction 
 const tools = [{ type: 'function', function: { name: 'inspect', parameters: { type: 'object', properties: {} } } }];
 const source = readFileSync(new URL('./openai.ts', import.meta.url), 'utf8');
 const parsed = ts.createSourceFile('openai.ts', source, ts.ScriptTarget.Latest, true);
-const names = ['streamAnthropicCompletion', 'generateToolCompletion', 'generateToolCompletionWithFallback',
+const names = ['detectProviderForToolCompletion', 'streamAnthropicCompletion', 'generateToolCompletion', 'generateToolCompletionWithFallback',
   'generateResponseWithTools', 'convertToolsToAnthropic', 'truncateContextToBudget',
   'trimToolResultsToBudget', 'trimAnthropicToolResultsToBudget', 'enforceRequestBudgetBeforeCall'];
 const declarations = parsed.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text ?? ''));
@@ -89,7 +90,7 @@ const compiled = ts.transpileModule([evictionDeclaration.getText(parsed),
 
 function harness(overrides: Record<string, unknown> = {}) {
   const dependencies = {
-    EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools,
+    longHtmlKind, outlineGuide, EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools,
     reviewNotices, artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet, CitationHealth, ResearchEvidence, ResearchTurn, readEvidenceTool, runWithContextAsync,
     ...native, ...thinking, withClaudeCache, providerUsage, recordTokenUsage: noop, clientCredentialId: () => null, getModelCompatibility, copyToolCompletionState, guardFallbackAfterOutput,
     projectTrace:noop,recordProjectUsage:noop,console: { log: noop, warn: noop }, logger: { info: noop, warn: noop, debug: noop },
@@ -1290,6 +1291,109 @@ for (const provider of ['Mistral', 'Gemini', 'Ollama', 'Moonshot', 'DeepSeek', '
   });
 }
 
+for (const model of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+  test(model + ' retries only the truncated HTML call, preserving the signed evidence', async () => {
+    const partial = claudeMessage(2);
+    const complete = claudeMessage(3);
+    partial.stop_reason = 'max_tokens';
+    for (const turn of [partial, complete]) {
+      for (const b of turn.content) if (b.type === 'tool_use') b.name = 'html_gen';
+    }
+    const mock = claudeMock([claudeMessage(1),partial,complete]);
+    const executed: string[] = [];
+    const billing: unknown[] = [];
+    const api = harness({
+      getAnthropicClient: async () => mock.client,
+      getEffectiveMaxTokens: async (_m:string,large:boolean,retry:boolean) => {
+        assert.ok(large);
+        return retry ? 65536 : 32768;
+      },
+      resolveRequestBudget: async (_m:string, opts:{requestedMaxTokens:number}) =>
+        ({inputLimit:100000,maxOutputTokens:opts.requestedMaxTokens}),
+      getToolDefinitions: async () => [...tools,{type:'function',function:{name:'html_gen'}}],
+      recordTokenUsage: (v:unknown) => billing.push(v),
+      executeTool: async (name:string, args:string) => {
+        executed.push(name + ':' + JSON.parse(args).turn);
+        return JSON.stringify(name === 'inspect' ? {success:true,data:'source'} : {
+          success:true,document:{id:1,fileType:'html',filename:'book.html',fileSize:10,downloadUrl:'/api/documents/1/download'},
+        });
+      },
+      isTerminalTool: async (name:string) => name === 'html_gen',
+      TERMINAL_TOOLS: new Set(['html_gen']),
+    });
+    await chatTurn(api,model,'Prepare a comprehensive HTML ebook with sections and architecture diagrams.');
+    assert.deepEqual(mock.requests.map(r=>r.max_tokens),[32768,32768,65536]);
+    assert.deepEqual(mock.requests[1].messages,mock.requests[2].messages);
+    assert.match(JSON.stringify(mock.requests[0].tools!.find(t=>t.name==='html_gen')),/outline/);
+    assert.deepEqual(executed,['inspect:1','html_gen:3']);
+    assert.equal(billing.length,3);
+  });
+}
+
+test('resume dispatches the saved HTML outline once without planner, research, or native replay', async () => {
+  const model = 'claude-opus-5-6';
+  const mock = claudeMock([]);
+  const request = 'Prepare a comprehensive HTML ebook with an architecture diagram.';
+  const calls: string[] = [];
+  const state = { title:'OSS', kind:'book', outline:'{"chapters":[]}', model };
+  const restore = (enabled:boolean) => harness({
+    getRequestContext: () => ({htmlRecovery:{state}}),
+    getAnthropicClient: async () => mock.client,
+    getToolDefinitions: async () => enabled ? [...tools,{type:'function',function:{name:'html_gen'}}] : tools,
+    executeTool: async (name:string,raw:string) => {
+      calls.push(name);
+      assert.deepEqual(JSON.parse(raw),{title:'OSS',content:state.outline,page_type:'book'});
+      return JSON.stringify({success:true,document:{
+        id:5, filename:'book.html', fileType:'html', fileSize:22, downloadUrl:'/api/documents/5/download',
+      }});
+    },
+    isTerminalTool: async (name:string) => name === 'html_gen',
+    TERMINAL_TOOLS: new Set(['html_gen']),
+  });
+  await chatTurn(restore(true),model,request);
+  await assert.rejects(chatTurn(restore(false),model,request),/original model and HTML generator/);
+  await assert.rejects(chatTurn(restore(true),'claude-sonnet-5-6',request),/original model and HTML generator/);
+  assert.deepEqual(calls,['html_gen']);
+  assert.equal(mock.requests.length,0);
+});
+
+test('ebook routing and delegated research exclude recursive agent calls before dispatch', async () => {
+  for (const nested of [false,true]) {
+    const mock = claudeMock([claudeMessage(1)]);
+    const prompt = nested ? 'Check government portals' : 'Prepare an HTML ebook about government portals';
+    const agent = 'agent__tpl-researcher';
+    const api = harness({
+      getAnthropicClient: async () => mock.client,
+      getRequestContext: () => nested ? {agentPath:['tpl-researcher','other']} : {},
+      getToolDefinitions: async () => ['html_gen',agent,'web_extract','inspect'].map(name => ({type:'function',function:{name}})),
+      isAgentTool: (name:string) => name.startsWith('agent__'),
+      isTerminalTool: async () => true,
+      TERMINAL_TOOLS: new Set(['inspect']),
+    });
+    await chatTurn(api,'claude-opus-5-6',prompt);
+    const names = mock.requests[0].tools?.map(t=>t.name);
+    assert.ok(names?.includes('inspect'));
+    assert.ok(!names?.includes(agent));
+    if (!nested) assert.ok(names?.includes('html_gen'));
+  }
+});
+
+test('HTML retry respects the ceiling, never retries mixed calls, and stops after one retry', async () => {
+  for (const mode of ['capped','mixed','repeated']) {
+    const failed = claudeMessage(1);
+    failed.stop_reason='max_tokens';
+    if (mode === 'mixed') failed.content.push(structuredClone(failed.content.at(-1)!));
+    const block = failed.content.at(-1)!;
+    if (block.type === 'tool_use') block.name='html_gen';
+    const mock = claudeMock([failed,failed]);
+    await assert.rejects(harness().streamAnthropicCompletion(mock.client,{
+      model:'claude-sonnet-5-6',messages:[{role:'user',content:'book'}],max_tokens:4096,
+      retryHtmlLimit:async()=>mode==='capped'?4096:8192,
+    }),/output limit/);
+    assert.equal(mock.requests.length,mode==='repeated'?2:1);
+  }
+});
+
 test('forced, scoped, mixed and grounded tool requests stay on the authorized route', async () => {
   const sent: Array<{ names: string[]; choice: unknown }> = [];
   const api = harness({
@@ -1318,4 +1422,152 @@ test('forced, scoped, mixed and grounded tool requests stay on the authorized ro
   assert.equal(sent.length, 4);
   for (const { names } of sent)
     assert.deepEqual(names, [...selectionTools.slice(1).map(t => t.function.name), 'request_clarification']);
+});
+
+test('parallel extraction reports native call IDs and individual durations, then removes the tool at its configured limit', async () => {
+  const mock = responsesMock();
+  const userMessage = 'Research public records';
+  const researchTurn = new ResearchTurn(userMessage);
+  mock.outputs[0][2].name = 'web_search';
+  const template = mock.outputs[1][2];
+  assert.ok(template.name);
+  mock.outputs[1].splice(2, 1, ...[1, 2, 3].map(i => ({
+    ...template, name: 'web_extract', call_id: 'extract_' + i, id: 'item_extract_' + i, arguments: JSON.stringify({ i }),
+  })));
+  mock.outputs.push([{ ...template, name: 'web_extract', call_id: 'extract_4', id: 'item_extract_4', arguments: '{"i":4}' }]);
+  const starts: string[] = [];
+  const ends = new Map<string, { success: boolean; duration: number }>();
+  const api = harness({
+    getRequestContext: () => ({ userMessage, researchTurn, webSearchEnabled: true }),
+    getToolDefinitions: async () => retrievalTools,
+    isModelParallelToolCapable: async () => true,
+    streamOpenAICompletion: mock.stream,
+    executeTool: async (name: string, raw: string) => {
+      if (name === 'web_search') return '{"results":[]}';
+      const { i } = JSON.parse(raw);
+      return researchTurn.extract(String(i), async () => {
+        if (i === 1) await new Promise(resolve => setTimeout(resolve, 60));
+        return JSON.stringify([{ success: true, url: 'https://example.org/' + i, content: 'text' }]);
+      }, { extractStandardLimit: 4 });
+    },
+  });
+  await api.generateResponseWithTools('system', [], '', userMessage, true, [], {
+    onToolStart: (_, __, id) => starts.push(id!),
+    onToolEnd: (_, success, duration, __, id) => { ends.set(id!, { success, duration }); },
+  }, undefined, undefined, undefined, undefined, undefined, undefined, 'gpt-6.2-sol');
+  assert.deepEqual(starts, ['call_1', 'extract_1', 'extract_2', 'extract_3', 'extract_4']);
+  assert.deepEqual([...ends.keys()], starts);
+  assert.ok(ends.get('extract_1')!.duration > ends.get('extract_2')!.duration);
+  assert.match(JSON.stringify(mock.requests[2].tools), /web_extract/);
+  assert.doesNotMatch(JSON.stringify(mock.requests[3].tools), /web_extract/);
+});
+
+test('a research-first presentation revision that returns a slide outline gets one export-only continuation', async () => {
+  const prompt = 'Research the country comparisons. Do a comprehensive research and prepare a revised presentation to be used for our proposal.';
+  const catalogue = ['web_search', 'pptx_gen'].map(name => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } }));
+  for (const deliver of [true,false]) {
+    let round = 0;
+    const executed: string[] = [];
+    const api = harness({
+      getToolDefinitions: async () => catalogue,
+      isTerminalTool: async (name: string) => name === 'pptx_gen',
+      streamOpenAICompletion: async (_: string, messages: unknown[], options: {tools: typeof catalogue;toolChoice: unknown}) => {
+        round++;
+        if (round === 2) return { content: 'Slide 1 — Proposal', totalTokens: 5 };
+        if (round === 3) {
+          assert.deepEqual(options.tools.map(t => t.function.name), ['pptx_gen']);
+          assert.deepEqual(options.toolChoice, { type: 'function', function: { name:'pptx_gen' } });
+          assert.match(JSON.stringify(messages), /existing service/);
+          if (!deliver) return {content:'Slide 1 — still prose', totalTokens: 5};
+        }
+        assert.ok(round === 1 || round === 3);
+        return {content:null,totalTokens:5,tool_calls:[{id:'c'+round,type:'function',function:{
+          name: round===1?'web_search':'pptx_gen',arguments:round===1?'{"query":"case studies"}':'{"title":"Proposal","slides":[{"type":"title","title":"Proposal"}]}',
+        }}]};
+      },
+      executeTool: async (name: string) => {
+        executed.push(name);
+        return name==='web_search' ? JSON.stringify({results:[{url:'https://example.org/service',content:'existing service'}]}) :
+          JSON.stringify({success:true,review:verifiedReview,document:{id:3,digest:verifiedReview.digest,filename:'trial.pptx',fileSize:201,downloadUrl:'/api/documents/3/download'}});
+      },
+    });
+    const result = await api.generateResponseWithTools('system', [], '', prompt, true, []);
+    assert.equal(round,3);
+    assert.deepEqual(executed,deliver ? ['web_search','pptx_gen'] : ['web_search']);
+    assert.match(result.content,deliver ? /rendering checked/ : /No PowerPoint attachment/);
+    assert.doesNotMatch(result.content,/Slide 1/);
+  }
+});
+
+test('a singular update or an unclassified tool invocation merges a one-page repair into the original deck', async () => {
+  for (const prompt of ['Update slide with country and oecd best practices.', 'Refresh the proposal']) {
+    const slides = Array.from({length:10},(_,i)=>({type:'content',title:'Topic '+i,content:'Discuss',speakerNotes:'Source: https://example.org/'+i}));
+    let calls=0;
+    const api=harness({
+      getToolDefinitions:async()=>deckTools,
+      isTerminalTool:async(name:string)=>name==='pptx_gen',
+      streamOpenAICompletion:async()=>({content:null,totalTokens:5,tool_calls:[{id:'c'+calls,type:'function',function:{name:'pptx_gen',
+        arguments:JSON.stringify({title:'Brief',slides:calls?[{type:'content',title:'Topic 4',content:'Review'}]:slides})}}]}),
+      executeTool:async(_:string,raw:string)=>{
+        calls++;
+        if(calls===1)return JSON.stringify({success:false,retryable:true,stage:'render',errorCode:'SLIDE_LAYOUT',slide:5,requestId:'ref',error:'Needs space.'});
+        const expected=structuredClone(slides);
+        expected[4].content='Review';
+        assert.deepEqual(JSON.parse(raw).slides,expected);
+        return JSON.stringify({success:true,review:verifiedReview,document:{id:3,digest:verifiedReview.digest,filename:'trial.pptx',fileSize:201,downloadUrl:'/api/documents/3/download'}});
+      },
+    });
+    const result=await api.generateResponseWithTools('system',[], '',prompt,true,[]);
+    assert.equal(calls,2);
+    assert.match(result.content,/rendering checked/);
+  }
+});
+
+for (const model of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+  test(model + ' keeps the signed research prefix unchanged across successive search calls', async () => {
+    const prompt = 'Research one stop shops for citizens and businesses in different countries for Suriname';
+    const replies = [claudeMessage(1),claudeMessage(2),claudeMessage(3,'end_turn')];
+    for (const reply of replies) {
+      reply.model = model;
+      for (const block of reply.content) if (block.type==='tool_use') block.name='web_search';
+    }
+    const mock=claudeMock(replies);
+    const api=harness({
+      getAnthropicClient:async()=>mock.client,
+      getRequestContext:()=>({userMessage:prompt,webSearchEnabled:true,researchUrls:['https://example.org/']}),
+      getToolDefinitions:async()=>retrievalTools,
+      executeTool:async()=>JSON.stringify({results:[{url:'https://example.org/research',content:'Service delivery. '.repeat(140)}]}),
+    });
+    await api.generateResponseWithTools('system',[], '',prompt,true,[],undefined,undefined,undefined,undefined,undefined,undefined,undefined,model);
+    assert.equal(mock.requests.length,3);
+    const [,prior,next]=mock.requests;
+    assert.match(JSON.stringify(prior.messages), /Service delivery/);
+    assert.deepEqual(next.messages.slice(0,prior.messages.length),prior.messages);
+    assert.deepEqual(next.tools,prior.tools);
+  });
+}
+
+test('resume accepts only authorized exports and never executes unrelated saved actions', async () => {
+  const model = 'claude-opus-5-6';
+  const mock = claudeMock([]);
+  const calls: string[] = [];
+  const run = (name: string, enabled=true) => chatTurn(harness({
+    getRequestContext: () => ({htmlRecovery:{
+      state:{kind:'artifact',model,steps:[{name,raw:'{"action":"deploy"}'}]},
+      execute:async (i:number,tool:string) => {
+        assert.equal(i,0);
+        calls.push(tool);
+        return JSON.stringify({success:true, visualizationHint:{chartType:'bar'},data:[]});
+      },
+    }}),
+    getAnthropicClient:async()=>mock.client,
+    getToolDefinitions:async()=>enabled?[...tools,{type:'function',function:{name}}]:tools,
+    isTerminalTool:async()=>true,TERMINAL_TOOLS:new Set(['chart_gen']),
+  }),model,'Create a chart of pilot volumes.');
+  await run('chart_gen');
+  for (const name of ['site_project','send_email','agent__writer','web_search'])
+    await assert.rejects(run(name),/original export tool/);
+  await assert.rejects(run('chart_gen',false),/original export tool/);
+  assert.deepEqual(calls,['chart_gen']);
+  assert.equal(mock.requests.length,0);
 });

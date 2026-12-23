@@ -184,6 +184,7 @@ export async function callOpenAIChat(
 const FIRST_CHUNK_TIMEOUT_MS = 120_000;
 
 export interface OpenAIStreamResult extends OpenAIResponsesStateCarrier {
+  refusal?: string | null;
   content: string | null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tool_calls: { id: string; type: 'function'; function: { name: string; arguments: string } }[] | undefined;
@@ -381,7 +382,7 @@ export async function streamOpenAICompletion(
         );
       }
       if (!finishReason || finishReason === 'length' || finishReason === 'content_filter') {
-        throw Object.assign(new Error(`Incomplete OpenAI chat response (${finishReason ?? 'missing finish reason'})`), { recoverable: false });
+        throw Object.assign(new Error(`Incomplete OpenAI chat response (${finishReason ?? 'missing finish reason'})`), { recoverable: false, finishReason });
       }
     } catch (error) {
       if (streamUsage) options?.onFailedUsage?.(streamUsage);
@@ -416,6 +417,7 @@ export async function streamOpenAICompletion(
 
     return {
       content: content || null,
+      ...(refusal ? {refusal} : {}),
       tool_calls,
       thinkingContent: thinkingContent || null,
       usage: streamUsage, totalTokens: streamTotalTokens,

@@ -145,6 +145,7 @@ export async function unregisterUploadedCsv(args: {
 export async function cleanupEphemeralCsvsForThread(
   threadId: string,
   deletedBy: string,
+  strict = false,
 ): Promise<number> {
   const prefix = `__thread_${threadId}_`;
   const matches = (await getAllDataCSVs()).filter((c) => c.name.startsWith(prefix));
@@ -156,5 +157,6 @@ export async function cleanupEphemeralCsvsForThread(
       console.warn(`[EphemeralCsv] Failed to delete ${m.name}:`, err);
     }
   }
+  if (strict && removed !== matches.length) throw new Error('Incomplete CSV cleanup');
   return removed;
 }

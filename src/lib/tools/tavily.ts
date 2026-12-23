@@ -1,4 +1,5 @@
-import { webAccess } from '../browser/routing';
+import { extractionDefaults, maxExtractionLimit } from './extraction-limits';
+import { webAccess, webUrl } from '../browser/routing';
 import { getRequestContext } from '../request-context';
 import { preferredHosts, rankSearchResults } from './search-ranking';
 import { getWebSearchConfig } from '../db/compat/tool-config';
@@ -23,11 +24,12 @@ import {
  * exact pre-Phase-D priority.
  */
 export async function resolveTavilyApiKey(
-  credential?: ResolvedProviderCredential
+  credential?: ResolvedProviderCredential,
+  platformConfig?: { apiKey?: string },
 ): Promise<string | null> {
   const cred = credential ?? await resolveProviderCredentialForRequest('tavily');
   if (cred.credentialId === 'platform' || cred.credentialId === 'legacy') {
-    const { config: settings } = await getWebSearchConfig();
+    const settings = platformConfig ?? (await getWebSearchConfig()).config;
     return settings.apiKey || process.env.TAVILY_API_KEY || null;
   }
   // BYOK org credential, or null when unavailable (fail closed).
@@ -79,6 +81,15 @@ export async function isTavilyConfigured(): Promise<boolean> {
   return !!(await resolveTavilyApiKey());
 }
 
+function isExtractionUrl(url: string) {
+  try {
+    webUrl(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface ExtractOptions {
   extractDepth?: 'basic' | 'advanced';
   format?: 'markdown' | 'text';
@@ -95,7 +106,11 @@ export interface ExtractOptions {
  * @param options - Optional extraction parameters
  * @returns Array of extraction results
  */
-export async function extractWebContent(urls: string[], options?: ExtractOptions): Promise<ExtractResult[]> {
+export async function extractWebContent(
+  urls: string[],
+  options?: ExtractOptions,
+  config?: Awaited<ReturnType<typeof getWebSearchConfig>>['config'],
+): Promise<ExtractResult[]> {
   // Validate input
   if (!urls || urls.length === 0) {
     return [];
@@ -110,10 +125,9 @@ export async function extractWebContent(urls: string[], options?: ExtractOptions
   const results: ExtractResult[] = [];
 
   for (const url of urls) {
-    try {
-      new URL(url);
+    if (isExtractionUrl(url)) {
       validUrls.push(url);
-    } catch {
+    } else {
       results.push({
         url,
         success: false,
@@ -127,8 +141,8 @@ export async function extractWebContent(urls: string[], options?: ExtractOptions
   }
 
   // Get API key (org-aware) and the remaining web-search settings.
-  const { config: settings } = await getWebSearchConfig();
-  const apiKey = await resolveTavilyApiKey();
+  const settings = config ?? (await getWebSearchConfig()).config;
+  const apiKey = await resolveTavilyApiKey(undefined, settings);
 
   if (!apiKey) {
     return urls.map(url => ({
@@ -175,11 +189,10 @@ export async function extractWebContent(urls: string[], options?: ExtractOptions
     // Process successful results
     if (data.results) {
       for (const result of data.results) {
-        results.push({
-          url: result.url,
-          success: true,
-          content: result.raw_content,
-        });
+        const content = result.raw_content;
+        results.push(typeof content === 'string' && content.trim()
+          ? { url: result.url, success: true, content }
+          : { url: result.url, success: false, error: 'No content extracted' });
       }
     }
 
@@ -702,6 +715,9 @@ const webSearchConfigSchema = {
     searchTurnLimit: {
       type:'number', title:'Maximum searches per chat turn', minimum:1, maximum:12, default:12,
     },
+    ...Object.fromEntries(Object.entries(extractionDefaults).map(([field, value]) => [
+      field, { type: 'number', title: field, minimum: 1, maximum: maxExtractionLimit, default: value },
+    ])),
     includeDomains: {
       type: 'array',
       title: 'Include Domains',
@@ -890,8 +906,8 @@ function validateWebSearchConfig(config: Record<string, unknown>): ValidationRes
     errors.push('defaultSearchDepth must be one of: basic, advanced, fast, ultra-fast');
   }
 
-  for (const field of ['maxResults', 'resultCeiling', 'searchTurnLimit']) {
-    const max = field === 'searchTurnLimit' ? 12 : 20;
+  for (const field of ['maxResults', 'resultCeiling', 'searchTurnLimit', ...Object.keys(extractionDefaults)]) {
+    const max = field in extractionDefaults ? maxExtractionLimit : field === 'searchTurnLimit' ? 12 : 20;
     if (config[field] !== undefined && (!Number.isInteger(config[field]) || !numInRange(config[field], 1, max))) {
       errors.push(field + ' must be an integer between 1 and ' + max);
     }
@@ -1038,6 +1054,7 @@ export const tavilyWebSearch: ToolDefinition = {
     maxResults: 3,
     resultCeiling: 6,
     searchTurnLimit: 12,
+    ...extractionDefaults,
     includeDomains: [],
     excludeDomains: [],
     cacheTTLSeconds: 3600,
@@ -1311,7 +1328,7 @@ export const tavilyWebExtract: ToolDefinition = {
     type: 'function',
     function: {
       name: 'web_extract',
-      description: 'Extract the full content of one or more web pages. Use when you need to read a specific article, page, or document at a known URL. Supports up to 5 URLs per call. Best for: reading known articles, fetching specific documents, extracting content from URLs found in search results.',
+      description: 'Extract the full content of one or more web pages. Use when you need to read a specific article, page, or document at a known URL. Batch up to 5 related URLs per call and reuse previous results. Best for: reading known articles, fetching specific documents, extracting content from URLs found in search results.',
       parameters: {
         type: 'object',
         properties: {
@@ -1360,7 +1377,14 @@ export const tavilyWebExtract: ToolDefinition = {
     if (!webAccess(ctx).search)
       return JSON.stringify({ error: 'Public extraction unavailable.', errorCode: 'SEARCH_DISABLED' });
     const turn = ctx.researchTurn;
-    const urls = [...new Set(args.urls)];
+    const urls = Array.isArray(args.urls) ? [...new Set(args.urls)] : [];
+    if (!urls.length || urls.length > 5)
+      return JSON.stringify({ error: 'Provide 1 to 5 distinct URLs per extraction.', errorCode: 'INVALID_INPUT' });
+    if (!urls.some(isExtractionUrl))
+      return JSON.stringify({ error: 'Provide a valid URL to extract.', errorCode: 'INVALID_INPUT' });
+    const { enabled, config } = await getWebSearchConfig();
+    if (!enabled)
+      return JSON.stringify({ error: 'Public extraction unavailable.', errorCode: 'SEARCH_DISABLED' });
     const query = args.full_text ? undefined : args.query;
     const options = {
       extractDepth: args.extract_depth ?? (turn && query ? ('basic' as const) : undefined),
@@ -1369,8 +1393,10 @@ export const tavilyWebExtract: ToolDefinition = {
       chunksPerSource: turn && query ? 3 : undefined,
       timeoutMs: turn ? (args.full_text ? 18000 : 9500) : undefined,
     };
-    const run = async () => JSON.stringify(await extractWebContent(urls, options));
-    return turn ? turn.extract('extract:' + searchKey(ctx, { urls, options }, [], {}), run) : run();
+    const run = async () => JSON.stringify(await extractWebContent(urls, options, config));
+    if (!turn) return run();
+    const key = searchKey(ctx, { urls: [...urls].sort(), options }, [], {});
+    return turn.extract('extract:' + key, run, config);
   },
 };
 

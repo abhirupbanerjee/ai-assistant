@@ -89,6 +89,7 @@ export function buildDiagramCanvasItem(
     title: diagram.title || 'Diagram',
     downloadUrl: '',
     mermaidCode: diagram.code,
+    diagramDirection: diagram.direction,
   };
 }
 

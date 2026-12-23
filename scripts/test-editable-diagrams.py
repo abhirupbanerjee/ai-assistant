@@ -110,6 +110,65 @@ def verify(desktop, root, name):
     print(name, 'verified edits after reopen', len(after), 'attached connectors', flush=True)
 
 
+def check_mermaid(desktop, root, name):
+    def load(file):
+        return desktop.loadComponentFromURL(
+            (root / file).as_uri(), '_blank', 0,
+            props(Hidden=True, ReadOnly=False, MacroExecutionMode=0, UpdateDocMode=0))
+
+    def chart(page):
+        return next(o.Model for o in items(page) if o.ShapeType.endswith('OLE2Shape'))
+
+    workflows = name == 'workflows'
+    changes = [(0, 'User request', 'New request', 13),
+               (1, 'Display error and terminate', 'Report error', 10)] if workflows else [
+               (0, 'Start', 'Begin', 5), (11, 'Jan 2024', 'Jan 2025', 0)]
+    doc = load(name + '.pptx')
+    before = {}
+    for i, old, new, count in changes:
+        page = doc.DrawPages[i]
+        attached = connections(page)
+        assert len(attached) == count
+        rename(page, old, new)
+        if count:
+            step = next(g for g in groups(page) if g.Name == 'Step 1')
+            y = step.Position.Y
+            before[i] = (attached, y)
+            step.Position = Point(step.Position.X, y + 90)
+    if not workflows:
+        model = chart(doc.DrawPages[9])
+        values = [list(row) for row in model.Data.Data]
+        values[0][0] += 1
+        model.Data.Data = tuple(tuple(row) for row in values)
+        model = None
+    dest = name + '-edit.pptx'
+    doc.storeToURL((root / dest).as_uri(), props(FilterName='Impress MS PowerPoint 2007 XML', Overwrite=True))
+    page = step = None
+    time.sleep(.35)
+    doc.close(True)
+    doc = load(dest)
+    for i, old, new, count in changes:
+        page = doc.DrawPages[i]
+        assert label(page, new) is not None
+        if count:
+            previous, y = before[i]
+            after = connections(page)
+            assert previous.keys() == after.keys()
+            step = next(g for g in groups(page) if g.Name == 'Step 1')
+            assert abs(step.Position.Y - y - 90) < 20
+            for pair in after:
+                if pair[0] == 'Step 1':
+                    assert abs(after[pair][0] - previous[pair][0] - 90) < 25
+        print(name, 'reopened slide', i + 1, new, count, 'attached connectors', flush=True)
+    if not workflows:
+        assert chart(doc.DrawPages[9]).Data.Data[0][0] == values[0][0]
+        print('Editable chart data round trip passed', flush=True)
+    page = step = None
+    time.sleep(.35)
+    doc.close(True)
+
+
+
 def run(root):
     pipe = 'edit' + uuid.uuid4().hex
     process = subprocess.Popen([
@@ -130,6 +189,10 @@ def run(root):
         else:
             raise RuntimeError('Impress failed to open')
         desktop = ctx.ServiceManager.createInstanceWithContext('com.sun.star.frame.Desktop', ctx)
+        if '--mermaid' in sys.argv:
+            for name in ('workflows', 'diagrams'):
+                check_mermaid(desktop, root, name)
+            return
         for name in ('sample', 'swimlane', 'graph'):
             verify(desktop, root, name)
     finally:

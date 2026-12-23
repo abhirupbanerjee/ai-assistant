@@ -18,7 +18,7 @@ import type {
 import { isSupportedMermaidType, detectMermaidType, isBareMermaidStartLine, collectBareMermaidBlock } from './mermaid';
 import { normalizeGanttConfig } from './gantt-normalizer';
 
-export function parseContent(content: string): ContentSegment[] {
+export function parseContent(content: string, allowBareDiagrams = true): ContentSegment[] {
   const segments: ContentSegment[] = [];
   const lines = content.split('\n');
   let i = 0;
@@ -67,7 +67,7 @@ export function parseContent(content: string): ContentSegment[] {
           currentMarkdown.push('```chart\n' + blockContent + '\n```');
         }
       } else if (lang === 'mermaid') {
-        const sanitized = sanitizeMermaidCode(blockContent);
+        const sanitized = sanitizeMermaidCode(blockContent.replace(/^userJourney\b/i, 'journey'));
         if (isSupportedMermaidType(sanitized)) {
           const diagramType = detectMermaidType(sanitized);
           segments.push({ type: 'mermaid', code: sanitized, diagramType });
@@ -242,11 +242,11 @@ export function parseContent(content: string): ContentSegment[] {
     }
 
     // Detect bare Mermaid blocks (not inside fences)
-    if (isBareMermaidStartLine(line)) {
+    if (allowBareDiagrams && isBareMermaidStartLine(line)) {
       flushMarkdown();
       const { block, endIndex } = collectBareMermaidBlock(lines, i);
       const rawCode = block.join('\n');
-      const sanitized = sanitizeMermaidCode(rawCode);
+      const sanitized = sanitizeMermaidCode(rawCode.replace(/^userJourney\b/i, 'journey'));
       if (isSupportedMermaidType(sanitized)) {
         const diagramType = detectMermaidType(sanitized);
         segments.push({ type: 'mermaid', code: sanitized, diagramType });

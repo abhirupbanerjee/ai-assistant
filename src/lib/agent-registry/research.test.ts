@@ -30,6 +30,8 @@ test('researcher completion requires a matching URL from this invocation, includ
   const runtime = {} as typeof import('./invoker');
   new Function('exports','require',compiled)(runtime,(id:string)=>{assert.ok(id in deps,id);return deps[id];});
   const run = (task:string) => runtime.invokeAgent({agentId:'test',task,modelOverride:'test-model'});
+  const cycle = await context.runWithContextAsync({agentPath:['test', 'another']}, () => run('retrieved'));
+  assert.match(cycle.error ?? '', /Circular agent delegation stopped/);
   const [verified, unsupported, invented] = await context.runWithContextAsync({userMessage:'avoid browser and use search tool'},
     () => Promise.all([run('retrieved'),run('KB only'),run('retrieved but invented')]));
   assert.equal(verified.response.suggestedNext.action,'complete');

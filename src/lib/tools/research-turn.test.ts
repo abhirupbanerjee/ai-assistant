@@ -6,6 +6,7 @@ import { getRequestContext, runWithContextAsync, type RequestContext } from '../
 import * as policy from '../browser/routing';
 import * as ranking from './search-ranking';
 import * as turn from './research-turn';
+import * as extraction from './extraction-limits';
 
 // Run the actual executor with deterministic network/DB adapters. Redis uses
 // cacheQuery's automatic write prefix and getCachedQuery's explicit read key.
@@ -17,6 +18,7 @@ function fixture(config: Record<string, unknown> = {}) {
     '../request-context': { getRequestContext },
     './search-ranking': ranking,
     './research-turn': turn,
+    './extraction-limits': extraction,
     '../db/compat/tool-config': {
       getWebSearchConfig: async () => ({
         enabled: true,
@@ -224,4 +226,80 @@ test('search projections include bold links and omit private metadata even on em
       ?.content,
     '{"results":[]}',
   );
+});
+
+test('extraction defaults and overrides govern parallel batches across nested calls and reset each turn', async () => {
+  for (const [userMessage, expected, field] of [
+    ['look up online', 3, 'extractQuickLimit'],
+    ['research technology', 6, 'extractStandardLimit'],
+    ['research across countries', 12, 'extractComparativeLimit'],
+  ] as const) {
+    for (const limit of [expected, 2, 14]) {
+      const { tools, requests } = fixture(limit === expected ? {} : { [field]: limit });
+      const read = async (n: number) => JSON.parse(await tools.tavilyWebExtract.execute(
+        { urls: ['https://example.org/' + n] }, { configOverride: { [field]: 50 } },
+      ));
+      await runWithContextAsync({ ...scope, userMessage }, async () => {
+        const results = await Promise.all(Array.from({ length: limit + 2 }, (_, i) =>
+          runWithContextAsync({ agentTask: 'delegated' }, () => read(i))));
+        assert.equal(results.filter(r => r.errorCode === 'EXTRACT_BUDGET').length, 2);
+        assert.equal(requests.length, limit);
+        assert.equal(getRequestContext().researchTurn?.extractionExhausted, true);
+        assert.equal((await read(0))[0].success, true);
+        assert.equal(requests.length, limit);
+      });
+      await runWithContextAsync({ ...scope, userMessage }, async () => assert.ok((await read(0))[0].success));
+      assert.equal(requests.length, limit + 1);
+    }
+  }
+});
+
+test('validate each extraction field and reject malformed batches before reserving', async () => {
+  const { tools, requests } = fixture({ extractComparativeLimit: 1 });
+  for (const field of Object.values(extraction.extractionFields)) {
+    for (const value of [0, 51, 1.1, '3', null])
+      assert.equal(tools.tavilyWebSearch.validateConfig({ [field]: value }).valid, false);
+    for (const value of [1, 50])
+      assert.equal(tools.tavilyWebSearch.validateConfig({ [field]: value }).valid, true);
+  }
+  await runWithContextAsync(scope, async () => {
+    const read = async (urls: string[]) => JSON.parse(await tools.tavilyWebExtract.execute({ urls }));
+    const urls = Array.from({ length: 6 }, (_, i) => 'https://example.org/' + i);
+    for (const invalid of [[], ['bad'], ['file:///tmp/test'], ['https://user:pass@example.org'], urls]) assert.equal((await read(invalid)).errorCode, 'INVALID_INPUT');
+    const five = urls.slice(0, 5);
+    const [first, second] = await Promise.all([read([...five, five[0]]), read([...five].reverse())]);
+    assert.deepEqual(second, first);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].payload.urls, five);
+    assert.equal((await read([urls[5]])).errorCode, 'EXTRACT_BUDGET');
+  });
+});
+
+test('failed batches release a slot with one extra attempt per turn and a single retry per key', async () => {
+  const t = new turn.ResearchTurn('look up online');
+  const ok = async () => '[{"success":true}]';
+  const fail = async () => '[{"success":false}]';
+  await t.extract('a', fail);
+  await t.extract('a', ok);
+  await t.extract('b', ok);
+  await t.extract('c', ok);
+  assert.equal(JSON.parse(await t.extract('d', ok)).errorCode, 'EXTRACT_BUDGET');
+  const failures = new turn.ResearchTurn('look up online');
+  await assert.rejects(failures.extract('a', async () => { throw Error('timeout'); }));
+  await failures.extract('a', fail);
+  assert.equal(await failures.extract('a', ok), await fail());
+  await failures.extract('b', fail);
+  await failures.extract('c', fail);
+  assert.equal(JSON.parse(await failures.extract('d', ok)).errorCode, 'EXTRACT_BUDGET');
+});
+
+test('extraction respects access restrictions before dispatch', async () => {
+  const { tools, requests } = fixture();
+  for (const extra of [{ webSearchEnabled: false }, { desktopGrant: 'share' }, { userMessage: 'Selected sources only' }]) {
+    await runWithContextAsync({ ...scope, ...extra }, async () => {
+      const result = await tools.tavilyWebExtract.execute({ urls: ['https://example.org'] });
+      assert.equal(JSON.parse(result).errorCode, 'SEARCH_DISABLED');
+    });
+  }
+  assert.equal(requests.length, 0);
 });

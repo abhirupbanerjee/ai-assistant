@@ -6,7 +6,7 @@ export function architectureIntent(request: string) {
   const clauses = request
     .toLowerCase()
     .split(
-      /[,;\n]|\band\s+(?=(?:an?\s+)?(?:excel|xlsx|word|docx|markdown|pdf)\s+(?:data|catalog|register|report|memo))/,
+      /[,;\n]|[.!?]\s+(?=(?:add|include|prepare|create|provide|show|generate|build)\b)|\band\s+(?=(?:an?\s+)?(?:excel|xlsx|word|docx|markdown|pdf)\s+(?:data|catalog|register|report|memo))/,
     );
   const views = new Set<'solution' | 'performance'>();
   for (const clause of clauses) {
@@ -35,6 +35,8 @@ export const architectureGuidance =
   'Default new solution design and architecture deliverables to pptx_gen unless the user specifies another format. Keep requested Excel catalogues separate. Preserve existing formats for edits and do not regenerate on review alone. Use a dedicated Solution architecture exhibit graph, process or swimlane slide with connected native steps, interfaces and boundaries. For performance architecture include separate Performance map and KPI tree process slides, calculation inputs, owners, comparative data and decision workflow.';
 export function architectureIssues(request: string, pages: Frame[]) {
   const required = architectureIntent(request);
+  const sourceArchitecture = !/\b(?:editable|native|attached connectors)\b/i.test(request) && pages.some(p =>
+    p.type === 'mermaid' && /^\s*(?:C4(?:Context|Container|Component|Dynamic|Deployment)|architecture-beta)\b/i.test(p.mermaid ?? ''));
   const diagrams = pages.filter(
     (p) =>
       p.exhibit?.blocks.some(
@@ -44,7 +46,7 @@ export function architectureIssues(request: string, pages: Frame[]) {
   );
   const issues: string[] = [];
   if (
-    required.includes('solution') &&
+    required.includes('solution') && !sourceArchitecture &&
     !diagrams.some(
       (p) =>
         !/performance|kpi/i.test(p.title) &&

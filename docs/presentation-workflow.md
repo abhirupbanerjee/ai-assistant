@@ -6,6 +6,22 @@
 * In Projects approve a design, link the Site and run browser verification. Choose **Create leadership pitch** or **Create operational review**. The plan uses measured results, action deadlines, ownership and workbook evidence. The refresh keeps the purpose and requires a current Site revision. This path does not call an LLM. **Prepare private demo** requests a fresh owner-authorized Site preview. The presentation contains a still image, walkthrough instructions and internal links. It works offline. Live filters and drill-downs run in the separate dashboard.
 * Enable the existing preview service using `ARTIFACT_PREVIEW_ENABLED=true` and the configured `ARTIFACT_GOTENBERG_URL` for verified output. With no converter the result stays a draft. Set `PRESENTATION_MODEL_CRITIC=false` to skip the extra outline call. Quick, Minimum and decks under three slides skip it too.
 
+## PowerPoint slide limit
+
+In **Admin → Settings → Artifacts**, set **Maximum slides per presentation** to a whole number from 5 to 100 and choose **Save slide limit**. The Presentation Generator tool reads and writes the same setting. New installations default to 100. The one-time upgrade raises previous limits of 12 and 15 to 100, leaves other saved values alone and records the change in the tool audit. Later settings survive restarts.
+
+The maximum includes the cover, closing and continuation pages. A smaller count in the request takes precedence. The limit does not change the separate image budget, provider output capacity, review timeouts or memory checks. The visual reviewer must cover all pages before sign-off. Review or rendering failures leave a draft.
+
+For a revision, the author must deliver a complete PowerPoint. A targeted correction can send one slide after an export error. The server merges it into the original deck for that turn. An outline alone cannot confirm delivery. If a preliminary reviewer flags a shortened excerpt, the exporter checks the quoted fragment against the actual PowerPoint text and notes. Unresolved source issues still require review.
+
+## When a slide does not fit
+
+With automatic layout repair enabled, `pptx_gen` first tries to fit or reflow the original content. If a specific layout still fails, the exporter can put an editable text hint on that page and keep the original detail and citations in its speaker notes. It checks the rebuilt file, marks the deck as a draft and reports the page in Chat. It can substitute up to eight authored slides per build. Direct Project exports retain their existing checks.
+
+Missing evidence references, invalid data, required visible phrases, linked agenda items and capture slides stay on the existing correction path. A text hint cannot resolve these issues. Storage and registration failures do not trigger another export.
+
+A source warning about missing citations or an incomplete URL can keep a deck in draft even if it renders correctly. If a detailed outline exceeds the review limit, the preliminary reviewer checks headlines and source presence only and cannot edit the slides. This does not establish that each claim is true.
+
 ## Composing an editable page
 
 The same [versioned schema](../src/lib/pptxgen/planning.ts) is accepted through Chat and Champ. The Projects adapter uses actual component IDs, trust boundaries and flows. Bots recognize standalone Markdown tables and lists. A bullet list stays unordered. Use the existing single-visual slide types for simpler pages.

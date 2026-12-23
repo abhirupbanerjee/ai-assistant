@@ -1,3 +1,6 @@
+import { sourceGuide, flowGuide } from '../diagram-gen/catalog';
+import { assembleLongHtml } from '../docgen/html/long-form';
+import { serverRenderAll } from '../docgen/html/server-renderer';
 import { inReviewTurn } from '../artifact-review/turn';
 /**
  * HTML Generator Tool Definition
@@ -19,6 +22,7 @@ import { getEffectiveToolConfig, type BrandingConfig } from '../db/compat/catego
 import { generateHtml, type HtmlPageType } from '../docgen/html-builder';
 import {
   getThreadContext,
+  getThreadOutputById,
   addThreadOutput,
   addWorkspaceOutput,
 } from '@/lib/db/compat';
@@ -262,7 +266,7 @@ const DEFAULT_HTML_PROMPT_LINES = [
   '  A["Start"] --> B["End"]',
   '```',
   '',
-  'Supported mermaid diagrams in this generator: flowchart/graph, sequenceDiagram, mindmap, classDiagram, stateDiagram-v2/stateDiagram, erDiagram, userJourney, gantt, gitGraph, pie, requirementDiagram, c4Context, c4Container, c4Component, c4Dynamic, c4Deployment, timeline, block-beta/block, quadrantchart/quadrant, architecture-beta/architecture, sankey, packet-beta, zenuml.',
+  'Supported mermaid diagrams in this generator:\n' + sourceGuide + '\n' + flowGuide,
 ];
 
 export const DEFAULT_HTML_PROMPT = DEFAULT_HTML_PROMPT_LINES.join('\n');
@@ -453,7 +457,7 @@ export const htmlGenTool: ToolDefinition = {
         '  A["Start"] --> B["End"]',
         '```',
         '',
-        'Supported Mermaid types in this generator: flowchart/graph, sequenceDiagram, mindmap, classDiagram, stateDiagram-v2/stateDiagram, erDiagram, userJourney, gantt, gitGraph, pie, requirementDiagram, c4Context, c4Container, c4Component, c4Dynamic, c4Deployment, timeline, block-beta/block, quadrantchart/quadrant, architecture-beta/architecture, sankey, packet-beta, zenuml.',
+        'Supported Mermaid types in this generator:\n' + sourceGuide + '\n' + flowGuide,
       ].join('\n'),
       parameters: {
         type: 'object',
@@ -565,6 +569,49 @@ export const htmlGenTool: ToolDefinition = {
       }
       const branding = mergeBrandingConfigs(htmlGenConfig.branding, categoryBranding);
 
+      const recovery = context.htmlRecovery;
+      if (context.htmlWriter) {
+        // A restart can also happen after registration but before the assistant
+        // message commits. Reuse that exact attachment without publishing again.
+        if (recovery?.state?.output_id) {
+          const output = await getThreadOutputById(recovery.state.output_id);
+          if (!output || output.thread_id !== threadId || output.file_type !== 'html' ||
+              (output.expires_at && Date.parse(output.expires_at) <= Date.now()) || !fs.existsSync(output.filepath))
+            throw Error('The saved attachment is unavailable.');
+          const {review, pageType, chartCount, diagramCount} = JSON.parse(output.generation_config || '{}');
+          return JSON.stringify({success:true, review, document: {
+            id:output.id, digest:review.digest, filename:output.filename, fileType:'html',
+            fileSize:output.file_size, fileSizeFormatted:formatFileSize(output.file_size),
+            downloadUrl:'/api/documents/' + output.id + '/download', pageType, chartCount, diagramCount,
+            expiresAt:output.expires_at,
+          }});
+        }
+        args.page_type = context.htmlWriter.kind;
+        try {
+          args.content = await assembleLongHtml(args.content, {
+            ...context.htmlWriter,
+            checkpoint: recovery ? {
+              begin: async total => (recovery.state ?? await recovery.claim({
+                kind: context.htmlWriter!.kind, model: context.browserModel!, title: args.title,
+                outline: args.content, total,
+              })).chapters,
+              append: (chapter,index) => recovery.append(chapter,index),
+            } : undefined,
+            validateDiagram: async code => {
+              const check = await serverRenderAll([], [{index: 0, code}]);
+              if (check.fallbackToClient) throw new Error('Diagram verification requires a working server browser. Please check the HTML renderer.');
+              return !!check.diagrams.get(0)?.svg;
+            },
+          });
+          if (args.content.length > MAX_CONTENT_CHARS) throw new Error('The assembled document exceeds the HTML size limit.');
+        } catch (error) {
+          const message = error instanceof Error ? error.message : '';
+          return JSON.stringify({success:false, errorCode:'HTML_INCOMPLETE',
+            error: /^(Chapter |The (HTML outline|outline omitted|assembled document)|Diagram verification|HTML content|The model declined)/.test(message)
+              ? message : 'The chapter writer stopped before completion. Check model availability and retry the document.'});
+        }
+      }
+
       // Determine page type
       const requestedPageType = args.page_type || htmlGenConfig.defaultPageType;
       const explicitPageType = mapPageType(requestedPageType);
@@ -584,7 +631,7 @@ export const htmlGenTool: ToolDefinition = {
           }),
         },
         pageType: explicitPageType,
-      }));
+      }, !!context.htmlWriter));
 
       // Check file size limit
       const fileSizeMB = htmlResult.buffer.length / (1024 * 1024);

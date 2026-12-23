@@ -27,7 +27,7 @@ export default function Views({design}:{design:Design}){
       <button key={k} disabled={k==='Field lineage'?!design.fields.length:!design.components.length||k==='C4 containers'&&design.components.length>8}
         className={mode===k?primary:button} aria-pressed={mode===k} onClick={()=>set(mode===k?'':k)}>{k}</button>)}</div>
     {design.components.length>8 && <p>Use up to eight components for the C4 view.</p>}
-    {mode && <div className="h-96 overflow-auto [&_.max-w-full]:w-full [&_svg[id]]:!max-w-none [&_svg[id]]:!min-w-[720px]"><Suspense fallback="Preparing diagram…"><Diagram key={mode} artifact={{
+    {mode && <div className="h-96 overflow-auto"><Suspense fallback="Preparing diagram…"><Diagram key={mode} artifact={{
       artifactId:'design',artifactType:'diagram',title:mode,downloadUrl:'',mermaidCode:model(design,mode)}}/></Suspense></div>}
   </section>;
 }

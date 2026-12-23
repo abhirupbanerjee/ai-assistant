@@ -167,23 +167,25 @@ export async function strictChatGate(request: NextRequest, body: Record<string, 
           for (const id of notion.contract.readResources) {
             await assertLive();
             assertReadResource(notion.contract, id);
-            send({ type: 'tool_start', name: 'notion_scoped_read', displayName: 'Read approved Notion page' });
+            const callId = randomUUID();
+            send({ type: 'tool_start', callId, name: 'notion_scoped_read', displayName: 'Read approved Notion page' });
             try {
               const page = await services.readExplicitNotionPage(handle, entry, id, async resourceId => { await assertLive(); assertReadResource(notion.contract, resourceId); }, request.signal);
               await record({ version: 1, turnId, scope: notion.contract.scope, provider: 'notion',
                 transport: 'notion_mcp', resourceId: id, contentHash: page.contentHash, fetchedAt: new Date().toISOString(),
                 location: page.location, coverage: page.partial ? 'partial' : 'body', excerpt: page.body });
-              send({ type: 'tool_end', name: 'notion_scoped_read', success: true });
+              send({ type: 'tool_end', callId, name: 'notion_scoped_read', success: true });
             } catch (e) {
               await assertLive(); // Revocation is fatal, never treated as just a partial page failure.
-              send({ type: 'tool_end', name: 'notion_scoped_read', success: false, error: failure('notion', e) });
+              send({ type: 'tool_end', callId, name: 'notion_scoped_read', success: false, error: failure('notion', e) });
             }
           }
         }, request.signal);
         for (const binding of drives) {
           for (const id of binding.resourceIds) {
             await assertLive();
-            send({ type: 'tool_start', name: `${binding.provider}_scoped_read`, displayName: `Read approved ${providerNames[binding.provider]} file` });
+            const callId = randomUUID();
+            send({ type: 'tool_start', callId, name: `${binding.provider}_scoped_read`, displayName: `Read approved ${providerNames[binding.provider]} file` });
             try {
               const accessToken = await services.getDriveBindingToken(p, binding);
               const page = await services.readDriveFile({ provider: binding.provider, resourceId: id, accessToken, maxBytes: 240_000 - bytes,
@@ -192,10 +194,10 @@ export async function strictChatGate(request: NextRequest, body: Record<string, 
               await record({ version: 1, turnId, provider: binding.provider, transport: 'rest', resourceId: id,
                 scope: { kind: 'drive', ...p, categoryId: binding.categoryId, bindingId: binding.id, grantRevision: binding.revision, accountFingerprint: binding.accountFingerprint },
                 contentHash: connectorDigest(page.text), fetchedAt: new Date().toISOString(), location: page.url, coverage: 'body', excerpt: page.text });
-              send({ type: 'tool_end', name: `${binding.provider}_scoped_read`, success: true });
+              send({ type: 'tool_end', callId, name: `${binding.provider}_scoped_read`, success: true });
             } catch (e) {
               await assertLive();
-              send({ type: 'tool_end', name: `${binding.provider}_scoped_read`, success: false, error: failure(binding.provider, e) });
+              send({ type: 'tool_end', callId, name: `${binding.provider}_scoped_read`, success: false, error: failure(binding.provider, e) });
             }
           }
         }

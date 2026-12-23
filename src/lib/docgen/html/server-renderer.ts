@@ -9,7 +9,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ChartBlockConfig } from './types';
-import { escapeHtml } from './markdown/escape';
+import { drawingScript } from '../../diagram-gen/drawing';
 import { mermaidInitConfigJson } from '@/lib/diagram-gen/mermaid-config';
 
 // ============ Types ============
@@ -118,6 +118,40 @@ function getMermaidBundle(): string {
     ?? '';
 }
 
+// Load the bundled renderer once per document. The only interpolated values
+// below are application code and the static theme. Pass source as data.
+export async function openDiagramPage() {
+  const browser = await getBrowser();
+  const bundle = getMermaidBundle();
+  if (!browser || !bundle) throw Error('The local diagram renderer is unavailable.');
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, offline: true });
+  try {
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<!doctype html><style>body{margin:0;background:white}svg,svg *{transition:none!important}</style>');
+    await page.addScriptTag({ content: bundle });
+    await page.evaluate(`mermaid.initialize(${mermaidInitConfigJson()});
+      window.prepareDrawing = ${drawingScript()};`);
+    return page;
+  } catch (e) {
+    await page.close();
+    throw e;
+  }
+}
+
+export async function drawOnPage(page: import('playwright').Page, code: string, id: string) {
+  if (code.length > 100000 || /%%\s*\{|^\s*---|^\s*click\b/im.test(code))
+    throw Error('Check diagram size and remove directives, frontmatter and click actions.');
+  return page.evaluate(async ({ id, code }) => {
+    const engine = window as unknown as {
+      mermaid: { render(id: string, code: string): Promise<{ svg: string }> };
+      prepareDrawing(svg: string, code: string): { svg: string; width: number; height: number };
+    };
+    document.body.replaceChildren();
+    const { svg } = await engine.mermaid.render(id, code);
+    return engine.prepareDrawing(svg, code);
+  }, { id, code });
+}
+
 // ============ Standalone Mermaid → SVG (Phase 3 internal endpoint) ============
 
 /**
@@ -149,7 +183,7 @@ export async function renderMermaidToSvg(code: string): Promise<string | null> {
 <div class="mermaid" id="mermaid-target"></div>
 <script>
 (function(){
-  mermaid.initialize(${mermaidInitConfigJson()});
+  mermaid.initialize({ ...${mermaidInitConfigJson()}, gantt: {useWidth: 720}, securityLevel: "strict" });
   window.__mermaidCheck = function() {
     var el = document.getElementById('mermaid-target');
     return el && el.querySelector('svg') !== null;
@@ -422,16 +456,14 @@ export async function serverRenderAll(
 
   const chartJsBundle = getChartJsBundle();
   const datalabelsBundle = getChartJsDatalabelsBundle();
-  const mermaidBundle = getMermaidBundle();
+
 
   let page: import('playwright').Page | null = null;
 
   try {
-    page = await browser.newPage();
-    await page.setViewportSize({ width: 1200, height: 800 });
-
     // ---- Render Charts ----
     if (chartConfigs.length > 0 && chartJsBundle) {
+      page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
       for (const { index, config } of chartConfigs) {
         try {
           const chartConfig = buildChartConfigWithLabels(config);
@@ -486,93 +518,15 @@ ${datalabelsBundle ? `<script>${datalabelsBundle}</script>` : ''}
     }
 
     // ---- Render Mermaid Diagrams ----
-    if (diagramCodes.length > 0 && mermaidBundle) {
+    if (diagramCodes.length) {
+      await page?.close();
+      page = await openDiagramPage();
       for (const { index, code } of diagramCodes) {
         try {
-          // NOTE: mermaid reads textContent of the .mermaid div, so we must NOT
-          // use escapeHtml() here — HTML entities like &lt; would be passed
-          // literally to the mermaid parser and cause syntax errors.
-          // Instead we set the div's textContent via page.evaluate() after load.
-          const html = `<!DOCTYPE html><html><head>
-<script>${mermaidBundle}</script>
-<style>body{margin:0;padding:20px;font-family:system-ui,sans-serif;} .mermaid{display:flex;justify-content:center;}</style>
-</head><body>
-<div class="mermaid" id="mermaid-target"></div>
-<script>
-(function(){
-  mermaid.initialize(${mermaidInitConfigJson()});
-  window.__mermaidCheck = function() {
-    var el = document.getElementById('mermaid-target');
-    return el && el.querySelector('svg') !== null;
-  };
-})();
-</script>
-</body></html>`;
-
-          await page.setContent(html, { waitUntil: 'load' });
-
-          // Inject the raw mermaid source via textContent (safe: no HTML parsing)
-          // then trigger mermaid.run() so it processes the div
-          await page.evaluate((src) => {
-            const el = document.getElementById('mermaid-target');
-            if (el) el.textContent = src;
-          }, code);
-
-          // Trigger mermaid to render the now-populated div
-          await page.evaluate(async () => {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const mmd = (globalThis as any).mermaid;
-            if (mmd?.run) {
-              await mmd.run({ nodes: [document.getElementById('mermaid-target')!] });
-            } else if (mmd?.init) {
-              await mmd.init(undefined, '#mermaid-target');
-            }
-          });
-
-          // Wait for mermaid to render (up to 15s)
-          try {
-            await page.waitForFunction('window.__mermaidCheck()', { timeout: 15000 });
-          } catch {
-            // Mermaid might have rendered but our check failed; try to get SVG anyway
-          }
-
-          // Extract the SVG
-          const svgHtml = await page.evaluate(() => {
-            const el = document.getElementById('mermaid-target');
-            const svg = el?.querySelector('svg');
-            return svg ? svg.outerHTML : null;
-          });
-
-          if (svgHtml) {
-            result.diagrams.set(index, {
-              svg: svgHtml,
-              source: code,
-            });
-          } else {
-            // Try mermaid.render() API directly
-            const svgFromRender = await page.evaluate(async (src) => {
-              try {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const mmd = (globalThis as any).mermaid;
-                if (!mmd) return null;
-                const id = 'mermaid-svg-' + Date.now();
-                const { svg } = await mmd.render(id, src);
-                return svg;
-              } catch { return null; }
-            }, code);
-
-            if (svgFromRender) {
-              result.diagrams.set(index, {
-                svg: svgFromRender,
-                source: code,
-              });
-            } else {
-              console.warn(`[ServerRenderer] Diagram ${index} render produced no SVG`);
-            }
-          }
-        } catch (err) {
-          console.warn(`[ServerRenderer] Diagram ${index} render failed:`, (err as Error).message);
-          // Leave this diagram for client-side fallback
+          const { svg } = await drawOnPage(page, code, 'doc-diagram-' + index);
+          result.diagrams.set(index, { svg, source: code });
+        } catch {
+          console.warn('[ServerRenderer] Could not render diagram', index);
         }
       }
     }

@@ -32,13 +32,6 @@ export function removeTrailingSemicolons(code: string): string {
 }
 
 /**
- * Replace standalone & with "and" to avoid Mermaid parsing issues.
- */
-export function replaceAmpersands(code: string): string {
-  return code.replace(/\s&\s/g, ' and ');
-}
-
-/**
  * Strip markdown fences (```mermaid, ```) from code.
  */
 export function stripMarkdownFences(code: string): string {
@@ -73,9 +66,10 @@ export function fixSingleArrow(code: string): string {
  * Escape < > inside node labels [...] and {...} to prevent parser confusion.
  */
 export function escapeAngleBracketsInLabels(code: string): string {
-  return code
-    .replace(/\[([^\]]*)\]/g, (_, c) => `[${c.replace(/</g, '&lt;').replace(/>/g, '&gt;')}]`)
-    .replace(/\{([^}]*)\}/g, (_, c) => `{${c.replace(/</g, '&lt;').replace(/>/g, '&gt;')}}`);
+  // Keep explicit line breaks and existing entities through repeated passes.
+  return code.replace(/"[^"\n]*"|\[[^\]]*\]|\{[^}]*\}/g, label =>
+    label.replace(/<br\s*\/?>|[<>]/gi, token =>
+      token === '<' ? '&lt;' : token === '>' ? '&gt;' : '<br/>'));
 }
 
 /**
@@ -84,22 +78,6 @@ export function escapeAngleBracketsInLabels(code: string): string {
  */
 export function fixUrlPathLabels(code: string): string {
   return code.replace(/\[\/([^\]"]*)\]/g, '["/\$1"]');
-}
-
-/**
- * Remove <br> and <br/> tags from flowchart labels.
- */
-export function removeBrTags(code: string): string {
-  return code.replace(/<br\s*\/?>/gi, ' ');
-}
-
-/**
- * Replace & with "and" inside flowchart [...] and {...} labels.
- */
-export function fixAmpersandInFlowchartLabels(code: string): string {
-  return code
-    .replace(/\[([^\]]*?)&([^\]]*?)\]/g, '[$1 and $2]')
-    .replace(/\{([^}]*?)&([^}]*?)\}/g, '{$1 and $2}');
 }
 
 // ===== Mindmap Fixes =====
@@ -133,12 +111,6 @@ export function sanitizeMindmapCode(code: string): string {
       let innerText = rootMatch[2];
       innerText = innerText.replace(/\(([^)]+)\)/g, '- $1');
       sanitized = `${indent}root((${innerText}))`;
-    }
-
-    // For non-root lines, escape problematic characters
-    if (!sanitized.includes('root((')) {
-      sanitized = sanitized.replace(/\s&\s/g, ' and ');
-      sanitized = sanitized.replace(/&/g, ' and ');
     }
 
     // Remove any trailing content after )) on root line
@@ -407,19 +379,15 @@ export function sanitizeMermaidCode(code: string): string {
   // 1. Strip markdown fences
   sanitized = stripMarkdownFences(sanitized);
 
-  // 2. Normalize Unicode (must be early — affects all regex)
-  sanitized = normalizeUnicode(sanitized);
-
-  // 3. Remove trailing semicolons
+  // Preserve the exact content of quoted labels, including arrows and dashes.
+  sanitized = sanitized.replace(/"[^"\n]*"|[^"\n]+/g, part =>
+    part.startsWith('"') ? part : normalizeUnicode(part));
   sanitized = removeTrailingSemicolons(sanitized);
 
-  // 4. Replace standalone ampersands
-  sanitized = replaceAmpersands(sanitized);
-
-  // 5. Auto-upgrade stateDiagram (v1) → stateDiagram-v2
+  // Auto-upgrade stateDiagram (v1) → stateDiagram-v2
   sanitized = upgradeStateDiagram(sanitized);
 
-  // 6. Type-specific fixes
+  // Type-specific fixes
   // Mermaid v11.16.0 supports two config prefixes that precede the diagram
   // keyword: the `%%{init: {...}}%%` directive and the `--- config: ... ---`
   // frontmatter block. Type detection must skip these so flowchart/ELK
@@ -433,10 +401,9 @@ export function sanitizeMermaidCode(code: string): string {
   // --- Flowchart / Graph ---
   if (firstLine.startsWith('flowchart') || firstLine.startsWith('graph')) {
     sanitized = stripInvalidTitleDirectives(sanitized);
-    sanitized = removeBrTags(sanitized);
-    sanitized = fixAmpersandInFlowchartLabels(sanitized);
     sanitized = fixUrlPathLabels(sanitized);
-    sanitized = fixSingleArrow(sanitized);
+    sanitized = sanitized.replace(/"[^"\n]*"|[^"\n]+/g, part =>
+      part.startsWith('"') ? part : fixSingleArrow(part));
     sanitized = escapeAngleBracketsInLabels(sanitized);
   }
 

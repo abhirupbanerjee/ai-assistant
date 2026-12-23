@@ -7,7 +7,7 @@ import { usePhoneChat } from '@/components/mobile/PhoneChat';
 import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
 import Portal from '@/components/ui/Portal';
 import { Plus, Lightbulb, ArrowUp, SlidersHorizontal, Loader2, Square, Bot, Globe, Paperclip, Brain, BookOpen, MessageSquareQuote } from 'lucide-react';
-import BrowserControls from './BrowserControls';
+import BrowserControls, { useDesktopShare } from './BrowserControls';
 import VoiceInput from './VoiceInput';
 import PlusMenu from './PlusMenu';
 import FileUpload from './FileUpload';
@@ -266,9 +266,12 @@ const MessageInput = memo(function MessageInput({
   const compact = canFold && (isStreaming ? !showStreamTools : !isFocused && !message && !currentUploads.length);
   const inputState = desktop ? (options || pinned ? 'expanded' : 'compact') : compact ? 'compact' : adaptiveState === 'focused-write' ? 'focused-write' : 'expanded';
 
+  const sharing = useDesktopShare(threadId, preferences.desktopGrant);
+  const shareLabel = preferences.desktopGrant && sharing.label + ' · Public search paused';
+  const waitingForShare = !!preferences.desktopGrant && sharing.current?.phase !== 'active';
   const webSearchRestriction = preferences.sourcePolicy?.mode === 'selected'
     ? 'Selected sources only. Switch to automatic sources to enable web search.'
-    : preferences.desktopGrant ? 'Public search is paused while a Desktop tab is shared.' : undefined;
+    : preferences.desktopGrant ? 'Disconnect Desktop sharing to resume public search.' : undefined;
   const showWebSearch = preferences.webSearchEnabled && !webSearchRestriction;
 
   // Compute active feature badges for ChipSheet collapsed pill
@@ -343,7 +346,7 @@ const MessageInput = memo(function MessageInput({
     return () => observer.disconnect();
   }, [message, isMobile, welcome, compact]);
 
-  const isSubmitDisabled = disabled || isStreaming || !modelReady;
+  const isSubmitDisabled = disabled || isStreaming || !modelReady || waitingForShare;
 
   // Preference change handlers
   const handleWebSearchToggle = useCallback((enabled: boolean) => {
@@ -680,7 +683,7 @@ const MessageInput = memo(function MessageInput({
             {preferences.sourcePolicy?.mode === 'selected'
               ? 'Selected sources only · Web search off'
               : preferences.desktopGrant
-                ? 'Tab sharing active · Public search paused'
+                ? shareLabel
                 : preferences.webSearchEnabled ? 'Web search · Tavily' : 'Web search off'}
             {showWebSearch && preferences.browserMode && preferences.browserMode !== 'auto' &&
               ' · Interactive browser ' + preferences.browserMode}
@@ -716,7 +719,7 @@ const MessageInput = memo(function MessageInput({
           <summary className="w-fit cursor-pointer py-2 text-sm font-medium text-slate-600 hover:text-blue-700">Tools &amp; sources</summary>
           <div className="mt-2 max-h-[32dvh] space-y-2 overflow-y-auto rounded-xl bg-slate-50 p-2">
             {sourceControls}
-            <BrowserControls onOpen={onOpenBrowser} key={threadId ?? 'new'} threadId={threadId} disabled={!!disabled}
+            <BrowserControls sharing={sharing} onOpen={onOpenBrowser} key={threadId ?? 'new'} threadId={threadId} disabled={!!disabled}
               preferences={preferences} change={onPreferencesChange} />
           </div>
         </details>
@@ -739,7 +742,7 @@ const MessageInput = memo(function MessageInput({
           (preferences.browserMode && preferences.browserMode!=='auto') || (preferences.effortMode && preferences.effortMode!=='auto')) &&
           <button type="button" onClick={()=>setOptions(true)} className="rounded-lg bg-slate-100 px-2 py-1.5 text-left text-slate-800">
             {[
-              preferences.desktopGrant && 'Tab sharing active · Public search paused',
+              shareLabel,
               requireSources && (preferences.sourcePolicy?.mode==='selected' ? 'Selected sources only · Web search off' : 'Check sources'),
               !requireSources && !preferences.webSearchEnabled && 'Web search off',
               preferences.browserMode && preferences.browserMode!=='auto' && 'Interactive browser '+preferences.browserMode,
@@ -769,7 +772,7 @@ const MessageInput = memo(function MessageInput({
           {categoryName && <button className="max-w-full truncate rounded-full bg-blue-50 px-3 py-2 text-blue-800" onClick={()=>setOptions(true)}>{categoryName}</button>}
           {(requireSources || preferences.desktopGrant || !modelReady || mode==='autonomous' || !preferences.webSearchEnabled) &&
             <button className="rounded-lg bg-slate-100 px-2 py-2 text-left text-slate-800" onClick={()=>setOptions(true)}>
-              {preferences.desktopGrant && 'Tab sharing active · '}
+              {shareLabel && shareLabel + ' · '}
               {requireSources && (preferences.sourcePolicy?.mode==='selected' ? 'Selected sources only · ' : 'Check sources · ')}
               {!modelReady && 'Check model · '}
               {mode==='autonomous' && 'Advanced mode · '}
@@ -1018,7 +1021,7 @@ const MessageInput = memo(function MessageInput({
                 onMouseLeave={(e) => {
                   e.currentTarget.style.backgroundColor = 'var(--accent-color)';
                 }}
-                title="Send message"
+                title={waitingForShare ? 'Approve the tab or disconnect to send' : 'Send message'}
                 aria-label="Send message"
               >
                 <ArrowUp size={18} strokeWidth={2.5} />

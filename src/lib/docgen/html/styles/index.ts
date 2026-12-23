@@ -87,12 +87,31 @@ export function buildCss(branding: BrandingConfig, pageType: HtmlPageType): stri
     /* Dashboard grid */
     .dashboard-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px; }
 
-    /* Diagram cards */
-    .diagram-card {
-      background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 10px;
-      padding: 20px; margin: 16px 0; overflow-x: auto;
+    .diagram-card, .diagram-viewer {
+      box-sizing:border-box; min-width:0; max-width:100%; width:100%; color:#172f43; background:white;
     }
-    .diagram-card .mermaid { display: flex; justify-content: center; }
+    .diagram-card {border:1px solid #dbe4eb; border-radius:10px; padding:clamp(5px,1vw,14px); margin:16px 0;}
+    .diagram-actions { display:flex; flex-wrap:wrap; align-items:center; gap:2px; margin-bottom:6px; }
+    .diagram-actions button {
+      border:0; background:white; color:#264762; cursor:pointer; border-radius:6px;
+      font:500 14px system-ui; min-width:44px; min-height:44px; padding:5px 8px;
+    }
+    .diagram-actions button:hover,.diagram-actions button:focus-visible {background:#edf4fa}
+    .diagram-options {position:relative;margin-left:auto}
+    .diagram-options summary {list-style:none;display:grid;place-items:center;cursor:pointer;min-height:44px;min-width:44px}
+    .diagram-options div {position:absolute;z-index:2;right:0;display:grid;background:white;border:1px solid #dbe4eb;border-radius:9px;min-width:145px;box-shadow:0 3px 10px #12263820}
+    .diagram-actions button[hidden] {display:none}
+    .diagram-svg-container {overflow:auto; max-height:min(68vh,650px); cursor:grab; user-select:none; }
+    .diagram-svg-container:active {cursor:grabbing}
+    .diagram-source summary {padding:12px 4px; min-height:44px; box-sizing:border-box}
+    .diagram-dialog {padding:10px; width:96vw; max-width:96vw; max-height:96vh; border:none; border-radius:12px;}
+    .diagram-dialog::backdrop {background:#122638aa}
+    .diagram-dialog .diagram-svg-container {max-height:calc(90vh - 108px)}
+    @media print {
+      .diagram-actions,.diagram-source {display:none}
+      .diagram-svg-container {max-height:none;overflow:visible!important}
+      .diagram-svg-container > svg {max-width:100%!important; height:auto!important}
+    }
 
     /* Search highlight */
     .search-highlight { background: #fef08a; border-radius: 2px; }

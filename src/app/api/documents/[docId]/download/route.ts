@@ -72,7 +72,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const contentType = getContentType(fileType);
 
     // Use inline disposition for HTML and audio; attachment for downloads
-    const disposition = (fileType === 'mp3' || fileType === 'html') ? 'inline' : 'attachment';
+    const disposition = (fileType === 'mp3' || fileType === 'wav' || fileType === 'html') ? 'inline' : 'attachment';
 
     // Create response with file
     const response = new NextResponse(fileBuffer, {
@@ -108,6 +108,7 @@ function getContentType(fileType: string): string {
     html: 'text/html; charset=utf-8',
     zip: 'application/zip',
     image: 'image/webp', // Generated images are stored as WebP
+    wav: 'audio/wav',
     mp3: 'audio/mpeg', // Generated podcasts
   };
 

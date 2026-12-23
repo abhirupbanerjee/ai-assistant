@@ -1,7 +1,8 @@
 'use client';
 
 import React, { Suspense, lazy, useRef, useState } from 'react';
-import { Copy, Check, ExternalLink, Maximize2 } from 'lucide-react';
+import { Copy, Check, ExternalLink } from 'lucide-react';
+import { diagramTitle } from '@/lib/diagram-gen/chat';
 import type { Components } from 'react-markdown';
 import type { ArtifactCanvasItem } from '@/types';
 
@@ -234,150 +235,31 @@ const BaseMarkdownComponents: Partial<Components> = {
   },
 };
 
-/**
- * Code block component with Mermaid support
- * Detects mermaid code blocks and renders them as diagrams
- */
-const CodeWithMermaid: Components['code'] = ({ children, className }) => {
-  const isInline = !className;
-  const language = parseLanguage(className);
-  const codeContent = getTextContent(children);
+export const DiagramContext = React.createContext<((code: string) => React.ReactNode) | null>(null);
 
-  // Only render as Mermaid if explicitly tagged with ```mermaid
-  // Auto-detection removed to prevent false positives on admin/other pages
-  const isMermaid = language === 'mermaid';
-
-  if (isMermaid) {
-    return (
-      <Suspense
-        fallback={
-          <div className="bg-gray-50 rounded-lg border border-gray-200 p-4 my-3">
-            <div className="flex items-center gap-2 text-gray-500">
-              <div className="w-4 h-4 border-2 border-gray-300 border-t-blue-500 rounded-full animate-spin" />
-              <span className="text-sm">Loading diagram...</span>
-            </div>
-          </div>
-        }
-      >
-        <MermaidDiagram code={codeContent} />
-      </Suspense>
-    );
-  }
-
-  if (isInline) {
-    return (
-      <code className="px-1.5 py-0.5 rounded font-mono text-xs sm:text-sm">
-        {children}
-      </code>
-    );
-  }
-
-  return (
-    <code className="text-gray-800 font-mono text-xs sm:text-sm">
-      {children}
-    </code>
+function InlineDiagram({code, onOpenCanvas}: {code: string; onOpenCanvas?: (item: ArtifactCanvasItem) => void}) {
+  const render = React.useContext(DiagramContext);
+  const id = React.useId();
+  const title = diagramTitle(code);
+  return render?.(code) ?? (
+    <Suspense fallback={<div role="status">Loading diagram…</div>}>
+      <MermaidDiagram code={code} title={title} onOpenCanvas={onOpenCanvas ? () => onOpenCanvas({
+        artifactId: `inline-diagram-${id}`, artifactType: 'diagram', title, downloadUrl: '', mermaidCode: code,
+      }) : undefined}/>
+    </Suspense>
   );
-};
+}
 
-/**
- * Code block component with Mermaid support AND a copy button for Mermaid source.
- * Only used in the main chat assistant responses (via MarkdownComponentsWithCodeCopy).
- * For non-Mermaid blocks, delegates to the standard CodeWithMermaid behavior.
- */
-const CodeWithMermaidAndCopy: React.FC<{
-  children: React.ReactNode;
+function CodeWithMermaid({children, className, onOpenCanvas}: {
+  children?: React.ReactNode;
   className?: string;
   onOpenCanvas?: (item: ArtifactCanvasItem) => void;
-}> = ({ children, className, onOpenCanvas }) => {
-  const [copied, setCopied] = useState(false);
-  const isInline = !className;
-  const language = parseLanguage(className);
-  const codeContent = getTextContent(children);
-  const isMermaid = language === 'mermaid';
-
-  if (isMermaid) {
-    const handleCopy = async () => {
-      try {
-        await navigator.clipboard.writeText(codeContent);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      } catch (err) {
-        console.error('Failed to copy Mermaid source:', err);
-      }
-    };
-
-    const handleOpen = () => {
-      if (!onOpenCanvas) return;
-      const titleMatch = codeContent.match(/^\s*title\s+(.+)$/m);
-      const title = titleMatch?.[1]?.trim() || 'Diagram';
-      const item: ArtifactCanvasItem = {
-        artifactId: `inline-diagram-${codeContent.length}-${Date.now()}`,
-        artifactType: 'diagram',
-        title,
-        downloadUrl: '',
-        mermaidCode: codeContent,
-      };
-      onOpenCanvas(item);
-    };
-
-    return (
-      <div className="relative group/mermaid my-3">
-        <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
-          {onOpenCanvas && (
-            <button
-              onClick={handleOpen}
-              className="p-1.5 rounded-md bg-gray-200/80 hover:bg-gray-300 text-gray-500 hover:text-gray-700 transition-colors opacity-0 group-hover/mermaid:opacity-100 focus:opacity-100"
-              title="Open in canvas"
-              aria-label="Open in canvas"
-              type="button"
-            >
-              <Maximize2 size={14} />
-            </button>
-          )}
-          <button
-            onClick={handleCopy}
-            className="p-1.5 rounded-md bg-gray-200/80 hover:bg-gray-300 text-gray-500 hover:text-gray-700 transition-colors opacity-0 group-hover/mermaid:opacity-100 focus:opacity-100"
-            title={copied ? 'Copied' : 'Copy source'}
-            aria-label={copied ? 'Copied' : 'Copy source'}
-            type="button"
-          >
-            {copied ? (
-              <Check size={14} className="text-green-600" />
-            ) : (
-              <Copy size={14} />
-            )}
-          </button>
-        </div>
-        <Suspense
-          fallback={
-            <div className="bg-gray-50 rounded-lg border border-gray-200 p-4 my-3">
-              <div className="flex items-center gap-2 text-gray-500">
-                <div className="w-4 h-4 border-2 border-gray-300 border-t-blue-500 rounded-full animate-spin" />
-                <span className="text-sm">Loading diagram...</span>
-              </div>
-            </div>
-          }
-        >
-          <MermaidDiagram code={codeContent} />
-        </Suspense>
-      </div>
-    );
+}) {
+  if (parseLanguage(className)?.toLowerCase() === 'mermaid') {
+    return <InlineDiagram code={getTextContent(children).replace(/\n$/, '')} onOpenCanvas={onOpenCanvas}/>;
   }
-
-  if (isInline) {
-    return (
-      <code className="px-1.5 py-0.5 rounded font-mono text-xs sm:text-sm">
-        {children}
-      </code>
-    );
-  }
-
-  return (
-    <code className="text-gray-800 font-mono text-xs sm:text-sm">
-      {children}
-    </code>
-  );
-};
+  return <code className={className ? 'text-gray-800 font-mono text-xs sm:text-sm' : 'px-1.5 py-0.5 rounded font-mono text-xs sm:text-sm'}>{children}</code>;
+}
 
 /**
  * Standard code block component (no Mermaid support - for embed mode)
@@ -404,9 +286,12 @@ const CodeWithoutMermaid: Components['code'] = ({ children, className }) => {
  * Markdown components WITH Mermaid diagram support
  * Use this for: Main Chat, Standalone Workspace
  */
+const PlainPre = BaseMarkdownComponents.pre!;
 export const MarkdownComponents: Components = {
   ...BaseMarkdownComponents,
   code: CodeWithMermaid,
+  pre: props => extractCodeLanguage(props.children)?.toLowerCase() === 'mermaid'
+    ? <>{props.children}</> : <PlainPre {...props}/>,
 } as Components;
 
 /**
@@ -444,33 +329,8 @@ function extractCodeLanguage(children: React.ReactNode): string | null {
 const CopyablePre: Components['pre'] = ({ children }) => {
   const [copied, setCopied] = useState(false);
 
-  // Detect if this is a Mermaid block — the code renderer replaces those with
-  // a <div class="group/mermaid"> containing <Suspense>/<MermaidDiagram>,
-  // so the child won't be a plain <code>. We check for a <div> with the
-  // group/mermaid class, or a <code> with language-mermaid class (legacy).
-  const isMermaidBlock = React.Children.toArray(children).some((child) => {
-    if (!React.isValidElement(child)) return false;
-    const props = child.props as Record<string, unknown>;
-    // CodeWithMermaidAndCopy returns a <div className="relative group/mermaid ...">
-    if (
-      child.type === 'div' &&
-      typeof props.className === 'string' &&
-      props.className.includes('group/mermaid')
-    ) {
-      return true;
-    }
-    // Legacy: CodeWithMermaid returns <Suspense> wrapped in <pre> by react-markdown
-    if (
-      child.type === 'code' &&
-      typeof props.className === 'string' &&
-      props.className.includes('language-mermaid')
-    ) {
-      return true;
-    }
-    return false;
-  });
-
   const language = extractCodeLanguage(children);
+  const isMermaidBlock = language?.toLowerCase() === 'mermaid';
 
   const handleCopy = async () => {
     const rawText = getTextContent(children);
@@ -648,12 +508,12 @@ export function getMarkdownComponentsWithCodeCopy(options?: {
   onOpenCanvas?: (item: ArtifactCanvasItem) => void;
 }): Components {
   const CodeWithOpen: Components['code'] = ({ children, className }) => (
-    <CodeWithMermaidAndCopy
+    <CodeWithMermaid
       className={className}
       onOpenCanvas={options?.onOpenCanvas}
     >
       {children}
-    </CodeWithMermaidAndCopy>
+    </CodeWithMermaid>
   );
 
   return {

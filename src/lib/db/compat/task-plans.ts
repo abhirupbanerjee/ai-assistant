@@ -1,3 +1,4 @@
+import type { MermaidDiagramType, FlowDirection } from '@/types/diagram-gen';
 /**
  * Task Plans Database Operations - Async Compatibility Layer
  *
@@ -419,6 +420,8 @@ export async function createAutonomousPlan(
     execution_hint?: string;
     skill_ids?: number[];
     tool_name?: string;
+    diagram_type?: MermaidDiagramType;
+    direction?: FlowDirection;
     executor_profile?: 'default' | 'fast_low_cost' | 'deep_reasoning' | 'long_context' | 'artifact_generation' | 'local_private' | 'agentic_tool_loop' | 'code_generation' | 'multilingual';
     executor_profile_reason?: string;
     executor_model_used?: string;
@@ -447,6 +450,8 @@ export async function createAutonomousPlan(
     ...(t.expected_output ? { expected_output: t.expected_output } : {}),
     ...(t.execution_hint ? { execution_hint: t.execution_hint } : {}),
     ...(t.skill_ids?.length ? { skill_ids: t.skill_ids } : {}),
+    ...(t.diagram_type ? { diagram_type: t.diagram_type } : {}),
+    ...(t.direction ? { direction: t.direction } : {}),
     ...(t.tool_name ? { tool_name: t.tool_name } : {}),
     ...(t.executor_profile ? { executor_profile: t.executor_profile } : {}),
     ...(t.executor_profile_reason ? { executor_profile_reason: t.executor_profile_reason } : {}),
@@ -903,6 +908,8 @@ export async function replacePlanTasks(
     execution_hint?: string;
     skill_ids?: number[];
     tool_name?: string;
+    diagram_type?: MermaidDiagramType;
+    direction?: FlowDirection;
     executor_profile?: 'default' | 'fast_low_cost' | 'deep_reasoning' | 'long_context' | 'artifact_generation' | 'local_private' | 'agentic_tool_loop';
     executor_profile_reason?: string;
     executor_model_used?: string;
@@ -953,6 +960,8 @@ export async function replaceFailedTasks(
     execution_hint?: string;
     skill_ids?: number[];
     tool_name?: string;
+    diagram_type?: MermaidDiagramType;
+    direction?: FlowDirection;
     executor_profile?: 'default' | 'fast_low_cost' | 'deep_reasoning' | 'long_context' | 'artifact_generation' | 'local_private' | 'agentic_tool_loop';
     executor_profile_reason?: string;
     executor_model_used?: string;
@@ -1014,6 +1023,8 @@ export async function resetFailedTasks(
     expected_output?: string;
     priority?: number;
     tool_name?: string;
+    diagram_type?: MermaidDiagramType;
+    direction?: FlowDirection;
     executor_profile?: 'default' | 'fast_low_cost' | 'deep_reasoning' | 'long_context' | 'artifact_generation' | 'local_private' | 'agentic_tool_loop';
     executor_profile_reason?: string;
     executor_model_used?: string;

@@ -31,7 +31,7 @@ function collect() {
     [...node.getClientRects()].filter(r => r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth)
       .map(r => r.toJSON()));
   // Keep every table out of the editable text, including tables beyond the review limits.
-  return { text:read(document.body,12000,true), tables, width:innerWidth,height:innerHeight,
+  return { title:document.title.slice(0,160), text:read(document.body,12000,true), tables, width:innerWidth,height:innerHeight,
     masks:rects(excluded), tableMasks:rects('table, table *') };
 }
 
@@ -208,7 +208,7 @@ el('share').onclick = async () => {
     }
     await verify();
     grant = await send({action:'approve',code:pair.code,origin,
-      tab:crypto.randomUUID(), text:el('text').value,tables:el('includeTables').checked?page.tables:[],image:crop()});
+      tab:crypto.randomUUID(), title:el('pageTitle').value.trim(), text:el('text').value,tables:el('includeTables').checked?page.tables:[],image:crop()});
     if (stopped) { await send({...grant,action:'stop'}); return; }
     main.hidden = true; aside.hidden = false;
     el('code').value = '';
@@ -232,6 +232,7 @@ async function init() {
   doc = result.documentId;
   await verify();
   el('site').textContent = new URL(tab.url).origin;
+  el('pageTitle').value = page.title;
   el('text').value = page.text;
   el('tables').textContent = page.tables.map(rows=>rows.map(row=>row.join(' | ')).join('\n')).join('\n\n');
   el('summary').textContent = 'Review tables ('+page.tables.length+')';

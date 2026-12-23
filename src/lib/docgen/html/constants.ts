@@ -1,3 +1,4 @@
+import { recognizedHeaders } from '../../diagram-gen/catalog';
 /**
  * Shared constants for HTML builder
  */
@@ -10,13 +11,7 @@ export const CHART_COLORS = [
 
 /** Supported Mermaid types for HTML output */
 export const SUPPORTED_MERMAID_TYPES = new Set([
-  'flowchart', 'graph', 'mindmap', 'sequencediagram',
-  'c4context', 'c4container', 'c4component', 'c4dynamic', 'c4deployment',
-  'classdiagram', 'statediagram', 'statediagram-v2',
-  'erdiagram', 'userjourney', 'gantt', 'gitgraph',
-  'pie', 'requirementdiagram', 'timeline', 'block-beta', 'block',
-  'quadrantchart', 'quadrant', 'architecture-beta', 'architecture',
-  'sankey', 'packet-beta', 'zenuml',
+  ...recognizedHeaders, 'userjourney', 'requirementdiagram', 'sankey', 'packet-beta', 'zenuml',
 ]);
 
 /** Map of part-label prefixes to accent colours (can be extended per-country). */
@@ -36,7 +31,7 @@ export const BARE_MERMAID_PATTERNS = [
   /^mindmap\b/,
   /^statediagram(-v2)?\b/,
   /^erdiagram\b/,
-  /^userjourney\b/,
+  /^(?:journey|userjourney)$/,
   /^gantt\b/,
   /^gitgraph\b/,
   /^pie\b/,

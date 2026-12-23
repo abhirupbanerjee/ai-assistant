@@ -469,6 +469,27 @@ input, textarea, select {
   }
 }
 
+/* Mermaid measures temporary HTML labels synchronously before mounting the SVG.
+   Even a 0.01ms transition captures the initial 2000px measurement box. */
+@media (prefers-reduced-motion: reduce) {
+  svg[id^="mermaid-"], svg[id^="mermaid-"] * {
+    transition: none !important;
+  }
+}
+
+.diagram-surface > svg {
+  display: block;
+  width: 100% !important;
+  max-width: none !important;
+  height: auto !important;
+}
+.diagram-actions button { min-height: 44px; }
+.diagram-actions > div { flex-wrap: wrap; }
+.diagram-viewer { container-type: inline-size; }
+@container (min-width: 660px) {
+  .diagram-split { grid-template-columns: minmax(0,1fr) minmax(0,1fr); grid-template-rows: minmax(0,1fr); }
+}
+
 /* ============ High Contrast Mode ============ */
 @media (prefers-contrast: more) {
   /* Strengthen focus rings and borders */

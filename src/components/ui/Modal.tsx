@@ -9,13 +9,15 @@ interface ModalProps {
   onClose: () => void;
   title: string;
   children: ReactNode;
+  /** Keep confirmation controls visible when the dialog body scrolls. */
+  footer?: ReactNode;
   /** Allow content to overflow (useful for dropdowns). Default false. */
   allowOverflow?: boolean;
   /** Max width class. Default 'max-w-lg'. Options: 'max-w-sm', 'max-w-md', 'max-w-lg', 'max-w-xl', 'max-w-2xl', 'max-w-3xl' */
   maxWidth?: 'max-w-sm' | 'max-w-md' | 'max-w-lg' | 'max-w-xl' | 'max-w-2xl' | 'max-w-3xl';
 }
 
-export default function Modal({ isOpen, onClose, title, children, allowOverflow = false, maxWidth = 'max-w-lg' }: ModalProps) {
+export default function Modal({ isOpen, onClose, title, children, footer, allowOverflow = false, maxWidth = 'max-w-lg' }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
@@ -39,15 +41,17 @@ export default function Modal({ isOpen, onClose, title, children, allowOverflow 
     const releaseScrollLock = lockBodyScroll();
 
     const focusFrame = window.requestAnimationFrame(() => {
-      // Prefer an editable field over the header close button. Falling back to
+      // Respect an explicit safe default for destructive confirmations. Falling back to
       // the first generic focusable element still supports confirmation modals
       // that contain buttons only.
       const firstField = dialogRef.current?.querySelector<HTMLElement>(
+        '[data-modal-initial-focus]:not([disabled])'
+      ) ?? dialogRef.current?.querySelector<HTMLElement>(
         'input:not([disabled]), select:not([disabled]), textarea:not([disabled])'
       ) ?? dialogRef.current?.querySelector<HTMLElement>(
         'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
       );
-      firstField?.focus();
+      firstField?.focus({ preventScroll: firstField.hasAttribute('data-modal-initial-focus') });
     });
 
     const getFocusableElements = () => Array.from(
@@ -130,6 +134,7 @@ export default function Modal({ isOpen, onClose, title, children, allowOverflow 
         <div className={`p-6 ${allowOverflow ? 'overflow-visible' : 'overflow-y-auto max-h-[calc(90vh-8rem)]'}`}>
           {children}
         </div>
+        {footer && <div className="shrink-0 border-t px-4 py-3 sm:px-6">{footer}</div>}
       </div>
     </div>
   );

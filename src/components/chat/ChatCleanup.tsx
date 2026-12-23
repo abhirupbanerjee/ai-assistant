@@ -143,6 +143,8 @@ export default function ChatCleanup({current,refresh,onDeleted,noticeOnly=false}
                 {view.policy.protectPinned?' Pin a chat to keep it.':' Pinned categorized chats also expire.'}</p>
               {view.policy.graceUntil && Date.parse(view.policy.graceUntil)>Date.now() &&
                 <p>Grace period ends {date(view.policy.graceUntil)}.</p>}
+              {view.earlyCleanup && view.policy.graceUntil && Date.parse(view.policy.graceUntil)>Date.now() &&
+                <p className="font-medium text-amber-800">A super admin can permanently delete overdue, unpinned categorized chats before grace ends. The dates below show scheduled cleanup eligibility.</p>}
               {!view.chats.length && <p>No chats scheduled in this view.</p>}
               {view.chats.map(chat=><div key={chat.id} className="space-y-1 border-t pt-3">
                 <p className="break-words font-medium">{chat.title}</p>

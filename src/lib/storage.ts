@@ -50,10 +50,11 @@ export async function writeJson<T>(filePath: string, data: T): Promise<void> {
   await fs.writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
 }
 
-export async function deleteDir(dirPath: string): Promise<void> {
+export async function deleteDir(dirPath: string, strict = false): Promise<void> {
   try {
     await fs.rm(dirPath, { recursive: true, force: true });
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     // Directory might not exist, ignore
   }
 }

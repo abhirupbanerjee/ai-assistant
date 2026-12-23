@@ -1040,6 +1040,8 @@ export async function createAndExecuteAutonomousPlan(
         execution_hint: t.execution_hint,
         skill_ids: t.skill_ids,
         tool_name: t.tool_name,
+        diagram_type: t.diagram_type,
+        direction: t.direction,
         executor_profile: t.executor_profile,
         executor_profile_reason: t.executor_profile_reason,
         subagent_enabled: t.subagent_enabled,

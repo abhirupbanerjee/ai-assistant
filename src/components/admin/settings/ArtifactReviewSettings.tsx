@@ -1,4 +1,5 @@
 'use client';
+import PresentationBudget from './PresentationBudget';
 import { useState, useEffect } from 'react';
 import { formats, formatNames, type Policy, type Summary } from '@/lib/artifact-review/settings';
 
@@ -10,6 +11,16 @@ type Data = {
   recent: Summary[] | null;
 };
 export default function ArtifactReviewSettings() {
+  return (
+    <section className="max-w-5xl space-y-5">
+      <h2 className="text-xl font-semibold">Artifacts</h2>
+      <PresentationBudget />
+      <ReviewForm />
+    </section>
+  );
+}
+
+function ReviewForm() {
   const [data, setData] = useState<Data>();
   const [message, status] = useState('Loading review settings…');
   const [saving, busy] = useState(false);
@@ -54,7 +65,7 @@ export default function ArtifactReviewSettings() {
   const fallbackName = models.find((m) => m.id === fallback)?.displayName || 'Automatic';
   return (
     <section className="max-w-5xl space-y-5">
-      <h2 className="text-xl font-semibold">Artifact Review</h2>
+      <h3 className="font-semibold">Artifact Review</h3>
       <p>
         Review generated files before delivery. Automatic routing prefers a different eligible model.
         Unresolved content errors, incomplete checks and readability problems keep the file in draft.

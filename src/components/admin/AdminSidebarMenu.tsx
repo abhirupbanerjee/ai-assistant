@@ -99,7 +99,7 @@ const MENU_CONFIG: MenuConfigItem[] = [
       { id: 'uploads', label: 'File Uploads' },
       { id: 'chat-retention', label: 'Chat Retention' },
       { id: 'ocr', label: 'Document Processing' },
-      { id: 'artifact-review', label: 'Artifact Review' },
+      { id: 'artifact-review', label: 'Artifacts' },
       { id: 'speech', label: 'Speech' },
       { id: 'cache', label: 'Cache' },
       { id: 'backup', label: 'Backup' },

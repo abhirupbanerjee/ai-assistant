@@ -70,6 +70,7 @@ export type SlideLayout = 'full' | 'split-left' | 'split-right' | 'split-top';
 // ============ Slide Types ============
 
 export type SlideType =
+  | 'mermaid'
   | 'exhibit'
   | 'title'
   | 'content'
@@ -98,6 +99,9 @@ export type SlideType =
   | 'geo';
 
 export interface SlideDefinition {
+  /** Retain the authoring source in slide notes, including native conversions. */
+  mermaid?: string;
+  mermaidMode?: 'auto' | 'native' | 'vector';
   exhibit?: import('../lib/pptxgen/planning').Exhibit;
   chartLinks?: import('../lib/pptxgen/figures').ChartLink[];
   claims?: import('../lib/pptxgen/decision').Claim[];

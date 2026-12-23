@@ -96,7 +96,7 @@ export function inspectDiagram(doc: Document, frame: Frame) {
     if (!frame.exhibit && (p.x < 0.49 || p.y < 1.55 || p.x + p.w > 9.51 || p.y + p.h > 5.01))
       issues.push('Diagram spillover at ' + p.name + '.');
     if (p.kind === 'ellipse' || p.kind === 'rect') {
-      if (attr(all(el, 'a:prstGeom')[0], 'prst') !== p.kind)
+      if (attr(all(el, 'a:prstGeom')[0], 'prst') !== (p.flowStyle?'roundRect':p.kind))
         issues.push('Changed diagram shape ' + p.name + '.');
     }
     if (p.kind === 'text') {

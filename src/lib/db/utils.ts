@@ -1,3 +1,4 @@
+import { MAX_SLIDES } from '../pptxgen/budget';
 /**
  * Pure utility functions and constants extracted from old sync DB modules.
  *
@@ -6,6 +7,7 @@
  */
 
 import { randomBytes } from 'crypto';
+import { extractionDefaults } from '../tools/extraction-limits';
 import crypto from 'crypto';
 import { getDefaultPresetId, getDefaultLLMModel, getModelPresetsFromConfig } from '../config-loader';
 
@@ -89,6 +91,7 @@ export const TOOL_DEFAULTS: Record<string, { enabled: boolean; config: Record<st
       defaultTopic: 'general',
       defaultSearchDepth: 'advanced',
       maxResults: 10,
+      ...extractionDefaults,
       includeDomains: [],
       excludeDomains: [],
       cacheTTLSeconds: 3600,
@@ -400,7 +403,7 @@ export const TOOL_DEFAULTS: Record<string, { enabled: boolean; config: Record<st
       reviewerFallback: false,
       captureFailedDecks: false,
       autoCorrect: true,
-      maxSlides: 12,
+      maxSlides: MAX_SLIDES,
       maxImageSlides: 3,
       defaultTheme: 'corporate',
       enableImageGeneration: true,

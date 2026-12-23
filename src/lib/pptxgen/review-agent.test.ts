@@ -625,3 +625,17 @@ test('an agent accepts cosmetic advisories and rejects unresolved saved findings
   assert.match(draft.notes, /Incorrect reporting period/);
   assert.equal(draft.tokens_used, 0);
 });
+
+test('the review worker covers every page of a 100-slide deck in five bounded batches', async () => {
+  const seen: number[] = [];
+  const reviewer = options(async (_, input) => {
+    const checkedPages = input.data.split('\n')[0].match(/\d+/g)!.map(Number);
+    assert.equal(input.images.length, checkedPages.length);
+    seen.push(...checkedPages);
+    return answer({ ...clean, checkedPages });
+  });
+  const result = await reviewCandidate(story, await candidate('Trial', 100), reviewer, unexpected, signal);
+  assert.deepEqual(seen, Array.from({ length: 100 }, (_, i) => i + 1));
+  assert.equal(result.review.finalReview?.calls, 5);
+  assert.equal(result.review.finalReview?.status, 'passed');
+});

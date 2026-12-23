@@ -338,6 +338,8 @@ export const DEFAULT_ROUTING_RULES: ToolRoutingRuleInput[] = [
     ruleType: 'keyword',
     patterns: [
       'gantt chart',
+      'quadrant chart', 'block diagram', 'git graph', 'gitgraph',
+      'c4 component', 'c4 dynamic', 'c4 deployment',
       'timeline diagram',
       'class diagram',
       'uml class',

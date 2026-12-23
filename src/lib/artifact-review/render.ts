@@ -150,6 +150,7 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
               ),
           );
         return {
+          structured: !!document.querySelector('main.book-main, main.report-main'),
           text: body.innerText,
           height: Math.max(body.scrollHeight, document.documentElement.scrollHeight),
           overflow: document.documentElement.scrollWidth > innerWidth + 3,
@@ -165,12 +166,15 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
       if (info.missing || info.canvas)
         issues.add('One or more images or dynamic charts could not be verified offline.');
       if (info.overlap) issues.add('Diagram nodes overlap.');
-      if (!info.height || info.height > 18000) throw Error();
-      for (let y = 0; y < info.height; y += 1200) {
+      // Review every pixel of long chapters within the existing 50-image budget.
+      // Reserve up to 25 tiles per viewport and bound each to 2000px.
+      if (!info.height || info.height > (info.structured ? 50000 : 18000)) throw Error();
+      const tileHeight = info.structured ? Math.max(1200, Math.ceil(info.height / 25)) : 1200;
+      for (let y = 0; y < info.height; y += tileHeight) {
         const screen = await page.screenshot({
           type: 'jpeg',
           quality: 84,
-          clip: { x: 0, y, width, height: Math.min(1200, info.height - y) },
+          clip: { x: 0, y, width, height: Math.min(tileHeight, info.height - y) },
           animations: 'disabled',
           fullPage: true,
         });

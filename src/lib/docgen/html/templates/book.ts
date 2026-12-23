@@ -31,6 +31,8 @@ export function buildBookFromConfig(
   css: string,
   js: string,
   date: string,
+  sectionHtml: (text: string) => string = markdownToHtml,
+  extraFigures = "",
 ): string {
   const orgName = branding.organizationName || '';
   const logoHtml = branding.enabled && branding.logoUrl
@@ -107,7 +109,7 @@ export function buildBookFromConfig(
     const chId = `chapter-${ci + 1}`;
     const sectionsHtml = (ch.sections || []).map((sec, si) => {
       const secId = `${chId}-sec-${si + 1}`;
-      const bodyHtml = markdownToHtml(sec.content || '');
+      const bodyHtml = sectionHtml(sec.content || '');
       return `
         <div class="book-section" id="${secId}">
           <h3 class="section-heading">${escapeHtml(sec.heading)}</h3>
@@ -429,11 +431,34 @@ export function buildBookFromConfig(
     }
 
     ${css}
+    .book-cover .cover-title { color: #fff; text-wrap: balance; }
+    .book-toc ul { margin: 0; }
+    .book-toc .toc-link { font-size: .88rem; }
+    .book-toc .toc-section-link { font-size: .8rem; color: #485460; }
+    .book-toc .toc-num { min-width: 44px; color: #65717e; }
+    .book-toc.collapsed { visibility: hidden; }
+    .book-main .chapter-title { margin: 0; border: 0; text-wrap: balance; }
+    .book-main .chapter-title-page { border: 0; padding: 32px 0 0; margin-bottom: 24px; }
+    .book-main, .cover-content { min-width: 0; overflow-wrap: anywhere; }
+    .book-main { width: 100%; }
+    .book-main [id] { scroll-margin-top: calc(var(--header-h) + 16px); }
+    .book-main .diagram-card { padding: 12px; }
+    .book-main .diagram-card svg { height:auto; }
+    .book-main .section-body { overflow-x: auto; }
+    .book-main .section-body a { text-decoration: underline; }
+    .book-header .toc-toggle { color:white; }
+    @media (max-width:768px) {
+      .book-cover { padding: 38px 20px; }
+      .book-header .header-chapter, .book-header .lang-selector { display:none; }
+      .book-main .diagram-card { padding: 6px; }
+    }
   </style>
+  <noscript><style>@media (max-width:768px) { .book-toc { display:none; } }</style></noscript>
 </head>
 <body>
   <header class="book-header">
     ${logoHtml}
+    <button class="toc-toggle" aria-label="Toggle chapters" aria-controls="bookToc" onclick="toggleToc()">☰</button>
     <span class="header-title" id="headerTitle">${escapeHtml(bookTitle)}</span>
     <span class="header-chapter" id="headerChapter"></span>
     ${langSelectorHtml}
@@ -444,6 +469,7 @@ export function buildBookFromConfig(
     <main class="book-main">
       ${coverHtml}
       ${chaptersHtml}
+      ${extraFigures}
     </main>
   </div>
 
@@ -458,6 +484,14 @@ export function buildBookFromConfig(
       document.getElementById('bookToc').classList.toggle('collapsed');
     }
 
+    const sidebar = document.getElementById('bookToc');
+    const narrow = window.matchMedia('(max-width: 768px)');
+    const adjustSidebar = () => sidebar.classList.toggle('collapsed', narrow.matches);
+    adjustSidebar();
+    narrow.addEventListener('change', adjustSidebar);
+    sidebar.addEventListener('click', e => {
+      if (narrow.matches && e.target.closest('a')) sidebar.classList.add('collapsed');
+    });
     // Running chapter header + active TOC link
     const chapters = document.querySelectorAll('.book-chapter');
     const headerChapter = document.getElementById('headerChapter');

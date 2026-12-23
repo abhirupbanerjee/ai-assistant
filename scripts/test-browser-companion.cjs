@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const test = require('node:test');
 
-test('companion sends only approved table data and can revoke the snapshot', {timeout:30000}, async t => {
+test('companion shares only reviewed titles and tables and can revoke the snapshot', {timeout:30000}, async t => {
   const ext = fs.mkdtempSync(path.join(os.tmpdir(),'assistant-ext-'));
   t.after(() => fs.rmSync(ext,{recursive:true,force:true}));
   fs.cpSync('extensions/browser-companion',ext,{recursive:true});
@@ -37,7 +37,7 @@ test('companion sends only approved table data and can revoke the snapshot', {ti
       return res.end(JSON.stringify({id:'demo',secret:'synthetic'}));
     }
     res.writeHead(200,{'Content-Type':'text/html'});
-    res.end('<body style="min-height:2400px"><p>Public list</p><p hidden>hidden value</p><textarea>private input</textarea>' +
+    res.end('<title>Public list &amp; contacts</title><body style="min-height:2400px"><p>Public list</p><p hidden>hidden value</p><textarea>private input</textarea>' +
       '<table><tr><td><b>Apples</b></td><td>42</td></tr></table>' +
       '<table><tr><td>Other</td></tr></table>'.repeat(4));
   });
@@ -60,7 +60,10 @@ test('companion sends only approved table data and can revoke the snapshot', {ti
       },url)]);
       await review.locator('#text').waitFor();
       assert.equal(await review.locator('#text').inputValue(),'Public list');
+      const title = review.locator('#pageTitle');
+      assert.equal(await title.inputValue(),'Public list & contacts');
       if (!include) {
+        await title.fill('');
         // Chrome requires a genuine toolbar click for captureVisibleTab. Feed the
         // same synthetic page's JPEG into the real masking and preview code.
         const jpeg = await ctx.pages()[0].screenshot({type:'jpeg'});
@@ -85,6 +88,7 @@ test('companion sends only approved table data and can revoke the snapshot', {ti
       const {body,origin} = approvals.at(-1);
       assert.match(origin,/^chrome-extension:\/\/[a-p]{32}$/);
       assert.equal(body.origin,url);
+      assert.equal(body.title,include ? 'Public list & contacts' : '');
       assert.equal(body.text,'Public list');
       if (include) assert.deepEqual(body.tables[0],[['Apples','42']]);
       else assert.deepEqual(body.tables,[]);

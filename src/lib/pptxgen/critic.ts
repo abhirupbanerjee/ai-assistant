@@ -91,10 +91,10 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
       )
     )
       issues.push(prefix + 'Inactive slide link.');
-    if (frame.exhibit || frame.speakerNotes) {
+    if (frame.exhibit || frame.speakerNotes || frame.mermaid) {
       const notesPath = 'ppt/notesSlides/' + notes;
       const note = zip.getEntry(notesPath) ? compact(content(xml(notesPath).documentElement)) : '';
-      if ([frame.speakerNotes, frame.evidence].some((s) => s && !note.includes(compact(s))))
+      if ([frame.speakerNotes, frame.evidence, frame.mermaid].some((s) => s && !note.includes(compact(s))))
         issues.push(prefix + 'Missing source evidence in notes.');
       if (frame.exhibit && !frame.diagram) issues.push(prefix + 'Missing object plan for editability review.');
     }
@@ -109,6 +109,15 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
         issues.push(prefix + 'Missing or clipped content: ' + v.slice(0, 60));
     };
 
+    if (frame.type === 'mermaid') {
+      const pic = all(doc, 'p:pic').find(p => all(p, 'p:cNvPr')[0]?.getAttribute('name') === 'Mermaid diagram');
+      for (const [tag, ext] of [['a:blip', '.png'], ['asvg:svgBlip', '.svg']]) {
+        const id = pic && all(pic, tag)[0]?.getAttribute('r:embed');
+        const file = target('image').find(rel => rel.getAttribute('Id') === id)?.getAttribute('Target');
+        if (!file?.endsWith(ext) || !zip.getEntry(posix.join('ppt/slides', file))?.header.size)
+          issues.push(prefix + 'Missing Mermaid artwork ' + ext);
+      }
+    }
     const fullImage = frame.type === 'image' && (!frame.layout || frame.layout === 'full');
     if (frame.type === 'image') {
       const name = fullImage ? 'Full image' : 'Illustration';

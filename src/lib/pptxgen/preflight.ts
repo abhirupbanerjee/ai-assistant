@@ -4,6 +4,7 @@ import { capabilities } from './features';
 import { resolveFigures } from './figures';
 import { SlideProblem } from './problem';
 import { storyboard, type Frame, type Story } from './storyboard';
+import { addHints } from './text-hint';
 import { reflowOriginal } from './turn';
 
 function narrow(slide: Frame, allowExhibit: boolean): Frame | undefined {
@@ -45,8 +46,9 @@ function narrow(slide: Frame, allowExhibit: boolean): Frame | undefined {
 
 export function layoutTargets(error: unknown) {
   if (error instanceof SlideProblem) return error.code === 'SLIDE_LAYOUT' ? error.affected : [];
-  if (!(error instanceof Error) || !/needs more room|no clear route|pagination exceeds/i.test(error.message))
+  if (!(error instanceof Error) || !/needs more room|no clear route|pagination exceeds|break long words/i.test(error.message))
     return [];
+  if (/needs more room for (?:preceding content|Brand|Footer|Navigation)\./i.test(error.message)) return [];
   const n = Number(error.message.match(/^Slide (\d+)/)?.[1]);
   return n ? [n] : [];
 }
@@ -75,7 +77,8 @@ export function recoverLayout(story: Story, targets: number[], repairs: string[]
 
 // Try each affected slide at most once, before paying for images or writing
 // files. Structural errors (including missing branches) go back to the author.
-export function preflight(input: Story, autoCorrect = false) {
+export function preflight(input: Story, autoCorrect = false, allowTextHints = false) {
+  const hints = new Set<number>();
   const repairs: string[] = [];
   const correctedIssues: string[] = [];
   let story = resolveFigures(input, autoCorrect ? repairs : undefined, correctedIssues);
@@ -106,15 +109,21 @@ export function preflight(input: Story, autoCorrect = false) {
   const tried = new Set<number>();
   for (;;) {
     try {
-      const plan = storyboard(story);
-      return { story, plan, repairs, correctedIssues };
+      const plan = storyboard(story, false, hints);
+      return { story, plan, repairs, correctedIssues, hints };
     } catch (error) {
-      const targets = layoutTargets(error).filter((n) => !tried.has(n));
-      if (!capabilities.repair || !targets.length || tried.size >= 8) throw error;
-      targets.forEach((n) => tried.add(n));
-      const revised = recoverLayout(story, targets, repairs);
-      if (!revised) throw error;
-      story = revised;
+      const affected = layoutTargets(error);
+      if (!capabilities.repair || !affected.length) throw error;
+      const targets = affected.filter(n => !tried.has(n));
+      if (targets.length && tried.size < 8) {
+        targets.forEach(n => tried.add(n));
+        const revised = recoverLayout(story, targets, repairs);
+        if (revised) {
+          story = revised;
+          continue;
+        }
+      }
+      if (!allowTextHints || !addHints(story, hints, affected)) throw error;
     }
   }
 }

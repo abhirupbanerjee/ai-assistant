@@ -21,6 +21,7 @@ import { NextRequest } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { getCurrentUser } from '@/lib/auth';
 import { getUserByEmail, linkOutputsToMessage, getEffectiveModelForThread, getProcessingDocumentsByCategory, transferThreadCategory, deleteMessagesFromPoint } from '@/lib/db/compat';
+import { HtmlRecovery } from '@/lib/docgen/html/recovery';
 import { getThread, addMessage, getMessages, getUploadDetails, getThreadCategorySlugsForQuery } from '@/lib/threads';
 import { readFileBuffer } from '@/lib/storage';
 import { assemblePersonalMemoryContext, processConversationForMemory, resolveChatToneSignal } from '@/lib/memory';
@@ -87,6 +88,7 @@ export async function POST(request: NextRequest) {
 
   const stream = new ReadableStream({
     async start(controller) {
+      let htmlRecovery: HtmlRecovery | undefined;
       let controllerClosed = false;
       const safeClose = () => {
         if (!controllerClosed) {
@@ -229,6 +231,18 @@ export async function POST(request: NextRequest) {
         const artifactComments = validatedComments.comments;
         const artifactCommentImages = validatedComments.images;
 
+        const resumeId = body.resumeHtmlMessageId;
+        const eligibleExport = mode === 'normal' && !agentMention && !pipeline?.length &&
+          !artifactComments?.length && !desktopGrant;
+        if (resumeId !== undefined) {
+          const last = thread.messages.at(-1);
+          if (!eligibleExport || typeof resumeId !== 'string' || !resumeId || truncateFromMessageId ||
+              last?.role !== 'user' || last.id !== resumeId || last.content !== message) {
+            send({type:'error', code:'VALIDATION_ERROR', message:'The original export is unavailable. Reload this chat.',recoverable:false});
+            return;
+          }
+        }
+
         // Regenerate/edit flow: delete the messages being replaced BEFORE
         // persisting the new user message, so DB history matches the client's
         // truncated view (prevents ghost turns reappearing on thread reload).
@@ -310,7 +324,19 @@ export async function POST(request: NextRequest) {
           : { items: [], promptContext: '', diagnostics: { source: 'category' as const, ids: [], tokens: 0, strategy: 'disabled' as const } };
 
         // Create and save user message
-        const userMessageId = uuidv4();
+        const userMessageId = resumeId ?? uuidv4();
+        if (eligibleExport && dbUser) {
+          htmlRecovery = new HtmlRecovery({messageId:userMessageId,threadId,owner:dbUser.id,
+            organization:organizationId,categories:thread.categories?.map(c=>c.id) ?? []});
+        }
+        if (resumeId) {
+          if (!htmlRecovery) throw Error('This document cannot be resumed.');
+          const savedPlan = await htmlRecovery.claim();
+          const {getChatModels} = await import('@/lib/chat-models');
+          if (!(await getChatModels()).some(m=>m.id===savedPlan.model))
+            throw Error('The original model is no longer enabled.');
+          effectiveModel = savedPlan.model;
+        }
         const userMessage: Message = {
           id: userMessageId,
           role: 'user',
@@ -321,8 +347,10 @@ export async function POST(request: NextRequest) {
             ? { artifactComments }
             : undefined,
         };
-        await addMessage(user.id, threadId, userMessage);
-        await updateThreadTokenCount(threadId, countTokens(message));
+        if (!resumeId) {
+          await addMessage(user.id, threadId, userMessage);
+          await updateThreadTokenCount(threadId, countTokens(message));
+        }
 
         // Emit the persisted user message id immediately so the client can
         // reconcile its optimistic id even if the stream is later stopped or
@@ -842,6 +870,7 @@ export async function POST(request: NextRequest) {
           {
             threadId,
             messageId: assistantMessageId,
+            htmlRecovery,
             effort,
             projectModel,
             browserMode: selectedBrowser,
@@ -941,7 +970,7 @@ export async function POST(request: NextRequest) {
             const modelSwitches = capabilitySwitch ? [capabilitySwitch] : [];
             // Persist an actionable outcome even when no provider returned a final message.
             const saveDeckFailure = async (error: unknown, model?: string) => {
-              if (!requestedDeck || request.signal.aborted) return;
+              if (!requestedDeck || htmlRecovery?.state || request.signal.aborted) return;
               const truncated = error instanceof Error && 'finishReason' in error &&
                 (error.finishReason === 'length' || error.finishReason === 'MAX_TOKENS');
               const reason = !model ? 'No eligible model was available.' : truncated
@@ -1150,12 +1179,12 @@ export async function POST(request: NextRequest) {
                 if (text) fallbackSafe = false;
                 send({ type: 'thinking_chunk', content: text });
               },
-              onToolStart: (name: string, displayName: string) => {
+              onToolStart: (name: string, displayName: string, callId?: string) => {
                 fallbackSafe = false;
-                send({ type: 'tool_start', name, displayName });
+                send({ type: 'tool_start', name, displayName, callId });
               },
-              onToolEnd: (name: string, success: boolean, duration: number, error?: string) => {
-                send({ type: 'tool_end', name, success, duration, error });
+              onToolEnd: (name: string, success: boolean, duration: number, error?: string, callId?: string) => {
+                send({ type: 'tool_end', name, success, duration, error, callId });
                 // Track agent__* invocations for duplicate-detection observability
                 if (name.startsWith('agent__') && success) {
                   const agentId = name.slice('agent__'.length);
@@ -1275,7 +1304,7 @@ export async function POST(request: NextRequest) {
             try {
               const fallbackResult = await withModelFallback({
                 modelsToTry, refreshBackups: true,
-                canFallback: () => fallbackSafe,
+                canFallback: () => !htmlRecovery?.state && fallbackSafe,
                 execute: (model) => generateResponseWithTools(
                   effectiveSystemPrompt,
                   conversationHistory.slice(0, -1), // Full history, context manager optimizes
@@ -1528,7 +1557,19 @@ export async function POST(request: NextRequest) {
               tokensEstimated: !toolResult.totalTokens,
             });
 
-            if (!requestedDeck) acknowledge();
+            const checkpointed = !!htmlRecovery?.state;
+            if (htmlRecovery?.state?.kind === 'artifact' && htmlRecovery.state.steps.some(
+              s => !s.failed && !s.output && !s.result && !s.site)) {
+              send({type:'error',code:'UNKNOWN_ERROR',recoverable:true,
+                message:'An export is unfinished. Reload this conversation to resume the saved work.'});
+              return;
+            }
+            if (checkpointed && htmlRecovery?.state?.kind !== 'artifact' && !documents.some(doc => doc.fileType === 'html')) {
+              send({type:'error', code:'UNKNOWN_ERROR', recoverable:true,
+                message:'HTML export paused. Reload this chat to resume from the last saved chapter.'});
+              return;
+            }
+            if (!requestedDeck && !checkpointed) acknowledge();
             let saved = false;
             try {
               const assistantMessage: Message = {
@@ -1554,7 +1595,7 @@ export async function POST(request: NextRequest) {
 
               await addMessage(user.id, threadId, assistantMessage);
               saved = true;
-              if (requestedDeck) acknowledge();
+              if (requestedDeck || checkpointed) acknowledge();
               await updateThreadTokenCount(threadId, countTokens(fullContent));
 
               // Save trajectory data after message is persisted (FK: citation_trajectories.message_id → messages.id)
@@ -1612,7 +1653,9 @@ export async function POST(request: NextRequest) {
               }
 
             } catch (saveError) {
-              if (requestedDeck && !saved) {
+              if (checkpointed && !saved) send({type:'error',code:'UNKNOWN_ERROR',recoverable:true,
+                message:'Reload this conversation to recover the saved export.'});
+              else if (requestedDeck && !saved) {
                 send({type: 'error', code: 'UNKNOWN_ERROR', recoverable: false,
                   message: 'Could not save the presentation result. Check existing attachments before retrying.'});
               }
@@ -1624,6 +1667,7 @@ export async function POST(request: NextRequest) {
         const message = error instanceof Error ? error.message : 'Unknown error';
         send({ type: 'error', code: 'UNKNOWN_ERROR', message, recoverable: false });
       } finally {
+        await htmlRecovery?.close().catch(() => console.warn('[HTML] Checkpoint release deferred.'));
         cleanup();
         safeClose();
       }

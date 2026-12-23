@@ -78,7 +78,7 @@ test('desktop on a cloud-disabled deployment enforces ownership, tenant, policy 
   process.env.DATA_SOURCE_ENCRYPTION_KEY = 'ab'.repeat(32);
   t.after(()=>{ if (original === undefined) delete process.env.DATA_SOURCE_ENCRYPTION_KEY; else process.env.DATA_SOURCE_ENCRYPTION_KEY=original; });
   const {desktop,providers,kv,events,controls}=await fixture();
-  const share={origin:'https://example.test',text:'private page text',image:'data:image/jpeg;base64,/9j/TEST',tab:'tab-1'};
+  const share={origin:'https://example.test',title:'Reviewed page title',text:'private page text',image:'data:image/jpeg;base64,/9j/TEST',tab:'tab-1'};
   const cancelled=await desktop.challenge(1,'thread','test@example.test');
   await desktop.disconnect(1,'thread',cancelled.id);
   await assert.rejects(desktop.approve(cancelled.code,share));
@@ -91,7 +91,9 @@ test('desktop on a cloud-disabled deployment enforces ownership, tenant, policy 
   const session = {sessionId:'sess',threadId:'thread',organizationId:3,state:'observing',provider:'desktop',grantId:id} as const;
   const read = () => providers.command(1, {...session,task:null,routeReason:null,currentUrl:null,pageTitle:null,
     pendingCheckpoint:null,expiresAt:null,createdAt:'',updatedAt:''},{type:'observe'},true);
-  assert.equal((await read()).observation?.text,share.text);
+  const snapshot = (await read()).observation;
+  assert.equal(snapshot?.text,share.text);
+  assert.equal(snapshot?.title,share.title);
   await assert.rejects(desktop.ownedGrant(2,'thread',id));
   await assert.rejects(desktop.ownedGrant(1,'another',id));
   controls.org=4; await assert.rejects(read()); controls.org=3;

@@ -1,3 +1,4 @@
+import { flowGuide } from './catalog';
 /**
  * Mermaid Diagram Templates and Prompts
  *
@@ -16,7 +17,7 @@ RULES:
 2. Use proper Mermaid syntax for the requested diagram type
 3. Keep diagrams focused - maximum 30 nodes for flowcharts, 10 items for mindmaps
 4. Use descriptive but concise labels
-5. Escape special characters: use "and" instead of "&", avoid parentheses in labels
+5. Quote labels containing punctuation where supported. Preserve names, symbols and units exactly
 6. Do NOT include \`\`\`mermaid or \`\`\` markers
 7. For sequence diagrams: never use activate/deactivate inside alt/else/opt/loop/par blocks — place deactivate after the end keyword instead
 8. Do NOT add semicolons at the end of lines — Mermaid does not use semicolons
@@ -48,9 +49,9 @@ export const COMPLEXITY_LIMITS: Record<MermaidDiagramType, {
 }> = {
   flowchart: {
     maxNodes: 30,
-    layoutEngine: 'dagre (default) / elk (experimental)',
-    failureMode: '>25 dagre nodes: slow/overlapping. ELK requires lazy-load enabled.',
-    guidance: 'Use default dagre for ≤15 nodes. For 16-30 nodes, enable ELK via frontmatter: "---\\nconfig:\\n  layout: elk\\n---" before the `flowchart` line. ELK is experimental — if it fails to render, remove the frontmatter and fall back to dagre with a smaller node count.',
+    layoutEngine: 'dagre',
+    failureMode: 'Crowded labels and long chains are difficult to read.',
+    guidance: 'Prefer a short main path, concise labels, and separate branches for exceptions. Use a maximum of 30 unique nodes. Omit frontmatter, init directives and layout configuration.',
   },
   sequence: {
     maxNodes: 10,
@@ -68,19 +69,19 @@ export const COMPLEXITY_LIMITS: Record<MermaidDiagramType, {
     maxNodes: 8,
     layoutEngine: 'manual (statement-order, no auto-layout)',
     failureMode: 'C4 is in MAINTENANCE MODE. camelCase (SystemExt) is invalid. No auto-layout — position is by statement order.',
-    guidance: 'Use underscore variants only (System_Ext, Person_Ext). ≤2 boundary nesting levels. For complex nested boundaries prefer architecture-beta. Hard cap 8 elements.',
+    guidance: 'Use underscore variants only (System_Ext, Person_Ext). ≤2 boundary nesting levels. Split complex systems into focused C4 views. Hard cap 8 elements.',
   },
   'c4-container': {
     maxNodes: 8,
     layoutEngine: 'manual (statement-order, no auto-layout)',
     failureMode: 'C4 is in MAINTENANCE MODE. camelCase (ContainerBoundary) is invalid. No auto-layout.',
-    guidance: 'Use underscore variants only (Container_Ext, Container_Boundary). ≤2 boundary nesting levels. For complex nested boundaries prefer architecture-beta. Hard cap 8 elements.',
+    guidance: 'Use underscore variants only (Container_Ext, Container_Boundary). ≤2 boundary nesting levels. Split complex systems into focused C4 views. Hard cap 8 elements.',
   },
   'c4-component': {
     maxNodes: 8,
     layoutEngine: 'manual (statement-order, no auto-layout)',
     failureMode: 'C4 is in MAINTENANCE MODE. camelCase (ComponentExt) is invalid. No auto-layout.',
-    guidance: 'Use underscore variants only (Component_Ext). ≤2 boundary nesting levels. For complex nested boundaries prefer architecture-beta. Hard cap 8 elements.',
+    guidance: 'Use underscore variants only (Component_Ext). ≤2 boundary nesting levels. Split complex systems into focused C4 views. Hard cap 8 elements.',
   },
   'c4-dynamic': {
     maxNodes: 8,
@@ -169,7 +170,7 @@ export const COMPLEXITY_LIMITS: Record<MermaidDiagramType, {
 export function buildComplexityFooter(diagramType: MermaidDiagramType): string {
   const limit = COMPLEXITY_LIMITS[diagramType];
   if (!limit) return '';
-  return `\n\nCOMPLEXITY LIMITS (${diagramType}, mermaid v11.16.0):
+  return `\n\nCOMPLEXITY LIMITS (${diagramType}, mermaid v11.16.1):
 - Layout engine: ${limit.layoutEngine}
 - Recommended maximum: ${limit.maxNodes} elements
 - Known failure mode: ${limit.failureMode}
@@ -194,13 +195,9 @@ export const DIAGRAM_TEMPLATES: Record<MermaidDiagramType, DiagramTemplate> = {
 - Use [Box] for rectangles, {Decision} for diamonds, ([Rounded]) for stadium shapes
 - Use --> for arrows, -->|Label| for labeled arrows — NEVER use single -> (invalid in Mermaid)
 - Keep max 20-30 nodes (hard cap 30, enforced by validator.ts)
-- For diagrams with MORE than 15 nodes, enable the ELK layout engine by prepending frontmatter BEFORE the flowchart line:
-  ---
-  config:
-    layout: elk
-  ---
-  flowchart {DIRECTION}
-  ELK is experimental and requires lazy-loading to be enabled. If ELK fails to render, remove the frontmatter and fall back to the default dagre layout with a smaller node count.
+- Respect requested direction. Prefer a vertical flow for longer chains.
+- Keep labels under five words where possible. Use brief edge labels on decisions. Preserve exact names, comparison operators and units.
+- Use the application theme. Omit styles unless requested.
 - If a label contains a URL path or forward slash, wrap it in quotes: ["/api/users"] not [/api/users]`,
     example: `flowchart TD
     A[Start] --> B{Is valid?}
@@ -499,7 +496,7 @@ export const DIAGRAM_TEMPLATES: Record<MermaidDiagramType, DiagramTemplate> = {
     systemPrompt: `Generate a Mermaid architecture-beta diagram.
 - Start with: architecture-beta
 - PREFER architecture-beta over C4 for complex nested boundaries. architecture-beta supports groups + junctions + the align directive for predictable layouts. C4 is in maintenance mode with no auto-layout.
-- MAXIMUM 20 services total, ≤3 group nesting levels (readability limit). For larger systems, split into multiple diagrams.
+- Prefer up to 8 services. MAXIMUM 20 services total, ≤3 group nesting levels (readability limit). For larger systems, split into multiple diagrams.
 - Services: service id(icon)[Label]
   Icons MUST be one of EXACTLY: cloud, database, disk, internet, server
   NEVER use: computer, api, network, browser, queue, cache, lb, loadbalancer, or any other icon name
@@ -510,7 +507,7 @@ export const DIAGRAM_TEMPLATES: Record<MermaidDiagramType, DiagramTemplate> = {
 - Edges (across group boundaries with ports): id:Direction --> Direction:id  (arrow form is valid when ports are specified, e.g. db:R --> L:server)
   Directions: T (top), B (bottom), L (left), R (right)
   Labeled edge: id:Direction -[Label]- Direction:id
-- align directive (NEW in mermaid v11.16.0): align row|column {idA} {idB} ...
+- align directive (NEW in mermaid v11.16.1): align row|column {idA} {idB} ...
   Members MUST be pre-declared services/junctions BEFORE the align line.
   ≥2 members, one align directive per line.
   CRITICAL: the declared order MUST NOT contradict the directions of edges between the listed members.
@@ -637,7 +634,7 @@ export async function getDiagramSystemPrompt(diagramType: MermaidDiagramType): P
   const promptTemplates = (config?.config as DiagramPromptConfig)?.promptTemplates;
   
   if (promptTemplates && promptTemplates[diagramType]) {
-    return promptTemplates[diagramType]!;
+    return MERMAID_SYSTEM_PROMPT + '\n\n' + promptTemplates[diagramType]! + buildComplexityFooter(diagramType);
   }
   
   // Fall back to hardcoded template
@@ -667,7 +664,8 @@ export function buildGenerationPrompt(
 
   // Replace {DIRECTION} in system prompt regardless of source (default or admin override)
   if (diagramType === 'flowchart') {
-    systemPrompt = systemPrompt.replace('{DIRECTION}', direction || 'TD');
+    systemPrompt += '\n' + flowGuide;
+    systemPrompt = systemPrompt.replaceAll('{DIRECTION}', direction || 'TD');
   }
 
   const userPrompt = `Generate a ${diagramType} diagram for:
@@ -675,84 +673,9 @@ ${description}
 ${title ? `\nTitle: ${title}` : ''}
 
 Example of valid ${diagramType} syntax:
-${template.example}
+${diagramType === 'flowchart' ? template.example.replace('flowchart TD', 'flowchart ' + (direction || 'TD')) : template.example}
 
 Now generate the diagram. Output ONLY the Mermaid code:`;
 
   return { system: systemPrompt, user: userPrompt };
 }
-
-/**
- * Map user keywords to diagram types
- */
-export const KEYWORD_TO_DIAGRAM_TYPE: Record<string, MermaidDiagramType> = {
-  // Flowchart variations
-  flowchart: 'flowchart',
-  'process flow': 'flowchart',
-  workflow: 'flowchart',
-  'process diagram': 'flowchart',
-  'flow diagram': 'flowchart',
-
-  // Sequence
-  'sequence diagram': 'sequence',
-  sequence: 'sequence',
-  'interaction diagram': 'sequence',
-
-  // Mindmap
-  mindmap: 'mindmap',
-  'mind map': 'mindmap',
-  brainstorm: 'mindmap',
-
-  // Architecture
-  'c4 diagram': 'c4-context',
-  'c4 context': 'c4-context',
-  'c4 container': 'c4-container',
-  'c4 component': 'c4-component',
-  'c4 dynamic': 'c4-dynamic',
-  'c4 deployment': 'c4-deployment',
-  'architecture diagram': 'architecture',
-  'infrastructure diagram': 'architecture',
-  'system diagram': 'c4-context',
-
-  // Gantt
-  gantt: 'gantt',
-  'gantt chart': 'gantt',
-  schedule: 'gantt',
-
-  // Timeline
-  timeline: 'timeline',
-  'project timeline': 'timeline',
-  'event timeline': 'timeline',
-
-  // Block
-  block: 'block',
-  'block diagram': 'block',
-
-  // Quadrant
-  quadrant: 'quadrant',
-  'quadrant chart': 'quadrant',
-  'priority matrix': 'quadrant',
-  '2x2 matrix': 'quadrant',
-
-  // Class
-  'class diagram': 'classDiagram',
-  'uml class': 'classDiagram',
-
-  // State
-  'state diagram': 'stateDiagram',
-  'state machine': 'stateDiagram',
-
-  // ER
-  'er diagram': 'erDiagram',
-  'entity relationship': 'erDiagram',
-  'database diagram': 'erDiagram',
-
-  // Pie
-  'pie chart': 'pie',
-  pie: 'pie',
-
-  // Journey
-  'user journey': 'journey',
-  'journey map': 'journey',
-  'customer journey': 'journey',
-};

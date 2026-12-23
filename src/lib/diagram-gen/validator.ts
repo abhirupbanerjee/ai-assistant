@@ -1,3 +1,4 @@
+import { sourceType } from './catalog';
 /**
  * Mermaid Syntax Validator
  *
@@ -6,7 +7,7 @@
  */
 
 import type { MermaidDiagramType, DiagramValidationResult } from '@/types/diagram-gen';
-import { DIAGRAM_TEMPLATES } from './templates';
+import { COMPLEXITY_LIMITS, DIAGRAM_TEMPLATES } from './templates';
 
 // Re-export from shared module so existing callers don't need to change
 export { sanitizeMermaidCode } from './sanitize';
@@ -40,40 +41,20 @@ export function validateMermaidSyntax(
 
   // Check for correct diagram type prefix
   const template = DIAGRAM_TEMPLATES[expectedType];
-  const expectedPrefix = template.prefix.toLowerCase();
+  const actualType = sourceType(cleanCode);
   const codeFirstLine = cleanCode.split('\n')[0].toLowerCase().trim();
 
-  if (!codeFirstLine.startsWith(expectedPrefix.toLowerCase())) {
+  if (actualType !== expectedType) {
     errors.push(
       `Expected ${expectedType} diagram but code starts with: ${codeFirstLine.substring(0, 30)}`
     );
     suggestions.push(`Code should start with: ${template.prefix}`);
   }
 
-  // Check for common syntax errors
-
-  // Unbalanced brackets
-  const openBrackets = (cleanCode.match(/\[/g) || []).length;
-  const closeBrackets = (cleanCode.match(/\]/g) || []).length;
-  if (openBrackets !== closeBrackets) {
-    errors.push(`Unbalanced square brackets: ${openBrackets} open, ${closeBrackets} close`);
-  }
-
-  const openBraces = (cleanCode.match(/\{/g) || []).length;
-  const closeBraces = (cleanCode.match(/\}/g) || []).length;
-  if (openBraces !== closeBraces) {
-    errors.push(`Unbalanced curly braces: ${openBraces} open, ${closeBraces} close`);
-  }
-
-  const openParens = (cleanCode.match(/\(/g) || []).length;
-  const closeParens = (cleanCode.match(/\)/g) || []).length;
-  if (openParens !== closeParens) {
-    errors.push(`Unbalanced parentheses: ${openParens} open, ${closeParens} close`);
-  }
-
-  // Check for problematic characters
-  if (cleanCode.includes(' & ')) {
-    suggestions.push('Contains "&" which may cause parsing issues - consider using "and"');
+  // The real parser handles delimiters inside quoted labels and ER markers
+  // such as ||--o{. Reject directives consistently with offline inspection.
+  if (/%%\s*\{|^\s*---|^\s*click\b/im.test(cleanCode)) {
+    errors.push('Remove frontmatter, init directives and click actions.');
   }
 
   // Mindmap-specific validation
@@ -100,12 +81,19 @@ export function validateMermaidSyntax(
     if (!cleanCode.match(/flowchart\s+(TD|TB|LR|RL|BT)/i)) {
       suggestions.push('Flowchart should specify direction: flowchart TD, LR, BT, or RL');
     }
-    // Node count: catch over-complex diagrams before mermaid.js fails silently.
-    // Cap is 30 (kept in sync with templates.ts COMPLEXITY_LIMITS.flowchart.maxNodes).
-    const nodeCount = (cleanCode.match(/\b\w+\s*[\[{(]/g) || []).length;
-    if (nodeCount > 40) {
-      errors.push(`Flowchart has ~${nodeCount} node definitions — maximum is 30. Remove less important steps`);
+    // Count distinct references, including bare IDs in chains and fan-out.
+    const ids = new Set<string>();
+    const statements = cleanCode.replace(/"[^"\n]*"|\|[^|\n]*\||\[[^\]\n]*\]|\{[^}\n]*\}|\([^\)\n]*\)/g, ' ');
+    for (const line of statements.split(/[;\n]/)) {
+      if (/^\s*(?:flowchart|graph|subgraph|direction|classDef|class|style|linkStyle|end|click|%%)\b/i.test(line)) continue;
+      const edges = line.replace(/--\s+.+?\s+-->/g, '-->');
+      for (const part of edges.split(/(?:<?[-=.]{2,}[>ox]?|&)/)) {
+        const id = part.trim().match(/^[\w\u0080-\uffff]+(?:-[\w\u0080-\uffff]+)*/)?.[0];
+        if (id) ids.add(id);
+      }
     }
+    const limit = COMPLEXITY_LIMITS.flowchart.maxNodes;
+    if (ids.size > limit) errors.push(`Flowchart has ${ids.size} nodes — maximum is ${limit}. Split the flow into smaller diagrams.`);
     // Subgraph/end balance: every `subgraph` keyword must be closed by a
     // standalone `end` keyword. An imbalance is a HARD error — mermaid throws
     // "Expecting 'SEMI'/'NEWLINE'/'EOF'... got 'X'" when a subgraph is left
@@ -151,12 +139,6 @@ export function validateMermaidSyntax(
       if (dir && !VALID_SUBGRAPH_DIRS.includes(dir)) {
         errors.push(`Invalid subgraph direction "${m[1]}" — use one of TB, TD, BT, RL, LR`);
       }
-    }
-    // Label quoting: unescaped double quotes inside [...] or {...} labels break
-    // the parser. This is a HARD error (sanitize only escapes < > &, not quotes).
-    const unescapedQuoteLabels = cleanCode.match(/[\[{][^\]}]*[^\\]"[^]}]*[\]}]/g);
-    if (unescapedQuoteLabels) {
-      errors.push(`Labels contain unescaped quotes: ${unescapedQuoteLabels.slice(0, 2).join(', ')} — use " or single quotes inside labels`);
     }
   }
 
@@ -219,7 +201,7 @@ export function validateMermaidSyntax(
     // Max services: aligned with templates.ts COMPLEXITY_LIMITS.architecture.maxNodes (20).
     // architecture-beta is PREFERRED over C4 for nested boundaries (C4 is maintenance mode).
     const serviceCount = (cleanCode.match(/^\s*service\s+/gm) || []).length;
-    if (serviceCount > 20) {
+    if (serviceCount > COMPLEXITY_LIMITS.architecture.maxNodes) {
       errors.push(`Architecture diagram has ${serviceCount} services — maximum is 20. Split into multiple diagrams or simplify the group structure`);
     }
   }
@@ -235,65 +217,5 @@ export function validateMermaidSyntax(
  * Extract diagram type from Mermaid code
  */
 export function detectDiagramType(code: string): MermaidDiagramType | null {
-  const firstLine = code.trim().split('\n')[0].toLowerCase();
-
-  if (firstLine.startsWith('flowchart') || firstLine.startsWith('graph')) {
-    return 'flowchart';
-  }
-  if (firstLine.startsWith('sequencediagram')) {
-    return 'sequence';
-  }
-  if (firstLine.startsWith('mindmap')) {
-    return 'mindmap';
-  }
-  if (firstLine.startsWith('c4context')) {
-    return 'c4-context';
-  }
-  if (firstLine.startsWith('c4container')) {
-    return 'c4-container';
-  }
-  if (firstLine.startsWith('gantt')) {
-    return 'gantt';
-  }
-  if (firstLine.startsWith('classdiagram')) {
-    return 'classDiagram';
-  }
-  if (firstLine.startsWith('statediagram')) {
-    return 'stateDiagram';
-  }
-  if (firstLine.startsWith('erdiagram')) {
-    return 'erDiagram';
-  }
-  if (firstLine.startsWith('pie')) {
-    return 'pie';
-  }
-  if (firstLine.startsWith('journey')) {
-    return 'journey';
-  }
-  if (firstLine.startsWith('timeline')) {
-    return 'timeline';
-  }
-  if (firstLine.startsWith('block-beta') || firstLine.startsWith('block')) {
-    return 'block';
-  }
-  if (firstLine.startsWith('quadrantchart') || firstLine.startsWith('quadrant')) {
-    return 'quadrant';
-  }
-  if (firstLine.startsWith('architecture-beta') || firstLine.startsWith('architecture')) {
-    return 'architecture';
-  }
-  if (firstLine.startsWith('c4component')) {
-    return 'c4-component';
-  }
-  if (firstLine.startsWith('c4dynamic')) {
-    return 'c4-dynamic';
-  }
-  if (firstLine.startsWith('c4deployment')) {
-    return 'c4-deployment';
-  }
-  if (firstLine.startsWith('gitgraph')) {
-    return 'gitGraph';
-  }
-
-  return null;
+  return sourceType(code);
 }

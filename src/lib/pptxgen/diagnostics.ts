@@ -1,3 +1,4 @@
+import { MAX_SLIDES } from './budget';
 import { createHash } from 'node:crypto';
 import type { PptxGenToolArgs } from '@/types/pptx-gen';
 import { encrypt, decrypt, isEncryptionConfigured } from '../encryption';
@@ -28,7 +29,7 @@ export function failureInfo(args: PptxGenToolArgs, failure: Failure, requestId: 
     slides: slides.length,
     fingerprint: hash(JSON.stringify(args) ?? ''),
     dimensions: slides
-      .slice(0, 50)
+      .slice(0, MAX_SLIDES)
       .map((s) => ({
         blocks: s?.exhibit?.blocks?.length,
         rows: s?.tableData?.rows?.length,

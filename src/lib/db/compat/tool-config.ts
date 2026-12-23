@@ -4,6 +4,7 @@
  * Uses Kysely query builder for PostgreSQL.
  */
 
+import { extractionLimits } from '../../tools/extraction-limits';
 import { getDb, transaction } from '../kysely';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -317,6 +318,7 @@ export async function migrateTavilySettingsIfNeeded(): Promise<void> {
       maxResults: tavilySettings.maxResults,
       resultCeiling: tavilySettings.resultCeiling ?? 6,
       searchTurnLimit: tavilySettings.searchTurnLimit ?? 12,
+      ...extractionLimits(tavilySettings),
       includeDomains: tavilySettings.includeDomains,
       excludeDomains: tavilySettings.excludeDomains,
       cacheTTLSeconds: tavilySettings.cacheTTLSeconds,
@@ -356,6 +358,7 @@ export async function getWebSearchConfig(): Promise<{
         maxResults: (config.maxResults as number) || 3,
         resultCeiling: (config.resultCeiling as number) ?? 6,
         searchTurnLimit: (config.searchTurnLimit as number) ?? 12,
+        ...extractionLimits(config),
         includeDomains: (config.includeDomains as string[]) || [],
         excludeDomains: (config.excludeDomains as string[]) || [],
         cacheTTLSeconds: (config.cacheTTLSeconds as number) ?? 3600,

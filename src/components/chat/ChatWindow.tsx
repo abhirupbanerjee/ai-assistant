@@ -147,6 +147,9 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   const phone = usePhoneChat();
   const desktop = useDesktopChat();
   const identity = phone || desktop;
+  const [htmlResume, setHtmlResume] = useState<{
+    messageId:string; kind:'book'|'report'|'artifact'; label?:string; completed:number; total:number; model:string; busy:boolean
+  } | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [uploads, setUploads] = useState<ThreadUploadItem[]>([]);
   const [pendingUploads, setPendingUploads] = useState<string[]>([]);
@@ -493,6 +496,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       const response = await fetch(`/api/threads/${id}`);
       if (response.ok) {
         const data = await response.json();
+        setHtmlResume(data.htmlResume ?? null);
         setMessages(data.messages.map((m: Message) => ({
           ...m,
           timestamp: new Date(m.timestamp),
@@ -896,7 +900,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   }, [onThreadCreated, pendingCategoryId, pendingModelId]);
 
   const retryTurn = useRef<{threadId:string;content:string} | null>(null);
-  const sendMessage = useCallback(async (content: string, mode?: ChatMode, preferences?: ChatPreferences, options?: { truncateFromMessageId?: string; artifactComments?: ArtifactComment[] }) => {
+  const sendMessage = useCallback(async (content: string, mode?: ChatMode, preferences?: ChatPreferences, options?: { resumeHtmlMessageId?: string; truncateFromMessageId?: string; artifactComments?: ArtifactComment[] }) => {
     setError(null);
     if (sourceControls.blocked) { setError('Select valid sources and wait for this conversation’s source settings to finish loading.'); return; }
     // Snapshot before thread creation can trigger a parent thread switch.
@@ -947,7 +951,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     // User is actively sending — they're at the bottom, clear unread badge
     setUnreadTurns(0);
 
-    setMessages((prev) => [...prev, userMessage]);
+    if (!options?.resumeHtmlMessageId) setMessages((prev) => [...prev, userMessage]);
     setLoading(true);
 
     // Use provided preferences or fall back to current state
@@ -961,10 +965,11 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     };
     const sendOptions = {
       browserSessionId: prefsToUse.browserMode === 'off' ? undefined : browserSessionId ?? undefined,
+      resumeHtmlMessageId: options?.resumeHtmlMessageId,
       truncateFromMessageId: options?.truncateFromMessageId,
       artifactComments: options?.artifactComments?.length ? options.artifactComments : artifactComments,
     };
-    retryTurn.current = mode !== 'autonomous' && !pendingUploads.length && !pendingUrlSources.length &&
+    retryTurn.current = !options?.resumeHtmlMessageId && mode !== 'autonomous' && !pendingUploads.length && !pendingUrlSources.length &&
       !sendOptions.artifactComments?.length && !prefsToUse.desktopGrant ? {threadId:currentThreadId,content} : null;
     // Consume only the context for this turn. Comments added during the
     // response belong to the next draft and must survive completion.
@@ -982,6 +987,12 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
 
 
   const lastTurn = messages.at(-1);
+  const pendingExport = htmlResume && lastTurn?.role === 'user' && lastTurn.id === htmlResume.messageId ? htmlResume : null;
+  useEffect(() => {
+    if (!pendingExport?.busy || !threadId || loading) return;
+    const timer = setTimeout(() => { void loadThread(threadId); }, 5000);
+    return () => clearTimeout(timer);
+  }, [pendingExport,threadId,loading,loadThread]);
   // Never replay an approval, a write, an autonomous run or an upload.
   // Only replace the failed user turn while it is still the latest message.
   const retryable = !!streamingState.error && lastTurn?.role === 'user' &&
@@ -1345,6 +1356,23 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
           </div>
         )}
 
+        {pendingExport && !loading && !streamingState.isStreaming && (
+          <div className="mx-auto mb-4 max-w-2xl rounded-lg border p-4 text-sm" role="status">
+            <p>{pendingExport.kind === 'artifact'
+              ? pendingExport.completed === pendingExport.total
+                ? 'Saved output ready to attach'
+                : pendingExport.total > 1 ? `${pendingExport.completed} of ${pendingExport.total} outputs saved` : 'Export instructions saved'
+              : `${pendingExport.completed} of ${pendingExport.total} chapters saved`} · {pendingExport.model}</p>
+            {pendingExport.busy ? <p>Checking whether the export is still running…</p> :
+              <button type="button" className="mt-2 font-semibold underline"
+                disabled={!threadId || !modelReady || sourceControls.blocked || !!pendingUploads.length || !!pendingUrlSources.length || !!artifactComments?.length}
+                onClick={() => {
+                  if (!lastTurn || isSendingRef.current || isStreamingRef.current) return;
+                  resetStreaming();
+                  void sendMessage(lastTurn.content, 'normal', undefined, {resumeHtmlMessageId:pendingExport.messageId});
+                }}>Resume {pendingExport.kind === 'artifact' ? pendingExport.label : pendingExport.kind === 'book' ? 'ebook' : 'report'}</button>}
+          </div>
+        )}
         {pendingFile && <PendingFile kind={pendingFile}/>}
         {displayError && (
           <div className="flex justify-center mb-4">

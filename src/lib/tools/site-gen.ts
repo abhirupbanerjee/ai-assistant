@@ -391,8 +391,9 @@ export const siteGenTool: ToolDefinition = {
       const zipFilename = (await import('../site-gen/packager/zip')).getZipFilename(result.projectName);
       const { writeFileSync } = await import('fs');
       const { join } = await import('path');
-      const filepath = join(outputDir, zipFilename);
-      writeFileSync(filepath, result.zipBuffer);
+      // A later export of the same site must not replace an earlier receipt.
+      const filepath = join(outputDir, (await import('node:crypto')).randomUUID() + '-' + zipFilename);
+      writeFileSync(filepath, result.zipBuffer, {flag:'wx'});
 
       console.log(`[SiteGen] Zip saved to disk: ${zipFilename} (${(result.zipBuffer.length / 1024).toFixed(1)} KB)`);
 

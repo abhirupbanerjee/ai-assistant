@@ -248,6 +248,18 @@ const mainChat: HelpTab = {
       ],
     },
     {
+      id: 'chat-retention',
+      title: 'Chat retention and one-time cleanup',
+      summary: 'Review your chats in Storage & retention. Each workspace sets its own inactivity limits.',
+      audiences: ['All roles'],
+      keywords: ['cleanup', 'retention', 'grace', 'delete eligible chats now', 'pinned'],
+      blocks: [
+        { type: 'paragraph', text: 'Only owners can review and remove eligible uncategorized chats through manual cleanup. Categorized chats can expire automatically. Active shares and ongoing work are protected. Pin chats to keep them when pin protection is enabled.' },
+        { type: 'paragraph', text: 'Where enabled, workspace admins can use Admin → Settings → Chat Retention → Delete eligible chats now. Review the workspace, counts, pin policy and cutoff, provide an audit reason, then type the exact confirmation. Private project chats are excluded from this one-time action. Scheduled cleanup continues separately.' },
+        { type: 'callout', tone: 'warning', title: 'Permanent deletion', text: 'If early cleanup is enabled, a super admin can explicitly waive the remaining warning time for reviewed overdue chats. Early cleanup always excludes pinned chats. Deletion removes chats and messages permanently. Upload cleanup can continue afterward. Generated files follow their existing expiry schedule.' },
+      ],
+    },
+    {
       id: 'categories',
       title: 'Use categories to choose knowledge',
       summary: 'A category determines which organizational document collection the conversation can retrieve from.',

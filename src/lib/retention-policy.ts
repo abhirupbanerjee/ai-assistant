@@ -8,11 +8,11 @@ export type SavedPolicy = Policy & { revision: number; graceUntil: string | null
 export type Impact = { uncategorized: number; categorized: number; protected: number };
 export type Workspace = { id: number; name: string };
 export type Audit = { event: string; actor: string | null; created: string; deleted: number; details: string };
-export type AdminView = { workspaces: Workspace[]; scope: number; policy: SavedPolicy; audit: Audit[] };
+export type AdminView = { workspaces: Workspace[]; scope: number; policy: SavedPolicy; audit: Audit[]; cleanupEnabled?: boolean };
 export type Expiring = { id: string; title: string; due: string; categorized: boolean };
 export type PersonalView = {
   policy: SavedPolicy; scope: number; name: string; chats: Expiring[]; hasMore: boolean;
-  canViewUnassigned: boolean; canManage: boolean;
+  earlyCleanup?: boolean; canViewUnassigned: boolean; canManage: boolean;
 };
 
 export function validPolicy(input: unknown): input is Policy {
@@ -27,3 +27,19 @@ export function needsGrace(old: Policy, next: Policy) {
   return next.enabled && (!old.enabled ||
     next.categorizedDays < old.categorizedDays || (old.protectPinned && !next.protectPinned));
 }
+
+export type CleanupMode = 'normal' | 'early';
+export type CleanupCounts = {
+  pastLimit: number; blocked: number; eligible: number; owners: number; pinned: number;
+  protected: number; uncategorized: number; projects: number; excludedPins: number;
+};
+export type CleanupPreview = CleanupCounts & {
+  id: string; scope: number; workspace: string; mode: CleanupMode; days: number;
+  protectPinned: boolean; cutoff: string; graceUntil: string | null; expires: string;
+  phrase: string; allowEarly: boolean;
+};
+export type CleanupStatus = {
+  id: string; mode: CleanupMode; state: 'queued' | 'running' | 'completed' | 'stopped';
+  total: number; deleted: number; skipped: number; failed: number;
+  remaining: number; pendingFiles: number; fileErrors: number; message: string;
+};

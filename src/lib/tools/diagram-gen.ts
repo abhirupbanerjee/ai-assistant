@@ -1,3 +1,4 @@
+import { diagramTypes, diagramGuide, directions } from '../diagram-gen/catalog';
 import { inReviewTurn } from '../artifact-review/turn';
 /**
  * Diagram Generation Tool Definition
@@ -86,12 +87,7 @@ function validateConfig(config: Record<string, unknown>): ValidationResult {
     if (typeof pt !== 'object' || pt === null || Array.isArray(pt)) {
       errors.push('promptTemplates must be an object mapping diagram types to prompt strings');
     } else {
-      const validDiagramTypes = [
-        'flowchart', 'sequence', 'mindmap', 'c4-context', 'c4-container',
-        'c4-component', 'c4-dynamic', 'c4-deployment', 'gantt', 'timeline',
-        'block', 'quadrant', 'classDiagram', 'stateDiagram', 'erDiagram',
-        'pie', 'journey', 'architecture'
-      ];
+      const validDiagramTypes: string[] = diagramTypes;
       for (const key of Object.keys(pt)) {
         if (!validDiagramTypes.includes(key)) {
           errors.push(`promptTemplates: unknown diagram type "${key}"`);
@@ -120,6 +116,9 @@ async function executeDiagramGen(args: DiagramGenToolArgs): Promise<string> {
 
   // Validate diagram type
   const validTypes = Object.keys(DIAGRAM_TEMPLATES) as MermaidDiagramType[];
+  if (args.direction && (args.diagram_type !== 'flowchart' || !directions.includes(args.direction))) {
+    return JSON.stringify({ success: false, error: { code: 'INVALID_DIRECTION', message: 'Use TD, LR, BT or RL only for flowcharts.' } });
+  }
   if (!validTypes.includes(args.diagram_type)) {
     const response: DiagramGenResponse = {
       success: false,
@@ -182,6 +181,7 @@ async function executeDiagramGen(args: DiagramGenToolArgs): Promise<string> {
     message: !review.passed?"Draft diagram. Report remaining review issues.":`Generated ${args.diagram_type} diagram successfully`,
     diagramHint: {
       code: candidate.buffer.toString(),
+      direction: args.direction,
       type: args.diagram_type,
       title: review.passed?args.title:"Draft · "+(args.title||"Diagram"),
     },
@@ -204,93 +204,21 @@ export const diagramGenTool: ToolDefinition = {
   name: 'diagram_gen',
   displayName: 'Diagram Generator',
   description:
-    'Generate interactive diagrams (flowcharts, mindmaps, sequence, architecture, gantt, timeline, block, quadrant, C4, ER, class, state, journey, pie) using Mermaid syntax',
+    'Generate interactive Mermaid diagrams. Types include ' + diagramTypes.join(', '),
   category: 'autonomous',
 
   definition: {
     type: 'function',
     function: {
       name: 'diagram_gen',
-      description: `Generate a Mermaid diagram. Use this tool when the user asks for any visual diagram.
-
-Choose the right type:
-- flowchart: process flows, decision trees, workflows, step-by-step logic, data flow diagrams
-- sequence: system interactions over time, API calls, login flows, message exchanges between services
-- mindmap: brainstorming, topic breakdowns, hierarchical concepts
-- c4-context: high-level system architecture showing users, systems, and external dependencies
-- c4-container: internal architecture showing containers (web app, API, DB) inside a system — USE THIS for complex system architecture diagrams with many components
-- c4-component: internal components within a single container (services, modules)
-- c4-dynamic: runtime message flow with numbered steps between containers
-- c4-deployment: infrastructure deployment topology (cloud nodes, VPCs, servers)
-- gantt: project timelines, task schedules, sprint planning
-- timeline: chronological event sequences grouped by time period (NOT a gantt — no durations or dependencies)
-- block: grid/column layout for architectural overviews and structured visual layouts
-- quadrant: 2×2 matrix with named points plotted by x/y values (priority, risk, effort matrices)
-- classDiagram: OOP class structures, inheritance hierarchies, software design models
-- erDiagram: database schemas, entity relationships, data models
-- stateDiagram: state machines, lifecycle flows (e.g. order status, auth states)
-- pie: proportional breakdowns, distribution of categories
-- journey: user experience flows with satisfaction scores per step
-- architecture: simple physical infrastructure with ≤8 services and directional edges (beta — strict parser)
-- gitGraph: git branching history, commit flows, merges, and branch strategies
-
-The generated diagram will be rendered interactively in the chat with zoom and download options.
-
-IMPORTANT — choose carefully:
-- "architecture diagram", "system diagram", "data flow diagram" → use flowchart or c4-container, NOT architecture
-- architecture is a beta type limited to ≤8 simple physical services (e.g. a single server-to-db-to-cache topology)
-- For any architecture with agents, APIs, queues, or more than 5 components: use c4-container
-
-Do NOT use this for:
-- Simple ASCII text diagrams (use text formatting instead)
-- Infographics or images (use image_gen instead)
-- Data charts from actual data (use chart_gen instead)`,
+      description: 'Generate an interactive Mermaid diagram. Preserve an explicit type. Choose by purpose otherwise. Use chart_gen for numerical charts and image_gen for illustrations.\n' + diagramGuide,
       parameters: {
         type: 'object',
         properties: {
           diagram_type: {
             type: 'string',
-            enum: [
-              'flowchart',
-              'sequence',
-              'mindmap',
-              'c4-context',
-              'c4-container',
-              'c4-component',
-              'c4-dynamic',
-              'c4-deployment',
-              'gantt',
-              'timeline',
-              'block',
-              'quadrant',
-              'classDiagram',
-              'stateDiagram',
-              'erDiagram',
-              'pie',
-              'journey',
-              'architecture',
-              'gitGraph',
-            ],
-            description: `Type of Mermaid diagram to generate:
-- flowchart: process steps, decisions, branching logic, data flow diagrams
-- sequence: messages/calls between actors/services over time
-- mindmap: hierarchical topic or concept breakdown
-- c4-context: system-level view (users + systems + external dependencies)
-- c4-container: internal containers within a system (web, API, DB layers) — preferred for complex architectures
-- c4-component: components within a single container (services, modules, libraries)
-- c4-dynamic: numbered runtime message flow between containers (experimental)
-- c4-deployment: deployment topology (cloud nodes, VPCs, servers, containers) (experimental)
-- gantt: project schedule with tasks, durations, and dependencies
-- timeline: chronological events grouped by time period — no durations or dependencies
-- block: grid/column layout for architectural overviews and structured layouts
-- quadrant: 2x2 matrix with named data points plotted by x/y coordinates (0-1 scale)
-- classDiagram: OOP classes with attributes, methods, inheritance
-- stateDiagram: state machines and lifecycle transitions
-- erDiagram: database entities and relationships
-- pie: percentage or proportional distribution
-- journey: user journey steps with satisfaction scores (1-5) per step
-- architecture: simple physical infrastructure ≤8 services (beta — use c4-container for complex architectures)
-- gitGraph: git branching history, commits, merges, and branch strategies`,
+            enum: diagramTypes,
+            description: 'Select one Mermaid type.\n' + diagramGuide,
           },
           description: {
             type: 'string',
@@ -299,9 +227,9 @@ Do NOT use this for:
           },
           direction: {
             type: 'string',
-            enum: ['TD', 'LR', 'BT', 'RL'],
+            enum: directions,
             description:
-              'Direction for flowcharts: TD (top-down), LR (left-right), BT (bottom-top), RL (right-left). Default: TD',
+              'Only set when the user requests a direction. TD (top-down), LR (left-right), BT (bottom-top), RL (right-left). Otherwise let the viewer adapt.',
           },
           title: {
             type: 'string',

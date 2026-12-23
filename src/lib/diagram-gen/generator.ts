@@ -226,7 +226,11 @@ export async function generateMermaidDiagram(
       }
 
       // Sanitize the code
-      const code = sanitizeMermaidCode(rawCode);
+      const cleaned = sanitizeMermaidCode(rawCode);
+      // The caller's direction survives even if the writer defaults to TD.
+      const code = diagramType === 'flowchart' && direction
+        ? cleaned.replace(/^(flowchart|graph)\s+(?:LR|RL|TB|TD|BT)\b/i, '$1 ' + direction)
+        : cleaned;
 
       if (config.debugMode) {
         console.log(`[DiagramGen] Attempt ${retryCount + 1} code:`, code);

@@ -1,3 +1,4 @@
+import { diagramGuide } from '../diagram-gen/catalog';
 /**
  * Planner Agent
  *
@@ -126,6 +127,8 @@ export async function createPlan(
       execution_hint: t.execution_hint,
       skill_ids: t.skill_ids,
       tool_name: t.tool_name,
+      diagram_type: t.diagram_type,
+      direction: t.direction,
       executor_profile: t.executor_profile,
       executor_profile_reason: t.executor_profile_reason,
       subagent_enabled: t.subagent_enabled,
@@ -153,6 +156,8 @@ export async function createPlan(
           execution_hint: t.execution_hint,
           skill_ids: t.skill_ids,
           tool_name: t.tool_name,
+          diagram_type: t.diagram_type,
+          direction: t.direction,
           executor_profile: t.executor_profile,
           executor_profile_reason: t.executor_profile_reason,
           subagent_enabled: t.subagent_enabled,
@@ -229,7 +234,7 @@ ${JSON.stringify(plan, null, 2)}
 7. REDUNDANCY: Are there duplicate or unnecessary tasks?
 8. UNNECESSARY SEARCH: Are there search tasks when the user already provided the data in their message? User-provided lists/features/content should use "extract" not "search".
 
-If ANY check is FAIL, provide the corrected JSON plan (full plan with title and tasks).
+If ANY check is FAIL, provide the corrected JSON plan (full plan with title and tasks). Retain each requested diagram_type and direction.
 If ALL checks PASS, respond with: {"reflection": "pass"}`;
 
   try {
@@ -455,7 +460,7 @@ Set "subagent_enabled": true ONLY when a task requires 2+ subagent-safe tools in
 - **spreadsheet**: Generate an Excel/XLSX file (data export, tabular data)
 - **presentation**: Generate a PowerPoint/PPTX slide deck
 - **podcast**: Generate an audio podcast from content
-- **diagram**: Generate a diagram (flowchart, architecture, process flow, mindmap, mermaid)
+- **diagram**: Set diagram_type to the requested ID or choose by purpose. Preserve it on retries. Include direction (TD, LR, BT or RL) only for an explicitly requested flowchart direction. Use the appropriate document task for HTML or slides.\n${diagramGuide}
 
 **IMPORTANT:** Each task MUST include an "expected_output" field — a one-line description of what good output looks like.
 Example: "expected_output": "A 2-page Word document summarizing AWS security findings with key recommendations"

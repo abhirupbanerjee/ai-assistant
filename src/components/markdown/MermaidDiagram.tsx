@@ -1,61 +1,28 @@
 'use client';
 
-/**
- * MermaidDiagram Component
- *
- * Renders Mermaid diagrams (mindmaps, flowcharts, sequence diagrams, etc.)
- * Uses dynamic import to avoid loading Mermaid.js until needed.
- *
- * Supports:
- * - mindmap
- * - flowchart / graph
- * - sequenceDiagram
- * - classDiagram
- * - stateDiagram
- * - erDiagram
- * - gantt
- * - pie
- * - and more...
- */
-
-import { useEffect, useRef, useState, useId, useMemo } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Download, ZoomIn, ZoomOut, RotateCcw, FileText } from 'lucide-react';
+import { Ellipsis, FileText, Maximize2, PanelRightOpen } from 'lucide-react';
 import { sanitizeMermaidCode } from '@/lib/diagram-gen/sanitize';
-import { MERMAID_INIT_CONFIG } from '@/lib/diagram-gen/mermaid-config';
+import { diagramTitle } from '@/lib/diagram-gen/chat';
+import { prepareDrawing } from '@/lib/diagram-gen/drawing';
+import DiagramSurface, { type Drawing } from './DiagramSurface';
+import { renderDiagram } from './diagram-render';
 
 const SaveToCloudButtons = dynamic(
   () => import('../chat/SaveToDriveButton').then((m) => m.SaveToCloudButtons),
-  { ssr: false }
+  { ssr: false },
 );
 
 interface MermaidDiagramProps {
-  /** The Mermaid diagram code */
   code: string;
-  /** Optional className for the container */
+  title?: string;
   className?: string;
-  /** Open this diagram in the Artifact Canvas when its rendered body is activated. */
   onOpenCanvas?: () => void;
-  /** Accessible name for the optional Canvas-open interaction. */
   openCanvasLabel?: string;
+  canvas?: boolean;
+  preserveDirection?: boolean;
 }
-
-// Mermaid is loaded dynamically to reduce initial bundle size
-let mermaidPromise: Promise<typeof import('mermaid')> | null = null;
-
-async function loadMermaid() {
-  if (!mermaidPromise) {
-    mermaidPromise = import('mermaid').then((m) => {
-      // Initialize mermaid with the shared config (single source of truth —
-      // also used by the docgen server-renderer and the docgen client script).
-      // See src/lib/diagram-gen/mermaid-config.ts.
-      m.default.initialize(MERMAID_INIT_CONFIG);
-      return m;
-    });
-  }
-  return mermaidPromise;
-}
-
 
 /**
  * Convert Mermaid code to a structured text fallback when rendering fails.
@@ -100,30 +67,30 @@ function mermaidToTextFallback(code: string): string {
 
   // --- Flowchart / Graph ---
   if (/^flowchart|^graph\b/i.test(firstLine)) {
-    const nodes: string[] = [];
     const edges: string[] = [];
-
-    for (const line of lines.slice(1)) {
-      const t = line.trim();
-      if (!t || t.startsWith('%%')) continue;
-
-      // Extract node definitions: id[Label], id{Label}, id(Label), id([Label]), id((Label))
-      const nodeDefs = t.matchAll(/(\w+)\s*(?:\[([^\]]+)\]|\{([^}]+)\}|\(\[([^\]]+)\]\)|\(\(([^)]+)\)\)|\(([^)]+)\))/g);
-      for (const m of nodeDefs) {
-        const id = m[1];
-        const label = m[2] || m[3] || m[4] || m[5] || m[6];
-        if (label && !labelMap.has(id)) {
+    const statements = lines.slice(1).map((line) =>
+      line.replace(
+        /([\w-]+)\s*(?:\[([^\]]+)\]|\{([^}]+)\}|\(\(([^)]+)\)\)|\(([^)]+)\))/g,
+        (_, id, box, decision, circle, rounded) => {
+          const label = (box || decision || circle || rounded)
+            .replace(/^"|"$/g, '')
+            .replace(/<br\s*\/?>/gi, ' ')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&amp;/g, '&');
           labelMap.set(id, label);
-        }
-      }
-
-      // Extract edges: A -->|label| B or A --> B
-      const edgeMatch = t.match(/(\w+)\s*(?:-->|--[-.]>?|==>|-.->)\s*(?:\|([^|]*)\|\s*)?(\w+)/);
-      if (edgeMatch) {
-        const from = labelMap.get(edgeMatch[1]) || edgeMatch[1];
-        const edgeLabel = edgeMatch[2] ? ` [${edgeMatch[2]}]` : '';
-        const to = labelMap.get(edgeMatch[3]) || edgeMatch[3];
-        edges.push(`  ${from} -->${edgeLabel} ${to}`);
+          return id;
+        },
+      ),
+    );
+    for (const statement of statements) {
+      if (statement.trimStart().startsWith('%%')) continue;
+      for (const m of statement.matchAll(
+        /([\w-]+?)\s*(?:-->|---|==>|-\.->)\s*(?:\|([^|]*)\|\s*)?(?=([\w-]+))/g,
+      )) {
+        edges.push(
+          `  ${labelMap.get(m[1]) || m[1]}${m[2] ? ' [' + m[2] + ']' : ''} → ${labelMap.get(m[3]) || m[3]}`,
+        );
       }
     }
 
@@ -137,7 +104,7 @@ function mermaidToTextFallback(code: string): string {
     }
     if (edges.length > 0) {
       result.push('Flow:');
-      edges.forEach(e => result.push(e));
+      edges.forEach((e) => result.push(e));
     }
   }
 
@@ -163,12 +130,12 @@ function mermaidToTextFallback(code: string): string {
 
     if (participants.length > 0) {
       result.push('Participants:');
-      participants.forEach(p => result.push(`  * ${p}`));
+      participants.forEach((p) => result.push(`  * ${p}`));
       result.push('');
     }
     if (messages.length > 0) {
       result.push('Messages:');
-      messages.forEach(m => result.push(m));
+      messages.forEach((m) => result.push(m));
     }
   }
 
@@ -182,7 +149,9 @@ function mermaidToTextFallback(code: string): string {
       if (!t || t.startsWith('%%')) continue;
 
       // Elements: Person(id, "Name", "Desc"), System(id, "Name", "Desc"), Container(...), etc.
-      const elMatch = t.match(/^(Person|System|Container|Component|Deployment_Node|Person_Ext|System_Ext|Container_Ext|Component_Ext|SystemDb|ContainerDb|ContainerQueue|ComponentDb)\s*\(\s*(\w+)\s*,\s*"([^"]+)"(?:\s*,\s*"([^"]*)")?(?:\s*,\s*"([^"]*)")?\)/i);
+      const elMatch = t.match(
+        /^(Person|System|Container|Component|Deployment_Node|Person_Ext|System_Ext|Container_Ext|Component_Ext|SystemDb|ContainerDb|ContainerQueue|ComponentDb)\s*\(\s*(\w+)\s*,\s*"([^"]+)"(?:\s*,\s*"([^"]*)")?(?:\s*,\s*"([^"]*)")?\)/i,
+      );
       if (elMatch) {
         const type = elMatch[1];
         const label = elMatch[3];
@@ -193,7 +162,9 @@ function mermaidToTextFallback(code: string): string {
         continue;
       }
       // Relationships: Rel(from, to, "label") or BiRel(...)
-      const relMatch = t.match(/^(?:Rel|BiRel|RelIndex)\s*\(\s*(?:"[^"]*"\s*,\s*)?(\w+)\s*,\s*(\w+)\s*,\s*"([^"]+)"/i);
+      const relMatch = t.match(
+        /^(?:Rel|BiRel|RelIndex)\s*\(\s*(?:"[^"]*"\s*,\s*)?(\w+)\s*,\s*(\w+)\s*,\s*"([^"]+)"/i,
+      );
       if (relMatch) {
         const from = labelMap.get(relMatch[1]) || relMatch[1];
         const to = labelMap.get(relMatch[2]) || relMatch[2];
@@ -201,7 +172,9 @@ function mermaidToTextFallback(code: string): string {
         continue;
       }
       // Boundaries
-      const boundMatch = t.match(/^(System_Boundary|Container_Boundary|Enterprise_Boundary)\s*\(\s*\w+\s*,\s*"([^"]+)"\)/i);
+      const boundMatch = t.match(
+        /^(System_Boundary|Container_Boundary|Enterprise_Boundary)\s*\(\s*\w+\s*,\s*"([^"]+)"\)/i,
+      );
       if (boundMatch) {
         elements.push(`  [Boundary] ${boundMatch[2]}`);
       }
@@ -209,12 +182,12 @@ function mermaidToTextFallback(code: string): string {
 
     if (elements.length > 0) {
       result.push('Elements:');
-      elements.forEach(e => result.push(e));
+      elements.forEach((e) => result.push(e));
       result.push('');
     }
     if (relationships.length > 0) {
       result.push('Relationships:');
-      relationships.forEach(r => result.push(r));
+      relationships.forEach((r) => result.push(r));
     }
   }
 
@@ -257,30 +230,31 @@ function mermaidToTextFallback(code: string): string {
 
     if (groups.length > 0) {
       result.push('Groups:');
-      groups.forEach(g => result.push(g));
+      groups.forEach((g) => result.push(g));
       result.push('');
     }
     if (services.length > 0) {
       result.push('Services:');
-      services.forEach(s => result.push(s));
+      services.forEach((s) => result.push(s));
       result.push('');
     }
     if (connections.length > 0) {
       result.push('Connections:');
-      connections.forEach(c => result.push(c));
+      connections.forEach((c) => result.push(c));
     }
   }
 
   // --- Generic fallback for all other types ---
   else {
     // Extract meaningful lines (skip the header, empty lines, and comment lines)
-    const meaningful = lines.slice(1)
-      .map(l => l.trim())
-      .filter(l => l && !l.startsWith('%%'));
+    const meaningful = lines
+      .slice(1)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('%%'));
 
     if (meaningful.length > 0) {
       result.push('Content:');
-      meaningful.forEach(l => result.push(`  ${l}`));
+      meaningful.forEach((l) => result.push(`  ${l}`));
     }
   }
 
@@ -292,295 +266,153 @@ function mermaidToTextFallback(code: string): string {
   return result.join('\n');
 }
 
+type Disclaimer = { fullText: string; fontSize: number; color: string };
+
+let disclaimerRequest: Promise<Disclaimer | null> | undefined;
+
+function download(url: string, filename: string) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+}
+
+// Serialize at the intrinsic size, independent of pane width and zoom. A
+// separate footer keeps a configured disclaimer away from the diagram.
+function exportSvg(drawing: Drawing, disclaimer: Disclaimer | null) {
+  const svg = new DOMParser().parseFromString(drawing.svg, 'text/html').querySelector('svg')!;
+  const box = svg.viewBox.baseVal;
+  if (disclaimer) {
+    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    text.textContent = disclaimer.fullText;
+    const size = Number(disclaimer.fontSize) || 12;
+    text.setAttribute('x', String(box.x + box.width / 2));
+    text.setAttribute('y', String(box.y + box.height + size));
+    text.setAttribute('text-anchor', 'middle');
+    text.style.fontSize = size + 'px';
+    text.style.fill = disclaimer.color;
+    text.style.fontStyle = 'italic';
+    if (disclaimer.fullText.length * size * 0.6 > box.width) {
+      text.setAttribute('textLength', String(box.width * 0.94));
+      text.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+    }
+    svg.append(text);
+    box.height += size + 8;
+  }
+  svg.style.removeProperty('max-width');
+  svg.setAttribute('width', String(Math.ceil(box.width)));
+  svg.setAttribute('height', String(Math.ceil(box.height)));
+  const xml = new XMLSerializer().serializeToString(svg);
+  return {
+    url: 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(xml))),
+    width: box.width,
+    height: box.height,
+  };
+}
 
 export default function MermaidDiagram({
   code,
   className = '',
+  title = diagramTitle(code),
+  canvas = false,
+  preserveDirection = false,
   onOpenCanvas,
   openCanvasLabel = 'Open diagram in canvas',
 }: MermaidDiagramProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const uniqueId = useId().replace(/:/g, '-');
-  const [svgContent, setSvgContent] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [scale, setScale] = useState(1);
-
-  // Pre-compute text fallback so it's ready immediately if rendering fails
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '-');
+  const container = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [raw, setRaw] = useState<{ source:string; svg:string } | null>(null);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const [more, setMore] = useState(false);
+  const [source, setSource] = useState(false);
+  const [original, setOriginal] = useState(false);
+  const [disclaimer, setDisclaimer] = useState<Disclaimer | null>(null);
   const textFallback = useMemo(() => mermaidToTextFallback(code), [code]);
-  const [disclaimerConfig, setDisclaimerConfig] = useState<{
-    enabled: boolean;
-    fullText: string;
-    fontSize: number;
-    color: string;
-  } | null>(null);
+  const clean = useMemo(() => sanitizeMermaidCode(code), [code]);
+  const fixed=preserveDirection || /^\s*%%\s+layout\s+(fixed|original)\s*$/im.test(clean);
+  const simpleLR =
+    /^(?:flowchart|graph)\s+LR\b/i.test(clean) && !/^\s*(?:direction|subgraph)\b/im.test(clean);
+  const [naturalWidth, setNaturalWidth] = useState(0);
+  const vertical = simpleLR && !original && !fixed && width > 0 && width < naturalWidth * 0.875;
+  const displayed = vertical ? clean.replace(/^((?:flowchart|graph)\s+)LR\b/i, '$1TD') : clean;
 
-  // Fetch disclaimer config for export watermarking
+  const flow = /^(?:flowchart|graph)\s/i.test(clean);
+  const pane = flow ? Math.round((expanded ? window.innerWidth - 32 : width) || 1100) : 1100;
+  const drawing = useMemo(() => {
+    if (!raw || raw.source !== displayed) return null;
+    return prepareDrawing(raw.svg, fixed ? displayed + '\n%% layout fixed' : displayed, original ? 0 : pane);
+  }, [raw, displayed, fixed, original, pane]);
+
   useEffect(() => {
-    fetch('/api/config/disclaimer')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.enabled && data.config) {
-          setDisclaimerConfig({
-            enabled: true,
-            fullText: data.config.fullText,
-            fontSize: data.config.fontSize,
-            color: data.config.color,
-          });
-        }
-      })
-      .catch(() => {
-        // Silently fail - disclaimer is optional
-      });
+    const el = container.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
-
   useEffect(() => {
-    let mounted = true;
-
-    async function renderDiagram() {
-      setIsLoading(true);
-      setError(null);
-
-      // The sanitized code is reused by both the client render and the
-      // server-side fallback endpoint, so compute it once.
-      const cleanCode = sanitizeMermaidCode(code);
-
-      // Phase 3: server-side fallback via the internal Playwright endpoint.
-      // Air-gap safe — NO external egress. Reused when client-side render or
-      // parse fails. Returns the SVG string or null.
-      async function serverRenderFallback(): Promise<string | null> {
-        try {
-          const res = await fetch('/api/diagram/render', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code: cleanCode }),
-          });
-          if (!res.ok) return null;
-          const data = await res.json();
-          return typeof data.svg === 'string' ? data.svg : null;
-        } catch {
-          return null;
-        }
-      }
-
-      try {
-        const mermaid = await loadMermaid();
-
-        if (!mounted) return;
-
-        // Pre-validate with mermaid.parse() before render.
-        // parse() is async in v11 and throws on invalid syntax; on success
-        // it returns a ParseResult. We only need to catch the throw.
-        // On parse failure, try the server-side Playwright fallback (it uses
-        // the same mermaid version + config and may succeed where the client
-        // parser is stricter) before surfacing the error.
-        try {
-          await mermaid.default.parse(cleanCode);
-        } catch (parseErr) {
-          if (!mounted) return;
-          const parseMsg = parseErr instanceof Error
-            ? parseErr.message
-            : 'Mermaid syntax validation failed';
-          console.error('Mermaid parse error:', parseMsg);
-
-          // Try server-side render before giving up — the Playwright renderer
-          // uses the same mermaid build and may tolerate the syntax.
-          const serverSvg = await serverRenderFallback();
-          if (!mounted) return;
-          if (serverSvg) {
-            setSvgContent(serverSvg);
-            return;
-          }
-          setError(`Syntax error: ${parseMsg}`);
-          return;
-        }
-
-        // Generate unique ID for this render
-        const diagramId = `mermaid-${uniqueId}-${Date.now()}`;
-
-        // Render the diagram
-        const { svg } = await mermaid.default.render(diagramId, cleanCode);
-
-        if (!mounted) return;
-
-        setSvgContent(svg);
-      } catch (err) {
-        if (!mounted) return;
-
-        console.error('Mermaid rendering error:', err);
-
-        // Phase 3: client render failed — try the internal Playwright endpoint.
-        const serverSvg = await serverRenderFallback();
-        if (!mounted) return;
-        if (serverSvg) {
-          setSvgContent(serverSvg);
-          return;
-        }
-
-        setError(err instanceof Error ? err.message : 'Failed to render diagram');
-      } finally {
-        if (mounted) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    renderDiagram();
-
+    let active = true;
+    disclaimerRequest ??= fetch('/api/config/disclaimer')
+      .then((response) => response.json())
+      .then((data) => (data.enabled && data.config ? data.config : null))
+      .catch(() => null)
+      .finally(() => {
+        disclaimerRequest = undefined;
+      });
+    disclaimerRequest.then((value) => {
+      if (active) setDisclaimer(value);
+    });
     return () => {
-      mounted = false;
+      active = false;
     };
-  }, [code, uniqueId]);
+  }, []);
+  useEffect(() => {
+    const abort = new AbortController();
+    setError('');
 
-  const handleZoomIn = () => setScale((s) => Math.min(s + 0.25, 3));
-  const handleZoomOut = () => setScale((s) => Math.max(s - 0.25, 0.5));
-  const handleResetZoom = () => setScale(1);
+    const diagramId = `mermaid-${canvas ? 'canvas-' : ''}${id}-${Date.now()}`;
+    renderDiagram(displayed, diagramId, abort.signal)
+      .then((result) => {
+        if (abort.signal.aborted) return;
+        // Validate dimensions here so malformed responses reach the source fallback.
+        const initial = prepareDrawing(result, displayed);
+        if (!vertical && simpleLR) setNaturalWidth(initial.width);
+        setRaw({source:displayed,svg:result});
+      })
+      .catch((err) => {
+        if (!abort.signal.aborted) setError(err instanceof Error ? err.message : 'Diagram unavailable');
+      });
+    return () => abort.abort();
+  }, [displayed, canvas, id, vertical, simpleLR]);
 
-  const handlePreviewKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!onOpenCanvas || (event.key !== 'Enter' && event.key !== ' ')) return;
-    event.preventDefault();
-    onOpenCanvas();
-  };
-
-  const handleDownloadSvg = () => {
-    if (!svgContent) return;
-
-    let finalSvg = svgContent;
-
-    // Add AI disclaimer to SVG if enabled
-    if (disclaimerConfig?.enabled) {
-      const disclaimerElement = `
-        <text x="50%" y="98%" text-anchor="middle"
-              style="font-size:${disclaimerConfig.fontSize}px;fill:${disclaimerConfig.color};font-style:italic;font-family:Arial,sans-serif;">
-          ${disclaimerConfig.fullText}
-        </text>
-      `;
-      finalSvg = svgContent.replace('</svg>', `${disclaimerElement}</svg>`);
-    }
-
-    const blob = new Blob([finalSvg], { type: 'image/svg+xml' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'diagram.svg';
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const getSvgBase64 = (): string | null => {
-    if (!svgContent) return null;
-    let finalSvg = svgContent;
-    if (disclaimerConfig?.enabled) {
-      const disclaimerElement = `
-        <text x="50%" y="98%" text-anchor="middle"
-              style="font-size:${disclaimerConfig.fontSize}px;fill:${disclaimerConfig.color};font-style:italic;font-family:Arial,sans-serif;">
-          ${disclaimerConfig.fullText}
-        </text>
-      `;
-      finalSvg = svgContent.replace('</svg>', `${disclaimerElement}</svg>`);
-    }
-    return btoa(unescape(encodeURIComponent(finalSvg)));
-  };
-
-  const handleDownloadPng = async () => {
-    if (!svgContent || !containerRef.current) return;
-
+  async function save(format: 'svg' | 'png') {
+    if (!drawing) return;
     try {
-      const svgElement = containerRef.current.querySelector('svg');
-      if (!svgElement) return;
-
-      // Clone the SVG to avoid modifying the original
-      const clonedSvg = svgElement.cloneNode(true) as SVGSVGElement;
-
-      // Get dimensions from the SVG element
-      const bbox = svgElement.getBBox();
-      const svgWidth = Math.max(bbox.width + bbox.x + 20, svgElement.clientWidth || 800);
-      const svgHeight = Math.max(bbox.height + bbox.y + 20, svgElement.clientHeight || 600);
-
-      // Set explicit dimensions on the cloned SVG
-      clonedSvg.setAttribute('width', String(svgWidth));
-      clonedSvg.setAttribute('height', String(svgHeight));
-
-      // Add white background rect as first child
-      const bgRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      bgRect.setAttribute('width', '100%');
-      bgRect.setAttribute('height', '100%');
-      bgRect.setAttribute('fill', 'white');
-      clonedSvg.insertBefore(bgRect, clonedSvg.firstChild);
-
-      // Inline all styles to ensure they're included in the export
-      const styleElement = document.createElementNS('http://www.w3.org/2000/svg', 'style');
-      styleElement.textContent = `
-        * { font-family: system-ui, -apple-system, sans-serif; }
-        text { font-family: system-ui, -apple-system, sans-serif; }
-      `;
-      clonedSvg.insertBefore(styleElement, clonedSvg.firstChild);
-
-      // Serialize the SVG
-      const serializer = new XMLSerializer();
-      const svgString = serializer.serializeToString(clonedSvg);
-
-      // Create a data URL instead of blob URL for better compatibility
-      const svgBase64 = btoa(unescape(encodeURIComponent(svgString)));
-      const dataUrl = `data:image/svg+xml;base64,${svgBase64}`;
-
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const scaleFactor = 2; // Higher resolution
-      canvas.width = svgWidth * scaleFactor;
-      canvas.height = svgHeight * scaleFactor;
-
+      const { url, width, height } = exportSvg(drawing, disclaimer);
+      if (format === 'svg') {
+        download(url, 'diagram.svg');
+        return;
+      }
       const img = new Image();
-
-      img.onload = () => {
-        ctx.fillStyle = 'white';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-        // Add AI disclaimer if enabled
-        if (disclaimerConfig?.enabled) {
-          const fontSize = disclaimerConfig.fontSize * scaleFactor;
-          ctx.font = `italic ${fontSize}px Arial, sans-serif`;
-          ctx.fillStyle = disclaimerConfig.color;
-          ctx.textAlign = 'center';
-          ctx.fillText(
-            disclaimerConfig.fullText,
-            canvas.width / 2,
-            canvas.height - fontSize
-          );
-        }
-
-        // Download PNG
-        const pngUrl = canvas.toDataURL('image/png');
-        const link = document.createElement('a');
-        link.href = pngUrl;
-        link.download = 'diagram.png';
-        link.click();
-      };
-
-      img.onerror = (err) => {
-        console.error('Failed to load SVG for PNG export:', err);
-      };
-
-      img.src = dataUrl;
-    } catch (err) {
-      console.error('Failed to export PNG:', err);
+      img.src = url;
+      await img.decode();
+      const raster = document.createElement('canvas');
+      const ratio = Math.min(2, 8192 / Math.max(width, height), Math.sqrt(16000000 / (width * height)));
+      raster.width = Math.ceil(width * ratio);
+      raster.height = Math.ceil(height * ratio);
+      const ctx = raster.getContext('2d');
+      if (!ctx) throw Error();
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, raster.width, raster.height);
+      ctx.drawImage(img, 0, 0, raster.width, raster.height);
+      download(raster.toDataURL('image/png'), 'diagram.png');
+    } catch {
+      setFeedback('Download failed. Try saving the source.');
     }
-  };
-
-  if (isLoading) {
-    return (
-      <div className={`bg-gray-50 rounded-lg border border-gray-200 p-8 my-4 ${className}`}>
-        <div className="flex items-center justify-center gap-2 text-gray-500">
-          <div className="w-5 h-5 border-2 border-gray-300 border-t-blue-500 rounded-full animate-spin" />
-          <span>Rendering diagram...</span>
-        </div>
-      </div>
-    );
   }
-
   if (error) {
     return (
       <div className={`bg-amber-50 rounded-lg border border-amber-200 my-4 overflow-hidden ${className}`}>
@@ -598,17 +430,11 @@ export default function MermaidDiagram({
         {/* Collapsed error details */}
         <div className="px-4 pb-3">
           <details className="text-xs text-amber-700">
-            <summary className="cursor-pointer hover:text-amber-900">
-              Render error details
-            </summary>
+            <summary className="cursor-pointer hover:text-amber-900">Render error details</summary>
             <p className="mt-1 text-red-600">{error}</p>
             <details className="mt-1">
-              <summary className="cursor-pointer hover:text-amber-900">
-                Raw Mermaid code
-              </summary>
-              <pre className="mt-1 p-2 bg-amber-100 rounded text-xs overflow-x-auto">
-                {code}
-              </pre>
+              <summary className="cursor-pointer hover:text-amber-900">Raw Mermaid code</summary>
+              <pre className="mt-1 p-2 bg-amber-100 rounded text-xs overflow-x-auto">{code}</pre>
             </details>
           </details>
         </div>
@@ -617,83 +443,123 @@ export default function MermaidDiagram({
   }
 
   return (
-    <div className={`bg-white rounded-lg border border-gray-200 my-4 overflow-hidden ${className}`}>
-      {/* Toolbar */}
-      <div className="flex items-center justify-between px-3 py-2 bg-gray-50 border-b border-gray-200">
-        <div className="flex items-center gap-1">
+    <div
+      ref={container}
+      data-diagram={title}
+      className={`min-w-0 bg-white text-slate-800 ${canvas ? 'flex min-h-0 h-full flex-col' : 'my-3 rounded-xl border border-slate-200 px-2 pb-2'} ${className}`}
+    >
+      <div className="flex shrink-0 items-center gap-1 px-1">
+        <span title={title} className="min-w-0 flex-1 truncate pl-1 text-sm font-semibold">
+          {canvas ? '' : title}
+        </span>
+        {onOpenCanvas && (
           <button
-            onClick={handleZoomOut}
-            className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-200 rounded transition-colors"
-            title="Zoom out"
+            type="button"
+            onClick={onOpenCanvas}
+            title="Open in canvas"
+            aria-label="Open in canvas"
+            className="grid size-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100"
           >
-            <ZoomOut size={16} />
+            <PanelRightOpen size={17} />
           </button>
-          <span className="text-xs text-gray-500 min-w-[3rem] text-center">
-            {Math.round(scale * 100)}%
-          </span>
-          <button
-            onClick={handleZoomIn}
-            className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-200 rounded transition-colors"
-            title="Zoom in"
-          >
-            <ZoomIn size={16} />
-          </button>
-          <button
-            onClick={handleResetZoom}
-            className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-200 rounded transition-colors ml-1"
-            title="Reset zoom"
-          >
-            <RotateCcw size={16} />
-          </button>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={handleDownloadSvg}
-            className="flex items-center gap-1 px-2 py-1 text-xs text-gray-600 hover:text-gray-800 hover:bg-gray-200 rounded transition-colors"
-            title="Download SVG"
-          >
-            <Download size={14} />
-            SVG
-          </button>
-          <button
-            onClick={handleDownloadPng}
-            className="flex items-center gap-1 px-2 py-1 text-xs text-gray-600 hover:text-gray-800 hover:bg-gray-200 rounded transition-colors"
-            title="Download PNG"
-          >
-            <Download size={14} />
-            PNG
-          </button>
-          <SaveToCloudButtons
-            filename="diagram.svg"
-            mimeType="image/svg+xml"
-            getContentBase64={async () => getSvgBase64()}
-            label="Drive"
-            tooltip="Save diagram SVG to Google Drive"
-          />
-        </div>
-      </div>
-
-      {/* Diagram container */}
-      <div
-        ref={containerRef}
-        className={`p-4 overflow-auto ${onOpenCanvas ? 'cursor-pointer hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500' : ''}`}
-        style={{ maxHeight: '500px' }}
-        onClick={onOpenCanvas}
-        onKeyDown={handlePreviewKeyDown}
-        role={onOpenCanvas ? 'button' : undefined}
-        tabIndex={onOpenCanvas ? 0 : undefined}
-        aria-label={onOpenCanvas ? openCanvasLabel : undefined}
-        title={onOpenCanvas ? openCanvasLabel : undefined}
-      >
-        <div
-          style={{
-            transform: `scale(${scale})`,
-            transformOrigin: 'top left',
-            transition: 'transform 0.2s ease-out',
+        )}
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          disabled={!drawing}
+          title="Expand diagram"
+          aria-label="Expand diagram"
+          className="grid size-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100"
+        >
+          <Maximize2 size={17} />
+        </button>
+        <button
+          type="button"
+          title="Diagram options"
+          aria-label="Diagram options"
+          aria-expanded={more}
+          className="grid size-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100"
+          onClick={() => {
+            setMore(!more);
+            setFeedback('');
           }}
-          dangerouslySetInnerHTML={{ __html: svgContent || '' }}
-        />
+        >
+          <Ellipsis size={19} />
+        </button>
       </div>
+      {more && (
+        <div className="shrink-0 max-h-[35dvh] overflow-auto border-y border-slate-100 py-1">
+          <div className="diagram-actions flex flex-wrap items-center gap-1 text-sm [&>button]:rounded-lg [&>button]:px-3 [&>button:hover]:bg-slate-100">
+            {!canvas && (
+              <button type="button" aria-expanded={source} onClick={() => setSource(!source)}>
+                {source ? 'Hide source' : 'View source'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(code);
+                  setFeedback('Source copied');
+                } catch {
+                  setFeedback('Copy unavailable. Select the source manually.');
+                }
+              }}
+            >
+              Copy source
+            </button>
+            {flow && !fixed && (
+              <button type="button" aria-pressed={original} onClick={() => setOriginal(!original)}>
+                {original ? 'Auto layout' : 'Original layout'}
+              </button>
+            )}
+            {drawing && (
+              <>
+                <button type="button" title="Download SVG" onClick={() => save('svg')}>
+                  Download SVG
+                </button>
+                <button type="button" title="Download PNG" onClick={() => save('png')}>
+                  Download PNG
+                </button>
+                <SaveToCloudButtons
+                  filename="diagram.svg"
+                  mimeType="image/svg+xml"
+                  label="Drive"
+                  tooltip="Save diagram SVG to Google Drive"
+                  getContentBase64={async () => exportSvg(drawing, disclaimer).url.split(',')[1]}
+                />
+              </>
+            )}
+          </div>
+          <div role="status" className="text-xs text-slate-600">
+            {feedback}
+          </div>
+          {source && <pre className="overflow-auto p-3 text-xs">{code}</pre>}
+        </div>
+      )}
+      {drawing ? (
+        <DiagramSurface
+          key={clean}
+          drawing={drawing}
+          title={title}
+          canvas={canvas}
+          onOpenCanvas={onOpenCanvas}
+          openCanvasLabel={openCanvasLabel}
+          expanded={expanded}
+          onClose={() => setExpanded(false)}
+          description={textFallback}
+        />
+      ) : (
+        <div className="p-6 text-center text-sm text-slate-500" role="status">
+          Rendering diagram…
+        </div>
+      )}
+      {!canvas && (
+        <details className="px-2 text-xs text-slate-500">
+          <summary className="cursor-pointer py-2">Text alternative</summary>
+          <pre className="overflow-x-auto whitespace-pre-wrap">{textFallback}</pre>
+        </details>
+      )}
     </div>
   );
 }
@@ -729,7 +595,7 @@ export function isMermaidCode(code: string): boolean {
     'architecture-beta',
   ];
 
-  return mermaidKeywords.some(keyword =>
-    trimmed.startsWith(keyword) || trimmed.startsWith(`%%{`) // Mermaid directives
+  return mermaidKeywords.some(
+    (keyword) => trimmed.startsWith(keyword) || trimmed.startsWith(`%%{`), // Mermaid directives
   );
 }

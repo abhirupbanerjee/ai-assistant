@@ -1,8 +1,9 @@
+import { MAX_SLIDES } from './budget';
 import type { Frame } from './storyboard';
 import { fit, headerExtra } from './measure';
 
 // Read the original request, never a tool-provided count or a retrieved source.
-export function slideBounds(request: string, maximum = 50) {
+export function slideBounds(request: string, maximum = MAX_SLIDES) {
   // Later instructions supersede the original brief during a retry.
   const counts = [...request.matchAll(/\b(?:(up to|at most|maximum(?: of)?|no more than|at least|minimum(?: of)?|exactly|about|around|roughly|between)\s+)?(\d{1,3})(?:\s*(?:[-–—]|to|through|and)\s*(\d{1,3}))?[ -]+(?:(?:concise|short|architecture|presentation|summary|executive|technical|detailed|content|total|board|briefing|landscape|widescreen|review|business|strategy|key|main)[ -]+){0,4}slides?\b/gi)];
   const single = counts.at(-1);
@@ -10,7 +11,7 @@ export function slideBounds(request: string, maximum = 50) {
   const count = Number(single?.[2]);
   const qualifier = single?.[1] || '';
   let min = 1,
-    max = maximum;
+    max = Math.min(maximum, MAX_SLIDES);
   if (range) {
     min = Number(range[1]);
     max = Math.min(max, Number(range[2]));
@@ -18,7 +19,7 @@ export function slideBounds(request: string, maximum = 50) {
     if (!/up to|at most|maximum|no more/i.test(qualifier)) min = count;
     if (!/at least|minimum/i.test(qualifier)) max = Math.min(max, count);
   }
-  const pinned = [...request.matchAll(/\bslide\s+(\d{1,2})\b/gi)].map((m) => Number(m[1]));
+  const pinned = [...request.matchAll(/\bslide\s+(\d{1,3})\b/gi)].map((m) => Number(m[1]));
   return { min, max, pinned };
 }
 

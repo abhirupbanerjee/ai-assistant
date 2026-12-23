@@ -129,6 +129,8 @@ export const PHASE_MESSAGES: Record<string, string> = {
  * Tool execution state for UI tracking
  */
 export interface ToolExecutionState {
+  callId?: string;
+  action?: string;
   name: string;
   displayName: string;
   status: 'pending' | 'running' | 'success' | 'error';
@@ -220,8 +222,8 @@ export type StreamEvent =
   | { type: 'context_loaded'; skills: SkillInfo[]; toolsAvailable: string[] }
 
   // Tool execution tracking
-  | { type: 'tool_start'; name: string; displayName: string }
-  | { type: 'tool_end'; name: string; success: boolean; duration?: number; error?: string }
+  | { type: 'tool_start'; callId?: string; name: string; displayName: string }
+  | { type: 'tool_end'; callId?: string; name: string; success: boolean; duration?: number; error?: string }
 
   // Artifacts
   | { type: 'artifact'; subtype: 'visualization'; data: MessageVisualization }
@@ -510,6 +512,7 @@ export interface StreamChatRequest {
    * thread before persisting the new user message, so DB history matches the
    * client's truncated view (no ghost turns on reload).
    */
+  resumeHtmlMessageId?: string;
   truncateFromMessageId?: string;
   /** Artifact comments attached to this user message (Phase 2a Path A). */
   artifactComments?: ArtifactComment[];
@@ -552,8 +555,8 @@ export interface StreamingCallbacks {
   onChunk?: (text: string) => void;
   /** Called with reasoning/thinking content from think-tag models (<think>…</think> blocks) */
   onThinkingChunk?: (text: string) => void;
-  onToolStart?: (name: string, displayName: string) => void;
-  onToolEnd?: (name: string, success: boolean, duration: number, error?: string) => void;
+  onToolStart?: (name: string, displayName: string, callId?: string) => void;
+  onToolEnd?: (name: string, success: boolean, duration: number, error?: string, callId?: string) => void;
   onArtifact?: (type: 'visualization' | 'document' | 'image' | 'diagram' | 'podcast' | 'agent', data: MessageVisualization | GeneratedDocumentInfo | GeneratedImageInfo | DiagramHint | PodcastHint | AgentResponseInfo) => void;
   /** Called when browser_task_start creates a session — the client opens the BrowserSessionViewer. */
   onBrowserSessionStarted?: (session: BrowserSessionInfo) => void;

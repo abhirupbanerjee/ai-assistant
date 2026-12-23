@@ -1,4 +1,6 @@
+import { renderMermaidSlides, type DiagramArt } from './mermaid-art';
 import { preflight, layoutTargets, recoverLayout } from './preflight';
+import { addHints, pageLayoutProblem } from './text-hint';
 import { SlideProblem } from './problem';
 import { capabilities } from './features';
 import { manifest } from './manifest';
@@ -14,6 +16,7 @@ import { reviewExport } from './critic';
 import { reviewCandidate, type ReviewOptions } from './review-agent';
 
 export interface ProductionOptions {
+  allowTextHints?: boolean;
   reviewer?: ReviewOptions;
   signal?: AbortSignal;
   convert?: (b: Buffer) => Promise<Buffer>;
@@ -30,20 +33,37 @@ export type Candidate = {
 
 export async function produce(story: Story, options: ProductionOptions = {}): Promise<Candidate> {
   // Reuse slide images across correction cycles. Register only the final candidate.
+  const drawings = new Map<string, DiagramArt>();
   const images = new Map<number, Buffer | undefined>();
   const build = async (input: Story):Promise<Candidate> => {
     options.signal?.throwIfAborted();
-    const prepared=preflight(input,options.reviewer?.autoCorrect);
-    let result:Candidate;
-    try {
-      result=await buildCandidate(prepared.story,options,images,prepared.plan);
-    }catch(error){
-      options.signal?.throwIfAborted();
-      const recovered=capabilities.repair && recoverLayout(prepared.story,layoutTargets(error),prepared.repairs);
-      if(!recovered)throw error;
-      prepared.story=recovered;
-      result=await buildCandidate(recovered,options,images,storyboard(recovered));
+    const prepared = preflight(input, options.reviewer?.autoCorrect, options.allowTextHints);
+    const { hints } = prepared;
+    let result: Candidate;
+    let reflowed = false;
+    let plan: Candidate['plan'] | undefined = prepared.plan;
+    for (;;) {
+      try {
+        plan ??= storyboard(prepared.story, false, hints);
+        result = await buildCandidate(prepared.story, options, images, drawings, plan, hints);
+        if (options.allowTextHints && capabilities.repair) {
+          const problem = pageLayoutProblem(result.review.issues, result.plan.pages);
+          if (problem) throw problem;
+        }
+        break;
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        const targets = layoutTargets(error);
+        if (!capabilities.repair || !targets.length) throw error;
+        const recovered = !reflowed && recoverLayout(prepared.story, targets, prepared.repairs);
+        if (recovered) {
+          prepared.story = recovered;
+          reflowed = true;
+        } else if (!options.allowTextHints || !addHints(prepared.story, hints, targets)) throw error;
+        plan = undefined;
+      }
     }
+    for (const n of hints) prepared.repairs.push('Slide ' + n + ' · Replaced an unreadable layout with a text hint.');
     result.review.correctedIssues = prepared.correctedIssues;
     result.review.repairs.unshift(...prepared.repairs);
     result.revisedSlides=prepared.story.slides;
@@ -57,7 +77,7 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
     : original;
 }
 
-async function buildCandidate(story: Story, options: ProductionOptions, images: Map<number, Buffer | undefined>, initial:Candidate["plan"]) {
+async function buildCandidate(story: Story, options: ProductionOptions, images: Map<number, Buffer | undefined>, drawings: Map<string, DiagramArt>, initial:Candidate["plan"], hints: ReadonlySet<number>) {
   const started = Date.now();
   const signal = options.signal ?? new AbortController().signal;
   const repairs: string[] = [];
@@ -65,7 +85,7 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
   let affected: Set<number> | undefined;
   async function attempt(compact: boolean) {
     signal.throwIfAborted();
-    const plan = compact ? storyboard(story, true) : initial;
+    const plan = compact ? storyboard(story, true, hints) : initial;
     const hasExhibits = plan.pages.some((page) => page.exhibit);
     if (hasExhibits && !capabilities.regions) throw Error('Exhibit rendering is disabled.');
     if (hasExhibits && plan.pages.some((page) => page.type === 'image'))
@@ -89,6 +109,7 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
           throw Error('Native icons are disabled.');
       }
     }
+    await renderMermaidSlides(plan.pages, drawings, signal);
     const deck = new Pptx();
     deck.layout = canvas(story).layout;
     if (plan.pages.some((p) => p.exhibit)) mastersFor(deck, story, plan.font);
@@ -130,11 +151,15 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
             assets[i],
             compact,
             images.get(key),
+            frame.type === 'mermaid' ? drawings.get(frame.mermaid!) : undefined,
           );
       } catch (e) {
         if (e instanceof SlideProblem) throw e;
-        if (e instanceof Error && !e.message.startsWith('Slide '))
-          throw Error('Slide ' + (i + 1) + ' · ' + e.message);
+        if (e instanceof Error) {
+          // Composition uses physical page numbers, repairs address authored slides.
+          const message = e.message.replace(/^Slide \d+ (?:· )?/, '');
+          throw Error('Slide ' + (key + 1) + ' · ' + message);
+        }
         throw e;
       }
     }

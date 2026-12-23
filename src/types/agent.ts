@@ -1,3 +1,4 @@
+import type { MermaidDiagramType, FlowDirection } from '@/types/diagram-gen';
 /**
  * Autonomous Agent Types
  *
@@ -135,6 +136,8 @@ export interface AgentTask {
   skill_ids?: number[];
   // Tool name from planner — specifies which AVAILABLE_TOOLS tool to execute
   tool_name?: string;
+  diagram_type?: MermaidDiagramType;
+  direction?: FlowDirection;
   // Optional planner-selected executor profile for task-specific model routing
   executor_profile?: ExecutorProfileName;
   executor_profile_reason?: string;
@@ -290,6 +293,8 @@ export interface PlannerResponse {
     execution_hint?: 'parallel' | 'sequential' | 'wave_barrier';
     skill_ids?: number[];
     tool_name?: string;
+    diagram_type?: MermaidDiagramType;
+    direction?: FlowDirection;
     executor_profile?: ExecutorProfileName;
     executor_profile_reason?: string;
     subagent_enabled?: boolean;

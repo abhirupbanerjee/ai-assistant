@@ -1,3 +1,4 @@
+import { MAX_SLIDES } from '../pptxgen/budget';
 import { Worker } from 'node:worker_threads';
 import { PreviewError, INPUT_LIMIT, OUTPUT_LIMIT } from './policy';
 
@@ -266,7 +267,7 @@ const { inflateRawSync } = require('node:zlib');
     let totalOps = 0, characters = 0;
     const text = [], thumbnails = [];
     let imageBytes = 0;
-    if (workerData.thumbnails && doc.numPages > 50) throw Error();
+    if (workerData.thumbnails && doc.numPages > workerData.thumbnailLimit) throw Error();
     const canvasFactory = workerData.thumbnails ? runtimeRequire('@napi-rs/canvas') : null;
     for(let n=1;n<=doc.numPages;n++) {
       const page = await doc.getPage(n);
@@ -329,18 +330,19 @@ export async function extractPdfPages(bytes: Buffer, layout=false) {
   return (await inspectDocument(bytes, 'pdf', true, undefined, layout)).text ?? [];
 }
 // Keep untrusted PDF parsing and rasterization in the same resource-limited worker.
-export async function reviewPageImages(pdf: Buffer, signal: AbortSignal) {
-  const result = await inspectDocument(pdf, 'pdf', false, signal, false, true);
+export async function reviewPageImages(pdf: Buffer, signal: AbortSignal, presentation = false) {
+  const result = await inspectDocument(pdf, 'pdf', false, signal, false, presentation ? MAX_SLIDES : 50);
   if (!result.thumbnails || result.thumbnails.length !== result.pages) throw Error('Incomplete slide preview');
   return result.thumbnails;
 }
-async function inspectDocument(bytes: Buffer, format: string, extractText: boolean, signal?: AbortSignal, layout=false, thumbnails=false) {
+async function inspectDocument(bytes: Buffer, format: string, extractText: boolean, signal?: AbortSignal, layout=false, thumbnailLimit=0) {
+  const thumbnails = thumbnailLimit > 0;
   if (bytes.length > (format === 'pdf' ? OUTPUT_LIMIT : INPUT_LIMIT)) throw new PreviewError('INPUT_TOO_LARGE', 413);
   if (bytes.length < 5 || (format === 'pdf' ? !bytes.subarray(0, 5).equals(Buffer.from('%PDF-')) : !['pptx', 'xlsx'].includes(format) || bytes.readUInt32LE(0) !== 0x04034b50)) throw new PreviewError('UNSUPPORTED_FORMAT', 415);
   if (signal?.aborted) throw new PreviewError('REQUEST_CANCELLED', 499);
   return await new Promise<Inspection>((resolve, reject) => {
     const worker = new Worker(inspectionWorker, { eval: true,
-      workerData: { bytes, format, extractText, layout, thumbnails, moduleBase: `${process.cwd()}/package.json` },
+      workerData: { bytes, format, extractText, layout, thumbnails, thumbnailLimit, moduleBase: `${process.cwd()}/package.json` },
       resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 } });
     const end = (error?: PreviewError, result: Inspection = {pages: 0}) => {
       clearTimeout(timer); signal?.removeEventListener('abort', abort);

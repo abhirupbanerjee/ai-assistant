@@ -9,7 +9,11 @@ import type { BrowserMode } from '@/types/browser';
 import type { ChatPreferences } from '@/types/stream';
 
 type Settings = {profiles?:boolean; history?:boolean; background?:boolean; enabled: boolean; auto: boolean; desktop: boolean; cloud: boolean};
-type Pair = {id: string; code: string; until: number};
+type Share = { id: string; threadId: string } & (
+  | { phase: 'pending'; code: string; until: number }
+  | { phase: 'active'; origin: string; expires: number }
+  | { phase: 'stopped' }
+);
 
 async function desktop<T>(action: string, threadId?: string | null, id?: string): Promise<T> {
   const response = await fetch('/api/browser-sessions/desktop', {
@@ -20,14 +24,66 @@ async function desktop<T>(action: string, threadId?: string | null, id?: string)
   return result;
 }
 
-export default function BrowserControls({threadId, preferences, change, disabled, onOpen}: {
+// The composer stays mounted even when the phone options drawer closes.
+// A pairing ID pauses public search immediately, but only status can confirm a live share.
+export function useDesktopShare(threadId: string | null, grant?: string) {
+  const [share, setShare] = useState<Share>();
+  const current = share && share.threadId === threadId && share.id === grant ? share : undefined;
+  useEffect(() => {
+    if (!threadId || !grant) {
+      setShare(undefined);
+      return;
+    }
+    if (current?.phase === 'stopped') return;
+    let cancelled = false;
+    const scope = { id: grant, threadId };
+    const pending = current?.phase === 'pending';
+    const active = current?.phase === 'active';
+    const deadline = pending ? current.until : active ? current.expires : undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    function stop() {
+      cancelled = true;
+      clearTimeout(timer);
+      setShare({ ...scope, phase: 'stopped' });
+    }
+    async function poll() {
+      try {
+        const data = await desktop<{origin:string; expires:number}>('status', scope.threadId, scope.id);
+        if (cancelled) return;
+        if (!data.origin || !Number.isFinite(data.expires) || data.expires <= Date.now()) return stop();
+        setShare({ ...scope, phase: 'active', origin: data.origin, expires: data.expires });
+      } catch {
+        if (cancelled) return;
+        if (!pending || Date.now() >= current.until) return stop();
+        timer = setTimeout(poll, 2500);
+      }
+    }
+    const expiry = deadline && setTimeout(stop, Math.max(0, deadline - Date.now()));
+    if (active) timer = setTimeout(poll, 8000);
+    else void poll();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (expiry) clearTimeout(expiry);
+    };
+  }, [current, grant, threadId]);
+
+  const label = current?.phase === 'active' ? 'Tab sharing active'
+    : current?.phase === 'stopped' ? 'Tab sharing stopped' : 'Waiting for tab approval';
+  return { current, setShare, label };
+}
+
+export default function BrowserControls({threadId, preferences, change, disabled, onOpen, sharing}: {
+  sharing: ReturnType<typeof useDesktopShare>;
   onOpen?: (sessionId:string) => void;
   threadId: string | null; preferences: ChatPreferences; change: (value: ChatPreferences) => void; disabled: boolean;
 }) {
   const [settings,setSettings] = useState<Settings>();
   const [sessions,setSessions] = useState<{id:string;provider:string;origin:string;createdAt:string;expired:boolean}[]>();
-  const [pair,setPair] = useState<Pair>();
-  const [origin,setOrigin] = useState('');
+  const {current, setShare} = sharing;
+  const pair = current?.phase === 'pending' ? current : undefined;
+  const origin = current?.phase === 'active' ? current.origin : undefined;
+  const [pairing, setPairing] = useState(false);
   const [notice,setNotice] = useState('');
   const [copy,setCopy] = useState(false);
   const mode = browserMode(preferences.browserMode, settings?.auto);
@@ -43,34 +99,9 @@ export default function BrowserControls({threadId, preferences, change, disabled
       .catch(()=>{ if (current) setFailed(true); });
     return ()=>{ current = false; };
   }, [threadId,reload]);
-  useEffect(() => {
-    if (!threadId || !grant || !settings?.enabled) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      try {
-        const data = await desktop<{origin:string}>('status',threadId,grant);
-        if (cancelled) return;
-        setOrigin(data.origin);
-        setNotice('');
-        setPair(undefined);
-      } catch {
-        if (cancelled) return;
-        if (!pair || Date.now() >= pair.until) {
-          setOrigin('');
-          setPair(undefined);
-          setNotice('Sharing stopped. Pair again or disconnect to change browser.');
-          return;
-        }
-      }
-      timer = setTimeout(poll,pair ? 2500 : 8000);
-    }
-    void poll();
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [pair, grant, threadId, settings?.enabled]);
-
+  const disconnectButton = grant && <button type="button" className="underline" onClick={disconnect}>Disconnect</button>;
   if (failed) return <span role="alert" className="text-xs text-amber-800">Browser settings unavailable.
-    <button type="button" className="ml-1 underline" onClick={()=>setReload(v=>v+1)}>Retry</button></span>;
+    <button type="button" className="ml-1 underline" onClick={()=>setReload(v=>v+1)}>Retry</button> {disconnectButton}</span>;
   if (!settings) return null;
   const browsing = settings.enabled && preferences.sourcePolicy?.mode !== 'selected';
   const allowStart = browsing && preferences.sourcePolicy?.webEnabled !== false && !!settings.background &&
@@ -81,15 +112,18 @@ export default function BrowserControls({threadId, preferences, change, disabled
   const signIns=threadId && settings.profiles && onOpen && <CloudSignIns key={threadId} threadId={threadId}
     onOpen={onOpen} canOpen={browsing && preferences.sourcePolicy?.webEnabled!==false && !grant &&
       settings.cloud && (mode==='auto' || mode==='cloud') && !disabled}/>;
-  if (!browsing) return <>{background}{signIns}</>;
+  if (!browsing) return <>{background}{signIns}{disconnectButton}</>;
   async function begin() {
+    if (!threadId || pairing) return;
+    setPairing(true);
     try {
       const data = await desktop<{id:string;code:string}>('pair',threadId);
-      setPair({...data, until: Date.now()+120000});
+      setShare({...data, threadId, phase: 'pending', until: Date.now()+120000});
       setCopy(false);
       setNotice('');
       change({...preferences,desktopGrant:data.id});
     } catch (e) { setNotice(e instanceof Error ? e.message : 'Unable to pair.'); }
+    finally { setPairing(false); }
   }
   async function disconnect() {
     try {
@@ -97,15 +131,14 @@ export default function BrowserControls({threadId, preferences, change, disabled
     } catch {
       setNotice('Check the extension window to confirm sharing has stopped.');
     }
-    setOrigin('');
-    setPair(undefined);
+    setShare(undefined);
     change({...preferences,desktopGrant:undefined,browserMode:'off'});
   }
   return <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
     <Globe size={15} aria-hidden/>
     <label>Interactive browser
       <select className="ml-1 rounded-md border border-slate-200 bg-white px-2 py-1" value={mode}
-        disabled={disabled || !!grant}
+        disabled={disabled || pairing || !!grant}
         onChange={e=>{ setNotice(''); change({...preferences,browserMode:e.target.value as BrowserMode}); }}>
         {settings.auto && <option value="auto">Auto</option>}
         {settings.desktop && <option value="desktop">Desktop</option>}
@@ -115,7 +148,7 @@ export default function BrowserControls({threadId, preferences, change, disabled
     </label>
     <span>{grant ? 'Disconnect to resume public search.' : 'This setting controls page interaction. Tavily search is separate.'}</span>
     {settings.desktop && (mode==='auto' || mode==='desktop') && !grant &&
-      (threadId ? <button type="button" disabled={disabled} className="font-medium text-blue-700" onClick={begin}>Share tab</button>
+      (threadId ? <button type="button" disabled={disabled || pairing} className="font-medium text-blue-700" onClick={begin}>Share tab</button>
         : <span>Start a chat to share a tab.</span>)}
     {threadId && onOpen && <button type="button" className="underline" onClick={async () => {
       if (sessions) return setSessions(undefined);
@@ -142,9 +175,12 @@ export default function BrowserControls({threadId, preferences, change, disabled
         setNotice('Approve the focus request in your browser companion.');
       } catch { setNotice('Check your companion for a pending request.'); }
     }}>Focus tab</button>}
-    {grant && <button type="button" className="underline" onClick={disconnect}>Disconnect</button>}
+    {disconnectButton}
+    {current?.phase === 'stopped' && <span role="status" className="text-amber-800">
+      Sharing stopped. Disconnect and choose Desktop to pair again.
+    </span>}
     {pair && <div className="w-full rounded-lg border bg-white p-3">
-      Copy this link into the companion on the tab you want to share. It expires in two minutes. Keep the link private.
+      Paste the link into the companion and select “Share for five minutes” to enable sending. The link expires in two minutes. Keep it private.
       <button type="button" className="ml-2 font-semibold text-blue-700" onClick={async ()=>{
         try { await navigator.clipboard.writeText(location.origin+'/chat#pair='+pair.code); setCopy(true); }
         catch { setNotice('Clipboard unavailable. Allow clipboard access and try again.'); }

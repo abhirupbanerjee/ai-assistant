@@ -1,3 +1,4 @@
+import { diagramTypes, directions } from '../diagram-gen/catalog';
 /**
  * Hardened JSON Parser for Agent Responses
  *
@@ -43,6 +44,8 @@ export const PLANNER_RESPONSE_SCHEMA = {
           execution_hint: { type: 'string', enum: ['parallel', 'sequential', 'wave_barrier'] },
           skill_ids: { type: 'array', items: { type: 'integer', minimum: 1 }, default: [] },
           tool_name: { type: 'string' },
+          diagram_type: { type: 'string', enum: diagramTypes },
+          direction: { type: 'string', enum: directions },
           executor_profile: {
             type: 'string',
             enum: [

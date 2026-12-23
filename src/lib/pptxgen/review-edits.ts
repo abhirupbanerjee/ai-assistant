@@ -1,3 +1,4 @@
+import { MAX_SLIDES } from './budget';
 import { resolutions } from '../artifact-review/integrity';
 import { minorFindings } from '../artifact-review/protocol';
 import { z } from 'zod';
@@ -55,7 +56,7 @@ export const reviewResponse = z
   .object({
     minor: minorFindings,
     resolutions,
-    checkedPages: z.array(slide).min(1).max(50),
+    checkedPages: z.array(slide).min(1).max(MAX_SLIDES),
     issues: z.array(
       z
         .object({

@@ -30,12 +30,12 @@ export async function migrateChatRetention(db: Store) {
   `.execute(db);
 }
 
-async function record(db:Store, scope:number, event:string, details:string, deleted=0, actor:string|null=null) {
+export async function record(db:Store, scope:number, event:string, details:string, deleted=0, actor:string|null=null) {
   await sql`INSERT INTO chat_retention_audit(scope,event,actor,deleted,details)
     VALUES(${scope},${event},${actor},${deleted},${details})`.execute(db);
 }
 
-async function policyFor(db:Store, scope:number):Promise<SavedPolicy> {
+export async function policyFor(db:Store, scope:number):Promise<SavedPolicy> {
   const result = await sql<{rules:Policy;revision:number;graceUntil:string|null}>`
     SELECT rules,revision,grace_until AS "graceUntil" FROM chat_retention_policies WHERE scope=${scope}`.execute(db);
   const row=result.rows[0];
@@ -47,8 +47,8 @@ async function policyFor(db:Store, scope:number):Promise<SavedPolicy> {
 // One projection powers preview, in-app notices and the final locked recheck.
 // A chat with several category links is counted only once. Activity can arrive
 // without a title change or update to threads.updated_at.
-function candidates(scope:number, p:Policy, user?:number, ids?:string[]) {
-  return sql`SELECT t.id,t.user_id,u.email,t.title,k.categorized,
+export function candidates(scope:number, p:Policy, user?:number, ids?:string[]) {
+  return sql`SELECT t.id,t.user_id,u.email,t.title,k.categorized,t.is_pinned IS DISTINCT FROM 0 AS pinned,
     greatest(t.created_at,t.updated_at,
       (SELECT max(m.created_at) FROM messages m WHERE m.thread_id=t.id),
       (SELECT max(f.uploaded_at) FROM thread_uploads f WHERE f.thread_id=t.id),
@@ -83,7 +83,7 @@ function candidates(scope:number, p:Policy, user?:number, ids?:string[]) {
     ${ids ? sql`AND t.id IN (${sql.join(ids)})` : sql``}`;
 }
 
-async function adminScopes(db:Store,user:number) {
+export async function adminScopes(db:Store,user:number) {
   const result=await sql<Workspace>`SELECT o.id,o.name FROM organizations o JOIN users u ON u.id=${user}
     WHERE o.status='active' AND (u.role='super_admin' OR EXISTS (
       SELECT 1 FROM organization_memberships m WHERE m.user_id=u.id AND m.organization_id=o.id
@@ -101,7 +101,8 @@ export async function adminView(db:Store,user:number,requested?:number) {
   const policy=await policyFor(db,scope);
   const audit=await sql<Audit>`SELECT event,actor,created,deleted,details FROM chat_retention_audit
     WHERE scope=${scope} ORDER BY id DESC LIMIT 30`.execute(db);
-  return {workspaces,scope,policy,audit:audit.rows};
+  return {workspaces,scope,policy,audit:audit.rows,
+    cleanupEnabled:scope>0 && process.env.CHAT_RETENTION_CLEANUP_ENABLED==='true'};
 }
 
 export async function reviewPolicy(db:Store,user:number,body:Record<string,unknown>) {
@@ -150,7 +151,10 @@ export async function personalView(db:Store,user:number,unassigned:boolean,offse
     WHERE NOT protected AND ${automatic ? sql`categorized` : sql`NOT categorized AND expires<now()`}
     ORDER BY due,id LIMIT 51 OFFSET ${offset}`.execute(db)).rows;
   const canManage=(await adminScopes(db,user)).some(w=>w.id===scope);
-  return {scope,policy,name,canManage,chats:rows.slice(0,50),hasMore:rows.length>50,canViewUnassigned:active!==null};
+  return {scope,policy,name,canManage,
+    earlyCleanup:scope>0 && process.env.CHAT_RETENTION_CLEANUP_ENABLED==='true' &&
+      process.env.CHAT_RETENTION_EARLY_CLEANUP_ENABLED==='true',
+    chats:rows.slice(0,50),hasMore:rows.length>50,canViewUnassigned:active!==null};
 }
 
 export async function retentionWarnings(db:Store,user:number) {

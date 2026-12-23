@@ -456,11 +456,20 @@ export async function addMessage(
     .execute();
 
   const ctx = getRequestContext();
-  if (role === 'assistant' && ctx.threadId === threadId && ctx.projectEvidence?.definitions?.length) {
+  const recovery = ctx.htmlRecovery?.state ? ctx.htmlRecovery : undefined;
+  if (role === 'assistant' && ctx.threadId === threadId && (recovery || ctx.projectEvidence?.definitions?.length)) {
     const { recordAnswer } = await import('../../projects/provenance');
     await db.transaction().execute(async tx => {
       await insert(tx);
-      await recordAnswer(tx, ctx, messageId, threadId);
+      if (ctx.projectEvidence?.definitions?.length) await recordAnswer(tx, ctx, messageId, threadId);
+      if (recovery) {
+        const urls = [...(options?.generatedImages ?? []).map(img => img.url),
+          ...(options?.generatedPodcasts ?? []).map(p => p.downloadUrl)];
+        await recovery.finish(tx, messageId, [
+          ...(options?.generatedDocuments ?? []).map(doc => Number(doc.id)),
+          ...urls.map(url => Number(url.match(/^\/api\/documents\/(\d+)\/download$/)?.[1])),
+        ]);
+      }
     });
   } else {
     await insert(db);
@@ -672,11 +681,18 @@ export async function addThreadOutput(
     .returning(['id', 'thread_id', 'message_id', 'filename', 'filepath', 'file_type', 'file_size', 'created_at'])
     .executeTakeFirstOrThrow();
 
-  if (ctx.projectEvidence?.project && ctx.threadId === threadId) {
+  const recovery = ctx.threadId === threadId && (ctx.exportIndex !== undefined ||
+    (fileType === 'html' && ctx.htmlWriter)) ? ctx.htmlRecovery : undefined;
+  const digest = recovery && ctx.exportIndex !== undefined
+    ? await (await import('../../artifact-recovery')).outputDigest(filepath) : undefined;
+  const project = ctx.projectEvidence?.project && ctx.threadId === threadId;
+  if (recovery || project) {
     const { recordOutput } = await import('../../projects/provenance');
     return db.transaction().execute(async tx => {
       const result = await insert(tx);
-      await recordOutput(tx, ctx, result.id, threadId);
+      if (project) await recordOutput(tx, ctx, result.id, threadId);
+      if (recovery && ctx.exportIndex !== undefined) await recovery.mark(ctx.exportIndex,{output:result.id,digest},tx);
+      else if (recovery) await recovery.register(tx, result.id);
       return result as DbThreadOutput;
     });
   }
@@ -704,11 +720,16 @@ export async function getThreadOutputs(threadId: string): Promise<DbThreadOutput
 
 export async function linkOutputsToMessage(threadId: string, messageId: string): Promise<number> {
   const db = await getDb();
+  // Checkpointed messages already linked their exact output IDs atomically.
+  const context = getRequestContext();
+  if (context.threadId === threadId && context.htmlRecovery?.state) return 0;
   const result = await db
     .updateTable('thread_outputs')
     .set({ message_id: messageId })
     .where('thread_id', '=', threadId)
     .where('message_id', 'is', null)
+    .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM html_checkpoints c WHERE c.thread_id=thread_outputs.thread_id
+      AND (c.output_id=thread_outputs.id OR c.steps @> jsonb_build_array(jsonb_build_object('output',thread_outputs.id))))`)
     .executeTakeFirst();
   return Number(result.numUpdatedRows ?? BigInt(0));
 }

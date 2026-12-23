@@ -4,7 +4,12 @@
 import { escapeHtml } from './escape';
 
 export function markdownToHtml(md: string): string {
-  let html = md;
+  // Keep punctuation inside URLs (including underscores) out of emphasis rules.
+  const links: string[] = [];
+  let html = md.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)"<>]+)\)/gi, (_, label, url) => {
+    links.push(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(label)}</a>`);
+    return '\x00LINK' + (links.length - 1) + '\x00';
+  });
 
   // Headings with anchor IDs
   html = html.replace(/^(#{1,6})\s+(.+)$/gm, (_, hashes, text) => {
@@ -73,5 +78,5 @@ export function markdownToHtml(md: string): string {
   html = html.replace(/<p>(<ul|<ol|<table|<blockquote|<pre|<hr)/g, '$1');
   html = html.replace(/(<\/ul>|<\/ol>|<\/table>|<\/blockquote>|<\/pre>)<\/p>/g, '$1');
 
-  return html;
+  return html.replace(/\x00LINK(\d+)\x00/g, (token,index) => links[Number(index)] ?? token);
 }

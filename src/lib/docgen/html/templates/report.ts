@@ -56,6 +56,8 @@ export function buildReportFromConfig(
   js: string,
   disclaimerHtml: string,
   date: string,
+  sectionHtml: (text: string) => string = markdownToHtml,
+  extraFigures = "",
 ): string {
   const orgName = branding.organizationName || '';
   const logoHtml = branding.enabled && branding.logoUrl
@@ -129,7 +131,7 @@ export function buildReportFromConfig(
         <h2 class="exec-summary-title">Executive Summary</h2>
       </div>
       <div class="exec-summary-body">
-        ${markdownToHtml(cfg.executiveSummary)}
+        ${sectionHtml(cfg.executiveSummary)}
       </div>
     </section>` : '';
 
@@ -138,7 +140,7 @@ export function buildReportFromConfig(
     const secId = `section-${i + 1}`;
     const typeColor = SECTION_TYPE_COLORS[sec.type || 'content'] || '#ccc';
     const typeLabel = sec.type ? (SECTION_TYPE_LABELS[sec.type] || '') : '';
-    const bodyHtml = markdownToHtml(sec.content || '');
+    const bodyHtml = sectionHtml(sec.content || '');
 
     return `
       <section class="report-section" id="${secId}" data-type="${sec.type || 'content'}">
@@ -169,7 +171,7 @@ export function buildReportFromConfig(
               ${escapeHtml(app.title)}
             </h3>
             <div class="appendix-body">
-              ${markdownToHtml(app.content || '')}
+              ${sectionHtml(app.content || '')}
             </div>
           </section>`;
       }).join('')}
@@ -489,11 +491,20 @@ export function buildReportFromConfig(
     }
 
     ${css}
+    .report-cover .cover-title, .report-header .toc-toggle { color: white; }
+    .report-cover .meta-label { margin-right: 12px; }
+    .report-main, .cover-content { min-width:0; overflow-wrap:anywhere; }
+    .report-main [id] { scroll-margin-top: calc(var(--header-h) + 16px); }
+    .report-main .section-body { overflow-x: auto; }
+    .report-toc.collapsed { visibility: hidden; }
+    .report-toc ul { margin: 0; }
   </style>
+  <noscript><style>@media (max-width:768px) { .report-toc { display:none; } }</style></noscript>
 </head>
 <body>
   <header class="report-header">
     ${logoHtml}
+    <button class="toc-toggle" aria-label="Toggle contents" aria-controls="reportToc" onclick="toggleToc()">☰</button>
     <span class="header-title">${escapeHtml(pageTitle)}</span>
     <span class="header-badge">Formal Report</span>
   </header>
@@ -505,6 +516,7 @@ export function buildReportFromConfig(
       ${execSummaryHtml}
       ${sectionsHtml}
       ${appendicesHtml}
+      ${extraFigures}
       ${disclaimerHtml ? `<div class="disclaimer">${disclaimerHtml}</div>` : ''}
     </main>
   </div>
@@ -519,6 +531,14 @@ export function buildReportFromConfig(
       document.getElementById('reportToc').classList.toggle('collapsed');
     }
 
+    const sidebar = document.getElementById('reportToc');
+    const narrow = window.matchMedia('(max-width: 768px)');
+    const adjustSidebar = () => sidebar.classList.toggle('collapsed', narrow.matches);
+    adjustSidebar();
+    narrow.addEventListener('change', adjustSidebar);
+    sidebar.addEventListener('click', e => {
+      if (narrow.matches && e.target.closest('a')) sidebar.classList.add('collapsed');
+    });
     // Active TOC link on scroll
     const sections = document.querySelectorAll('[id]');
     const tocLinks = document.querySelectorAll('.toc-link');

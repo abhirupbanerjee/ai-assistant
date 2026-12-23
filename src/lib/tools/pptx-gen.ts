@@ -1,3 +1,5 @@
+import { checkExcerpts } from '../pptxgen/review-excerpts';
+import { MAX_SLIDES, MIN_SLIDE_LIMIT, presentationBudget, validSlideLimit } from '../pptxgen/budget';
 import { inReviewTurn } from '../artifact-review/turn';
 import Ajv, { type ValidateFunction } from 'ajv';
 import { SlideProblem } from '../pptxgen/problem';
@@ -9,7 +11,7 @@ import { slideBounds } from '../pptxgen/constraints';
 import {randomUUID} from 'node:crypto';
 import { registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
 import { presentationReviewer } from '../pptxgen/reviewer-model';
-import { diagramConcerns, editorialReview, numericalConcerns, storyInstructions } from '../pptxgen/editorial';
+import { citationConcerns, diagramConcerns, editorialReview, numericalConcerns, storyInstructions } from '../pptxgen/editorial';
 /**
  * PPTX Generation Tool
  *
@@ -38,9 +40,6 @@ import { isImageGenEnabled } from '../image-gen/provider-factory';
 
 // ============ Constants ============
 
-/** Absolute maximum slides an admin can configure */
-const ABSOLUTE_MAX_SLIDES = 50;
-
 /** Absolute maximum image slides an admin can configure */
 const ABSOLUTE_MAX_IMAGE_SLIDES = 50;
 
@@ -56,7 +55,7 @@ export const PPTX_GEN_DEFAULTS: PptxGenConfig = {
   captureFailedDecks: false,
   autoCorrect: true,
   defaultTheme: 'light',
-  maxSlides: 12,
+  maxSlides: MAX_SLIDES,
   maxImageSlides: 3,
   enableImageGeneration: true,
   maxCharsPerSlide: 500,
@@ -104,10 +103,10 @@ const pptxGenConfigSchema = {
     maxSlides: {
       type: 'number',
       title: 'Max Slides',
-      description: 'Maximum slides per presentation',
-      minimum: 5,
-      maximum: 50,
-      default: 12,
+      description: 'Maximum rendered slides per presentation, including cover and closing. Also available in Settings → Artifacts.',
+      minimum: MIN_SLIDE_LIMIT,
+      maximum: MAX_SLIDES,
+      default: MAX_SLIDES,
     },
     maxImageSlides: {
       type: 'number',
@@ -164,8 +163,8 @@ function validatePptxGenConfig(config: Record<string, unknown>): ValidationResul
     errors.push('Select an eligible presentation reviewer or use the global fallback.');
 
   if (config.maxSlides !== undefined) {
-    if (!numInRange(config.maxSlides, 5, ABSOLUTE_MAX_SLIDES)) {
-      errors.push(`maxSlides must be between 5 and ${ABSOLUTE_MAX_SLIDES}`);
+    if (!validSlideLimit(config.maxSlides)) {
+      errors.push(`maxSlides must be a whole number between ${MIN_SLIDE_LIMIT} and ${MAX_SLIDES}`);
     }
   }
 
@@ -277,7 +276,7 @@ export const pptxGenTool: ToolDefinition = {
   name: 'pptx_gen',
   displayName: 'Presentation Generator',
   description:
-    'Generate PowerPoint presentations (.pptx) with professional themes, layouts, and AI-generated images',
+    'Generate PowerPoint presentations (.pptx) with editable diagrams, Mermaid, charts and AI-generated images',
   category: 'autonomous',
 
   definition: {
@@ -351,9 +350,11 @@ For image slides, provide an imagePrompt describing the visual.`,
               properties: {
                 type: {
                   type: 'string',
-                  enum: ['exhibit', 'title', 'content', 'two-column', 'comparison', 'stats', 'image', 'closing', 'chart', 'table', 'timeline', 'metric-cards', 'swot', 'funnel', 'before-after', 'process', 'swimlane', 'kanban', 'pyramid', 'radial-progress', 'icon-grid', 'comparison-matrix', 'quote', 'agenda', 'team', 'geo'],
+                  enum: ['mermaid', 'exhibit', 'title', 'content', 'two-column', 'comparison', 'stats', 'image', 'closing', 'chart', 'table', 'timeline', 'metric-cards', 'swot', 'funnel', 'before-after', 'process', 'swimlane', 'kanban', 'pyramid', 'radial-progress', 'icon-grid', 'comparison-matrix', 'quote', 'agenda', 'team', 'geo'],
                   description: 'Choose exhibit for editable compositions. Other visual types include (chart, table, timeline, metric-cards, swot, funnel, before-after, process, swimlane, kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats, comparison, two-column, quote, agenda, team, geo). Use "image" (Tier 2) only when no visual type fits. Use "content" (Tier 3) only as a last-resort narrative fallback.',
                 },
+                mermaid: {type:'string',maxLength:20000,description:'Plain Mermaid source for a mermaid slide. Use real line breaks. No fences, directives or links.'},
+                mermaidMode: {type:'string',enum:['auto','native','vector'],description:'Auto prefers native objects where supported. Native requires editable objects. Vector preserves Mermaid layout as a graphic.'},
                 chartLinks:{type:'array',description:'Only for native charts. Omit block for chartData. For exhibits set block to the zero-based index in exhibit.blocks including non-chart blocks. Use zero-based series and point indices. One link per numeric point. Never use a figure placeholder in numeric arrays, IDs, sources or claims.',items:toolSchema(chartLinkSchema),maxItems:500},
                 claims:{type:'array',items:{type:'object',properties:{
                   label:{type:'string'},period:{type:'string'},unit:{type:'string'},source:{type:'string'},status:{type:'string',enum:['observed','calculated','assumption','unknown']},value:{type:'number'},
@@ -726,7 +727,7 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       // Use admin-configured limits, falling back to defaults
       const request = context.presentationRequest ?? context.userMessage ?? context.effort?.task ?? '';
-      const adminMax = config.maxSlides ?? PPTX_GEN_DEFAULTS.maxSlides;
+      const adminMax = presentationBudget(config.maxSlides);
       const {max:maxSlides} = slideBounds(request,adminMax);
       const maxImageSlides = config.maxImageSlides ?? PPTX_GEN_DEFAULTS.maxImageSlides;
 
@@ -850,9 +851,9 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       // Check pagination and exhibit data before any paid model review.
       const prepared = preflight({ ...args, slides: slidesToProcess, request, maxSlides },
-        config.reviewEnabled !== false && config.autoCorrect !== false);
+        config.reviewEnabled !== false && config.autoCorrect !== false, true);
       slidesToProcess = prepared.story.slides;
-      const diagramIssues = diagramConcerns(slidesToProcess, request);
+      const diagramIssues = diagramConcerns(prepared.plan.pages, request);
       const editorial = await editorialReview({...args,slides:slidesToProcess},context);
       const logo=config.branding?.enabled && config.branding.logoUrl;
       const localLogo=logo && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo) && logo.length<1400000
@@ -869,6 +870,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(reviewer&&related.length)reviewer.related=related;
       if(reviewer&&policy.crossFile)reviewer.batch=context.artifactBatch;
       const result = await generatePptx({
+        allowTextHints: true,
         reviewer,
         figures:prepared.story.figures,
         logo:localLogo,evidenceMap:args.evidenceMap,decisionData:args.decisionData,brief:args.brief,font:args.font,maxSlides,request,
@@ -881,11 +883,17 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       if(result.review){
         if('critic' in editorial) result.review.critic=editorial.critic;
-        const mathIssues = numericalConcerns(result.revisedSlides ?? slidesToProcess, editorial.warnings);
-        if(!result.review.finalReview?.model) mathIssues.push(...preliminary);
-        result.review.warnings.push(...editorial.warnings.filter(w => !mathIssues.some(i => i.endsWith(w))));
-        if (diagramIssues.length || mathIssues.length) {
-          result.review.issues.push(...diagramIssues, ...mathIssues);
+        const authored = result.revisedSlides ?? slidesToProcess;
+        const pages = result.review.manifest?.map(p => ({ sourceIndex: p.source - 1 })) ?? authored.map((_, sourceIndex) => ({ sourceIndex }));
+        editorial.warnings = checkExcerpts(result.buffer, pages, editorial.warnings);
+        const contentIssues = [
+          ...numericalConcerns(result.revisedSlides ?? slidesToProcess, editorial.warnings),
+          ...citationConcerns(editorial.warnings, result.revisedSlides ?? slidesToProcess),
+        ];
+        if(!result.review.finalReview?.model) contentIssues.push(...checkExcerpts(result.buffer, pages, preliminary));
+        result.review.warnings.push(...editorial.warnings.filter(w => !contentIssues.some(i => i.endsWith(w))));
+        if (diagramIssues.length || contentIssues.length) {
+          result.review.issues.push(...diagramIssues, ...contentIssues);
           if(result.review.checks)result.review.checks.content='failed';
           result.review.passed = false;
           result.review.verified = 'draft';
@@ -923,7 +931,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       const filepath = path.join(getOutputDirectory(),filename);
       fs.writeFileSync(filepath,result.buffer,{flag:'wx'});
       stage='register';
-      const docId = await registerDeck(threadContext,threadId,requestId,filename,filepath,result.buffer,result.review?.finalReview);
+      const docId = await registerDeck(threadContext,threadId,requestId,filename,filepath,result.buffer,result.review?.finalReview,result.review);
       const downloadUrlPrefix=threadContext.isWorkspace?'/api/workspace-documents':'/api/documents';
       const review=result.review;
       if(review&&!review.passed) await record({stage:'review',errorCode:'DRAFT',retryable:false});

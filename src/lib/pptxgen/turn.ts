@@ -5,11 +5,13 @@ import {architectureIntent} from './architecture';
 import type { Message } from '@/types';
 // The cache belongs to one tool loop. No source content crosses turns or threads.
 export const deckTask = (task: string) =>
-  architectureIntent(task).length>0 || /\b(powerpoints?|pptx|presentations?|slide decks?|slides|(?:pitch|board|a|the) deck)\b/i.test(task);
-// Creation intent is narrower than a discussion of slides or a request for an outline.
+  architectureIntent(task).length > 0 || /\b(powerpoints?|pptx|presentations?|slide decks?|slides?|(?:pitch|board|a|the) deck)\b/i.test(task);
+
+// Match an imperative in a later sentence or after a research instruction,
+// without treating "how to create slides" or "for our presentation" as an export.
 export function directDeckRequest(task: string) {
-  return /^\s*(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:create|generate|make|export|prepare|produce|build|design|deliver)\b[^.!?\n]{0,120}\b(?:powerpoint|pptx|slide deck|presentation|slides|deck)\b/i.test(task)
-    && !/\b(?:outline only|text only|no (?:file|attachment)|(?:a |an )?(?:outline|plan|script|prompt|summary|critique|tips|instructions) (?:for|of|to)|(?:presentation|slides?|powerpoint|deck) outline|how to (?:make|create)|do not (?:generate|export|create)|pdf|docx|xlsx)\b/i.test(task);
+  if (/\b(?:outline only|text only|no (?:file|attachment|slides?|powerpoint|pptx)|(?:a |an )?(?:outline|plan|script|prompt|summary|critique|tips|instructions) (?:for|of|to)|(?:presentation|slides?|powerpoint|deck) outline|how to (?:make|create)|(?:do not|don't|never) (?:generate|export|create|prepare|update|revise)|pdf|docx|xlsx)\b/i.test(task)) return false;
+  return /(?:^|[.!?;\n]|\b(?:and|then)\s+)\s*(?:yes[,!]?\s+)?(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:create|generate|make|export|prepare|produce|build|design|deliver|update|revise|regenerate|rebuild)\b[^.!?;\n]{0,120}\b(?:powerpoint|pptx|slide deck|presentation|slides?|deck)\b/i.test(task);
 }
 
 export const researchTool = (name: string) =>

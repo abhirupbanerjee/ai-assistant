@@ -80,6 +80,8 @@ export interface DiagramGenerationResult {
 // ===== Tool Response =====
 
 export interface DiagramHint {
+  /** Preserve an explicitly requested orientation when the pane narrows. */
+  direction?: FlowDirection;
   /** Mermaid code for rendering */
   code: string;
   /** Diagram type */

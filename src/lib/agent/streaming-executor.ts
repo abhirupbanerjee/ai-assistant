@@ -105,6 +105,10 @@ export async function executeAutonomousWithStreaming(
   let accumulatedContent = ''; // Progressive response content streamed to user
 
   // Cost tracker for per-task cost accumulation
+  // Tasks within a wave can run the same tool concurrently. Each task
+  // executes its own steps serially.
+  let nextCall = 0;
+  const activeCalls = new Map<string, string>();
   const costTracker = new CostTracker((event) => sendEvent(event));
 
   // Execute autonomous plan with streaming callbacks
@@ -161,6 +165,8 @@ export async function executeAutonomousWithStreaming(
                 target: t.target,
                 description: t.description,
                 tool_name: t.tool_name,
+                diagram_type: t.diagram_type,
+                direction: t.direction,
                 executor_profile: t.executor_profile,
                 executor_profile_reason: t.executor_profile_reason,
                 dependencies: t.dependencies,
@@ -340,8 +346,11 @@ export async function executeAutonomousWithStreaming(
 
         // Tool execution callbacks for streaming artifacts
         onToolStart: (name: string, displayName: string, taskId?: number) => {
+          const callId = 'agent-' + ++nextCall;
+          activeCalls.set(taskId + ':' + name, callId);
           sendEvent({
             type: 'tool_start',
+            callId,
             name,
             displayName,
           });
@@ -357,8 +366,13 @@ export async function executeAutonomousWithStreaming(
         },
 
         onToolEnd: (name: string, success: boolean, duration?: number, error?: string, taskId?: number) => {
+          const key = taskId + ':' + name;
+          const callId = activeCalls.get(key);
+          activeCalls.delete(key);
+          if (!callId) return; // Cached subagent results have no matching start.
           sendEvent({
             type: 'tool_end',
+            callId,
             name,
             success,
             duration,

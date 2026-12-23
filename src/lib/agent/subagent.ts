@@ -335,7 +335,9 @@ export async function runSubagentTaskLoop(
     `Think step by step. Use tools when needed. After each tool result, decide if you need ` +
     `more tools or if you can provide the final answer.\n\n` +
     `Task: ${task.description}\n` +
-    `Target: ${task.target || '(none)'}`;
+    `Target: ${task.target || '(none)'}` +
+    (task.diagram_type ? `\nUse diagram_type ${task.diagram_type}.` : '') +
+    (task.direction ? `\nPreserve flowchart direction ${task.direction}.` : '');
 
   // Visible progress is not native reasoning and has no replay guarantee.
   if (!executorSelection.model.thinking_enabled && !getModelCompatibility(effectiveModel)?.alwaysThinking) {

@@ -1,3 +1,4 @@
+import { workflowLayout } from '../diagram-gen/workflow';
 import { concept } from './symbols';
 import { icons } from './icons';
 import { z } from 'zod';
@@ -60,6 +61,7 @@ export type Part = Box & {
   color: 'accent' | 'ink' | 'background' | 'muted' | 'tint';
   center?: boolean;
   outline?: boolean;
+  flowStyle?: { fill:string; border:string; dashed:boolean };
 };
 export type Diagram = { font: string; parts: Part[]; wires: Wire[]; groups: Map<string, Box> };
 const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
@@ -179,6 +181,83 @@ function measureDiagram(s: SlideDefinition, font: string, expand: boolean): Diag
       bold,
       center,
     });
+  }
+  if (s.mermaid && s.processData && (s.processData.steps.length > 8 || /%%\s+role\s/m.test(s.mermaid))) {
+    const scene = workflowLayout(s.mermaid, 1100, (t) => t.length * 8, true);
+    if (!scene) throw Error('This workflow needs more room. Split at a phase boundary.');
+    const margin = scene.edges.some((e) => e.to.x < e.from.x) ? 0.22 : 0;
+    const sx = 9 / scene.width,
+      sy = (height - 2 * margin) / scene.height;
+    const X = (x: number) => 0.5 + x * sx,
+      Y = (y: number) => top + margin + y * sy;
+    for (const [i, n] of scene.nodes.entries()) {
+      const group = 'Step ' + (i + 1);
+      const b = box(X(n.x - n.w / 2), Y(n.y - n.h / 2), n.w * sx, n.h * sy);
+      groups.set(group, b);
+      const [fill, border] =
+        n.role === 'failure' ? ['FFE5E2', 'CE3D36'] : n.role ? ['DFF8E8', '29995B'] : ['F3F4F4', 'A3AAB0'];
+      parts.push({
+        ...b,
+        group,
+        name: group + ' box',
+        kind: 'rect',
+        color: 'tint',
+        flowStyle: { fill, border, dashed: n.question },
+      });
+      text(
+        group + ' title',
+        n.label,
+        box(b.x + 0.026, b.y + 0.006, b.w - 0.052, b.h - 0.012),
+        12,
+        9,
+        'ink',
+        true,
+        group,
+        true,
+      );
+    }
+    for (const e of scene.edges) {
+      const from = scene.nodes.indexOf(e.from) + 1,
+        to = scene.nodes.indexOf(e.to) + 1;
+      const points = e.points.map((p) => ({ x: X(p.x), y: Y(p.y) }));
+      // Office reattaches elbows to the centers of shape sides. Separate the
+      // entry route from a return by using the free top and bottom sites.
+      const a = groups.get('Step ' + from)!,
+        b = groups.get('Step ' + to)!;
+      if (Math.abs(points[0].x - a.x) < 0.001 && points[1].x < a.x && e.from.question) {
+        const x = a.x + a.w / 2;
+        points.splice(0, 1, { x, y: a.y }, { x, y: a.y - 0.18 });
+        points[2].y = a.y - 0.18;
+      }
+      if (
+        e.from.x < e.to.x &&
+        e.from.y > e.to.y &&
+        scene.edges.some((other) => other.to === e.from && other.from.x > e.from.x)
+      ) {
+        const x = a.x + a.w / 2,
+          y = a.y + a.h + 0.18;
+        points[1].y = y;
+        points.splice(0, 1, { x, y: a.y + a.h }, { x, y });
+      }
+      const port = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+        Math.abs(a.x - b.x) > 0.001 ? (b.x > a.x ? 3 : 1) : b.y > a.y ? 2 : 0;
+      const name = 'Edge ' + from + ' to ' + to;
+      const start = port(points[0], points[1]),
+        end = port(points.at(-1)!, points.at(-2)!);
+      if (
+        points.length >= 4 &&
+        (Math.abs(points[0].x - points.at(-1)!.x) < 0.001 || Math.abs(points[0].y - points.at(-1)!.y) < 0.001)
+      )
+        throw Error('This return path needs more room for an editable connector.');
+      diagram.wires.push({ name, points, from, to, start, end, label: e.label });
+      if (e.tag) {
+        const dx = e.tag.x < e.from.x || points.length === 3 ? -0.209 : 0.23;
+        const b = box(X(e.tag.x) + dx - 0.145, Y(e.tag.y) - 0.09, 0.29, 0.18);
+        parts.push({ ...b, kind: 'rect', name: name + ' background', color: 'background' });
+        text(name + ' label', e.label, b, 10, 9, 'ink', true, undefined, true);
+      }
+    }
+    return diagram;
   }
   if (s.type === 'timeline') {
     const t = s.timelineData!,

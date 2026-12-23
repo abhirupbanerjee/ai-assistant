@@ -5,7 +5,7 @@ p,summary {color:#435368}
 strong,pre,p {overflow-wrap:anywhere}
 pre {white-space:pre-wrap;max-height:180px;overflow:auto}
 label {display:block;font-weight:550;margin:12px 0}
-input[type=password],textarea,button {display:block;box-sizing:border-box;width:100%;font:inherit;border:1px solid #c7d2df;border-radius:9px;padding:10px;background:white;margin:6px 0;color:inherit}
+input[type=password],input[type=text],textarea,button {display:block;box-sizing:border-box;width:100%;font:inherit;border:1px solid #c7d2df;border-radius:9px;padding:10px;background:white;margin:6px 0;color:inherit}
 button {cursor:pointer;font-weight:600}
 button:disabled {opacity:.5;cursor:default}
 #share,#stop {background:#16685e;color:white}

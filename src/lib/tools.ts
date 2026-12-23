@@ -1,3 +1,5 @@
+import { sourceGuide, flowGuide } from './diagram-gen/catalog';
+import { budgetInstructions } from './pptxgen/budget';
 import type { OpenAI } from 'openai';
 import { repairTruncatedJson } from './json-repair';
 import { tavilyWebSearch, tavilyWebExtract, tavilyWebCrawl, tavilyWebMap } from './tools/tavily';
@@ -19,7 +21,7 @@ import { diagramGenTool } from './tools/diagram-gen';
 import { complianceCheckerTool } from './tools/compliance-checker';
 import { xlsxGenTool } from './tools/xlsx-gen';
 import { pptxGenTool } from './tools/pptx-gen';
-import { figureInstructions } from './pptxgen/editorial';
+import { diagramInstructions, figureInstructions } from './pptxgen/editorial';
 import { podcastGenTool } from './tools/podcast-gen';
 import { websiteAnalysisTool } from './tools/pagespeed';
 import { codeAnalysisTool } from './tools/sonarcloud';
@@ -33,7 +35,7 @@ import { kbSearchTool } from './tools/kb-search';
 import { kbReadTool } from './tools/kb-read';
 import { knowledgeExtractTool } from './tools/knowledge-extract';
 import { handoffToCategoryTool } from './tools/handoff-category';
-import { isToolEnabled as isToolEnabledDb, migrateTavilySettingsIfNeeded, ensureToolConfigsExist, getDescriptionOverride } from './db/compat/tool-config';
+import { isToolEnabled as isToolEnabledDb, migrateTavilySettingsIfNeeded, ensureToolConfigsExist, getDescriptionOverride, getToolConfig } from './db/compat/tool-config';
 import { getCategoryToolConfigs } from './db/compat/category-tool-config';
 import { toolsLogger as logger } from './logger';
 import { isAgentTool, executeAgentTool, getAgentToolDefinitions } from './agent-registry/agent-tools';
@@ -437,7 +439,8 @@ export async function getToolDefinitions(
 
     if (tool.definition) {
       // Check for admin-configured description override
-      const descriptionOverride = await getDescriptionOverride(tool.name);
+      const presentation = tool.name === 'pptx_gen' ? await getToolConfig(tool.name) : undefined;
+      const descriptionOverride = tool.name === 'pptx_gen' ? presentation?.descriptionOverride : await getDescriptionOverride(tool.name);
 
       // For html_gen: inject today's date into the description so the LLM
       // always knows the current date when generating gantt/project_plan content.
@@ -448,7 +451,7 @@ export async function getToolDefinitions(
       if (descriptionOverride) {
         // Admin override takes precedence; still append date note for html_gen
         const finalDescription = tool.name === 'html_gen'
-          ? descriptionOverride + `\n\nToday's date is ${new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} (${new Date().toISOString().slice(0, 10)}).`
+          ? descriptionOverride + '\n' + sourceGuide + '\n' + flowGuide + `\n\nToday's date is ${new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} (${new Date().toISOString().slice(0, 10)}).`
           : tool.name === 'pptx_gen' && !descriptionOverride.includes('{{fact:')
             ? descriptionOverride + '\n' + figureInstructions
             : descriptionOverride;
@@ -477,6 +480,16 @@ export async function getToolDefinitions(
         });
       } else {
         tools.push(tool.definition);
+      }
+      if (tool.name === 'pptx_gen' && audience === 'execution') {
+        // Include the current limit even for a persisted description override.
+        // Never modify the shared definition across requests.
+        const last = tools[tools.length - 1];
+        tools[tools.length - 1] = { ...last, function: { ...last.function,
+          description: budgetInstructions(presentation?.config.maxSlides) + '\n' +
+            (descriptionOverride && !descriptionOverride.includes(sourceGuide) ? diagramInstructions + '\n' : '') +
+            (last.function.description ?? ''),
+        } };
       }
     }
   }

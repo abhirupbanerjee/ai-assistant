@@ -167,6 +167,11 @@ export async function invokeAgent(
 ): Promise<InvokeAgentResult> {
   const { agentId, task, context, modelOverride } = input;
 
+  const path = getRequestContext().agentPath ?? [];
+  if (path.includes(agentId)) {
+    return synthesizeError(agentId, 'executor', 'Circular agent delegation stopped.', '');
+  }
+
   // --- 1. Load the agent ---
   const agent = await getAgentById(agentId);
   if (!agent) {
@@ -264,7 +269,7 @@ export async function invokeAgent(
   let rawOutput: string;
   let capturedUsage: { inputTokens?: number; outputTokens?: number } = {};
   try {
-    const result = await runWithContextAsync({ researchUrls }, () => generateResponseWithTools(
+    const result = await runWithContextAsync({ researchUrls, agentPath: [...path, agentId], htmlRecovery: undefined }, () => generateResponseWithTools(
       agentParams.systemPrompt,
       agentParams.conversationHistory,
       agentParams.context,
@@ -375,11 +380,11 @@ function buildAgentCompletionParams(input: {
     // Phase 6 (Fix 8): Forward parent callbacks for sub-agent tool progress visibility.
     // Tool names are prefixed with '↳' so the UI can render nested tool activity.
     callbacks: parentCallbacks ? {
-      onToolStart: (name: string, displayName: string) => {
-        parentCallbacks?.onToolStart?.(`↳ ${name}`, `[${agent.name}] ${displayName}`);
+      onToolStart: (name: string, displayName: string, callId?: string) => {
+        parentCallbacks?.onToolStart?.(`↳ ${name}`, `[${agent.name}] ${displayName}`, callId);
       },
-      onToolEnd: (name: string, success: boolean, duration: number, error?: string) => {
-        parentCallbacks?.onToolEnd?.(`↳ ${name}`, success, duration, error);
+      onToolEnd: (name: string, success: boolean, duration: number, error?: string, callId?: string) => {
+        parentCallbacks?.onToolEnd?.(`↳ ${name}`, success, duration, error, callId);
       },
     } : undefined,
     images: undefined,

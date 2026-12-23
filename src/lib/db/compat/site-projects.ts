@@ -56,6 +56,11 @@ export async function updateOn(db: Kysely<DB>, project: SiteProject, patch: Site
   const history = [...siteHistory(project), { at: new Date().toISOString(), action, revision, ...(evidence ? { evidence } : {}), ...(note ? { note: note.slice(0, 4000) } : {}) }].slice(-200);
   const row = await db.updateTable('site_projects').set({ ...patch, version: project.version + 1, updated_at: new Date().toISOString(), history_json: JSON.stringify(history) }).where('id', '=', project.id).where('owner_id', '=', project.owner_id).where('version', '=', project.version).where('deleting', '=', false).returningAll().executeTakeFirst();
   if (!row) throw new SiteError('SITE_CHANGED_RELOAD', 409);
+  if (action === 'build' && row.draft_revision) {
+    const ctx = (await import('../../request-context')).getRequestContext();
+    if (ctx.exportIndex !== undefined && ctx.htmlRecovery?.state?.steps[ctx.exportIndex]?.name === 'site_project')
+      await ctx.htmlRecovery.mark(ctx.exportIndex,{site:{id:row.id,revision:row.draft_revision,version:row.version}},db);
+  }
   return row;
 }
 /** Fence file creators against delete, and serialize seed preparation against other deploys.

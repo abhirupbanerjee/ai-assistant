@@ -13,8 +13,9 @@ export async function registerDeck(
   filepath: string,
   bytes: Buffer,
   finalReview?: import('@/types/pptx-gen').PresentationReview['finalReview'],
+  review?: import('@/types/pptx-gen').PresentationReview,
 ) {
-  const config = JSON.stringify({ requestId, finalReview });
+  const config = JSON.stringify({ requestId, finalReview, review: review && {...review,manifest:undefined} });
   const db = await getDb();
   const size = bytes.length;
   const workspace = ctx.isWorkspace;

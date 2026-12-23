@@ -1,4 +1,4 @@
-import { SlideProblem } from './problem';
+import { pageLayoutProblem } from './text-hint';
 import { produce } from './produce';
 /**
  * PPTX Builder - Generate PowerPoint presentations using PptxGenJS
@@ -16,6 +16,7 @@ import { type DisclaimerConfig } from '../disclaimer';
 // ============ Builder Options ============
 
 export interface PptxOptions {
+  allowTextHints?: boolean;
   figures?: import('./figures').Figure[];
   reviewer?: import('./review-agent').ReviewOptions;
   evidenceMap?: import('./planning').Evidence[];
@@ -53,6 +54,7 @@ export class PptxBuilder {
         footer: options.disclaimerConfig?.enabled ? options.disclaimerConfig.fullText : undefined,
       },
       {
+        allowTextHints: options.allowTextHints,
         convert: options.convert,
         reviewer: options.reviewer,
         image: async (slide) => {
@@ -85,22 +87,8 @@ export class PptxBuilder {
         },
       },
     );
-    // The renderer reports physical pages. A model repair must address
-    // every affected authored slide, including those after a continuation.
-    const pageIssues = review.issues.filter(issue => /^Slide \d+ · /.test(issue));
-    if (pageIssues.length && pageIssues.every(issue =>
-      /^Slide \d+ · (?:Missing or clipped content|Overlapping text|Text extends beyond|Text crosses|Line or underline|Cannot verify text placement|Diagram spillover|Overlapping diagram groups)/i.test(issue))) {
-      const affected = [...new Set(pageIssues.map(issue => {
-        const index = Number(/^Slide (\d+)/.exec(issue)![1]) - 1;
-        return (plan.pages[index]?.sourceIndex ?? index) + 1;
-      }))];
-      const missing = pageIssues.some(issue => issue.includes('Missing or clipped content'));
-      throw new SlideProblem('SLIDE_LAYOUT', affected[0], missing ? 'visible content' : 'geometry',
-        'Check authored slides ' + affected.join(', ') + '. ' +
-        (missing ? 'Keep required phrases verbatim in editable visible objects. Check wrapped labels and clipping.'
-          : 'Separate text and connectors. Use full-width tables or graphs and shorten labels.'),
-        'render', affected);
-    }
+    const problem = pageLayoutProblem(review.issues, plan.pages, true);
+    if (problem) throw problem;
     if (review.issues.some((issue) => issue.startsWith('Slide ') || issue.includes('count changed')))
       throw Error(review.issues.join(' '));
     return {

@@ -19,6 +19,7 @@ export function renderFrame(
   assets: Asset[],
   compact: boolean,
   image?: Buffer,
+  drawing?: import('./mermaid-art').DiagramArt,
 ) {
   const page = deck.addSlide();
   const cover = s.type === 'title' || s.type === 'closing';
@@ -161,7 +162,18 @@ export function renderFrame(
       if (s.description && !headline && !split)
         text(s.description, 0.51, 1.51 + extra, 8.95, 0.47, 14, 12, muted, false, 'Context');
       const available = 5 - top;
-      if (image) {
+      if (s.type === 'mermaid') {
+        if (!drawing) throw Error('Missing Mermaid artwork.');
+        const scale = Math.min(9 / drawing.width, available / drawing.height);
+        const w = drawing.width * scale, h = drawing.height * scale;
+        const name = 'Mermaid diagram';
+        assets.push({ name, svg: drawing.svg });
+        page.addImage({
+          data: 'data:image/png;base64,' + drawing.png.toString('base64'),
+          x: (10 - w) / 2, y: top + (available - h) / 2, w, h,
+          objectName: name, altText: s.title + '. Mermaid source in speaker notes.',
+        });
+      } else if (image) {
         const upper = s.layout === 'split-top',
           right = s.layout === 'split-right';
         const w = upper ? 9 : 5,
@@ -284,7 +296,7 @@ export function renderFrame(
           lineDataSymbolSize: 6,
           lineDataSymbol: 'circle',
           valGridLine: { color: tint, size: 1 },
-          chartColors: [accent, dark ? 'FFC96F' : 'AB4C12', '6576BB', '58955D', '986D96', '8C8370'],
+          chartColors: s.mermaid ? ['95B7E9', '88CFB4', 'F5C68A', 'C1AFF1', '95D4DF', 'EAA9B1'] : [accent, dark ? 'FFC96F' : 'AB4C12', '6576BB', '58955D', '986D96', '8C8370'],
           ...(c.yAxisLabel
             ? { showValAxisTitle: true, valAxisTitle: c.yAxisLabel, valAxisTitleColor: ink }
             : {}),
@@ -293,7 +305,7 @@ export function renderFrame(
         const palette = { accent, ink, background, muted, tint };
         for (const p of s.diagram.parts) {
           const { x, y, w, h, name } = p,
-            color = palette[p.color];
+            color = p.flowStyle?.fill ?? palette[p.color];
           if (p.kind === 'icon') {
             const requested = (s.processData ?? s.swimlaneData)?.steps.find(
               (step) => 'Step ' + step.number === p.group,
@@ -329,14 +341,14 @@ export function renderFrame(
               paraSpaceBefore: 0,
             });
           } else
-            page.addShape(p.kind === 'ellipse' ? deck.ShapeType.ellipse : deck.ShapeType.rect, {
+            page.addShape(p.flowStyle ? deck.ShapeType.roundRect : p.kind === 'ellipse' ? deck.ShapeType.ellipse : deck.ShapeType.rect, {
               x,
               y,
               w,
               h,
               objectName: name,
               fill: { color },
-              line: p.outline ? { color: accent, width: 1.25 } : { transparency: 100 },
+              line: p.flowStyle ? {color:p.flowStyle.border,width:0.8,dashType:p.flowStyle.dashed?'dash':'solid'} : p.outline ? { color: accent, width: 1.25 } : { transparency: 100 },
             });
         }
         for (const edge of s.diagram.wires) {
@@ -408,6 +420,7 @@ export function renderFrame(
           [c.label, c.status, c.value, c.unit, c.period, c.source].filter((v) => v !== undefined).join(' · '),
         ),
         story.brief?.audience,
+        s.mermaid && 'Mermaid source\n' + s.mermaid,
       ]
         .filter(Boolean)
         .join('\n') || s.title,

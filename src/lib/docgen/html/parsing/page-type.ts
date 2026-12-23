@@ -34,6 +34,11 @@ export function detectPageType(segments: ContentSegment[], title: string): HtmlP
     return 'gantt';
   }
 
+  // A Mermaid Gantt or journey is already a complete figure. The structured
+  // project-plan and roadmap layouts require separate JSON input.
+  if (diagramCount && /gantt|project.?plan|work.?plan|wbs|roadmap|journey|implementation.?timeline|delivery.?timeline/i.test(titleLower))
+    return 'website';
+
   // Title-based gantt/project-plan detection (no block yet, but explicit intent)
   if (/gantt|deployment.?roadmap|delivery.?timeline|implementation.?timeline/i.test(titleLower)) return 'gantt';
   if (/project.?plan|work.?plan|wbs|work.?breakdown/i.test(titleLower)) return 'project_plan';

@@ -10,12 +10,11 @@
 
 'use client';
 
+import { updateToolExecutions } from './tool-executions';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type {
   StreamEvent,
   StreamPhase,
-  ToolExecutionState,
-  OperationLogEntry,
   UploadExtractionState,
   ProcessingDetails,
   Source,
@@ -155,6 +154,7 @@ export interface SendMessageOptions {
    * deletes it and all later messages before persisting the new turn, keeping
    * DB history consistent with the client's truncated view.
    */
+  resumeHtmlMessageId?: string;
   truncateFromMessageId?: string;
   /** Artifact comments attached to this user message (Phase 2a Path A). */
   artifactComments?: import('@/types').ArtifactComment[];
@@ -187,33 +187,6 @@ export interface UseStreamingChatReturn {
   /** Approve or deny a subagent tool execution request */
   approveSubagentTool: (taskId: number, planId: string, action: 'approve' | 'deny' | 'modify', modifiedArgs?: Record<string, unknown>) => Promise<boolean>;
 }
-
-// ============ Tool Action Messages ============
-
-const TOOL_ACTION_MESSAGES: Record<string, string> = {
-  web_search: 'Searching online',
-  doc_gen: 'Generating document',
-  chart_gen: 'Creating chart',
-  image_gen: 'Generating image',
-  diagram_gen: 'Generating diagram using Mermaid',
-  data_source: 'Querying data source',
-  translation: 'Translating content',
-  load_testing: 'Running load test',
-  security_scan: 'Running security scan',
-  ssl_scan: 'Checking SSL/TLS',
-  dns_scan: 'Scanning DNS records',
-  cookie_audit: 'Auditing cookies',
-  redirect_audit: 'Checking redirects',
-  website_analysis: 'Analysing website',
-  code_analysis: 'Analysing code',
-  podcast_gen: 'Generating podcast',
-  pptx_gen: 'Creating presentation',
-  xlsx_gen: 'Generating spreadsheet',
-  get_file_content: 'Reading file contents',
-  get_repo_contents: 'Fetching repository',
-  list_issues: 'Listing issues',
-  list_pull_requests: 'Listing pull requests',
-};
 
 // ============ Initial State ============
 
@@ -350,10 +323,15 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
     };
   }, []);
 
+  // React can batch several SSE events into one update. Stamp them on
+  // arrival so log entries and tools keep their order even within one ms.
+  const lastOperation = useRef(0);
+
   /**
    * Process a single SSE event
    */
   const processEvent = useCallback((event: StreamEvent) => {
+    const operationTime = () => (lastOperation.current = Math.max(Date.now(), lastOperation.current + 0.01));
     switch (event.type) {
       case 'user_message_saved':
         onUserMessageSaved?.(event.messageId);
@@ -399,48 +377,18 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         });
         break;
 
-      case 'tool_start': {
-        const toolStartTime = Date.now();
-        const newTool: ToolExecutionState = {
-          name: event.name,
-          displayName: event.displayName,
-          status: 'running',
-          startTime: toolStartTime,
-        };
-        const toolLogEntry: OperationLogEntry = {
-          category: 'tool',
-          message: TOOL_ACTION_MESSAGES[event.name] ?? event.displayName,
-          timestamp: toolStartTime,
-        };
+      case 'tool_start':
+      case 'tool_end': {
+        const now = operationTime();
         setState(prev => ({
           ...prev,
           processingDetails: {
             ...prev.processingDetails,
-            toolsExecuted: [...prev.processingDetails.toolsExecuted, newTool],
-            operationLog: [...prev.processingDetails.operationLog, toolLogEntry],
+            toolsExecuted: updateToolExecutions(prev.processingDetails.toolsExecuted, event, now),
           },
         }));
         break;
       }
-
-      case 'tool_end':
-        setState(prev => ({
-          ...prev,
-          processingDetails: {
-            ...prev.processingDetails,
-            toolsExecuted: prev.processingDetails.toolsExecuted.map(tool =>
-              tool.name === event.name
-                ? {
-                    ...tool,
-                    status: event.success ? 'success' : 'error',
-                    duration: event.duration,
-                    error: event.error,
-                  }
-                : tool
-            ),
-          },
-        }));
-        break;
 
       case 'artifact':
         if (event.subtype === 'visualization') {
@@ -487,7 +435,8 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         onBrowserSessionStarted?.(event.sessionId);
         break;
 
-      case 'handoff':
+      case 'handoff': {
+        const timestamp = operationTime();
         // Phase 2.2 — category ownership transferred; the current turn ends.
         // Surface a category-change indicator in processing details. The route
         // emits `done` immediately after, so no streaming state teardown here
@@ -499,7 +448,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
             operationLog: [
               ...prev.processingDetails.operationLog,
               {
-                timestamp: Date.now(),
+                timestamp,
                 category: 'system' as const,
                 message: `Conversation handed off to category "${event.toCategoryName}"${event.reason ? `: ${event.reason}` : ''}`,
               },
@@ -507,6 +456,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
           },
         }));
         break;
+      }
 
       case 'sources':
         sourcesRef.current = event.data;
@@ -914,7 +864,8 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         }));
         break;
 
-      case 'operation_log':
+      case 'operation_log': {
+        const timestamp = operationTime();
         setState(prev => ({
           ...prev,
           processingDetails: {
@@ -922,11 +873,12 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
             operationLog: [...prev.processingDetails.operationLog, {
               category: (['rag','llm','memory','tool','upload','system','compliance','plan','agent','style'] as const).includes(event.category as any) ? event.category : 'system',
               message: event.message,
-              timestamp: Date.now(),
+              timestamp,
             }],
           },
         }));
         break;
+      }
 
       case 'stream_reset':
         // Discard partial streamed content from a failed model before fallback retries
@@ -938,6 +890,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         break;
 
       case 'model_switch': {
+        const timestamp = operationTime();
         // Handle LLM model switch (fallback or capability requirement)
         onModelSwitch?.(event.originalModel, event.newModel, event.reason, event.message);
         const LLM_REASON_MESSAGES: Record<string, string> = {
@@ -957,7 +910,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
             operationLog: [...prev.processingDetails.operationLog, {
               category: 'llm' as const,
               message: LLM_REASON_MESSAGES[event.reason] ?? event.message,
-              timestamp: Date.now(),
+              timestamp,
             }],
           },
         }));
@@ -1144,6 +1097,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
           agentMention: preferences?.agentMention,
           pipeline: preferences?.pipeline,
           pipelineMode: preferences?.pipelineMode,
+          resumeHtmlMessageId: options?.resumeHtmlMessageId,
           truncateFromMessageId: options?.truncateFromMessageId,
           artifactComments: options?.artifactComments?.length ? options.artifactComments : undefined,
         }),

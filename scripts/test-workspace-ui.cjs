@@ -72,8 +72,16 @@ async function check() {
           errors.push('Organization admins should only load scoped settings');
           return route.fulfill({status:403,json:{}});
         }
+        if(path==='/api/admin/settings/chat-retention/cleanup') {
+          if(req.method()==='GET')return route.fulfill({json:{run:null}});
+          const body=req.postDataJSON();
+          assert.deepEqual(body,{action:'preview',scope:7,mode:'normal'});
+          return route.fulfill({json:{id:'preview',scope:7,workspace:'AB',mode:'normal',eligible:3,
+            pastLimit:3,blocked:0,pinned:0,owners:2,protected:6,projects:0,excludedPins:0,uncategorized:12,
+            protectPinned:true,days:120,cutoff:new Date(),expires:new Date(Date.now()+300000),phrase:'DELETE 3 FROM AB'}});
+        }
         if(path==='/api/admin/settings/chat-retention') {
-          if(req.method()==='GET')return route.fulfill({json:{workspaces:[{id:7,name:'AB'},{id:8,name:'Other'}],scope:7,policy,audit:[]}});
+          if(req.method()==='GET')return route.fulfill({json:{workspaces:[{id:7,name:'AB'},{id:8,name:'Other'}],scope:7,policy,audit:[],cleanupEnabled:true}});
           const body=req.postDataJSON();
           assert.equal(body.scope,7);
           assert.equal(body.revision,policy.revision);
@@ -129,12 +137,15 @@ async function check() {
       assert.equal(await field('Uncategorized chats · manual review').inputValue(),'30');
       assert.equal(await field('Categorized chats · automatic').inputValue(),'180');
       assert.ok(await save.isDisabled());
+      const cleanup=page.getByRole('button',{name:'Delete eligible chats now'});
+      assert.ok(await cleanup.isDisabled());
       await click('Preview affected chats');
       await page.getByRole('dialog',{name:'Retention preview'}).waitFor();
       assert.equal(await page.getByRole('button',{name:'Confirm save'}).count(),0);
       await click('Close');
       await page.getByLabel('Automatically delete inactive categorized chats').check();
       await page.getByText(/Unsaved changes/).waitFor();
+      assert.equal(await cleanup.count(),0);
       await field('Warning period').fill('');
       assert.ok(await save.isDisabled());
       await page.getByLabel('Show advance warnings in Chat').uncheck();
@@ -178,6 +189,31 @@ async function check() {
       assert.ok(await page.getByLabel('Automatically delete inactive categorized chats').isChecked());
       assert.ok(await save.isDisabled());
       await snap('retention-saved');
+      await cleanup.click();
+      const deletion=page.getByRole('dialog',{name:'Review eligible chats'});
+      await deletion.waitFor();
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Cancel');
+      await deletion.getByLabel(/Reason for deletion/).fill('Disposable test workspace');
+      const phrase=deletion.getByLabel(/Type DELETE/);
+      await phrase.fill('DELETE 2 FROM AB');
+      const remove=deletion.getByRole('button',{name:'Permanently delete'});
+      assert.ok(await remove.isDisabled());
+      assert.ok(await remove.evaluate(el=>{
+        const box=el.getBoundingClientRect();
+        return box.top>=0 && box.bottom<=innerHeight && box.left>=0 && box.right<=innerWidth &&
+          document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===el;
+      }));
+      await phrase.fill('DELETE 3 FROM AB');
+      assert.ok(await remove.isEnabled());
+      await phrase.press('Enter');
+      assert.ok(await deletion.isVisible());
+      await fits();
+      await snap('cleanup-confirm');
+      await page.keyboard.press('Escape');
+      await deletion.waitFor({state:'hidden'});
+      await cleanup.click();
+      assert.equal(await phrase.inputValue(),'');
+      await click('Cancel');
       await open('/');
       await page.getByText(/meeting notes/).waitFor();
       const checkDev=async example=>{

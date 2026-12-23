@@ -92,7 +92,12 @@ export const ANTHROPIC_REFUSAL_MESSAGE = 'Claude declined to respond to this req
 
 /** Never produce executable tools/native replay from a partial or unsigned turn. */
 export function anthropicCompletionFromFinalMessage(message: Anthropic.Message, model: string) {
-  if (!message.stop_reason || message.stop_reason === 'max_tokens' || message.stop_reason === 'pause_turn') {
+  if (message.stop_reason === 'max_tokens') {
+    throw Object.assign(new Error('Incomplete Claude response. The output limit was reached. Try a shorter section or increase the model output limit.'), {
+      finishReason: 'max_tokens',
+    });
+  }
+  if (!message.stop_reason || message.stop_reason === 'pause_turn') {
     throw new Error(`Incomplete Claude response (${message.stop_reason ?? 'missing stop reason'}); native state cannot be replayed`);
   }
   for (const block of message.content) {

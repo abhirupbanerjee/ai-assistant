@@ -1,6 +1,7 @@
 /**
  * Mermaid diagram detection helpers.
  */
+import { detectDiagramType } from '../../../diagram-gen/validator';
 import { BARE_MERMAID_PATTERNS, SUPPORTED_MERMAID_TYPES } from '../constants';
 
 /**
@@ -47,21 +48,9 @@ export function collectBareMermaidBlock(lines: string[], start: number): { block
  */
 export function detectMermaidType(code: string): string {
   const first = code.trim().split('\n')[0].toLowerCase();
-  if (first.startsWith('flowchart') || first.startsWith('graph')) return 'flowchart';
-  if (first.startsWith('sequencediagram')) return 'sequence';
-  if (first.startsWith('mindmap')) return 'mindmap';
-  if (first.startsWith('statediagram-v2') || first.startsWith('statediagram')) return 'stateDiagram';
-  if (first.startsWith('erdiagram')) return 'erDiagram';
-  if (first.startsWith('userjourney')) return 'userJourney';
-  if (first.startsWith('gantt')) return 'gantt';
-  if (first.startsWith('gitgraph')) return 'gitGraph';
-  if (first.startsWith('pie')) return 'pie';
+  if (first.startsWith('userjourney')) return 'journey';
   if (first.startsWith('requirementdiagram')) return 'requirementDiagram';
-  if (first.startsWith('c4context')) return 'c4-context';
-  if (first.startsWith('c4container')) return 'c4-container';
-  if (first.startsWith('c4component')) return 'c4-component';
-  if (first.startsWith('classdiagram')) return 'classDiagram';
-  return 'unknown';
+  return detectDiagramType(code) ?? 'unknown';
 }
 
 /**

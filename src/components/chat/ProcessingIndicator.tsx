@@ -146,7 +146,7 @@ function getToolStatusIcon(status: ToolExecutionState['status']): React.ReactNod
  * Format duration in ms to human readable
  */
 function formatDuration(ms?: number): string {
-  if (!ms) return '';
+  if (ms === undefined) return '';
   if (ms < 1000) return `${ms}ms`;
   return `${(ms / 1000).toFixed(1)}s`;
 }
@@ -238,7 +238,7 @@ export default function ProcessingIndicator({
         return `Task ${agentProgress.completed + 1}/${agentProgress.total}: ${agentProgress.current.description.substring(0, 40)}${agentProgress.current.description.length > 40 ? '...' : ''}`;
       }
     }
-    if (details.phase === 'tools' && runningTool) return `Running ${runningTool.displayName}...`;
+    if (details.phase === 'tools' && runningTool) return runningTool.action ?? `Running ${runningTool.displayName}...`;
     return details.statusMessage || phaseInfo.label;
   }, [isPaused, isAgentPhase, agentProgress, details.phase, details.statusMessage, runningTool, phaseInfo.label]);
 
@@ -404,9 +404,9 @@ export default function ProcessingIndicator({
                         </div>
                         {item._kind === 'tool' && (() => {
                           const t = item as ToolExecutionState & { _kind: 'tool'; category: 'tool'; timestamp: number };
-                          return (t.duration || t.error) ? (
+                          return (t.duration !== undefined || t.error) ? (
                             <div className="flex items-center gap-2">
-                              {t.duration && <span className="text-gray-400">{formatDuration(t.duration)}</span>}
+                              {t.duration !== undefined && <span className="text-gray-400">{formatDuration(t.duration)}</span>}
                               {t.error && <span className="text-red-500 max-w-[200px] truncate" title={t.error}>{t.error}</span>}
                             </div>
                           ) : null;

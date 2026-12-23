@@ -1,9 +1,13 @@
+import { migratePresentationBudget } from './presentation-budget-migration';
 import { migrateTokenCache } from './token-cache-migration';
 import { migrateDefinitions } from './definitions-migration';
 import { migrateProjectSearch,migrateProjectDelivery } from './project-search-migration';
 import { migrateProjects } from './projects-migration';
 import {migrateDevReviews} from './dev-review-migration';
+import { migrateRetentionCleanup } from './retention-cleanup-migration';
+import { startCleanupWorker } from '../retention-cleanup';
 import { migrateChatRetention, runRetention } from '../chat-retention';
+import { migrateHtmlRecovery, migrateArtifactRecovery } from './html-recovery-migration';
 import { migrateTaskRuns } from './task-run-migration';
 import { migrateBrowserSessions, purgeExpiredBrowserData } from './browser-migration';
 import { migrateStrictSourceRetry } from './strict-source-retry-migration';
@@ -44,6 +48,7 @@ pgTypes.setTypeParser(1114, (val: string) => val); // timestamp
 pgTypes.setTypeParser(1184, (val: string) => val); // timestamptz
 
 // Singleton instance
+let stopCleanupWorker: (() => void) | undefined;
 let stopProjectIndex: (() => void) | undefined;
 let browserCleanup: ReturnType<typeof setInterval> | undefined;
 let db: Kysely<DB> | null = null;
@@ -85,6 +90,8 @@ export async function getDb(): Promise<Kysely<DB>> {
     await initialization;
     let sweeping = false;
     const cleanup = () => {
+      void sql`DELETE FROM html_checkpoints WHERE expires_at<=now() AND (lease_until IS NULL OR lease_until<=now())`
+        .execute(candidate).catch(() => console.error('[HTML] Checkpoint cleanup failed'));
       void purgeExpiredBrowserData(candidate).catch(() => console.error('[Browser] Retention cleanup failed'));
       if (sweeping) return;
       sweeping = true;
@@ -97,11 +104,18 @@ export async function getDb(): Promise<Kysely<DB>> {
     void cleanup();
     browserCleanup = setInterval(cleanup, 3600000);
     browserCleanup.unref();
+    // Even after disabling execution, reconcile interrupted runs and pending files.
+    stopCleanupWorker = startCleanupWorker(candidate, async (email,ids) => {
+      const { cleanupRemovedThreads } = await import('../threads');
+      await cleanupRemovedThreads(email,ids,true);
+    });
     if (process.env.PRIVATE_PROJECTS_ENABLED !== 'false' && process.env.PROJECT_INDEX_WORKER !== 'false') {
       const { startProjectIndex } = await import('../projects/indexer');
       stopProjectIndex = startProjectIndex(candidate);
     }
   } catch (error) {
+    clearInterval(browserCleanup);
+    stopCleanupWorker?.();
     db = null;
     await candidate.destroy();
     throw error;
@@ -1331,6 +1345,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await sql`ALTER TABLE tool_configs ADD COLUMN IF NOT EXISTS tool_type TEXT DEFAULT 'builtin'`
     .execute(database);
   console.log('[Kysely] Ensured tool_configs.tool_type column exists');
+  await migratePresentationBudget(database);
 
   // ===================================================================
   // Agent System — Phase 1 Foundations (see plans/agent_system_architecture___implementation_plan.md)
@@ -1707,6 +1722,8 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   console.log('[Kysely] Synced comprehensive model specs for all 25 enabled models (July 2026)');
 
   await migrateTaskRuns(database);
+  await runMigration(database, '2026-12-23-html-recovery-v1', migrateHtmlRecovery);
+  await runMigration(database, '2026-12-23-artifact-recovery-v1', migrateArtifactRecovery);
   await migrateBrowserSessions(database);
   console.log('[Kysely] Ensured browser_sessions table + indexes exist');
 
@@ -1768,6 +1785,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS shared_by_user_id INTEGER REFERENCES users(id)`.execute(database);
   await sql`ALTER TABLE threads ADD COLUMN IF NOT EXISTS shared_at TIMESTAMPTZ`.execute(database);
   await migrateChatRetention(database);
+  await runMigration(database, '2026-12-23-retention-cleanup-v1', migrateRetentionCleanup);
   // Avoid null-to-null updates, which reset the inactivity clock on every startup.
   // Backfill threads.organization_id from their categories when every category
   // shares a single non-null organization. Uncategorized and multi-org threads
@@ -2775,6 +2793,7 @@ export async function closeDb(): Promise<void> {
   if (initialization) await initialization;
   if (db) {
     clearInterval(browserCleanup);
+    stopCleanupWorker?.();
     stopProjectIndex?.();
     await db.destroy();
     db = null;

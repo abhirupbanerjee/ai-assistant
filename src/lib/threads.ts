@@ -7,6 +7,7 @@
  */
 
 import path from 'path';
+import { cleanupEphemeralCsvsForThread } from './data-sources/ephemeral-csv';
 import type { Thread, ThreadWithMessages, Message, ThreadCategory, ThreadUploadItem } from '@/types';
 import {
   getThreadUploadsDir,
@@ -288,20 +289,22 @@ export async function deleteThread(
 
 // Run only after ownership checks and a committed deletion. The existing
 // output-expiry job retains responsibility for generated files.
-export async function cleanupRemovedThreads(userId:string, ids:string[]) {
+export async function cleanupRemovedThreads(userId:string, ids:string[], strict=false) {
+  let failed=false;
   for (const threadId of ids) {
     try {
-      const { cleanupEphemeralCsvsForThread } = await import('./data-sources/ephemeral-csv');
-      await cleanupEphemeralCsvsForThread(threadId,userId);
+      await cleanupEphemeralCsvsForThread(threadId,userId,strict);
     } catch (error) {
-      console.warn('[threads] CSV cleanup failed',error);
+      failed=true;
+      if (!strict) console.warn('[threads] CSV cleanup failed',error);
     }
     // Phase B3: cascade — extraction documents + vectors for this thread.
     try {
       await deleteUploadDocumentsByThread(threadId);
-      await deleteUploadCollection(threadId);
+      await deleteUploadCollection(threadId,strict);
     } catch (error) {
-      console.warn(
+      failed=true;
+      if (!strict) console.warn(
         `[threads] Upload document cleanup failed for thread ${threadId}:`,
         error instanceof Error ? error.message : error
       );
@@ -309,8 +312,10 @@ export async function cleanupRemovedThreads(userId:string, ids:string[]) {
 
     // Delete uploads directory from filesystem
     const uploadsDir = getThreadUploadPath(userId, threadId);
-    await deleteDir(uploadsDir);
+    try { await deleteDir(uploadsDir,strict); }
+    catch { failed=true; }
   }
+  if (strict && failed) throw new Error('Incomplete thread storage cleanup');
 }
 
 /**

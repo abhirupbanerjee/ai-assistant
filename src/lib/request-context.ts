@@ -13,6 +13,9 @@ import { AsyncLocalStorage } from 'async_hooks';
  * Context available during request processing
  */
 export interface RequestContext {
+  exportIndex?: number;
+  htmlRecovery?: import('./docgen/html/recovery').HtmlRecovery;
+  htmlWriter?: Omit<import('./docgen/html/long-form').WriterOptions, 'validateDiagram'>;
   artifactPending?: {file?:import('./artifact-review/turn').Peer};
   artifactBatch?: string[];
   artifactTurn?: import('./artifact-review/turn').Turn;
@@ -45,6 +48,8 @@ export interface RequestContext {
   /** Current instructions, including the prior brief for a presentation export retry. */
   presentationRequest?: string;
   agentTask?: string;
+  /** Immutable ancestry. Parallel siblings have independent paths. */
+  agentPath?: readonly string[];
   projectModel?: string;
   /**
    * Organization ID for tenancy-scoped credential resolution (AI & API Setup
@@ -92,7 +97,7 @@ export function runWithContext<T>(context: RequestContext, fn: () => T): T {
   const scope = { ...parent, ...context };
   // Share only work belonging to this request, including concurrently dispatched tools.
   if (!parent || (['organizationId','threadId','userId','messageId'] as const).some(
-    key => scope[key] !== parent[key])) { scope.artifactTurn = undefined; scope.artifactPending = undefined; scope.artifactBatch = undefined; }
+    key => scope[key] !== parent[key])) { scope.htmlRecovery = context.htmlRecovery; scope.exportIndex = context.exportIndex; scope.artifactTurn = undefined; scope.artifactPending = undefined; scope.artifactBatch = undefined; }
   scope.artifactTurn ??= { files: [], queue: Promise.resolve() };
   if (scope.userMessage) scope.researchTurn ??= new ResearchTurn(scope.userMessage);
   return requestContextStorage.run(scope, fn);

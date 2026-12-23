@@ -16,13 +16,14 @@ import type { Message, MessageMetadata, ArtifactCanvasItem, ArtifactComment } fr
 import SourceCard from './SourceCard';
 import ArtifactContextChip from './ArtifactContextChip';
 import FeedbackButtons from './FeedbackButtons';
-import { MarkdownComponents, getMarkdownComponentsWithCodeCopy } from '@/components/markdown/MarkdownRenderers';
+import { DiagramContext, MarkdownComponents, getMarkdownComponentsWithCodeCopy } from '@/components/markdown/MarkdownRenderers';
 import MessageActions from './MessageActions';
 import CitationTrajectoryCard from './CitationTrajectoryCard';
 import AgentResponseCard from './AgentResponseCard';
 import CollapsibleArtifactCard from './CollapsibleArtifactCard';
 import { PhoneFileRow } from '@/components/mobile/PhoneFileRow';
 import { buildDocCanvasItem, buildDiagramCanvasItem } from '@/lib/artifact-builders';
+import { diagramMessage, diagramTitle } from '@/lib/diagram-gen/chat';
 import { sanitizeMermaidCode } from '@/lib/diagram-gen/sanitize';
 
 // Shared remark plugins — defined at module level so the reference is stable
@@ -112,11 +113,22 @@ function splitAtSafeBoundary(content: string): [string, string] {
   return [content.slice(0, lastSafeEnd), content.slice(lastSafeEnd)];
 }
 
-function StreamingMarkdown({ content, isStreaming, isUser, onOpenCanvas }: { content: string; isStreaming: boolean; isUser: boolean; onOpenCanvas?: MessageBubbleProps['onOpenCanvas'] }) {
+function StreamingMarkdown({ content, isStreaming, isUser, onOpenCanvas, diagram }: { diagram?: ReturnType<typeof diagramMessage>; content: string; isStreaming: boolean; isUser: boolean; onOpenCanvas?: MessageBubbleProps['onOpenCanvas'] }) {
   const components = useMemo(
     () => isUser ? MarkdownComponents : getMarkdownComponentsWithCodeCopy({ onOpenCanvas }),
     [isUser, onOpenCanvas]
   );
+
+  // Keep completed fences in the same React tree as later tokens arrive.
+  if (diagram?.hasDiagram) {
+    return <>
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={isStreaming ? [] : REHYPE_PLUGINS} components={components}>
+        {content}
+      </ReactMarkdown>
+      {diagram.writing && <div role="status" className="my-3 text-sm text-slate-500">Writing diagram…</div>}
+      {isStreaming && <span className="streaming-cursor" aria-hidden="true" />}
+    </>;
+  }
 
   if (!isStreaming) {
     // Final pass — full parse once with syntax highlighting on code blocks
@@ -134,30 +146,6 @@ function StreamingMarkdown({ content, isStreaming, isUser, onOpenCanvas }: { con
   // Find the last safe freeze boundary (respects open code fences)
   const [frozenContent, liveTail] = splitAtSafeBoundary(content);
 
-  // Phase 6.3 — detect an UNCLOSED ```mermaid fence in the live tail. If the
-  // fence is still open, ReactMarkdown would pass the partial code to
-  // MermaidDiagram, causing flicker / re-render churn as bytes arrive. Instead
-  // render a lightweight "Writing diagram…" placeholder until the closing fence
-  // arrives (at which point splitAtSafeBoundary freezes it and the full render
-  // kicks in). We strip the open fence so any prose before it still renders.
-  let renderLiveTail = liveTail;
-  let writingDiagram = false;
-  if (liveTail && !isUser) {
-    const fenceStart = liveTail.search(/```mermaid\s*\n/i);
-    if (fenceStart !== -1) {
-      // Count opening ```mermaid fences vs closing ``` fences from the first
-      // opener onward. If opens > closes the fence is still open and bytes are
-      // still arriving — show the placeholder instead of a partial render.
-      const afterStart = liveTail.slice(fenceStart);
-      const opens = (afterStart.match(/```mermaid\s*\n/gi) || []).length;
-      const closes = (afterStart.match(/```\s*$/gi) || []).length;
-      if (opens > closes) {
-        writingDiagram = true;
-        renderLiveTail = liveTail.slice(0, fenceStart).trimEnd();
-      }
-    }
-  }
-
   return (
     <>
       {/* Frozen completed content — never re-renders */}
@@ -165,20 +153,13 @@ function StreamingMarkdown({ content, isStreaming, isUser, onOpenCanvas }: { con
         <FrozenBlock content={frozenContent} isUser={isUser} onOpenCanvas={onOpenCanvas} />
       )}
       {/* Active tail: small, cheap single-block re-parse each frame */}
-      {renderLiveTail && (
+      {liveTail && (
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
           components={components}
         >
-          {renderLiveTail}
+          {liveTail}
         </ReactMarkdown>
-      )}
-      {/* Phase 6.3 — placeholder for an in-progress mermaid fence */}
-      {writingDiagram && (
-        <div className="my-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-700 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300">
-          <span className="inline-block w-3 h-3 mr-2 rounded-full bg-blue-400 animate-pulse align-middle" />
-          Writing diagram…
-        </div>
       )}
       {/* Claude-style blinking block cursor at the streaming edge */}
       <span
@@ -197,27 +178,6 @@ const DataVisualization = dynamic(() => import('./DataVisualization'), { ssr: fa
 const MermaidDiagram = dynamic(() => import('@/components/markdown/MermaidDiagram'), { ssr: false, loading: () => <div className="h-48 animate-pulse bg-gray-200 rounded-lg" /> });
 
 const MAX_SOURCES_DISPLAYED = 5;
-
-/**
- * `diagram_gen` persists a Mermaid fence in message prose as a compatibility
- * fallback. The main chat also has richer generated-diagram cards, so remove
- * only fences that exactly match those cards to avoid rendering each result
- * twice. Hand-written/non-tool Mermaid fences remain untouched.
- */
-function suppressGeneratedDiagramFences(
-  content: string,
-  diagrams: Message['generatedDiagrams']
-): string {
-  if (!diagrams?.length) return content;
-
-  const generatedCodes = new Set(diagrams.map((diagram) => sanitizeMermaidCode(diagram.code)));
-  return content
-    .replace(/```mermaid\s*\n([\s\S]*?)```/gi, (fence, code: string) =>
-      generatedCodes.has(sanitizeMermaidCode(code)) ? '' : fence
-    )
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
 
 function MetadataFooter({ metadata }: { metadata: MessageMetadata }) {
   const [expanded, setExpanded] = useState(false);
@@ -321,10 +281,12 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
     };
   }, [message.content, message.thinkingContent]);
 
-  const visibleDisplayContent = useMemo(
-    () => suppressGeneratedDiagramFences(displayContent, message.generatedDiagrams),
-    [displayContent, message.generatedDiagrams]
+  const diagram = useMemo(
+    () => !isUser && (message.generatedDiagrams?.length || /(?:`{3,}|~{3,})\s*mermaid/i.test(displayContent))
+      ? diagramMessage(displayContent, message.generatedDiagrams, isStreaming) : undefined,
+    [displayContent, isUser, message.generatedDiagrams, isStreaming]
   );
+  const visibleDisplayContent = diagram?.text ?? displayContent;
 
   const diagramCanvasItems = useMemo(
     () => (message.generatedDiagrams || []).map((diagram, index) =>
@@ -332,6 +294,15 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
     ),
     [message.generatedDiagrams, message.id]
   );
+
+  const renderDiagram = (index: number) => {
+    const item = diagramCanvasItems[index];
+    const hint = message.generatedDiagrams![index];
+    return <MermaidDiagram key={item.artifactId} code={hint.code}
+      title={hint.title || diagramTitle(hint.code)} preserveDirection={!!hint.direction}
+      onOpenCanvas={onOpenCanvas ? () => onOpenCanvas(item, diagramCanvasItems) : undefined}
+      openCanvasLabel={`Open ${item.title} in canvas`} />;
+  };
 
   // Recheck wrapping when switching layouts or resizing the chat pane.
   useLayoutEffect(() => {
@@ -378,7 +349,7 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
     (message.visualizations && message.visualizations.length > 0) ||
     (message.agentResponses && message.agentResponses.length > 0)
   );
-  const suppressEmptyProse = !isUser && !visibleDisplayContent.trim() && hasArtifacts;
+  const suppressEmptyProse = !isUser && !visibleDisplayContent.trim() && !diagram?.writing && hasArtifacts;
 
   const formatTime = (date: Date) => {
     return new Date(date).toLocaleTimeString('en-US', {
@@ -487,12 +458,18 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
               style={isUser && needsClamp && collapsed ? { maxHeight: '4.5em', overflow: 'hidden' } : undefined}
             >
               <div ref={isUser ? contentRef : undefined}>
-                <StreamingMarkdown
-                  content={visibleDisplayContent}
-                  isStreaming={isStreaming}
-                  isUser={isUser}
-                  onOpenCanvas={onOpenCanvas}
-                />
+                <DiagramContext.Provider value={diagram?.byCode.size ? code => {
+                  const index = diagram.byCode.get(sanitizeMermaidCode(code));
+                  return index === undefined ? null : renderDiagram(index);
+                } : null}>
+                  <StreamingMarkdown
+                    content={visibleDisplayContent}
+                    diagram={diagram}
+                    isStreaming={isStreaming}
+                    isUser={isUser}
+                    onOpenCanvas={onOpenCanvas}
+                  />
+                </DiagramContext.Provider>
               </div>
             </div>
             )}
@@ -666,30 +643,8 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
           </div>
         )}
 
-        {/* Generated Diagrams */}
-        {message.generatedDiagrams && message.generatedDiagrams.length > 0 && (
-          <div className="mt-4 space-y-2">
-            {message.generatedDiagrams.map((diagram, index) => (
-              <CollapsibleArtifactCard
-                key={diagramCanvasItems[index]?.artifactId || index}
-                kind="diagram"
-                title={diagram.title || `${diagram.type} diagram`}
-                subtitle={diagram.type}
-                index={index}
-                total={message.generatedDiagrams!.length}
-                defaultCollapsed={message.generatedDiagrams!.length > 1}
-              >
-                <MermaidDiagram
-                  code={diagram.code}
-                  onOpenCanvas={onOpenCanvas && diagramCanvasItems[index]
-                    ? () => onOpenCanvas(diagramCanvasItems[index], diagramCanvasItems)
-                    : undefined}
-                  openCanvasLabel={`Open ${diagram.title || `${diagram.type} diagram`} in canvas`}
-                />
-              </CollapsibleArtifactCard>
-            ))}
-          </div>
-        )}
+        {/* Tool-only results without a matching Markdown position. */}
+        {diagramCanvasItems.map((_, index) => diagram?.placed.has(index) ? null : renderDiagram(index))}
 
         {sortedSources.length > 0 && showSources && (
           <div

@@ -125,13 +125,15 @@ export async function deleteUploadVectors(
 }
 
 /** Drop a thread's entire private upload collection (thread deletion). */
-export async function deleteUploadCollection(threadId: string): Promise<void> {
+export async function deleteUploadCollection(threadId: string, strict = false): Promise<void> {
   try {
     const collection = uploadCollectionName(threadId);
     const store = await getVectorStore();
     if (!(await store.collectionExists(collection))) return;
     await store.deleteCollection(collection);
+    if (strict && await store.collectionExists(collection)) throw new Error('Collection still present');
   } catch (error) {
+    if (strict) throw error;
     console.warn(
       `[upload-source] Collection cleanup failed for thread ${threadId}:`,
       error instanceof Error ? error.message : error

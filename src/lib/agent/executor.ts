@@ -1,3 +1,4 @@
+import { diagramIntent } from '../diagram-gen/catalog';
 import { reviewNotices } from '../artifact-review/notices';
 import { releasable } from '../pptxgen/policy';
 import {providerCounts} from '../pptxgen/turn';
@@ -219,6 +220,7 @@ function detectToolForTask(task: AgentTask, planId?: string): string | null {
   }
 
   const typeLC = task.type.toLowerCase();
+  if (typeLC === 'diagram' || typeLC === 'diagram_gen') return 'diagram_gen';
   const combinedText = `${task.target.toLowerCase()} ${task.description.toLowerCase()}`;
 
   // 1. Skill-based tool routing (cached from keyword skill resolution)
@@ -1290,6 +1292,7 @@ Available slide types and required fields:
 - swot: { title, swotData: { strengths:[...], weaknesses:[...], opportunities:[...], threats:[...] } }
 - funnel: { title, funnelData: { stages:[{label,value}] } }
 - process: { title, processData: { steps:[{number,title,description,kind}], edges:[{from,to,label}], orientation, showNumbers, showArrows } }
+- mermaid: { title, mermaid, mermaidMode:"auto"|"native"|"vector" }
 - swimlane: { title, swimlaneData: { lanes:["Requester","Reviewer"], steps:[{number,title,lane,kind}], edges:[{from,to,label}], orientation } }
 - before-after: { title, beforeAfterData: { left:{label,content}, right:{label,content} } }
 - icon-grid: { title, iconGridData: { items:[{icon,title,desc}] } }
@@ -1422,15 +1425,16 @@ async function executeDiagramGenTool(
 ): Promise<TaskExecutionPayload> {
   const depContext = buildDependencyContext(task, plan);
   const title=task.target || task.description.substring(0,50);
-  const text=title+' '+task.description;
-  const diagram_type=/sequence/i.test(text)?'sequence':/mind\s*map/i.test(text)?'mindmap':
-    /gantt/i.test(text)?'gantt':/entity.relationship/i.test(text)?'erDiagram':
-    /state diagram/i.test(text)?'stateDiagram':/class diagram/i.test(text)?'classDiagram':'flowchart';
-  const content=await diagramGenTool.execute({title,description:task.description+'\n'+depContext,diagram_type});
+  const { diagram_type, direction, askedModel } = await diagramIntent(task, async prompt =>
+    (await generateWithModelFallback(executorModel, prompt, { temperature: 0 })).content
+  );
+  const content = await diagramGenTool.execute({
+    title, description: task.description + '\n' + depContext, diagram_type, direction,
+  });
   const parsed=JSON.parse(content);
   if(parsed.success && parsed.diagramHint)
     callbacks?.onArtifact?.({type:'artifact',subtype:'diagram',data:parsed.diagramHint});
-  return {content, llm_calls:1+(parsed.metadata?.retryCount??0),model_used:parsed.metadata?.model??executorModel.model};
+  return {content, llm_calls:1+Number(askedModel)+(parsed.metadata?.retryCount??0),model_used:parsed.metadata?.model??executorModel.model};
 }
 
 /**

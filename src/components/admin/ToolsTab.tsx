@@ -38,6 +38,7 @@ import {
   X,
 } from 'lucide-react';
 import Button from '@/components/ui/Button';
+import { extractionDefaults, maxExtractionLimit } from '@/lib/tools/extraction-limits';
 import Spinner from '@/components/ui/Spinner';
 import Modal from '@/components/ui/Modal';
 import DataSourcesTab from './DataSourcesTab';
@@ -320,11 +321,13 @@ function formatDate(dateStr: string): string {
  * WebSearchConfig component - Configuration form for web_search tool
  */
 function WebSearchConfig({
+  callCeiling,
   config,
   onChange,
   disabled,
   hideSensitive,
 }: {
+  callCeiling: number;
   config: Record<string, unknown>;
   onChange: (config: Record<string, unknown>) => void;
   disabled: boolean;
@@ -568,6 +571,36 @@ function WebSearchConfig({
           <p className="text-xs text-gray-500 mt-1">{help}</p>
         </div>
       ))}
+      <fieldset className="space-y-2 border-t pt-4" disabled={disabled}>
+        <legend className="text-sm font-medium text-gray-800">Web Extract batches per message</legend>
+        <p className="text-xs text-gray-600">
+          Each batch can read up to five URLs. Agents share the limit. A completely failed batch
+          allows one extra attempt per message, subject to Tool Call Limits.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {([
+            ['extractQuickLimit', 'Quick'],
+            ['extractStandardLimit', 'Standard'],
+            ['extractComparativeLimit', 'Comparative / Deep'],
+          ] as const).map(([key, label]) => {
+            const value = (config[key] as number | undefined) ?? extractionDefaults[key];
+            return (
+              <div key={key}>
+                <label htmlFor={key} className="block text-sm font-medium text-gray-700">{label}</label>
+                <input id={key} type="number" min={1} max={maxExtractionLimit} step={1}
+                  value={value}
+                  onChange={e => handleChange(key, e.target.value === '' ? '' : Number(e.target.value))}
+                  onBlur={e => { if (!e.target.value) handleChange(key, extractionDefaults[key]); }}
+                  className="mt-1 w-full rounded-lg border px-3 py-2" />
+                {value > callCeiling && (
+                  <p className="mt-1 text-xs text-amber-700">Tool Call Limits cap this at {callCeiling} calls.</p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <p className="text-xs text-gray-500">Enter 1–{maxExtractionLimit} batches. Partial results count as one batch.</p>
+      </fieldset>
     </div>
   );
 }
@@ -2344,11 +2377,19 @@ export default function ToolsTab({ readOnly = false, isSuperuser = false }: Tool
       case 'web_search':
         return (
           <WebSearchConfig
+            callCeiling={Math.min(limitsSettings.maxPerToolCalls, limitsSettings.maxTotalToolCalls)}
             config={editedConfig}
             onChange={setEditedConfig}
             disabled={saving}
             hideSensitive={forSuperuser}
           />
+        );
+      case 'web_extract':
+        return (
+          <p className="text-sm text-gray-600">
+            Set extraction limits for Quick, Standard and Comparative research under
+            <strong> Web Search → Web Extract batches per message</strong>.
+          </p>
         );
       case 'doc_gen':
         return (

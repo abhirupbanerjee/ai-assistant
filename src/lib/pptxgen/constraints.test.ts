@@ -31,7 +31,7 @@ test('dense agendas preserve destinations and move excess detail into notes', ()
 test('honor slide constraints after pagination and before link resolution', () => {
   assert.equal(slideBounds('Use 9–12 slides', 10).max, 10);
   assert.equal(slideBounds('at most 8 slides').min, 1);
-  assert.equal(slideBounds('at least 8 slides').max, 50);
+  assert.equal(slideBounds('at least 8 slides').max, 100);
   assert.equal(slideBounds('a 9-slide deck').min, 9);
   const slides: Frame[] = [
     {
