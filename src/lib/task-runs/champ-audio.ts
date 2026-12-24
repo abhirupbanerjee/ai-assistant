@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { sql } from 'kysely';
-import { getReport, type Report } from './champ';
+import { getReport, type Report } from './champ-read';
 import { finding } from './champ-report';
 import type { Store } from './store';
 
