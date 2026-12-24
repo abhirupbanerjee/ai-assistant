@@ -1,17 +1,17 @@
-import { checkExcerpts } from '../pptxgen/review-excerpts';
+import { checkExcerpts, physicalReferences } from '../pptxgen/review-excerpts';
 import { MAX_SLIDES, MIN_SLIDE_LIMIT, presentationBudget, validSlideLimit } from '../pptxgen/budget';
 import { inReviewTurn } from '../artifact-review/turn';
 import Ajv, { type ValidateFunction } from 'ajv';
 import { SlideProblem } from '../pptxgen/problem';
 import { failureInfo,saveReplay } from '../pptxgen/diagnostics';
-import { preflight } from '../pptxgen/preflight';
+import { prepareExport, checkResearch, textOnlyFallback } from '../pptxgen/research-check';
 import { chartLinkSchema, figureSchema } from '../pptxgen/figures';
 import { exhibitSchema, evidenceSchema, toolSchema } from '../pptxgen/planning';
 import { slideBounds } from '../pptxgen/constraints';
 import {randomUUID} from 'node:crypto';
 import { registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
 import { presentationReviewer } from '../pptxgen/reviewer-model';
-import { citationConcerns, diagramConcerns, editorialReview, numericalConcerns, storyInstructions } from '../pptxgen/editorial';
+import { citationConcerns, diagramConcerns, editorialReview, numericalConcerns, storyInstructions, teamSlideGuide } from '../pptxgen/editorial';
 /**
  * PPTX Generation Tool
  *
@@ -276,7 +276,7 @@ export const pptxGenTool: ToolDefinition = {
   name: 'pptx_gen',
   displayName: 'Presentation Generator',
   description:
-    'Generate PowerPoint presentations (.pptx) with editable diagrams, Mermaid, charts and AI-generated images',
+    'Generate PowerPoint presentations (.pptx) with editable diagrams, Mermaid, charts and AI-generated images. ' + teamSlideGuide,
   category: 'autonomous',
 
   definition: {
@@ -562,9 +562,9 @@ For image slides, provide an imagePrompt describing the visual.`,
                 },
                 exhibit: toolSchema(exhibitSchema),
                 processData: workflowSchema,
-                swimlaneData: {...workflowSchema,required:['lanes','steps']},
+                swimlaneData: {...workflowSchema,description:'Native owner lanes and attached connectors. Use directly for cross-team handoffs without Mermaid. Assign each numbered step a listed lane and label every decision outcome.',required:['lanes','steps']},
                 kanbanData: {
-                  type: 'object', description: 'Kanban board data (required for kanban slides)',
+                  type: 'object', description: 'Native status board. Supply one column per state and include owners and priorities in the card strings. Omit Mermaid.',
                   properties: {
                     columns: { type: 'array', items: { type: 'object', properties: { header: { type: 'string' }, color: { type: 'string' }, cards: { type: 'array', items: { type: 'string' } } }, required: ['header', 'cards'] } },
                   }, required: ['columns'],
@@ -811,10 +811,12 @@ For image slides, provide an imagePrompt describing the visual.`,
         });
       }
 
+      const omitIcons = textOnlyFallback(request);
       // Tier 3 enhancement: ensure plain "content" fallback slides carry an
       // icon so they are not bare text walls. If the LLM omitted an icon we
       // auto-assign one via the keyword-to-icon heuristic.
       slidesToProcess = slidesToProcess.map((slide) => {
+        if (omitIcons && TEXT_FALLBACK_TYPES.has(slide.type)) return { ...slide, icon: undefined };
         if (TEXT_FALLBACK_TYPES.has(slide.type) && !slide.icon) {
           const inferred = autoIcon(slide.title, slide.content || slide.description || '');
           if (slide.type === 'content' && inferred) contentSlidesAutoIconed++;
@@ -850,8 +852,16 @@ For image slides, provide an imagePrompt describing the visual.`,
       );
 
       // Check pagination and exhibit data before any paid model review.
-      const prepared = preflight({ ...args, slides: slidesToProcess, request, maxSlides },
-        config.reviewEnabled !== false && config.autoCorrect !== false, true);
+      const guard = prepareExport({ ...args, slides: slidesToProcess, request, maxSlides },
+        config.reviewEnabled !== false && config.autoCorrect !== false);
+      let prepared = guard.build();
+      const sourceChecks = context.presentationSources && await checkResearch(prepared.plan.pages, context.presentationSources);
+      const sourceIssues = new Map<number,string>();
+      for (const [page,advice] of sourceChecks?.problems ?? []) {
+        const index = prepared.plan.pages[page].sourceIndex ?? page;
+        if (!guard.held.has(index) && !guard.hold(index,advice)) sourceIssues.set(index,advice);
+      }
+      if (guard.held.size) prepared = guard.build();
       slidesToProcess = prepared.story.slides;
       const diagramIssues = diagramConcerns(prepared.plan.pages, request);
       const editorial = await editorialReview({...args,slides:slidesToProcess},context);
@@ -864,6 +874,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       const reviewer=presentationReviewer(config, context.browserModel, args.brief?.reviewRequired);
       const preliminary = 'dataIssues' in editorial ? editorial.dataIssues : [];
       if (reviewer) {
+        reviewer.publicEvidence = sourceChecks?.excerpts;
         reviewer.advisories = editorial.warnings;
         reviewer.dataIssues = preliminary;
       }
@@ -886,12 +897,19 @@ For image slides, provide an imagePrompt describing the visual.`,
         const authored = result.revisedSlides ?? slidesToProcess;
         const pages = result.review.manifest?.map(p => ({ sourceIndex: p.source - 1 })) ?? authored.map((_, sourceIndex) => ({ sourceIndex }));
         editorial.warnings = checkExcerpts(result.buffer, pages, editorial.warnings);
+        const heldIssues = pages.flatMap((p,i)=>{
+          const n = p.sourceIndex;
+          if (guard.held.has(n)) return ['Page ' + (i+1) + ' uses a text hint. ' + guard.held.get(n)];
+          return sourceIssues.has(n) ? ['Page ' + (i+1) + ' · ' + sourceIssues.get(n)] : [];
+        });
         const contentIssues = [
           ...numericalConcerns(result.revisedSlides ?? slidesToProcess, editorial.warnings),
           ...citationConcerns(editorial.warnings, result.revisedSlides ?? slidesToProcess),
         ];
         if(!result.review.finalReview?.model) contentIssues.push(...checkExcerpts(result.buffer, pages, preliminary));
-        result.review.warnings.push(...editorial.warnings.filter(w => !contentIssues.some(i => i.endsWith(w))));
+        result.review.warnings.push(...editorial.warnings.filter(w => !contentIssues.some(i => i.endsWith(w)))
+          .map(w => physicalReferences(w,pages)));
+        contentIssues.splice(0,contentIssues.length,...heldIssues,...contentIssues.map(w=>physicalReferences(w,pages)));
         if (diagramIssues.length || contentIssues.length) {
           result.review.issues.push(...diagramIssues, ...contentIssues);
           if(result.review.checks)result.review.checks.content='failed';
@@ -975,7 +993,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       const failure=exportFailure(error,stage,requestId,hasImages);
       // Retain a code location for unexpected renderer failures without
       // logging the exception message, author text, sources or tool arguments.
-      const location = error instanceof Error && failure.errorCode === 'RENDER_FAILED'
+      const location = error instanceof Error && ['RENDER_FAILED','PLAN_FAILED'].includes(failure.errorCode ?? '')
         ? error.stack?.split('\n').find(line => /^\s+at /.test(line))
           ?.match(/[\w.-]+\.[jt]s:\d+:\d+/)?.[0] : undefined;
       await record(failure,location);

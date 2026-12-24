@@ -1,6 +1,7 @@
 /**
  * Parse markdown content into typed segments.
  */
+import { dashboardChart } from './dashboard';
 import { sanitizeMermaidCode } from '../../../diagram-gen/validator';
 import type {
   ChartBlockConfig,
@@ -37,7 +38,7 @@ export function parseContent(content: string, allowBareDiagrams = true): Content
     // Detect fenced code blocks.
     // CommonMark requires >=3 backticks, but lenient models (MiniMax, Kimi, etc.) emit 2.
     // Accept 2+ backticks; closing fence must match or exceed the opening count.
-    const fenceMatch = line.match(/^(`{2,})(\w+)?\s*$/);
+    const fenceMatch = line.trimStart().match(/^(`{2,})\s*(\w+)?\s*$/);
     if (fenceMatch) {
       flushMarkdown();
       const fenceLen = fenceMatch[1].length;
@@ -47,7 +48,7 @@ export function parseContent(content: string, allowBareDiagrams = true): Content
       // Collect block content until closing fence
       const blockLines: string[] = [];
       i++;
-      while (i < lines.length && !lines[i].match(closingPattern)) {
+      while (i < lines.length && !lines[i].trimStart().match(closingPattern)) {
         blockLines.push(lines[i]);
         i++;
       }
@@ -57,7 +58,7 @@ export function parseContent(content: string, allowBareDiagrams = true): Content
 
       if (lang === 'chart') {
         try {
-          const config = JSON.parse(blockContent) as ChartBlockConfig;
+          const config = dashboardChart(JSON.parse(blockContent));
           if (Array.isArray(config.data) && config.x_field && Array.isArray(config.y_fields) && config.y_fields.length > 0) {
             segments.push({ type: 'chart', config, raw: blockContent });
           } else {
@@ -82,6 +83,7 @@ export function parseContent(content: string, allowBareDiagrams = true): Content
           let anyValid = false;
           for (const item of items) {
             const cfg = item as KpiBlockConfig;
+            if (cfg && typeof cfg.value === 'number' && Number.isFinite(cfg.value)) cfg.value = String(cfg.value);
             if (cfg && typeof cfg.label === 'string' && typeof cfg.value === 'string') {
               segments.push({ type: 'kpi', config: cfg });
               anyValid = true;

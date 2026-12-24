@@ -121,3 +121,31 @@ test('search intent respects private tasks, browser continuation, explicit opt-o
   assert.equal(webAccess({userMessage:'Search online',webSearchEnabled:false}).search,false);
   assert.equal(webAccess({userMessage:'Avoid using the browser'}).browser,false);
 });
+
+test('ground public document references without enabling private browser reads', () => {
+  const dns = 'Research public standards using Tavily. Do not merge these calls, use browser tools, or use snippets. https://www.rfc-editor.org/rfc/rfc6761.html — what should name resolution APIs do for localhost?';
+  const page = 'Comparative research QA for Tavily. Start with one web_search. For RFC 2606 also give the first sentence of the abstract from this page. URLs: https://www.rfc-editor.org/info/rfc2606 https://www.rfc-editor.org/info/rfc9110';
+  for (const userMessage of [dns, page, 'Use Tavily to get the title of this page: https://example.org/news',
+    'Research the meaning of localhost. https://example.org/dns']) {
+    for (const browserMode of ['off','cloud','auto','desktop'] as const) {
+      assert.deepEqual(webAccess({userMessage,browserMode}), {research:true, search:true, browser:false});
+      assert.equal(webAccess({userMessage,browserMode,desktopGrant:'shared'}).search,false);
+      assert.equal(webAccess({userMessage,browserMode,webSearchEnabled:false}).search,false);
+      for (const suffix of [' Selected sources only', ' Read my account', ' Inspect this tab', ' Open localhost:8080',
+        ' Visit https://localhost/private', ' https://127.0.0.1', ' http://10.0.0.2', ' https://host.internal./',
+        ' https://user:password@example.org', ' https://[::1]', ' Use the current tab', ' Do not search online']) {
+        assert.equal(webAccess({userMessage:userMessage+suffix,browserMode}).search,false,suffix);
+      }
+    }
+  }
+  for (const userMessage of [page.replace('RFC 2606','RFC 9999'), page.replace('abstract','profile'),
+    'Research this page with Tavily. Compare https://www.iana.org/',
+    'Use Tavily to inspect localhost and https://www.iana.org/', dns.replace('localhost?', 'localhost/admin?'),
+    'Research my server. How do DNS resolvers handle localhost? https://www.iana.org/']) {
+    assert.equal(webAccess({userMessage}).search,false,userMessage);
+  }
+  assert.equal(webAccess({userMessage:page,browserSessionId:'active'}).search,false);
+  const tools = ['web_search','browser_task_continue'];
+  assert.equal(preferredBrowserTool(page,'auto',false,tools,true),'browser_task_continue');
+  assert.equal(preferredBrowserTool(page + ' Do not browse.','auto',false,tools,true),undefined);
+});

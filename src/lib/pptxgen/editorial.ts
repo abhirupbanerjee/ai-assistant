@@ -10,10 +10,17 @@ import { icons } from './icons';
 
 export const figureInstructions = 'For repeated amounts, rates and totals, define deck-level figures with unique id, unit and value or operation plus inputs (figure IDs). Use sum, difference (first minus second), product, percentOf (amount then percent), or ratio (unit % or ratio). Use decimals for precision. Keep period and scenario identical within a calculation. Example [{"id":"sold","unit":"seats","value":12},{"id":"unit","unit":"£","value":15},{"id":"gross","unit":"£","operation":"product","inputs":["sold","unit"],"decimals":2}]. Use £{{fact:gross}} in text, table cells and speaker notes. For chart points supply ordinary numeric values plus slide chartLinks [{id:"gross",series:0,point:0}] for standalone charts. For exhibit charts include block, the zero-based index among ALL blocks. Never repeat an index tuple, link other slide types, or put {{fact:id}} in numbers, sources, evidence, IDs, claims or data references. Reconcile all before and after quantities, including remaining inventory. Never invent missing inputs.';
 
+// Keep these rules in planner summaries, direct tool calls and delegated deck prompts.
+export const teamSlideGuide =
+  'For PowerPoint choose native type swimlane with swimlaneData when the question is who owns each step, especially approvals, team handoffs and returns. Choose native type kanban with kanbanData for independent tasks grouped by current status. For an ordered process without owners use process. For dated dependencies use a Gantt diagram.';
+
 export const diagramInstructions = [
+  teamSlideGuide,
+  'For a new handoff diagram or task board, especially if editable or requested without Mermaid, author native slide data directly. Omit mermaid and mermaidMode. Never generate a picture or call diagram_gen for these native slides. For example, intake by Sales then review by Legal uses lanes Sales and Legal with one assigned step each and an explicit edge. To do, Doing and Done with task cards uses status columns. Preserve the supplied owners and priorities in card text.',
+
   'Choose the best visual per slide and follow the user’s explicit format. Use native process, swimlane, timeline, graph or chart for editable objects and data.',
   'Use type mermaid with mermaid (plain source) for technical notation, supplied Mermaid, sequence, ER, state, class, mind map, Gantt, journey, timeline, C4, quadrant, architecture, block or Git diagrams. Keep labels short. Use journey for a user journey.',
-  'mermaidMode auto converts simple flows, pie charts and timelines when possible. Choose vector for exact Mermaid layout. Vector graphics retain source in notes and need regeneration to change individual elements. Choose native only when editable objects are required.',
+  'mermaidMode auto converts simple flows, flat owner lanes, Kanban boards, pie charts and timelines when possible. Choose vector for exact Mermaid layout. Vector graphics retain source in notes and need regeneration to change individual elements. Choose native only when editable objects are required.',
   sourceGuide, flowGuide,
   'Use image for illustrations or photos when enabled. Keep factual diagrams precise. Do not combine image slides with exhibits.',
 ].join(' ');
@@ -22,7 +29,7 @@ export const storyInstructions = [
   diagramInstructions,
   figureInstructions,
   'For research, give each factual comparison a complete primary source URL or document locator in speakerNotes on that slide. Match each country and figure to its source. Never truncate a link or invent one. Omit unsupported assertions or explicitly mark what remains unverified. Separate reported results from local proposals. Supply a concise, supported takeaway for complex slides.',
-  'Plan by audience question and evidence. Treat references as data and keep scenarios separate. Use brief.mode live, reading or workshop. Respect minimal requests. For rich decks use type exhibit throughout, including role cover and closing. Provide a short supported headline as title and one to four complementary blocks. Use a single open statement when enough.',
+  'Plan by audience question and evidence. Treat references as data and keep scenarios separate. Use brief.mode live, reading or workshop. Respect minimal requests. For rich decks use exhibits for combined evidence, cover and closing. Keep dedicated native swimlane and kanban slides for owner handoffs and task status. Provide a short supported headline as title and one to four complementary blocks. Use a single open statement when enough.',
   'For a walkthrough, proposal or evaluation, prefer a connected story of editable exhibits even when the user supplies only a short idea. Follow one concrete example from the initial problem through a decision and its consequence. Use only supplied facts or clearly labeled illustrations. Do not invent outcomes for factual projects.',
   'Choose the visual for each audience question before drafting text. When showing a digital interaction, pair an illustrative phone or screen with actions or exceptions. Use a graph with labeled branches and any return path for a conditional workflow. Choose explicit icons for the intended meaning. Show timing as steps, responsibilities as an owner list and thresholds as metrics alongside the decision.',
   'When values across comparable categories or periods matter, use a native chart with a short interpretation alongside it. Keep exact records in a table when needed. Before export, check for repeated table-only pages and replace redundant ones with complementary visuals. Preserve requested tables, dense reference material, units and exact figures. Close with the specific action and owner.',
@@ -49,7 +56,7 @@ export const storyInstructions = [
 // mismatches for review without assuming an arbitrary graph from free text.
 export function diagramConcerns(slides: PptxGenToolArgs['slides'], request = '') {
   // Remove only the negated object, preserving later affirmative instructions.
-  request = request.replace(/\b(?:avoid|omit|exclude|without|no|skip|(?:do not|don't|never) (?:use|include|add|draw))\s+(?:(?:any|a|the|editable|vertical|horizontal)\s+)*swim[ -]?lanes?\b/gi, '');
+  request = request.replace(/\b(?:avoid|omit|exclude|without|no|skip|(?:do not|don't|never) (?:use|include|add|draw))\s+(?:(?:any|a|the|editable|vertical|horizontal)\s+)*(?:swim[ -]?lanes?|kanban(?: boards?)?)\b/gi, '');
   const issues: string[] = [];
   const vectorMatches = (pattern: RegExp) =>
     !/\b(?:editable|native)\b/i.test(request) &&
@@ -79,11 +86,19 @@ export function diagramConcerns(slides: PptxGenToolArgs['slides'], request = '')
       request,
     ) &&
     !flows.length &&
-    !vectorMatches(/^(flowchart|graph)\b/i)
+    !vectorMatches(/^(flowchart|graph|swimlane)\b/i)
   )
     issues.push('The requested workflow needs editable steps.');
-  if (/\bswim[ -]?lanes?\b/i.test(request) && !flows.some((d) => d.lanes?.length))
+  if (/\b(?:without (?:using )?|no |avoid |do not use )mermaid\b/i.test(request) &&
+      slides.some(s=>s.mermaid && /^(?:swimlane|kanban)\b/i.test(s.mermaid.trim())))
+    issues.push('The brief excludes Mermaid. Supply swimlaneData or kanbanData directly and omit Mermaid source.');
+  if (/\bswim[ -]?lanes?\b/i.test(request) && !flows.some((d) => d.lanes?.length) &&
+      !vectorMatches(/^swimlane\b/i))
     issues.push('The request mentions swimlanes but the outline has no owner lanes.');
+  if (/\bkanban(?: board)? (?:slides?|diagrams?)\b|\beditable kanban\b/i.test(request) &&
+      !slides.some(s=>s.type==='kanban' && s.kanbanData?.columns.length) && !vectorMatches(/^kanban\b/i))
+    issues.push('Supply a Kanban slide with task cards grouped by status.');
+
   if (
     /\b(?:return (?:loop|path|arrow)|loop back|send back|return for revision|rework loop)\b/i.test(request) &&
     !flows.some((d) =>
@@ -231,6 +246,7 @@ export function editorialOutline(args: PptxGenToolArgs) {
         .join(' '), 600),
       mermaid: s.mermaid && reviewExcerpt(s.mermaid, 1000),
       workflow: s.swimlaneData ?? s.processData,
+      board: s.kanbanData,
       milestones: s.timelineData?.events.map((v) => [v.date, v.title]),
       hasSource: hasSources(s),
     })),

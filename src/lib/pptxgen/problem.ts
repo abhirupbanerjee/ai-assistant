@@ -32,6 +32,10 @@ export function planFailure(error: unknown, slide?: number, root = slide ? 'exhi
     return new SlideProblem('INVALID_INPUT', slide, field, advice);
   }
   const message = error instanceof Error ? error.message : '';
+  if (/^(Split large swimlanes|Branch label needs more room)/.test(message))
+    return new SlideProblem('SLIDE_LAYOUT', slide, 'workflow', 'Shorten labels or split the workflow.');
+  if (/^(Each workflow step|Use distinct lane|Each step must belong|Explicit workflow|Duplicate workflow|Invalid workflow|Missing branch|Give each decision|Missing incoming|Supply only one workflow|A swimlane needs)/.test(message))
+    return new SlideProblem('INVALID_INPUT', slide, 'workflow', message);
   if (/^(Invalid chart series|Chart series|Use one series)/.test(message))
     return new SlideProblem('INVALID_INPUT', slide, 'chart.series',
       'Match each series to all categories with finite numbers. Pie and doughnut charts require one series and at most six categories.');

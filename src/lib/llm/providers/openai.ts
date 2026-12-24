@@ -8,6 +8,7 @@
  *          agent/llm-router.ts (autonomous agent)
  */
 
+import { getRequestContext } from '../../request-context';
 import OpenAI from 'openai';
 import { recordProjectUsage } from '../../projects/usage';
 import { guardFallbackAfterOutput } from '../../llm-fallback-policy';
@@ -123,6 +124,9 @@ export async function callOpenAIChat(
     signal?: AbortSignal;
   },
 ): Promise<OpenAIChatResult> {
+  const stop = getRequestContext().generation?.signal;
+  stop?.throwIfAborted();
+  if (stop) options = {...options, signal: options?.signal ? AbortSignal.any([stop,options.signal]) : stop};
   const client = await getOpenAIDirectClient();
   const cleanModel = stripOpenAIPrefix(model);
 
@@ -218,6 +222,9 @@ export async function streamOpenAICompletion(
     signal?: AbortSignal;
   },
 ): Promise<OpenAIStreamResult> {
+  const stop = getRequestContext().generation?.signal;
+  stop?.throwIfAborted();
+  if (stop) options = {...options, signal: options?.signal ? AbortSignal.any([stop,options.signal]) : stop};
   const client = await getOpenAIDirectClient();
   const cleanModel = stripOpenAIPrefix(model);
 

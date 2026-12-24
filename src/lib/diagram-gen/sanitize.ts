@@ -384,6 +384,10 @@ export function sanitizeMermaidCode(code: string): string {
     part.startsWith('"') ? part : normalizeUnicode(part));
   sanitized = removeTrailingSemicolons(sanitized);
 
+  // The pinned Mermaid 11 bundle requires the beta keyword.
+  sanitized = sanitized.replace(/^swimlane(?:-beta)?(?=\s|$)/i, 'swimlane-beta')
+    .replace(/^kanban(?=\s|$)/i, 'kanban');
+
   // Auto-upgrade stateDiagram (v1) → stateDiagram-v2
   sanitized = upgradeStateDiagram(sanitized);
 

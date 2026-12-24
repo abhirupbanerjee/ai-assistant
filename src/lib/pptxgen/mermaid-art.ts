@@ -34,7 +34,7 @@ export async function renderMermaidSlides(
 ) {
   const missing = frames.filter((f) => f.type === 'mermaid' && !cache.has(f.mermaid!));
   if (!missing.length) return;
-  const page = await openDiagramPage();
+  const page = await openDiagramPage(true);
   const cancel = () => {
     void page.close().catch(() => {});
   };
@@ -52,7 +52,13 @@ export async function renderMermaidSlides(
         // Keep explicit vector requests in the authored Mermaid layout.
         // The directive is local to rendering. Notes retain the supplied source.
         const exact = frame.mermaidMode === 'vector' && /^(?:flowchart|graph)\b/i.test(code);
-        const drawing = await drawOnPage(page, exact ? code + '\n%% layout original' : code, 'ppt-figure');
+        let drawing = await drawOnPage(page, exact ? code + '\n%% layout original' : code, 'ppt-figure');
+        if (frame.mermaidMode !== 'vector' && /^erDiagram\s/i.test(code) && !/^\s*direction\b/im.test(code)) {
+          // Compare true layout dimensions, keeping explicit direction and source notes intact.
+          const wide = await drawOnPage(page, code.replace(/^erDiagram/i, 'erDiagram\n direction LR'), 'ppt-wide');
+          const fit = (d: typeof drawing) => Math.min(9.36 / d.width, 4.05 / d.height);
+          if (fit(wide) > fit(drawing)) drawing = wide;
+        }
         const scale = Math.min(2200 / drawing.width, 1250 / drawing.height);
         const width = Math.ceil(drawing.width * scale);
         const height = Math.ceil(drawing.height * scale);

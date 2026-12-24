@@ -460,7 +460,8 @@ Set "subagent_enabled": true ONLY when a task requires 2+ subagent-safe tools in
 - **spreadsheet**: Generate an Excel/XLSX file (data export, tabular data)
 - **presentation**: Generate a PowerPoint/PPTX slide deck
 - **podcast**: Generate an audio podcast from content
-- **diagram**: Set diagram_type to the requested ID or choose by purpose. Preserve it on retries. Include direction (TD, LR, BT or RL) only for an explicitly requested flowchart direction. Use the appropriate document task for HTML or slides.\n${diagramGuide}
+- For PowerPoint cross-team handoffs or a task board use a presentation task with native swimlane or kanban data. Do not schedule diagram_gen or an image for an editable slide.
+- **diagram**: Set diagram_type to the requested ID or choose by purpose. Preserve it on retries. Include direction (TD, LR, BT or RL) only for an explicitly requested flowchart or swimlane direction. Use the appropriate document task for HTML or slides.\n${diagramGuide}
 
 **IMPORTANT:** Each task MUST include an "expected_output" field — a one-line description of what good output looks like.
 Example: "expected_output": "A 2-page Word document summarizing AWS security findings with key recommendations"

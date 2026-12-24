@@ -15,6 +15,14 @@ export function buildCss(branding: BrandingConfig, pageType: HtmlPageType): stri
     a:hover { text-decoration: underline; }
 
     /* Header */
+    .header-left,.header-right,.main-content,.layout > * {min-width:0}
+    .header-title,main,.site-footer {overflow-wrap:anywhere}
+    main img {max-width:100%;height:auto}
+    .table-scroll {max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
+    .table-scroll table {table-layout:auto;overflow-wrap:normal;word-break:normal}
+    .table-scroll th,.table-scroll td {min-width:8rem;overflow-wrap:normal;word-break:normal}
+    .table-scroll td:only-child {min-width:0}
+    @media print {.table-scroll {overflow:visible}.table-scroll th,.table-scroll td {min-width:0}}
     .site-header {
       background: ${primary}; color: #fff; padding: 10px 24px;
       display: flex; align-items: center; justify-content: space-between;
@@ -50,7 +58,7 @@ export function buildCss(branding: BrandingConfig, pageType: HtmlPageType): stri
     .toc-link:hover, .toc-link.active { background: #eff6ff; color: ${primary}; text-decoration: none; }
 
     /* Main content */
-    .main-content { flex: 1; padding: 32px 40px; max-width: 960px; }
+    .main-content { flex: 1; min-width: 0; padding: 32px 40px; max-width: 960px; }
     .main-content.full-width { max-width: 100%; }
 
     /* Typography */
@@ -97,11 +105,25 @@ export function buildCss(branding: BrandingConfig, pageType: HtmlPageType): stri
       font:500 14px system-ui; min-width:44px; min-height:44px; padding:5px 8px;
     }
     .diagram-actions button:hover,.diagram-actions button:focus-visible {background:#edf4fa}
+    .board-editor summary { cursor:pointer; min-height:44px; padding:10px 4px; color:#264762; }
+    .board-editor p { font-size:14px; margin:0 0 8px; }
+    .board-columns { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); }
+    .board-columns section { background:#edf3f9; padding:10px; min-width:0; overflow-wrap:anywhere; border-radius:10px; }
+    .board-columns [draggable] { margin-top:8px; padding:10px; border-radius:8px; cursor:grab; background:white; }
+    .board-columns small { display:block; color:#47637b; }
+    .board-editor select,.board-editor button { min-height:44px; margin:8px 0; padding:6px; color:#17344c; border:1px solid #abc1d3; border-radius:6px; background:white; font-size:16px; }
+    .board-editor select { width:100%; }
+    .board-editor button { margin-right:10px; }
+    @media print { .board-editor {display:none} }
     .diagram-options {position:relative;margin-left:auto}
     .diagram-options summary {list-style:none;display:grid;place-items:center;cursor:pointer;min-height:44px;min-width:44px}
     .diagram-options div {position:absolute;z-index:2;right:0;display:grid;background:white;border:1px solid #dbe4eb;border-radius:9px;min-width:145px;box-shadow:0 3px 10px #12263820}
     .diagram-actions button[hidden] {display:none}
     .diagram-svg-container {overflow:auto; max-height:min(68vh,650px); cursor:grab; user-select:none; }
+    /* Scripts may be disabled for static readers and review. Preserve
+       the whole SVG until the interactive viewport takes over. */
+    .diagram-svg-container:not([data-ready]) {max-height:none}
+    .diagram-svg-container:not([data-ready]) > svg {display:block;margin:auto;max-width:100%;height:auto}
     .diagram-svg-container:active {cursor:grabbing}
     .diagram-source summary {padding:12px 4px; min-height:44px; box-sizing:border-box}
     .diagram-dialog {padding:10px; width:96vw; max-width:96vw; max-height:96vh; border:none; border-radius:12px;}
@@ -138,7 +160,12 @@ export function buildCss(branding: BrandingConfig, pageType: HtmlPageType): stri
       .toc { display: none; }
       .main-content { padding: 16px; }
       .dashboard-grid { grid-template-columns: 1fr; }
-      .search-bar { width: 140px; }
+      .header-title {margin-left:0}
+      .search-bar { width: min(220px,100%); }
+      .main-content {overflow-x:auto}
+      .table-scroll {border-right:2px solid #d3dee7}
+      .site-header { position: static; padding: 10px 14px; flex-wrap: wrap; gap: 8px; }
+      .header-left, .header-right { min-width: 0; max-width: 100%; flex-wrap: wrap; overflow-wrap: anywhere; }
     }
   `;
 

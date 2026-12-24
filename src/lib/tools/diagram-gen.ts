@@ -116,8 +116,8 @@ async function executeDiagramGen(args: DiagramGenToolArgs): Promise<string> {
 
   // Validate diagram type
   const validTypes = Object.keys(DIAGRAM_TEMPLATES) as MermaidDiagramType[];
-  if (args.direction && (args.diagram_type !== 'flowchart' || !directions.includes(args.direction))) {
-    return JSON.stringify({ success: false, error: { code: 'INVALID_DIRECTION', message: 'Use TD, LR, BT or RL only for flowcharts.' } });
+  if (args.direction && (!['flowchart', 'swimlane'].includes(args.diagram_type) || !directions.includes(args.direction))) {
+    return JSON.stringify({ success: false, error: { code: 'INVALID_DIRECTION', message: 'Use TD, LR, BT or RL only for flowcharts and swimlanes.' } });
   }
   if (!validTypes.includes(args.diagram_type)) {
     const response: DiagramGenResponse = {
@@ -229,7 +229,7 @@ export const diagramGenTool: ToolDefinition = {
             type: 'string',
             enum: directions,
             description:
-              'Only set when the user requests a direction. TD (top-down), LR (left-right), BT (bottom-top), RL (right-left). Otherwise let the viewer adapt.',
+              'Only for flowcharts and swimlanes when the user requests a direction. TD (top-down), LR (left-right), BT (bottom-top), RL (right-left). Otherwise let the viewer adapt.',
           },
           title: {
             type: 'string',

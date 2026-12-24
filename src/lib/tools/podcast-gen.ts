@@ -11,6 +11,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { getOutputDirectory } from '../output-directory';
 import { v4 as uuidv4 } from 'uuid';
 import OpenAI from 'openai';
 import type { ToolDefinition, ValidationResult } from '../tools';
@@ -471,17 +472,6 @@ async function generateAudioWithGemini(
 // ===== Storage =====
 
 /**
- * Get output directory for generated podcasts
- */
-function getOutputDirectory(): string {
-  const outputDir = process.env.DOC_OUTPUT_DIR || path.join(process.cwd(), 'data', 'outputs');
-  if (!fs.existsSync(outputDir)) {
-    fs.mkdirSync(outputDir, { recursive: true });
-  }
-  return outputDir;
-}
-
-/**
  * Save podcast to disk and database
  */
 async function savePodcast(
@@ -504,7 +494,7 @@ async function savePodcast(
     .replace(/\s+/g, '_')
     .substring(0, 50);
   const filename = `${safeTopic}_podcast.${actualFormat}`;
-  const filepath = path.join(outputDir, `${podcastId}.${actualFormat}`);
+  const filepath = path.join(/* turbopackIgnore: true */ outputDir, `${podcastId}.${actualFormat}`);
 
   // Save file
   fs.writeFileSync(filepath, buffer);

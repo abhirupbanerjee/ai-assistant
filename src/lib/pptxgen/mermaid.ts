@@ -1,3 +1,4 @@
+import { readBoard } from '../diagram-gen/board';
 import { workflowLayout } from '../diagram-gen/workflow';
 import { detectDiagramType, sanitizeMermaidCode, validateMermaidSyntax } from '../diagram-gen/validator';
 import type { Frame } from './storyboard';
@@ -11,6 +12,7 @@ export function checkMermaid(slide: Frame) {
   }
   if (
     slide.imagePrompt ||
+    slide.kanbanData ||
     slide.chartData ||
     slide.content ||
     slide.tableData ||
@@ -77,12 +79,72 @@ function workflow(lines: string[], orientation: 'vertical' | 'horizontal') {
   return { orientation, steps: [...nodes.values()], edges, showNumbers: false };
 }
 
+// Only convert flat owner lanes with explicit tasks and labeled decisions.
+// Keep the original Mermaid for styled shapes, nested lanes or ambiguous ownership.
+function ownerLanes(header: string, lines: string[]) {
+  if (!/^swimlane(?:-beta)?(?: (?:LR|TD|TB))?$/.test(header)) return;
+  const lanes: string[] = [];
+  const nodes = new Map<string, Omit<ProcessStep, 'number'>>();
+  const links: { from: string; to: string; label?: string }[] = [];
+  const ids = new Set<string>();
+  let lane: string | undefined;
+  for (const line of lines) {
+    const group = /^subgraph\s+([A-Za-z_][\w-]*)(?:\s*\[([^\[\]<>"]+)\])?$/.exec(line);
+    if (group && !lane && !ids.has(group[1])) {
+      lane = (group[2] ?? group[1]).trim();
+      if (!lane || lanes.includes(lane)) return;
+      ids.add(group[1]);
+      lanes.push(lane);
+    } else if (line === 'end' && lane) {
+      lane = undefined;
+    } else if (lane) {
+      const m = /^([A-Za-z_][\w-]*)(?:\[([^\[\]"<>]+)\]|\{([^{}"<>]+)\})$/.exec(line);
+      if (!m || ids.has(m[1]) || /^[(/\\]/.test(m[2] ?? '')) return;
+      ids.add(m[1]);
+      nodes.set(m[1], { title: (m[2] ?? m[3]).trim(), lane, kind: m[3] ? 'decision' : 'task' });
+    } else {
+      const m = /^([A-Za-z_][\w-]*)\s*-->\s*(?:\|([^|<>"&]+)\|\s*)?([A-Za-z_][\w-]*)$/.exec(line);
+      if (!m) return;
+      links.push({ from: m[1], to: m[3], label: m[2]?.trim() });
+    }
+  }
+  if (lane || !lanes.length || !links.length || nodes.size > 24) return;
+  // Declaration order is by team, not process order. Traverse from the entry
+  // point, visiting a rework loop only once and preserving every original edge.
+  const incoming = new Set(links.map((e) => e.to));
+  const order = [...nodes.keys()].filter((id) => !incoming.has(id));
+  if (order.length !== 1) return;
+  for (const id of order) {
+    for (const e of links) if (e.from === id && !order.includes(e.to)) order.push(e.to);
+  }
+  if (order.length !== nodes.size || links.some((e) => !nodes.has(e.from) || !nodes.has(e.to))) return;
+  const steps = order.map((id, i) => ({ ...nodes.get(id)!, number: i + 1 }));
+  const edges = links.map((e) => ({
+    from: order.indexOf(e.from) + 1,
+    to: order.indexOf(e.to) + 1,
+    label: e.label,
+  }));
+  const orientation = header.endsWith('LR') ? ('horizontal' as const) : ('vertical' as const);
+  return { lanes, steps, edges, orientation, showNumbers: false };
+}
+
 export function nativeEquivalent(s: Frame): Frame | undefined {
   const [header, ...lines] = s
     .mermaid!.trim()
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
+  if (header === 'kanban') {
+    const board = readBoard(s.mermaid!);
+    if (!board || board.length > 6 || board.some((c) => c.cards.length > 6)) return;
+    const columns = board.map((c) => ({
+      header: c.title,
+      cards: c.cards.map((task) => [task.title, task.detail].filter(Boolean).join('\n')),
+    }));
+    return { ...s, type: 'kanban', kanbanData: { columns } };
+  }
+  const swimlaneData = ownerLanes(header, lines);
+  if (swimlaneData) return { ...s, type: 'swimlane', swimlaneData };
   if (/^(?:flowchart|graph)\s+(?:TD|TB|LR)$/.test(header)) {
     // Role annotations live in the source preserved in notes. Reuse the
     // shared graph only when all steps and edges can become editable.
@@ -118,6 +180,7 @@ export function nativeEquivalent(s: Frame): Frame | undefined {
       return {
         ...s,
         type: 'chart',
+        ...(title && !s.description && title !== s.title ? { description: title } : {}),
         chartData: {
           chartType: 'pie',
           categories,

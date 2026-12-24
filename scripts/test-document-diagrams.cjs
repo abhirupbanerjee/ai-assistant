@@ -42,13 +42,15 @@ const titles = {
   'c4-dynamic': 'Authentication requests',
   'c4-deployment': 'Cloud deployment',
   gitGraph: 'Release branches',
+  swimlane: 'Request approvals by owner',
+  kanban: 'Task status',
 };
 const items = Object.entries(DIAGRAM_TEMPLATES).map(([type, t]) => ({
   type,
   code: t.example,
   title: titles[type],
 }));
-assert.equal(items.length, 19);
+assert.equal(items.length, 21);
 const fence = (name, text) => '\x60\x60\x60' + name + '\n' + text + '\n\x60\x60\x60';
 const rows = items.map(({ type, title }) => ({ type, title }));
 async function html() {
@@ -120,7 +122,35 @@ async function html() {
         const dialog = page.locator('dialog[open]');
         assert.ok(await dialog.locator('.diagram-svg-container > svg').isVisible());
         await action(dialog.getByRole('button', { name: 'Close full screen' }));
-        if (i === 0) {
+        if (type === 'kanban') {
+          const editor = card.locator('.board-editor');
+          await action(editor.locator('summary'));
+          const column = editor.locator('section');
+          const task = editor.getByLabel('Status for Check budget');
+          // Drag by the card title, clear of its native status selector.
+          if (width === 1280)
+            await editor
+              .locator('[draggable]')
+              .nth(1)
+              .dragTo(column.nth(2), {
+                sourcePosition: { x: 13, y: 15 },
+                targetPosition: { x: 14, y: 20 },
+              });
+          else await task.selectOption('2');
+          await column.nth(2).getByLabel('Status for Check budget').waitFor();
+          assert.match(
+            await card.locator('.diagram-source pre').textContent(),
+            /done\[Done\][\s\S]*costs\[Check budget\]/,
+          );
+          assert.ok(await card.locator('.diagram-svg-container svg').isVisible());
+          assert.ok(await editor.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+          await card.screenshot({ path: file(width + '-moved.png') });
+          await action(editor.getByRole('button', { name: 'Reset board' }));
+          await column.first().getByLabel('Status for Check budget').waitFor();
+          assert.equal(await card.locator('.diagram-source pre').textContent(), items[i].code);
+          await action(editor.locator('summary'));
+        }
+        if (i === 0 || type === 'swimlane' || type === 'kanban') {
           for (const format of ['PNG', 'SVG']) {
             await action(card.locator('.diagram-options summary'));
             const [download] = await Promise.all([
@@ -129,7 +159,11 @@ async function html() {
             ]);
             const bytes = fs.readFileSync(await download.path());
             if (format === 'PNG') assert.ok((await sharp(bytes).metadata()).width > 150);
-            else assert.match(bytes.toString(), /Is valid/);
+            else
+              assert.match(
+                bytes.toString(),
+                type === 'swimlane' ? /Release funds/ : type === 'kanban' ? /Draft brief/ : /Is valid/,
+              );
           }
         }
       }
@@ -151,6 +185,31 @@ async function html() {
     assert.equal(await offline.locator('.diagram-svg-container > svg').count(), sections.length);
     assert.equal(await offline.locator('[data-role=failure]').count(), 3);
     await offline.close();
+    // Markdown reports use a flex column beside the table of contents. A
+    // wide SVG must overflow its own scroller, never expand that column.
+    const markdown = await generateHtml(
+      {
+        title: 'Diagram report',
+        pageType: 'report',
+        branding: DEFAULT_BRANDING,
+        content: '## Journey\n\n' + fence('mermaid', DIAGRAM_TEMPLATES.journey.example),
+      },
+      true,
+    );
+    const phone = await browser.newPage({ viewport: { width: 320, height: 700 }, offline: true });
+    await phone.setContent(markdown.buffer.toString());
+    assert.match(await phone.locator('body').innerText(), /Formal report/);
+    assert.ok(
+      await phone
+        .locator('.diagram-svg-container[data-ready]')
+        .evaluate(
+          (box) =>
+            box.scrollWidth > box.clientWidth &&
+            box.getBoundingClientRect().right <= innerWidth &&
+            document.documentElement.scrollWidth <= innerWidth,
+        ),
+    );
+    await phone.close();
     const wide = 'flowchart LR\n A[Receive] --> B[Validate] --> C[Review] --> D[Approve] --> E[Publish]';
     const demo = await generateHtml(
       { title: 'Workflow', pageType: 'website', branding: DEFAULT_BRANDING, content: fence('mermaid', wide) },
@@ -231,7 +290,10 @@ async function slides() {
       .join('\n');
     assert.ok(source.includes(code), type + ' source missing');
     const mode = result.pages[i].type;
-    const expected = { flowchart: 'process', pie: 'chart', timeline: 'timeline' }[type] || 'mermaid';
+    const expected =
+      { flowchart: 'process', pie: 'chart', timeline: 'timeline', swimlane: 'swimlane', kanban: 'kanban' }[
+        type
+      ] || 'mermaid';
     assert.equal(mode, expected);
     if (mode === 'mermaid') {
       assert.equal(all(doc, 'asvg:svgBlip').length, 1);
@@ -240,6 +302,28 @@ async function slides() {
       assert.equal(all(doc, 'p:pic').length, 0);
       if (mode === 'process') {
         for (const tag of ['p:cxnSp', 'a:stCxn', 'a:endCxn']) assert.equal(all(doc, tag).length, 5);
+      }
+      if (mode === 'swimlane') {
+        for (const tag of ['p:cxnSp', 'a:stCxn', 'a:endCxn', 'p:grpSp'])
+          assert.equal(all(doc, tag).length, 4);
+        for (const owner of ['Requester', 'Reviewer', 'Finance'])
+          assert.ok(all(doc, 'a:t').some((t) => t.textContent === owner));
+      }
+      if (mode === 'kanban') {
+        const labels = all(doc, 'a:t')
+          .map((t) => t.textContent)
+          .join(' ');
+        for (const expected of [
+          'To do',
+          'In progress',
+          'Done',
+          'Maya',
+          'High priority',
+          'Noah',
+          'Draft brief',
+          'Check budget',
+        ])
+          assert.ok(labels.includes(expected), expected);
       }
       if (mode === 'chart') assert.equal(all(doc, 'c:chart').length, 1);
       if (mode === 'timeline')
@@ -257,16 +341,101 @@ async function slides() {
     Object.assign(rows[i], { mode, ink, source: true });
   }
   assert.deepEqual(review.issues, []);
-  // Prove that choosing vector also works for the three native candidates.
+  // Prove that choosing vector also works for all native candidates.
   const forced = story.slides
     .filter((_, i) => rows[i].mode !== 'mermaid')
     .map((s) => ({ ...s, mermaidMode: 'vector' }));
   const exact = await produce({ ...story, slides: forced }, { convert: async (b) => convert('vectors', b) });
   assert.deepEqual(exact.review.issues, []);
+  const vectorDeck = openPackage(exact.buffer);
+  for (const [i, slide] of forced.entries()) {
+    const svg = vectorDeck.readAsText('ppt/slides/slide' + (i + 1) + '.xml');
+    assert.match(svg, /asvg:svgBlip/);
+    assert.match(svg, /a:blip /);
+    const notes = new DOMParser().parseFromString(
+      vectorDeck.readAsText('ppt/notesSlides/notesSlide' + (i + 1) + '.xml'),
+      'application/xml',
+    );
+    assert.ok(
+      all(notes, 'a:t')
+        .map((t) => t.textContent)
+        .join('\n')
+        .includes(slide.mermaid),
+    );
+  }
+  execFileSync('pdftoppm', ['-png', '-scale-to', '1350', file('vectors.pdf'), file('vector')]);
   assert.ok(exact.plan.pages.every((p) => p.type === 'mermaid'));
   await referenceSlides();
+  await nativeTeamSlides();
   console.log('PowerPoint passed', items.length, 'and explicit vectors', forced.length);
 }
+async function nativeTeamSlides() {
+  const story = {
+    title: 'Service desk',
+    request: 'Create editable PowerPoint swimlane and Kanban slides without Mermaid. Show the return loop.',
+    slides: [
+      {
+        title: 'Access approval',
+        type: 'swimlane',
+        swimlaneData: {
+          lanes: ['Requester', 'Manager', 'IT support'],
+          steps: [
+            { number: 1, title: 'Submit form', lane: 'Requester' },
+            { number: 2, title: 'Review request', lane: 'Manager', kind: 'decision' },
+            { number: 3, title: 'Grant access', lane: 'IT support' },
+            { number: 4, title: 'Check access', lane: 'Requester' },
+          ],
+          edges: [
+            { from: 1, to: 2 },
+            { from: 2, to: 1, label: 'Revise' },
+            { from: 2, to: 3, label: 'Approved' },
+            { from: 3, to: 4 },
+          ],
+        },
+      },
+      {
+        title: 'Access requests by status',
+        type: 'kanban',
+        kanbanData: {
+          columns: [
+            { header: 'Queued', cards: ['Email access', 'Project folder'] },
+            { header: 'Assigned', cards: ['VPN access'] },
+            { header: 'Complete', cards: ['Help desk login'] },
+          ],
+        },
+      },
+    ],
+  };
+  validatePresentationArguments(story);
+  const result = await produce(story, { convert: async (bytes) => convert('native', bytes) });
+  assert.deepEqual(
+    result.plan.pages.map((s) => s.type),
+    ['swimlane', 'kanban'],
+  );
+  assert.deepEqual(result.review.issues, []);
+  const zip = openPackage(result.buffer);
+  for (let i = 1; i <= 2; i++) {
+    const slide = new DOMParser().parseFromString(
+      zip.readAsText('ppt/slides/slide' + i + '.xml'),
+      'application/xml',
+    );
+    const notes = zip.readAsText('ppt/notesSlides/notesSlide' + i + '.xml');
+    assert.doesNotMatch(notes, /Mermaid source/i);
+    assert.equal(all(slide, 'p:pic').length, 0);
+    if (i === 1) {
+      for (const tag of ['p:grpSp', 'p:cxnSp', 'a:stCxn', 'a:endCxn'])
+        assert.equal(all(slide, tag).length, 4);
+      for (const str of ['Requester', 'Manager', 'IT support', 'Approved', 'Revise'])
+        assert.ok(
+          all(slide, 'a:t').some((t) => t.textContent === str),
+          str,
+        );
+    } else assert.ok(all(slide, 'a:t').some((t) => t.textContent === 'VPN access'));
+  }
+  execFileSync('pdftoppm', ['-png', '-scale-to', '1350', file('native.pdf'), file('native')]);
+  console.log('Direct swimlane and Kanban without Mermaid passed');
+}
+
 async function referenceSlides() {
   const workflows = Object.entries(require('./diagram-workflows.json')).map(([key, mermaid]) => ({
     title: key === 'chapter' ? 'Chapter generation and review' : 'Output limit and failure handling',

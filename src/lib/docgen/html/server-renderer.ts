@@ -10,7 +10,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { ChartBlockConfig } from './types';
 import { drawingScript } from '../../diagram-gen/drawing';
-import { mermaidInitConfigJson } from '@/lib/diagram-gen/mermaid-config';
+import { mermaidInitConfigJson, slideTheme } from '@/lib/diagram-gen/mermaid-config';
 
 // ============ Types ============
 
@@ -92,7 +92,8 @@ export async function closeBrowser(): Promise<void> {
 
 function readLocalFile(...segments: string[]): string | null {
   const appRoot = process.env.APP_ROOT ?? process.cwd();
-  const filePath = path.join(appRoot, ...segments);
+  // Docker copies public/vendor and next.config.ts includes the package fallbacks.
+  const filePath = path.join(/* turbopackIgnore: true */ appRoot, ...segments);
   try {
     if (fs.existsSync(filePath)) return fs.readFileSync(filePath, 'utf-8');
   } catch { /* ignore */ }
@@ -120,7 +121,7 @@ function getMermaidBundle(): string {
 
 // Load the bundled renderer once per document. The only interpolated values
 // below are application code and the static theme. Pass source as data.
-export async function openDiagramPage() {
+export async function openDiagramPage(forSlides = false) {
   const browser = await getBrowser();
   const bundle = getMermaidBundle();
   if (!browser || !bundle) throw Error('The local diagram renderer is unavailable.');
@@ -129,7 +130,7 @@ export async function openDiagramPage() {
     await page.route('**/*', route => route.abort());
     await page.setContent('<!doctype html><style>body{margin:0;background:white}svg,svg *{transition:none!important}</style>');
     await page.addScriptTag({ content: bundle });
-    await page.evaluate(`mermaid.initialize(${mermaidInitConfigJson()});
+    await page.evaluate(`mermaid.initialize(${forSlides ? JSON.stringify(slideTheme) : mermaidInitConfigJson()});
       window.prepareDrawing = ${drawingScript()};`);
     return page;
   } catch (e) {
@@ -542,4 +543,3 @@ ${datalabelsBundle ? `<script>${datalabelsBundle}</script>` : ''}
 
   return result;
 }
-

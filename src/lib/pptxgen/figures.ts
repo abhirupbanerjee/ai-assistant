@@ -81,6 +81,14 @@ export function resolveFigures(story: Story, repairs?: string[], corrected?: str
     let amount = row.value;
     if (row.evidenceId) {
       const ev = evidence.find((e) => e.id === row.evidenceId);
+      // A direct evidence binding can inherit an omitted qualifier. Never
+      // override an explicit conflict or change the inputs of a calculation.
+      if (repairs && ev && !row.operation && (row.period == null && ev.period != null ||
+          row.scenario == null && ev.scenario != null)) {
+        row.period ??= ev.period;
+        row.scenario ??= ev.scenario;
+        repairs.push(field + ' · Restored missing qualifiers from linked evidence.');
+      }
       if (
         !ev ||
         ev.status === 'unknown' ||

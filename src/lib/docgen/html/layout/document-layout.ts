@@ -33,7 +33,7 @@ export function buildDocumentLayout(
     ? `<select aria-label="Language selector" style="padding:6px 10px;border-radius:8px;border:none;">${langOptions}</select>`
     : '';
 
-  const searchHtml = `<input type="search" class="search-bar" placeholder="${escapeHtml(flags.searchPlaceholder)}" oninput="searchDocs(this.value)" aria-label="Search">`;
+  const searchHtml = flags.showHero && contentHtml.length < 4000 ? '' : `<input type="search" class="search-bar" placeholder="${escapeHtml(flags.searchPlaceholder)}" oninput="searchDocs(this.value)" aria-label="Search">`;
 
   const badgeHtml = flags.showMetadataBadge
     ? `<section style="margin-bottom:24px;padding:16px 18px;${flags.badgeStyle === 'border-left' ? 'border-left:4px solid #2563eb;border-radius:8px;background:#eff6ff;' : 'border:1px solid #e5e7eb;border-radius:10px;background:#fff;'}">
@@ -45,11 +45,11 @@ export function buildDocumentLayout(
   const heroHtml = flags.showHero
     ? `<section style="margin:22px 0 20px;padding:26px;border-radius:14px;background:linear-gradient(135deg,#1d4ed8,#3b82f6);color:#fff;">
         <h1 style="margin:0 0 10px;color:#fff;">${escapeHtml(title)}</h1>
-        <p style="margin:0;opacity:0.95;">${escapeHtml(branding.heroSubtitle || 'Website')}</p>
+        ${branding.heroSubtitle ? '<p style="margin:0;opacity:0.95;">' + escapeHtml(branding.heroSubtitle) + '</p>' : ''}
       </section>`
     : '';
 
-  const headerTitleHtml = flags.showHeaderTitle
+  const headerTitleHtml = flags.showHeaderTitle && !flags.showHero
     ? `<span class="header-title">${escapeHtml(title)}</span>`
     : '';
 
@@ -67,7 +67,6 @@ export function buildDocumentLayout(
         ${heroHtml}
         ${disclaimerHtml}
         <section>${contentHtml}</section>
-        <p style="margin-top:24px;font-size:0.8rem;color:#9ca3af">Generated ${date}${orgName ? ' · ' + escapeHtml(orgName) : ''}</p>
       </main>`;
   } else {
     mainInner = `<div class="layout">
@@ -82,7 +81,7 @@ export function buildDocumentLayout(
   }
 
   const footerSuffix = flags.footerSuffix ? ` · ${flags.footerSuffix}` : '';
-  const footerHtml = flags.footerSuffix
+  const footerHtml = flags.footerSuffix || flags.showHero
     ? `<footer class="site-footer">${orgName ? escapeHtml(orgName) + ' · ' : ''}${escapeHtml(title)}${footerSuffix} · Generated ${date}</footer>`
     : '';
 
@@ -96,7 +95,7 @@ export function buildDocumentLayout(
   <style>${css}</style>
 </head>
 <body>
-  <header class="site-header">
+  ${logoHtml || orgName || headerTitleHtml || searchHtml || langSelectorHtml || dashboardTitleHtml ? `<header class="site-header">
     <div class="header-left">
       ${logoHtml}
       ${orgName ? `<span class="header-org">${escapeHtml(orgName)}</span>` : ''}
@@ -107,7 +106,7 @@ export function buildDocumentLayout(
       ${langSelectorHtml}
       ${dashboardTitleHtml}
     </div>
-  </header>
+  </header>` : ''}
   ${mainInner}
   ${footerHtml}
   <script>${js}</script>

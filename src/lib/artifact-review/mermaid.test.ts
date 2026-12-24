@@ -30,3 +30,23 @@ test(
     assert.equal(html.text.trim(), 'Note');
   },
 );
+
+test('offline HTML review distinguishes fitted and clipped diagrams', { skip: !ready }, async () => {
+  const view = await browserView(
+    Buffer.from(
+      '<main>Preview</main>' +
+        '<div class="diagram-svg-container"><svg width="80" height="60"></svg></div>' +
+        '<div class="diagram-svg-container" style="height:20px;overflow:hidden"><svg width="80" height="60"></svg></div>',
+    ),
+    false,
+    AbortSignal.timeout(20000),
+  );
+  assert.deepEqual(
+    view.diagramViews?.map((v) => [v.width, v.figures, v.clipped]),
+    [
+      [1280, 2, [2]],
+      [390, 2, [2]],
+    ],
+  );
+  assert.ok(view.issues.some((issue) => issue.includes('clipped')));
+});

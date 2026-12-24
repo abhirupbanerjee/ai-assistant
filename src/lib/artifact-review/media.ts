@@ -89,7 +89,7 @@ export async function reviewDiagram(code: string, title: string, author?: string
         buffer: Buffer.from(
           buffer
             .toString()
-            .replace(/^(\s*(?:graph|flowchart)\s+)(?:TB|TD|LR|RL|BT)\b/, '$1' + edits[0].direction),
+            .replace(/^(\s*(?:graph|flowchart|swimlane-beta)\s+)(?:TB|TD|LR|RL|BT)\b/, '$1' + edits[0].direction),
         ),
       };
     },

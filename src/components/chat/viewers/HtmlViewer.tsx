@@ -50,7 +50,8 @@ const MOBILE_CONTAINMENT_CSS = `
   @media (max-width: 767px) {
     html, body { max-width: 100%; overflow-x: hidden; }
     body { margin: 12px; }
-    img, svg, video, canvas { max-width: 100% !important; height: auto !important; }
+    /* Interactive diagrams own their scale and scroll inside the card. */
+    img, svg:not(.diagram-svg-container > svg), video, canvas { max-width: 100% !important; height: auto !important; }
     table { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     pre { max-width: 100%; overflow-x: auto; }
   }
@@ -85,7 +86,7 @@ function injectIntoHead(html: string, content: string): string {
   return `<!DOCTYPE html><html><head>${content}</head><body>${html}</body></html>`;
 }
 
-function prepareHtmlPreview(html: string): string {
+export function prepareHtmlPreview(html: string): string {
   const viewportMeta = '<meta name="viewport" content="width=device-width, initial-scale=1">';
   return injectIntoHead(html, `${viewportMeta}<style>${MOBILE_CONTAINMENT_CSS}</style>${OVERFLOW_REPORT_SCRIPT}`);
 }

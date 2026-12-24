@@ -39,3 +39,16 @@ export function checkExcerpts(bytes: Buffer, pages: { sourceIndex?: number }[], 
     }
   });
 }
+
+// Outline feedback uses authored positions. Convert only explicit locations,
+// preserving page ranges, dates, percentages and unrelated quantities.
+export function physicalReferences(message: string, pages: {sourceIndex?:number}[]) {
+  return message.replace(/\b(slides?)\s+(\d+(?:(?:,\s*|\s+and\s+|\s*[–-]\s*)\d+)*)/gi,
+    (_,label:string,numbers:string) => label+' '+numbers.replace(/\d+/g, (n,offset) => {
+      const matches = pages.flatMap((p,i)=>(p.sourceIndex ?? i) === Number(n)-1 ? [i+1] : []);
+      if (matches.length<2) return String(matches[0] ?? n);
+      if (/^[–-]/.test(numbers.slice(offset+n.length).trim())) return String(matches[0]);
+      if (/[–-]$/.test(numbers.slice(0,offset).trim())) return String(matches.at(-1));
+      return matches[0]+'–'+matches.at(-1);
+    }));
+}

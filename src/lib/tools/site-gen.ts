@@ -94,6 +94,7 @@ export interface SiteGenArgs {
   /** Optional explicit page types to generate (bypasses planner) */
   pages?: string[];
   /** Site name for the generated website */
+  page_content?: { title: string; paragraphs: string[] }[];
   site_name?: string;
 }
 
@@ -275,6 +276,11 @@ export const siteGenTool: ToolDefinition = {
             items: { type: 'string' },
             description: 'Optional: Explicit list of page types to generate. Only use if the user explicitly lists specific pages they want.',
           },
+          page_content: {
+            type: 'array',
+            description: 'Write final page copy in pages order. Use supplied facts, numbers and steps exactly. For FAQ use paragraphs beginning with a question followed by the answer. No instructions, markup or invented examples.',
+            items: {type:'object', properties: {title:{type:'string'}, paragraphs:{type:'array',items:{type:'string'}}}, required:['title','paragraphs']},
+          },
           site_name: {
             type: 'string',
             description: 'Optional: The website/project name. If not provided, derived from the requirement.',
@@ -378,6 +384,7 @@ export const siteGenTool: ToolDefinition = {
 
       const result = await runPipeline({
         requirement: args.requirement,
+        pageContent: args.page_content,
         explicitTheme: args.theme,
         explicitPages: args.pages,
         siteName: args.site_name,

@@ -13,6 +13,12 @@ const allowedEmbedOrigins = process.env.ALLOWED_EMBED_ORIGINS
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  // Only the final child of scripts/build.mjs has already passed tsc.
+  // Direct next builds still use Next's built-in validator.
+  typescript: {
+    ignoreBuildErrors: process.env.npm_lifecycle_event === 'build' &&
+      process.env.POLICYBOT_TYPES_VERIFIED === '1',
+  },
   async headers() {
     const commonSecurityHeaders = [
       { key: 'X-Content-Type-Options', value: 'nosniff' },
@@ -153,6 +159,8 @@ const nextConfig: NextConfig = {
   // after a Next.js upgrade, verify this flag has not been renamed or promoted
   // out of `experimental` before looking anywhere else.
   experimental: {
+    // Cache persistence overlaps page generation. Opt in on larger builders.
+    turbopackFileSystemCacheForBuild: process.env.POLICYBOT_TURBOPACK_CACHE === '1',
     // For API routes with middleware/proxy (Next.js 16+)
     proxyClientMaxBodySize: maxUploadSize,
   },
@@ -160,6 +168,8 @@ const nextConfig: NextConfig = {
   // Include vendor bundles for self-contained HTML generation (Chart.js, Mermaid, datalabels plugin)
   outputFileTracingIncludes: {
     '/api/**': [
+      // The legacy SQLite loader also accepts runtime fallback paths.
+      './src/lib/db/schema.sql',
       // Per-site SQLite native binding is resolved dynamically by bindings.
       './node_modules/better-sqlite3/build/Release/*.node',
       './node_modules/pdfkit/js/data/**/*',
@@ -191,9 +201,18 @@ const nextConfig: NextConfig = {
       './src/lib/site-gen/templates/components/*.js',
     ],
   },
-  // Exclude data directory from build (contains Redis files with restricted permissions)
+  // Keep runtime data and uncompiled repository files out of standalone output.
   outputFileTracingExcludes: {
-    '/**': ['./data/**'],
+    '/**': [
+      './data/**',
+      './src/**/*.ts',
+      './src/**/*.tsx',
+      './scripts/**',
+      './eval/**',
+      './deploy/**',
+      './extensions/**',
+      './docker-compose*.yml',
+    ],
   },
   images: {
     unoptimized: true,

@@ -47,7 +47,7 @@ async function examples() {
     assert.deepEqual(validate(code, type).errors, [], type);
     return { type, code, title: type };
   });
-  assert.equal(items.length, 19);
+  assert.equal(items.length, 21);
   const chain = (n) => 'flowchart TD\n' + Array.from({ length: n }, (_, i) => 'A' + i).join(' --> ');
   assert.equal(validate(chain(30), 'flowchart').valid, true);
   assert.equal(validate(chain(31), 'flowchart').valid, false);
@@ -163,14 +163,14 @@ async function main() {
         }, items);
         await chunk(
           items.map((item) => fence(item.code)).join('\n\n') +
-            '\nTool run completed — 19 artifacts generated below.',
+            '\nTool run completed — 21 artifacts generated below.',
         );
         await done();
         await page.waitForFunction(
           () =>
             document.querySelectorAll('main .diagram-surface svg[id^=mermaid-]').length +
               document.querySelectorAll('main details details').length >=
-            20,
+            22,
           undefined,
           { timeout: 60000 },
         );
@@ -182,6 +182,13 @@ async function main() {
         for (const item of items) {
           const card = diagram(item.type);
           await show(card, item.type);
+          if (item.type === 'swimlane' || item.type === 'kanban') {
+            const labels = await svg(card).textContent();
+            for (const name of item.type === 'swimlane'
+              ? ['Requester', 'Reviewer', 'Finance', 'No', 'Yes', 'Update details']
+              : ['To do', 'In progress', 'Done', 'Maya', 'Noah', 'Appoint lead'])
+              assert.ok(labels.includes(name), name);
+          }
           const fit = card.getByRole('button', { name: 'Fit diagram' });
           if (await fit.count()) {
             await fit.click();
@@ -199,7 +206,7 @@ async function main() {
             await card.getByRole('button', { name: 'Readable size' }).click();
           }
         }
-        assert.equal(await page.locator('main [data-diagram]').count(), 20);
+        assert.equal(await page.locator('main [data-diagram]').count(), items.length + 1);
         for (const [name, code] of Object.entries(require('./diagram-workflows.json'))) {
           await start('Draw ' + name);
           await page.evaluate(({ code, name }) => window.diagram({ type: 'flowchart', code, title: name }), {

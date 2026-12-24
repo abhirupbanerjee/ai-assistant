@@ -288,7 +288,33 @@ const { inflateRawSync } = require('node:zlib');
         const value = items.map(item => item.str || '').join(' ');
         characters += value.length;
         if (characters > 2000000) throw Error();
+        // PDF.js 5 emits stroke paths as packed move/line commands. Preserve
+        // actual projected geometry: office converters can reroute native elbows.
+        const strokes = [];
+        if (workerData.layout) {
+          let matrix = [1,0,0,1,0,0];
+          const stack = [];
+          for (let i=0; i<ops.fnArray.length && strokes.length<1024; i++) {
+            const op=ops.fnArray[i], args=ops.argsArray[i];
+            if (op===pdfjs.OPS.save) stack.push(matrix);
+            else if (op===pdfjs.OPS.restore) matrix=stack.pop()||matrix;
+            else if (op===pdfjs.OPS.transform) matrix=pdfjs.Util.transform(matrix,args);
+            else if (op===pdfjs.OPS.constructPath && args[0]===pdfjs.OPS.stroke) {
+              const p=args[1]?.[0];
+              if (!p || p.length>30 || p.length%3 || p[0]!==0) continue;
+              const [a,b,c,d,e,f]=matrix;
+              let x=a*p[1]+c*p[2]+e,y=b*p[1]+d*p[2]+f;
+              for(let j=3;j<p.length && p[j]===1;j+=3){
+                const u=a*p[j+1]+c*p[j+2]+e,v=b*p[j+1]+d*p[j+2]+f;
+                if (Math.min(Math.abs(x-u),Math.abs(y-v))<0.05 && Math.max(Math.abs(x-u),Math.abs(y-v))>5)
+                  strokes.push({x,y,u,v});
+                x=u;y=v;
+              }
+            }
+          }
+        }
         const layout = workerData.layout ? {
+          strokes,
           width:view.width,height:view.height,
           images:ops.fnArray.filter(op=>op===pdfjs.OPS.paintImageXObject||op===pdfjs.OPS.paintInlineImageXObject).length,
           boxes:items.filter(i=>i.str && i.str.trim()).slice(0,1000).map(i=>{
@@ -321,7 +347,7 @@ const { inflateRawSync } = require('node:zlib');
 })().catch(()=>parentPort.postMessage({error:true}));
 `;
 
-type Layout={width:number;height:number;images:number;boxes:{text:string;x:number;y:number;width:number;height:number}[]}
+type Layout={strokes?:{x:number;y:number;u:number;v:number}[];width:number;height:number;images:number;boxes:{text:string;x:number;y:number;width:number;height:number}[]}
 type Inspection = { pages: number; thumbnails?: string[]; text?: {pageNumber: number; text: string;blank?:boolean;layout?:Layout}[] };
 export async function inspect(bytes: Buffer, format: string, signal?: AbortSignal): Promise<number> {
   return (await inspectDocument(bytes, format, false, signal)).pages;

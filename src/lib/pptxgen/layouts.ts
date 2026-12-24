@@ -228,14 +228,14 @@ export function renderBody(
     }
     case 'kanban': {
       const columns = s.kanbanData?.columns;
+      const rows = Math.max(2, ...(columns ?? []).map(c=>c.cards.length));
       grid(columns, columns?.length ?? 1, (v, x, y, w, h, i) => {
         text(v.header, x, y, w, 0.5, 17, 12, color(v.color), true, 'Status ' + i);
-        const pitch = (h - 0.55) / Math.max(v.cards.length, 1);
+        const pitch = (h - 0.55) / rows;
         if (pitch < 0.26) throw Error('Kanban needs more room.');
         v.cards.forEach((c, j) => {
           const cy = y + 0.53 + j * pitch;
-          rect(x, cy, w, pitch - 0.05, tint);
-          text(c, x + 0.1, cy, w - 0.2, pitch - 0.05, 14, 10, ink, false, 'Task ' + i + '-' + j);
+          text(c, x, cy, w, pitch - 0.05, 14, 10, ink, false, 'Task ' + i + '-' + j);
         });
       });
       break;

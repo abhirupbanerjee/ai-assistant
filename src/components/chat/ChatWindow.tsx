@@ -1,4 +1,5 @@
 'use client';
+import { savedTurn } from '@/lib/saved-turn';
 import { readEffort } from '@/lib/effort';
 
 import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, forwardRef, useImperativeHandle } from 'react';
@@ -367,7 +368,9 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     setLoading(false);
   }, []);
 
+  const lostStream = useRef<string | undefined>(undefined);
   const handleStreamError = useCallback((code: string, message: string) => {
+    lostStream.current = code === 'FETCH_ERROR' ? messagesRef.current.at(-1)?.id : undefined;
     setError(message);
     setLoading(false);
   }, []);
@@ -405,7 +408,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     sendMessage: sendStreamingMessage,
     toggleProcessingDetails,
     reset: resetStreaming,
-    abort: abortStreaming,
+    stopGeneration,
     flushNow,
     isStreamAlive,
     pausePlan,
@@ -445,7 +448,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   const isAutonomousMode = Boolean(streamingState.autonomousPlan);
 
   // Fetch thread outputs from durable storage (survives summarization)
-  const { outputs: threadOutputs } = useThreadOutputs(threadId);
+  const { outputs: threadOutputs } = useThreadOutputs(threadId, htmlResume?.completed);
 
   // Compute aggregated artifacts (docs, images, podcasts) from messages + streaming state + thread outputs
   const { generatedDocs, generatedImages, generatedPodcasts } = useChatArtifacts({
@@ -496,6 +499,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       const response = await fetch(`/api/threads/${id}`);
       if (response.ok) {
         const data = await response.json();
+        if (threadIdRef.current !== id) return;
         setHtmlResume(data.htmlResume ?? null);
         setMessages(data.messages.map((m: Message) => ({
           ...m,
@@ -987,12 +991,43 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
 
 
   const lastTurn = messages.at(-1);
+  // A long export can finish after a browser disconnect. Read the existing
+  // thread only. Never resend the request or replace a newer turn or draft.
+  useEffect(() => {
+    if (!threadId || !error || !streamingState.error || streamingState.isStreaming ||
+        loading || lastTurn?.role !== 'user' || lastTurn.id !== lostStream.current ||
+        lastTurn.id.startsWith('user-')) return;
+    const id = lastTurn.id;
+    const ctl = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let tries = 0;
+    const current = () => !ctl.signal.aborted && threadIdRef.current === threadId &&
+      messagesRef.current.at(-1)?.id === id && !isSendingRef.current && !isStreamingRef.current;
+    async function reconcile() {
+      if (!current()) return;
+      try {
+        const response = await fetch('/api/threads/' + threadId, {cache:'no-store', signal:ctl.signal});
+        if (response.status === 401 || response.status === 403 || response.status === 404) return;
+        const answer = response.ok && savedTurn<Message>((await response.json()).messages,id);
+        if (answer && current()) {
+          lostStream.current = undefined;
+          setMessages(prev => prev.at(-1)?.id === id ? [...prev, {...answer,timestamp:new Date(answer.timestamp)}] : prev);
+          setError(null);
+          resetStreaming();
+          return;
+        }
+      } catch { /* Network may still be offline. */ }
+      if (current() && ++tries < 20) timer = setTimeout(reconcile,Math.min(15000,tries*2500));
+    }
+    timer = setTimeout(reconcile,1200);
+    return () => { ctl.abort(); clearTimeout(timer); };
+  }, [threadId,lastTurn,error,streamingState.error,streamingState.isStreaming,loading,resetStreaming]);
   const pendingExport = htmlResume && lastTurn?.role === 'user' && lastTurn.id === htmlResume.messageId ? htmlResume : null;
   useEffect(() => {
-    if (!pendingExport?.busy || !threadId || loading) return;
+    if (!pendingExport?.busy || !threadId || loading || streamingState.isStreaming) return;
     const timer = setTimeout(() => { void loadThread(threadId); }, 5000);
     return () => clearTimeout(timer);
-  }, [pendingExport,threadId,loading,loadThread]);
+  }, [pendingExport,threadId,loading,loadThread,streamingState.isStreaming]);
   // Never replay an approval, a write, an autonomous run or an upload.
   // Only replace the failed user turn while it is still the latest message.
   const retryable = !!streamingState.error && lastTurn?.role === 'user' &&
@@ -1163,7 +1198,22 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     const partialDocuments = streamingState.documents;
     const partialImages = streamingState.images;
 
-    abortStreaming();
+    const stoppedThread = threadId;
+    void stopGeneration().then(async accepted => {
+      if (!stoppedThread || threadIdRef.current !== stoppedThread || isStreamingRef.current) return;
+      if (!accepted) {
+        setError('Could not confirm Stop. Generation may still be running. Reopen the conversation to check.');
+        return;
+      }
+      // Preserve a partial text reply unless the server has a resumable plan.
+      const res = await fetch('/api/threads/' + stoppedThread).catch(() => null);
+      if (!res?.ok) return;
+      const data = await res.json();
+      if (threadIdRef.current === stoppedThread && !isStreamingRef.current &&
+          (data.htmlResume || data.messages?.at(-1)?.role === 'assistant')) {
+        await loadThread(stoppedThread);
+      }
+    }).catch(() => setError('Reopen the conversation to check saved work.'));
     setLoading(false);
 
     if (partialContent || partialThinking) {
@@ -1182,7 +1232,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       };
       setMessages(prev => [...prev, stoppedMessage]);
     }
-  }, [abortStreaming, streamingState]);
+  }, [stopGeneration, streamingState, threadId, loadThread]);
 
   const categoryChipSlot = useMemo(() => {
     if (threadId) {

@@ -8,6 +8,7 @@
  *          agent/llm-router.ts (autonomous agent — already direct)
  */
 
+import { getRequestContext } from '../../request-context';
 import { Mistral } from '@mistralai/mistralai';
 import { mistralMessages, mistralHttp, mistralText } from './mistral-messages';
 import { resolveProviderCredentialForRequest } from '../../provider-credential';
@@ -81,7 +82,7 @@ export async function callMistralChat(
     temperature: options?.temperature,
     maxTokens: options?.maxTokens,
 
-  } as any);
+  } as any, { signal: getRequestContext().generation?.signal });
 
   const messageContent = response.choices?.[0]?.message?.content;
   const content = mistralText(messageContent).text;
@@ -129,6 +130,9 @@ export async function streamMistralCompletion(
   const cleanModel = stripMistralPrefix(model);
 
   const controller = new AbortController();
+  const stop = getRequestContext().generation?.signal;
+  stop?.throwIfAborted();
+  const signal = stop ? AbortSignal.any([controller.signal, stop]) : controller.signal;
   let wasAborted = false;
 
   // Import streaming config lazily to avoid circular deps
@@ -166,7 +170,7 @@ export async function streamMistralCompletion(
       maxTokens: options?.maxTokens,
       tools: options?.tools as any,
       toolChoice: options?.toolChoice as any,
-    } as any);
+    } as any, { signal });
 
     for await (const event of stream) {
       resetTimeout();

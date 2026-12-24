@@ -46,7 +46,10 @@ export function visualBackup<T extends { id: string }>(
 
 // Reasoning and JSON share the completion limit. Reserve headroom on large
 // visual reviews without increasing the cap on single-file checks.
-export function reviewBudget(stage: string, input: number, output: number) {
+export function reviewBudget(stage: string, input: number, output: number, model = '') {
+  // Reasoning-only responses exhausted the shared 8k budget on complex decks.
+  if (stage === 'presentation-review' && input >= 65536 && /minimax/i.test(model))
+    return Math.min(output, 16384);
   return Math.min(output, stage === 'presentation-review' && input >= 32768 ? 8192 : 4096);
 }
 
@@ -70,7 +73,7 @@ export function presentationReviewer(
           priced: fallbackCost(m) !== null,
           ceiling: fallbackCost(m) === null ? undefined : Math.max(m.inputCostPer1M!, m.outputCostPer1M!),
           maxInputTokens: m.maxInputTokens ?? 32768,
-          maxOutputTokens: reviewBudget(stage, m.maxInputTokens ?? 32768, m.maxOutputTokens ?? 4096),
+          maxOutputTokens: reviewBudget(stage, m.maxInputTokens ?? 32768, m.maxOutputTokens ?? 4096, m.id),
         })),
         config.reviewerModel,
         settings.universalFallback,
@@ -116,7 +119,7 @@ export function presentationReviewer(
             ? undefined
             : Math.max(backup.inputCostPer1M!, backup.outputCostPer1M!),
         maxInputTokens: backup.maxInputTokens ?? 32768,
-        maxOutputTokens: reviewBudget(stage, backup.maxInputTokens ?? 32768, backup.maxOutputTokens ?? 4096),
+        maxOutputTokens: reviewBudget(stage, backup.maxInputTokens ?? 32768, backup.maxOutputTokens ?? 4096, backup.id),
       };
     },
     async complete(model, input) {
@@ -149,7 +152,7 @@ export function presentationReviewer(
           undefined,
           undefined,
           undefined,
-          reviewBudget(stage, model.maxInputTokens, model.maxOutputTokens),
+          reviewBudget(stage, model.maxInputTokens, model.maxOutputTokens, model.id),
           45000,
           stage,
         ),

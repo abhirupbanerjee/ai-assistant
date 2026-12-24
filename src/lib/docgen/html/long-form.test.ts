@@ -182,3 +182,29 @@ test('a checkpoint for a different outline cannot be mixed into a new book', asy
     /do not match/,
   );
 });
+
+test('long HTML writer and repair see the lane and board syntax', async () => {
+  for (const [diagram, example, hint] of [
+    [
+      'swimlane-beta',
+      'swimlane-beta TD\n subgraph sales[Sales]\n A[Send]\n end\n subgraph legal[Legal]\n B[Review]\n end\n A --> B',
+      /subgraph ops/,
+    ],
+    ['kanban', 'kanban\n todo[To do]\n   send[Send]\n done[Done]\n   draft[Draft]', /taskId\[Task name\]/],
+  ] as const) {
+    const outline = JSON.stringify({
+      summary: 'Example',
+      chapters: [{ title: 'Work', brief: 'Show ownership and state', diagram }],
+    });
+    let calls = 0;
+    const output = await assembleLongHtml(outline, {
+      ...defaults,
+      write: async (instructions) => {
+        assert.match(instructions, hint);
+        return ++calls === 1 ? response('wrong') : JSON.stringify({ diagram: example });
+      },
+    });
+    assert.equal(calls, 2);
+    assert.ok(output.includes(diagram));
+  }
+});

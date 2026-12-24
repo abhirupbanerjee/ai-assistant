@@ -25,7 +25,9 @@ export interface PresentationReview {
     model?: string;
     status: 'passed' | 'failed' | 'unavailable';
     digest: string;
+    /** Physical pages in the saved file. Coverage is recorded separately. */
     pages: number;
+    reviewedPages?: number;
     calls: number;
     tokens: number;
     elapsedMs: number;

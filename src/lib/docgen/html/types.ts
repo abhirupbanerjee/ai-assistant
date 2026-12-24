@@ -5,6 +5,7 @@ import type { BrandingConfig } from '../branding';
 import type { DisclaimerConfig } from '../../disclaimer';
 
 export interface HtmlOptions {
+  dashboardRequest?: string;
   title: string;
   content: string;
   branding: BrandingConfig;

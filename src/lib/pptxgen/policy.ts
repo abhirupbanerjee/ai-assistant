@@ -25,7 +25,8 @@ export function releasable(review: PresentationReview | undefined, digest?: stri
     c.layout === 'passed' &&
     (c.design === 'passed'
       ? review.finalReview?.status === 'passed' && review.finalReview.digest === digest &&
-        review.finalReview.pages === review.pages && !!review.finalReview.model
+        review.finalReview.pages === review.pages &&
+        (review.finalReview.reviewedPages ?? review.finalReview.pages) === review.pages && !!review.finalReview.model
       : !review.finalReview && !review.brief?.reviewRequired && c.design === 'not_requested')
   );
 }

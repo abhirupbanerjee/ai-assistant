@@ -1,3 +1,4 @@
+import { teamPrompts } from './team-prompts';
 import { flowGuide } from './catalog';
 /**
  * Mermaid Diagram Templates and Prompts
@@ -154,6 +155,16 @@ export const COMPLEXITY_LIMITS: Record<MermaidDiagramType, {
     layoutEngine: 'fcose',
     failureMode: '`align` order contradicting edge directions → HARD FAIL. Dots in IDs. Invalid icon names. Labels with special chars.',
     guidance: 'Hard cap 20 services, ≤3 group nesting levels. IDs only [A-Za-z0-9_-] (no dots). Icons limited to EXACTLY: cloud, database, disk, internet, server. Labels inside [...] only letters/numbers/underscores/spaces. The `align row|column {members}` directive (v11.16.0+) requires members pre-declared, ≥2 members, one directive per line, AND the declared order MUST NOT contradict edge directions — if `a:L --> R:b` exists, use `align row b a` (NOT `align row a b`) or the layout engine will fail to render.',
+  },
+  swimlane: {
+    maxNodes: 24, layoutEngine: 'swimlane',
+    failureMode: 'An undeclared step can land outside its lane.',
+    guidance: 'Prefer 2 to 4 owners. Give each step a single owner. Split large workflows at a handoff.',
+  },
+  kanban: {
+    maxNodes: 24, layoutEngine: 'kanban',
+    failureMode: 'Misaligned indentation turns tasks into columns.',
+    guidance: 'Use 2 to 6 status columns. Keep task names short and IDs unique.',
   },
   gitGraph: {
     maxNodes: 12,
@@ -475,14 +486,15 @@ export const DIAGRAM_TEMPLATES: Record<MermaidDiagramType, DiagramTemplate> = {
 - Axes: x-axis LeftLabel --> RightLabel
         y-axis BottomLabel --> TopLabel
 - Quadrant labels: quadrant-1 TopRight, quadrant-2 TopLeft, quadrant-3 BottomLeft, quadrant-4 BottomRight
+- With increasing effort on X and increasing value on Y, Quick Wins is top left and Major Projects is top right. Respect user-specified axes and names.
 - Points: PointName: [x, y] — x and y MUST be decimal values strictly between 0 and 1 (e.g. 0.25, 0.75)
 - Never use values outside 0–1 range`,
     example: `quadrantChart
     title Feature Priority Matrix
     x-axis Low Effort --> High Effort
     y-axis Low Value --> High Value
-    quadrant-1 Quick Wins
-    quadrant-2 Major Projects
+    quadrant-1 Major Projects
+    quadrant-2 Quick Wins
     quadrant-3 Fill-ins
     quadrant-4 Hard Slogs
     Feature A: [0.2, 0.8]
@@ -614,6 +626,37 @@ STRICT ID RULES — IDs may ONLY contain letters, numbers, underscores, and hyph
    commit id: "Release v1.0"`,
     prefix: 'gitGraph',
   },
+  swimlane: {
+    systemPrompt: teamPrompts.swimlane,
+    prefix: 'swimlane-beta',
+    example: `swimlane-beta TD
+  subgraph requester[Requester]
+    A[Submit request]
+    B[Update details]
+  end
+  subgraph reviewer[Reviewer]
+    C{Complete?}
+  end
+  subgraph finance[Finance]
+    D[Release funds]
+  end
+  A --> C
+  C -->|No| B
+  B --> C
+  C -->|Yes| D`,
+  },
+  kanban: {
+    systemPrompt: teamPrompts.kanban,
+    prefix: 'kanban',
+    example: `kanban
+  todo[To do]
+    brief[Draft brief]@{ assigned: 'Maya', priority: 'High' }
+    costs[Check budget]
+  active[In progress]
+    review[Review scope]@{ assigned: 'Noah' }
+  done[Done]
+    signoff[Appoint lead]`,
+  },
 };
 
 // ===== Helper Functions =====
@@ -665,6 +708,8 @@ export function buildGenerationPrompt(
   // Replace {DIRECTION} in system prompt regardless of source (default or admin override)
   if (diagramType === 'flowchart') {
     systemPrompt += '\n' + flowGuide;
+  }
+  if (diagramType === 'flowchart' || diagramType === 'swimlane') {
     systemPrompt = systemPrompt.replaceAll('{DIRECTION}', direction || 'TD');
   }
 
@@ -673,7 +718,7 @@ ${description}
 ${title ? `\nTitle: ${title}` : ''}
 
 Example of valid ${diagramType} syntax:
-${diagramType === 'flowchart' ? template.example.replace('flowchart TD', 'flowchart ' + (direction || 'TD')) : template.example}
+${direction && (diagramType === 'flowchart' || diagramType === 'swimlane') ? template.example.replace(/^(flowchart|swimlane-beta) TD/, '$1 ' + direction) : template.example}
 
 Now generate the diagram. Output ONLY the Mermaid code:`;
 

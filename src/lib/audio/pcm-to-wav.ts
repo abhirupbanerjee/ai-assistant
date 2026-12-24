@@ -8,26 +8,6 @@
  * Trade-off: ~3x larger than MP3, but zero encoding complexity.
  */
 
-import { Readable } from 'stream';
-
-// Type definitions for wav package
-interface WavWriterOptions {
-  sampleRate: number;
-  channels: number;
-  bitDepth: number;
-}
-
-interface WavWriter extends NodeJS.WritableStream {
-  on(event: 'data', listener: (chunk: Buffer) => void): this;
-  on(event: 'end', listener: () => void): this;
-  on(event: 'error', listener: (err: Error) => void): this;
-  on(event: string, listener: (...args: unknown[]) => void): this;
-}
-
-interface WavModule {
-  Writer: new (options: WavWriterOptions) => WavWriter;
-}
-
 export interface PCMOptions {
   sampleRate: number;  // 24000 for Gemini TTS
   channels: number;    // 1 (mono)
@@ -51,27 +31,31 @@ export const GEMINI_TTS_PCM_OPTIONS: PCMOptions = {
  * @returns WAV formatted audio buffer
  */
 export async function pcmToWav(pcmBuffer: Buffer, options: PCMOptions = GEMINI_TTS_PCM_OPTIONS): Promise<Buffer> {
-  // Dynamic import for wav module
-  const wavModule = await import('wav') as WavModule;
-  const { Writer } = wavModule;
+  const { channels, sampleRate, bitDepth } = options;
+  const frame = channels * (bitDepth / 8);
+  if (!Number.isInteger(channels) || channels < 1 || !Number.isInteger(sampleRate) ||
+      sampleRate < 1 || ![8, 16, 24, 32].includes(bitDepth) || frame > 65535 ||
+      sampleRate * frame > 0xffffffff || pcmBuffer.length % frame !== 0 ||
+      pcmBuffer.length > 0xffffffff - 37) throw Error('Invalid PCM format or frame length');
 
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-
-    const writer = new Writer({
-      sampleRate: options.sampleRate,
-      channels: options.channels,
-      bitDepth: options.bitDepth,
-    });
-
-    writer.on('data', (chunk: Buffer) => chunks.push(chunk));
-    writer.on('end', () => resolve(Buffer.concat(chunks)));
-    writer.on('error', reject);
-
-    // Pipe PCM data through WAV writer
-    const readable = Readable.from(pcmBuffer);
-    readable.pipe(writer);
-  });
+  // Buffer length is final here. A streaming writer emits provisional sizes that
+  // some players interpret as a multi-hour recording.
+  const size = pcmBuffer.length;
+  const wav = Buffer.alloc(44 + size + size % 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(channels, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * frame, 28);
+  wav.writeUInt16LE(frame, 32);
+  wav.writeUInt16LE(bitDepth, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(size, 40);
+  pcmBuffer.copy(wav, 44);
+  return wav;
 }
 
 /**
@@ -79,7 +63,7 @@ export async function pcmToWav(pcmBuffer: Buffer, options: PCMOptions = GEMINI_T
  * WAV adds 44-byte header + raw PCM data
  */
 export function estimateWavSize(pcmBuffer: Buffer): number {
-  return pcmBuffer.length + 44;
+  return pcmBuffer.length + 44 + pcmBuffer.length % 2;
 }
 
 /**

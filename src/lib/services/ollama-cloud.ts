@@ -241,6 +241,7 @@ export async function callOllamaCloud(
   options?: {
     temperature?: number;
     maxTokens?: number;
+    signal?: AbortSignal;
     stream?: boolean;
     think?: boolean | string;
   }
@@ -271,6 +272,7 @@ export async function callOllamaCloud(
   };
 
   return fetch(`${OLLAMA_CLOUD_BASE_URL}/chat`, {
+    signal: options?.signal,
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

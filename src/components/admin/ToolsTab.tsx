@@ -1,5 +1,6 @@
 'use client';
 
+import { teamPrompts } from '@/lib/diagram-gen/team-prompts';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Globe,
@@ -574,8 +575,9 @@ function WebSearchConfig({
       <fieldset className="space-y-2 border-t pt-4" disabled={disabled}>
         <legend className="text-sm font-medium text-gray-800">Web Extract batches per message</legend>
         <p className="text-xs text-gray-600">
-          Each batch can read up to five URLs. Agents share the limit. A completely failed batch
-          allows one extra attempt per message, subject to Tool Call Limits.
+          Each batch can read up to five URLs. Agents share the limit. One extra attempt per
+          message covers a failed batch or an automatic full-text retry for missing evidence.
+          Tool Call Limits still apply.
         </p>
         <div className="grid gap-3 sm:grid-cols-3">
           {([
@@ -1602,6 +1604,7 @@ function DiagramGenConfig({
 
   // Default per-diagram system prompts
   const defaultPrompts: Record<string, string> = {
+    ...teamPrompts,
     flowchart: `Generate a Mermaid flowchart diagram.
 - Use flowchart {DIRECTION} as the first line
 - Use [Box] for rectangles, {Decision} for diamonds, ([Rounded]) for stadium shapes
@@ -1723,6 +1726,8 @@ STRICT ID RULES — IDs may ONLY contain letters, numbers, underscores, and hyph
   // Diagram types to show in the prompt editor (most commonly customized)
   const diagramTypes = [
     { key: 'flowchart', label: 'Flowchart' },
+    { key: 'swimlane', label: 'Swimlane' },
+    { key: 'kanban', label: 'Kanban' },
     { key: 'sequence', label: 'Sequence' },
     { key: 'mindmap', label: 'Mindmap' },
     { key: 'c4-context', label: 'C4 Context' },

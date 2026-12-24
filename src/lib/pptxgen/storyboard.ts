@@ -51,7 +51,22 @@ function splitBody(text: string, font: string, capacity: number) {
   const wrapped = lines(text, font, 15, 8.38);
   if (!wrapped) throw Error('Break long words or move URLs to the notes.');
   const result: string[] = [];
-  for (let i = 0; i < wrapped.length; i += capacity) result.push(wrapped.slice(i, i + capacity).join('\n'));
+  for (let i = 0; i < wrapped.length;) {
+    const remaining = wrapped.length - i;
+    let count = Math.ceil(remaining / Math.ceil(remaining / capacity));
+    if (remaining > capacity) {
+      // Prefer a whole paragraph, sentence or list item without adding pages.
+      const min = Math.max(2, remaining - (Math.ceil(remaining / capacity) - 1) * capacity);
+      for (let distance = 0; distance < capacity; distance++) {
+        const cut = [count - distance, count + distance].find(n =>
+          n >= min && n <= capacity && remaining - n >= 2 &&
+          (/[.!?]$/.test(wrapped[i+n-1]) || /^([•*-]|\d+[.)])\s/.test(wrapped[i+n])));
+        if (cut) { count = cut; break; }
+      }
+    }
+    result.push(wrapped.slice(i, i + count).join('\n'));
+    i += count;
+  }
   return result;
 }
 export function widths(slide: Frame) {
@@ -114,6 +129,21 @@ function tables(slide: Frame, font: string, compact: boolean) {
     used += h;
   }
   if (rows.length) flush();
+  // Balance the last pair only if the same measured rows still fit with their header.
+  if (pages.length > 1) {
+    const [a,b] = pages.slice(-2);
+    const left = a.tableData!.rows, right = b.tableData!.rows;
+    if (left.length > right.length + 1) {
+      const both = [...left, ...right], body = measured.slice(-both.length);
+      let cut = left.length;
+      while (cut > Math.ceil(both.length / 2) && head + total(body.slice(cut-1)) <= budget) cut--;
+      for (const [page, start, end] of [[a,0,cut],[b,cut,both.length]] as const) {
+        page.tableData!.rows = both.slice(start,end);
+        const values = [head,...body.slice(start,end)];
+        page.rowHeights = values.map(h => h + Math.min(0.22, Math.max(0,(budget-total(values))/values.length)));
+      }
+    }
+  }
   return pages;
 }
 
@@ -146,7 +176,7 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
       }
     }
     if (s.mermaidMode === 'native')
-      throw Error('This diagram needs a vector. For editable objects provide process, timeline or chart data.');
+      throw Error('This diagram needs a vector. For editable objects provide process, swimlane, kanban, timeline or chart data.');
     return [s];
   }
   if (s.exhibit) {
@@ -160,9 +190,10 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
       const length =
         block.kind === 'chart' ? block.categories.length : block.kind === 'table' ? block.rows.length : 0;
       if (cap && length > cap) {
-        return Array.from({ length: Math.ceil(length / cap) }, (_, i) => {
-          const from = i * cap,
-            end = from + cap;
+        const parts = Math.ceil(length / cap);
+        return Array.from({ length: parts }, (_, i) => {
+          const from = Math.ceil(i * length / parts),
+            end = Math.ceil((i + 1) * length / parts);
           const part =
             block.kind === 'chart'
               ? {
@@ -361,6 +392,7 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
     if (!raw?.title?.trim() || !raw.type) throw Error('Incomplete slide ' + (i + 1));
     if (
       ((raw.swimlaneData || raw.processData) && !['process', 'swimlane'].includes(raw.type)) ||
+      (raw.kanbanData && raw.type !== 'kanban') ||
       (raw.timelineData && raw.type !== 'timeline')
     )
       throw Error('Diagram data does not match the slide layout.');
@@ -438,7 +470,7 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
     );
     // A six-event roadmap and four metrics can each fold two pages into one.
     // Bound intermediate work even when all authored slides expand.
-    if (pages.length > 100)
+    if (pages.length > MAX_SLIDES * 2)
       throw Error('Readable pagination exceeds the slide limit. Reduce the scope or split the deck.');
   });
   const ids = pages.flatMap((p) => (p.exhibit?.id ? [p.exhibit.id] : []));

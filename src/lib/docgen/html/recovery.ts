@@ -1,3 +1,4 @@
+import { getRequestContext } from '../../request-context';
 import { randomUUID } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import { getReadyDb } from '../../db/kysely';
@@ -189,7 +190,9 @@ export class HtmlRecovery {
     if (step.uploads && JSON.stringify(step.uploads) !== JSON.stringify(await this.uploadIds()))
       throw Error('The conversion source changed. Request a fresh export.');
     if (name === 'pptx_gen' && raw !== step.raw) await this.mark(index,{raw});
+    await getRequestContext().generation?.check();
     const result = await generate();
+    await getRequestContext().generation?.check();
     const parsed = JSON.parse(result);
     const registered = this.state!.steps[index];
     if (registered.site) return result;
@@ -202,6 +205,7 @@ export class HtmlRecovery {
   }
 
   async append(chapter: BookChapter, index: number) {
+    await getRequestContext().generation?.check();
     const row = await sql`UPDATE html_checkpoints
       SET chapters=chapters || ${JSON.stringify([chapter])}::jsonb, expires_at=now()+interval '24 hours'
       WHERE ${this.guard()} AND output_id IS NULL AND jsonb_array_length(chapters)=${index}

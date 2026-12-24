@@ -34,3 +34,11 @@ export async function migrateArtifactRecovery(db: Kysely<DB>) {
       CHECK (kind IN ('book','report','artifact'))
   `.execute(db);
 }
+
+export async function migrateChatStops(db: Kysely<DB>) {
+  await sql`CREATE TABLE IF NOT EXISTS chat_stops (
+    thread_id text NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    attempt uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (thread_id, attempt)
+  )`.execute(db);
+}

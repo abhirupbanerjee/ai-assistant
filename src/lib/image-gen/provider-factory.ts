@@ -11,6 +11,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { getOutputDirectory } from '../output-directory';
 import { v4 as uuidv4 } from 'uuid';
 import {
   getToolConfigAsync,
@@ -408,15 +409,6 @@ function getAspectRatioPrompt(ratio: string): string {
 
 // ===== Storage =====
 
-function getOutputDirectory(): string {
-  const outputDir =
-    process.env.DOC_OUTPUT_DIR || path.join(process.cwd(), 'data', 'outputs');
-  if (!fs.existsSync(outputDir)) {
-    fs.mkdirSync(outputDir, { recursive: true });
-  }
-  return outputDir;
-}
-
 async function saveImage(
   buffer: Buffer,
   thumbnailBuffer: Buffer | undefined,
@@ -440,13 +432,13 @@ async function saveImage(
 
   const extension = getFileExtension(config.imageProcessing.format);
   const filename = `${imageId}.${extension}`;
-  const filepath = path.join(outputDir, filename);
+  const filepath = path.join(/* turbopackIgnore: true */ outputDir, filename);
   fs.writeFileSync(filepath, buffer);
 
   let thumbnailFilename: string | undefined;
   if (thumbnailBuffer) {
     thumbnailFilename = `${imageId}_thumb.webp`;
-    const thumbnailPath = path.join(outputDir, thumbnailFilename);
+    const thumbnailPath = path.join(/* turbopackIgnore: true */ outputDir, thumbnailFilename);
     fs.writeFileSync(thumbnailPath, thumbnailBuffer);
   }
 

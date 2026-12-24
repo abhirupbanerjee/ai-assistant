@@ -10,7 +10,11 @@ import * as extraction from './extraction-limits';
 
 // Run the actual executor with deterministic network/DB adapters. Redis uses
 // cacheQuery's automatic write prefix and getCachedQuery's explicit read key.
-function fixture(config: Record<string, unknown> = {}) {
+const strong = 'A public record describing what happened during the investigation. '.repeat(4);
+function fixture(config: Record<string, unknown> = {},
+  extract = (url: string, _query?: string) => ({ url, raw_content: strong }),
+  enabled = () => true,
+) {
   const requests: Array<{ payload: Record<string, unknown>; signal?: AbortSignal }> = [];
   const cache = new Map<string, string>();
   const dependencies: Record<string, unknown> = {
@@ -21,7 +25,7 @@ function fixture(config: Record<string, unknown> = {}) {
     './extraction-limits': extraction,
     '../db/compat/tool-config': {
       getWebSearchConfig: async () => ({
-        enabled: true,
+        enabled: enabled(),
         config: { apiKey: 'dummy', maxResults: 3, cacheTTLSeconds: 120, ...config },
       }),
     },
@@ -38,7 +42,7 @@ function fixture(config: Record<string, unknown> = {}) {
     requests.push({ payload, signal: init.signal });
     if (url.endsWith('extract'))
       return Response.json({
-        results: [{ url: payload.urls[0], raw_content: 'full evidence' }],
+        results: payload.urls.map((url: string) => extract(url, payload.query)),
         failed_results: [],
       });
     return Response.json({
@@ -167,7 +171,7 @@ test('parallel focused extraction deduplicates, limits time and allows a complet
     assert.ok(requests[0].signal);
     assert.equal(requests[0].payload.query, 'what happened?');
     assert.equal(requests[0].payload.chunks_per_source, 3);
-    assert.equal(turn.webRows('web_extract', JSON.parse(a))?.[0].content, 'full evidence');
+    assert.equal(turn.webRows('web_extract', JSON.parse(a))?.[0].content, strong);
     assert.equal(turn.webRows('kb_search', JSON.parse(a)), undefined);
     await read(true);
     assert.equal(requests[1].payload.query, undefined);
@@ -302,4 +306,117 @@ test('extraction respects access restrictions before dispatch', async () => {
     });
   }
   assert.equal(requests.length, 0);
+});
+
+test('weak focused rows share one full-text retry and keep the original batch reservations', async () => {
+  const urls = ['https://example.org/strong','https://example.org/weak','https://example.org/blank',
+    'https://www.rfc-editor.org/rfc/rfc9110.html'];
+  const article = 'intro '.repeat(1100) + 'what happened during the investigation '.repeat(8);
+  const { tools, requests } = fixture({ extractComparativeLimit: 2 }, (url, query) => ({
+    url, raw_content: !query ? article : url === urls[0] ? strong : url === urls[2] ? '' : 'Unrelated text. '.repeat(40),
+  }));
+  await runWithContextAsync(scope, async () => {
+    const read = async (targets: string[]) => JSON.parse(await tools.tavilyWebExtract.execute({
+      urls: targets, query: 'what happened investigation', extract_depth: 'basic', format: 'text',
+    }));
+    const [one, two, duplicate] = await Promise.all([read(urls.slice(0,2)), read(urls.slice(2)), read(urls.slice(2))]);
+    assert.deepEqual(two, duplicate);
+    assert.equal(requests.length, 3);
+    const retry = requests[2].payload;
+    const txt = urls[3].replace('.html', '.txt');
+    assert.deepEqual(new Set(retry.urls as string[]), new Set([urls[1], urls[2], txt]));
+    assert.equal(retry.extract_depth, 'basic');
+    assert.equal(retry.format, 'text');
+    assert.ok(!('query' in retry) && !('chunks_per_source' in retry));
+    assert.equal(one[0].content, strong);
+    assert.equal(one[0].recovery, undefined);
+    for (const row of [one[1], ...two]) assert.equal(row.recovery, 'full_text');
+    assert.equal(two[1].url, txt);
+    assert.equal((await read(['https://example.org/other'])).errorCode, 'EXTRACT_BUDGET');
+    const ev = new turn.ResearchEvidence();
+    const view = ev.project('web_extract', JSON.stringify(two), 1, 50, 'what happened investigation')!;
+    assert.match(view.content, /happened during/);
+    assert.match(view.digest(), /happened during/);
+    assert.match(JSON.parse(ev.read({ id:'W1' })).text, /^intro/);
+    assert.equal(JSON.parse(ev.read({ id:'W2' })).url, txt);
+  });
+});
+
+test('a poor full-text retry never erases evidence or triggers a retry loop', async () => {
+  for (const raw_content of ['', 'irrelevant']) {
+    const { tools, requests } = fixture({}, (url, query) => ({url, raw_content: query ? 'partial abstract' : raw_content}));
+    await runWithContextAsync(scope, async () => {
+      const read = async (id: number) => JSON.parse(await tools.tavilyWebExtract.execute({
+        urls: ['https://example.org/' + id], query: 'abstract',
+      }));
+      const [row] = await read(1);
+      assert.equal(row.content, 'partial abstract');
+      assert.equal(row.recovery, raw_content ? 'kept_original' : 'failed');
+      await read(1);
+      await read(2);
+      assert.equal(requests.length, 3);
+    });
+  }
+});
+
+test('recovery respects private destinations, revoked access, full reads and explicit no-retry requests', async () => {
+  let enabled = true;
+  const { tools, requests } = fixture({}, (url) => {
+    if (url.endsWith('/disable')) enabled = false;
+    return { url, raw_content: 'partial' };
+  }, () => enabled);
+  const url = 'https://example.org/a';
+  const read = async (urls: string[], query?: string, full_text?: boolean) =>
+    JSON.parse(await tools.tavilyWebExtract.execute({ urls, query, full_text }));
+  await runWithContextAsync(scope, async () => {
+    for (const host of ['localhost', '127.0.0.1','[::1]','192.168.1.1','intranet','app.local.']) {
+      assert.equal((await read([url,'https://' + host], 'title')).errorCode,'INVALID_INPUT');
+    }
+    assert.equal(requests.length, 0);
+    await read([url], 'title', true);
+    await read([url + '2']);
+    assert.equal(requests.length, 2);
+  });
+  await runWithContextAsync({ ...scope, userMessage:'Research these URLs. Do not retry or combine calls.' }, async () => {
+    await read([url], 'title');
+    assert.equal(requests.length, 3);
+  });
+  await runWithContextAsync(scope, async () => {
+    const [row] = await read([url + '/disable'], 'title');
+    assert.equal(row.content, 'partial');
+    assert.equal(requests.length, 4);
+  });
+});
+
+test('recovery is bounded to five original targets and honors exact source restrictions', async () => {
+  const urls = Array.from({ length: 7 }, (_, i) => 'https://www.rfc-editor.org/rfc/rfc' + (1000+i) + '.html');
+  const { tools, requests } = fixture({}, (url, query) => ({
+    url: query && url === urls[0] ? 'https://unrequested.example.org' : url,
+    raw_content: query ? 'short' : strong,
+  }));
+  await runWithContextAsync({ ...scope, userMessage: 'Research across countries. Use only the provided URLs.' }, async () => {
+    await Promise.all(urls.map(url => tools.tavilyWebExtract.execute({ urls:[url], query:'what happened' })));
+    const full = requests.filter(r => !r.payload.query);
+    assert.equal(full.length, 1);
+    const retried = full[0].payload.urls as string[];
+    assert.equal(retried.length, 5);
+    assert.ok(retried.every(url => urls.includes(url)));
+  });
+});
+
+test('an RFC title stub can match the query while omitting the actual section', async () => {
+  const html = 'https://www.rfc-editor.org/rfc/rfc2606.html';
+  const { tools, requests } = fixture({}, (url) => ({
+    url, raw_content: url === html ? 'Reserved top level domain names for testing purposes. '.repeat(10)
+      : 'Reserved top level domain names and the intended use of .invalid. '.repeat(30),
+  }));
+  for (const full_text of [true, false]) await runWithContextAsync(scope, async () => {
+    const before = requests.length;
+    const [row] = JSON.parse(await tools.tavilyWebExtract.execute({
+      urls:[html], full_text, query:'intended use of reserved invalid top level domain',
+    }));
+    assert.equal(requests.length - before, 2);
+    assert.equal(row.url, html.replace('.html','.txt'));
+    assert.match(row.content, /\.invalid/);
+  });
 });

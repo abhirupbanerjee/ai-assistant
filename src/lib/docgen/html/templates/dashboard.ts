@@ -8,7 +8,7 @@ import { escapeHtml } from '../markdown/escape';
 import { buildVendorScripts } from '../vendor-bundles';
 import { buildDocumentLayout } from '../layout/document-layout';
 import { DOCUMENT_LAYOUT_FLAGS } from '../layout/document-layout-flags';
-import { renderKpiTile, renderFiltersSidebar, renderDataPanel, renderDashboardChartPanel, renderDashboardDiagramPanel, renderInsightsPanel, renderAutoInsights, renderEmptyFiltersRail } from '../renderers/dashboard-renderers';
+import { renderKpiTile, renderFiltersSidebar, renderDataPanel, renderDashboardChartPanel, renderDashboardDiagramPanel, renderInsightsPanel } from '../renderers/dashboard-renderers';
 import { markdownToHtml } from '../markdown/markdown-to-html';
 import { createRenderContext } from '../renderers/segment-renderers';
 
@@ -116,24 +116,16 @@ export function buildDashboardTemplateV2(
     return '';
   }).join('\n');
 
-  // Zone 2 — KPI strip (always renders the container; placeholder if empty)
-  const kpiRowHtml = kpiSegments.length > 0
-    ? `<div class="dash-kpis">${kpiSegments.map((s) => renderKpiTile(s, kpiCounter)).join('\n')}</div>`
-    : `<div class="dash-kpis"><div class="kpi-tile panel dash-empty-tile"><div class="kpi-label">No KPIs</div><div class="kpi-value" style="font-size:1rem;color:#9ca3af;">Configure key metrics to display here.</div></div></div>`;
-
-  // Zone 3 — Left filter rail (always renders; placeholder when no slicers)
-  const filtersHtml = filterSegments.length > 0
-    ? filterSegments.map(renderFiltersSidebar).join('\n')
-    : renderEmptyFiltersRail();
-
-  // Zone 4 — Right rail (always renders): insights panel + optional data table below
-  const insightsHtml = insightsSegments.length > 0
-    ? renderInsightsPanel(insightsSegments[0])
-    : renderAutoInsights(kpiSegments.length, canvasSegments.length);
-  const dataHtml = dataSegments.length > 0
-    ? dataSegments.map(renderDataPanel).join('\n')
+  // Only show panels backed by data. Empty rails crowd the chart on phones.
+  const kpiRowHtml = kpiSegments.length
+    ? `<div class="dash-kpis">${kpiSegments.map(s => renderKpiTile(s, kpiCounter)).join('\n')}</div>`
     : '';
-  const rightRailHtml = `<aside class="dash-data" aria-label="Insights and details">${insightsHtml}${dataHtml}</aside>`;
+  const filtersHtml = filterSegments.map(renderFiltersSidebar).join('\n');
+  const insightsHtml = insightsSegments.length ? renderInsightsPanel(insightsSegments[0]) : '';
+  const dataHtml = dataSegments.map(renderDataPanel).join('\n');
+  const rightRailHtml = insightsHtml || dataHtml
+    ? `<aside class="dash-data" aria-label="Insights and details">${insightsHtml}${dataHtml}</aside>`
+    : '';
 
   // Filter out orphan code-fence content that fell through from failed block parsing.
   // A note segment whose content is *only* code fences (no prose around them) is almost
@@ -146,12 +138,10 @@ export function buildDashboardTemplateV2(
     ? `<div class="panel panel-notes panel-hero"><div class="panel-title">Notes</div><div class="panel-body dash-notes">${meaningfulNoteSegments.map((s) => markdownToHtml(s.content)).join('\n')}</div></div>`
     : '';
 
-  // 6-zone contract: left filter rail (Zone 3) and right rail (Zone 4) ALWAYS render.
-  // Grid layout is therefore fixed at 3 columns: filters | canvas | right-rail.
-  const gridCols = '240px 1fr 300px';
-  const canvasColStart = '2';
-  const canvasColEnd = '3';
-  const dataColStart = '3';
+  const gridCols = [filtersHtml && '240px', 'minmax(0,1fr)', rightRailHtml && '300px'].filter(Boolean).join(' ');
+  const canvasColStart = filtersHtml ? 2 : 1;
+  const canvasColEnd = canvasColStart + 1;
+  const dataColStart = canvasColEnd;
 
   const dashboardCss = `
     body { background: #f3f4f6; }
@@ -172,7 +162,7 @@ export function buildDashboardTemplateV2(
     .dash-logo { height: 32px; width: auto; object-fit: contain; }
     .dash-titlebar-org { font-size: 0.85rem; font-weight: 600; opacity: 0.9; }
     .dash-titlebar-divider { width: 1px; height: 22px; background: rgba(255,255,255,0.25); }
-    .dash-titlebar-title { font-size: 1.05rem; font-weight: 700; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dash-titlebar-title { font-size: 1.05rem; font-weight: 700; margin: 0; white-space: normal; color: white; overflow-wrap:anywhere; }
     .dash-titlebar-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
     .dash-titlebar-search { padding: 6px 14px; border-radius: 18px; border: none; width: 240px; font-size: 0.85rem; outline: none; background: rgba(255,255,255,0.15); color: #fff; }
     .dash-titlebar-search::placeholder { color: rgba(255,255,255,0.7); }
@@ -201,7 +191,7 @@ export function buildDashboardTemplateV2(
     .panel-half    { grid-column: span 6;  grid-row: span 2; min-height: 320px; }
     .panel-third   { grid-column: span 4;  grid-row: span 2; min-height: 320px; }
     .panel-quarter { grid-column: span 3;  grid-row: span 2; min-height: 280px; }
-    .panel-notes   { grid-column: span 12; }
+    .panel-notes   { grid-column: span 12; grid-row: auto; min-height: 0; }
     .dash-notes p { margin: 0 0 8px; }
     .dash-notes ul, .dash-notes ol { margin: 0 0 8px 18px; }
     .dash-filters { grid-column: 1 / 2; grid-row: 1 / span 2; background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 0; position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow-y: auto; }
@@ -278,15 +268,22 @@ export function buildDashboardTemplateV2(
     .kpi-tile:hover .kpi-tooltip-bubble,
     .kpi-tile:focus-within .kpi-tooltip-bubble { display: block; }
     @media (max-width: 1100px) {
-      .dash-shell { grid-template-columns: 1fr; }
+      .dash-shell { grid-template-columns: minmax(0,1fr); }
       .dash-kpis, .dash-canvas, .dash-filters, .dash-data { grid-column: 1 / -1; }
       .dash-filters, .dash-data { grid-row: auto; position: static; max-height: none; }
       .panel-hero, .panel-half, .panel-third, .panel-quarter { grid-column: span 12; }
     }
     @media (max-width: 700px) {
-      .dash-canvas { grid-template-columns: 1fr; }
+      .dash-titlebar { padding:12px; flex-direction: column; gap:8px; align-items:stretch; position:static; }
+      .dash-titlebar-right { flex-wrap:wrap; gap:6px; }
+      .dash-titlebar-left, .dash-titlebar-right, .dash-shell > *, .dash-canvas > * { min-width:0; }
+      .dash-titlebar-right .dash-titlebar-search { flex:1 1 100%; min-width:0; width:100%; }
+      .dash-titlebar-divider { display:none; }
+      .dash-canvas { grid-template-columns:minmax(0,1fr); grid-auto-rows: auto; }
+      .panel-body, .dash-notes { overflow-x:auto; }
+      .dash-footer { flex-wrap:wrap; overflow-wrap:anywhere; }
+      .dash-ai-disclaimer { min-width:0; }
       .panel-hero, .panel-half, .panel-third, .panel-quarter { grid-column: span 1; }
-      .dash-titlebar-search { width: 140px; }
       .dash-titlebar-org { display: none; }
     }
     /* ── AI badge in title bar ── */
@@ -807,9 +804,7 @@ export function buildDashboardTemplateV2(
     ${filtersHtml}
     ${kpiRowHtml}
     <div class="dash-canvas" id="dash-canvas">
-      ${canvasSegments.length > 0
-        ? canvasHtml
-        : '<div class="panel panel-hero"><div class="panel-title"><span>No charts configured</span></div><div class="panel-body" style="display:flex;align-items:center;justify-content:center;color:#9ca3af;font-style:italic;">Add chart blocks to populate this dashboard.</div></div>'}
+      ${canvasHtml}
       ${notesHtml}
     </div>
     ${rightRailHtml}
@@ -819,7 +814,7 @@ export function buildDashboardTemplateV2(
       Generated ${date}${orgName ? ' · ' + escapeHtml(orgName) : ''}${dataSourceLabel ? ' · Data source: ' + escapeHtml(dataSourceLabel) : ''}
     </div>
     <div class="dash-ai-disclaimer">
-      ⚡ AI-generated dashboard — numeric values aggregated server-side from the underlying data source.
+      ⚡ AI-generated dashboard — verify the displayed figures against the source data.
       Visual layout, narrative insights, and chart selection were generated by AI; review before sharing externally.
     </div>
   </footer>

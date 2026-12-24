@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { AVAILABLE_TOOLS } from '../tools';
 import {
   diagramIntent,
   diagramTypes,
@@ -16,6 +17,8 @@ import { DIAGRAM_TEMPLATES, buildGenerationPrompt } from './templates';
 import { validateMermaidSyntax, sanitizeMermaidCode } from './validator';
 import { diagramInstructions } from '../pptxgen/editorial';
 import { outlineGuide } from '../docgen/html/long-form';
+import { detectPageType, resolveDiagramPageType } from '../docgen/html/parsing/page-type';
+import { architectureIntent } from '../pptxgen/architecture';
 import fixtures from '../../../scripts/diagram-workflows.json';
 import type { AgentTask, PlannerResponse } from '@/types/agent';
 
@@ -28,8 +31,8 @@ const noModel = async () => {
   throw Error('Explicit selection must survive without reclassification');
 };
 
-test('the planner, document guides, templates and detector share exactly 19 choices', () => {
-  assert.equal(diagramTypes.length, 19);
+test('the planner, document guides, templates and detector share exactly 21 choices', () => {
+  assert.equal(diagramTypes.length, 21);
   assert.deepEqual(new Set(diagramTypes), new Set(Object.keys(DIAGRAM_TEMPLATES)));
   assert.ok(diagramInstructions.includes(sourceGuide) && outlineGuide.includes(sourceGuide));
   for (const id of diagramTypes) {
@@ -125,4 +128,56 @@ test('no styling inferred from sink or ID. Unsupported syntax is left intact', (
     'A[/Input/] --> B',
   ])
     assert.equal(draw(text), undefined);
+});
+
+test('diagram examples match the axes and preserve the requested document type', () => {
+  assert.match(DIAGRAM_TEMPLATES.quadrant.example, /quadrant-1 Major Projects\s+quadrant-2 Quick Wins/);
+  const sample = '\x60\x60\x60mermaid\narchitecture-beta\nservice report(server)[Website]\n\x60\x60\x60';
+  const brief = 'Make an HTML report containing the diagrams\n' + sample;
+  assert.equal(resolveDiagramPageType('website', brief, sample), 'report');
+  assert.equal(resolveDiagramPageType('book', brief, sample), 'book');
+  assert.equal(resolveDiagramPageType('website', 'Website for a report', sample), 'website');
+  assert.equal(resolveDiagramPageType(undefined, 'Draw a diagram\n' + sample, sample), undefined);
+  assert.equal(resolveDiagramPageType('website', brief, 'Just text'), 'website');
+  assert.equal(
+    detectPageType([{ type: 'mermaid', code: 'gantt', diagramType: 'gantt' }], 'Gantt report'),
+    'report',
+  );
+  assert.deepEqual(architectureIntent('Create example slides\n## 15. Architecture\n' + sample), []);
+  assert.deepEqual(architectureIntent('Include solution architecture\n' + sample), ['solution']);
+});
+
+test('choose by handoff or status and preserve the requested medium', async () => {
+  const profile = (s: string) => selectChatTools(s, allowed, new Set())?.profile;
+  assert.equal(profile('Draw a cross-functional flowchart'), 'diagram');
+  assert.equal(profile('Create a sprint board'), 'diagram');
+  assert.equal(profile('Create a swimlane in PowerPoint'), undefined);
+  assert.equal(profile('Generate a Kanban board in HTML'), undefined);
+  assert.equal(namedDiagram('Swimlane and Kanban'), undefined);
+  assert.equal((await diagramIntent(prompt('Show a right-to-left swim lane'), noModel)).direction, 'RL');
+  assert.equal((await diagramIntent({ ...prompt('Kanban'), direction: 'LR' }, noModel)).direction, undefined);
+  const p = buildGenerationPrompt('swimlane', 'Handoff', 'LR');
+  assert.match(p.system, /swimlane-beta LR/);
+  assert.match(p.user, /swimlane-beta LR/);
+  assert.equal(
+    sanitizeMermaidCode('swimlane TD\n subgraph Sales\n A\n end').split('\n')[0],
+    'swimlane-beta TD',
+  );
+  assert.equal(validateMermaidSyntax('swimlane-beta TD\n A --> B', 'swimlane').valid, false);
+  assert.equal(validateMermaidSyntax('swimlane-beta TD\n subgraph Sales\n A', 'swimlane').valid, false);
+  assert.equal(validateMermaidSyntax('kanban\n a[Open]\n b[Task]', 'kanban').valid, false);
+  assert.equal(validateMermaidSyntax('kanban\n a[Open]\n   a[Conflict]', 'kanban').valid, false);
+});
+
+test('the model sees native PowerPoint choices and both new Mermaid types', () => {
+  const ppt = AVAILABLE_TOOLS.pptx_gen.definition!.function;
+  const diagram = AVAILABLE_TOOLS.diagram_gen.definition!.function;
+  const schema = JSON.stringify(ppt.parameters);
+  assert.match(ppt.description!, /native type swimlane with swimlaneData/);
+  assert.match(ppt.description!, /native type kanban with kanbanData/);
+  assert.match(ppt.description!, /Omit mermaid and mermaidMode/);
+  assert.match(schema, /Native owner lanes and attached connectors/);
+  for (const id of diagramTypes) assert.ok(JSON.stringify(diagram.parameters).includes('"' + id + '"'));
+  assert.match(diagram.description!, /Who does each step/);
+  assert.match(diagram.description!, /status of each task/);
 });

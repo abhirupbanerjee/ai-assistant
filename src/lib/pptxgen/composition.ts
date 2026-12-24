@@ -42,7 +42,9 @@ export function renderFrame(
     if (!str) return;
     const heading=name==='Headline'?s.reviewStyle?.heading:undefined;
     if(heading)pt+=heading.size==='compact'?-3:heading.size==='large'?4:0;
-    const result = fit(str, font, w, h, pt - (compact && pt > min ? 1 : 0), min, bold);
+    // A task and its background move together as one editable PowerPoint shape.
+    const card = s.type === 'kanban' && name?.startsWith('Task ');
+    const result = fit(str, font, card ? w - 0.2 : w, h, pt - (compact && pt > min ? 1 : 0), min, bold);
     if (!result)
       throw Error(
         'Slide ' +
@@ -57,7 +59,8 @@ export function renderFrame(
       w,
       h,
       objectName: name,
-      margin: 0,
+      margin: card ? [7.2, 0, 7.2, 0] : 0,
+      ...(card ? { fill: { color: tint } } : {}),
       fontFace: font,
       fontSize: result.size,
       ...(heading?{align:heading.align}:{}),
@@ -145,32 +148,35 @@ export function renderFrame(
       rule(0.5, 0.56, 9, tint);
       const headline = s.type === 'title';
       const extra = headline ? 0 : headerExtra(s.title, font);
+      const figureTitle = s.type === 'mermaid' && !s.description && !extra;
+      // Reserve more of the slide for the figure when the heading fits one line.
       text(
         s.title,
         0.49,
-        headline ? 0.84 : 0.65,
+        headline ? 0.84 : figureTitle ? 0.59 : 0.65,
         9,
-        headline ? 1.36 : 0.86 + extra,
-        headline ? 34 : 26,
+        headline ? 1.36 : figureTitle ? 0.43 : 0.86 + extra,
+        headline ? 34 : figureTitle ? 21 : 26,
         headline ? 23 : 19,
         ink,
         true,
         'Headline',
       );
       const split = s.layout && s.layout !== 'full' && (image || s.type === 'metric-cards');
-      const top = (s.description && !split ? 2.03 : 1.56) + extra;
+      const top = figureTitle ? 1.08 : (s.description && !split ? 2.03 : 1.56) + extra;
       if (s.description && !headline && !split)
         text(s.description, 0.51, 1.51 + extra, 8.95, 0.47, 14, 12, muted, false, 'Context');
       const available = 5 - top;
       if (s.type === 'mermaid') {
         if (!drawing) throw Error('Missing Mermaid artwork.');
-        const scale = Math.min(9 / drawing.width, available / drawing.height);
+        const room = available + 0.13;
+        const scale = Math.min(9.36 / drawing.width, room / drawing.height);
         const w = drawing.width * scale, h = drawing.height * scale;
         const name = 'Mermaid diagram';
         assets.push({ name, svg: drawing.svg });
         page.addImage({
           data: 'data:image/png;base64,' + drawing.png.toString('base64'),
-          x: (10 - w) / 2, y: top + (available - h) / 2, w, h,
+          x: (10 - w) / 2, y: top + (room - h) / 2, w, h,
           objectName: name, altText: s.title + '. Mermaid source in speaker notes.',
         });
       } else if (image) {

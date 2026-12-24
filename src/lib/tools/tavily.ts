@@ -1,5 +1,5 @@
 import { extractionDefaults, maxExtractionLimit } from './extraction-limits';
-import { webAccess, webUrl } from '../browser/routing';
+import { privateHost, webAccess, webUrl } from '../browser/routing';
 import { getRequestContext } from '../request-context';
 import { preferredHosts, rankSearchResults } from './search-ranking';
 import { getWebSearchConfig } from '../db/compat/tool-config';
@@ -39,6 +39,7 @@ export async function resolveTavilyApiKey(
 // ============ URL Extract Types ============
 
 export interface ExtractResult {
+  recovery?: 'failed' | 'kept_original' | 'full_text';
   url: string;
   success: boolean;
   content?: string;
@@ -83,8 +84,7 @@ export async function isTavilyConfigured(): Promise<boolean> {
 
 function isExtractionUrl(url: string) {
   try {
-    webUrl(url);
-    return true;
+    return !privateHost(webUrl(url).hostname);
   } catch {
     return false;
   }
@@ -1328,7 +1328,7 @@ export const tavilyWebExtract: ToolDefinition = {
     type: 'function',
     function: {
       name: 'web_extract',
-      description: 'Extract the full content of one or more web pages. Use when you need to read a specific article, page, or document at a known URL. Batch up to 5 related URLs per call and reuse previous results. Best for: reading known articles, fetching specific documents, extracting content from URLs found in search results.',
+      description: 'Extract the full content of one or more web pages. Use when you need to read a specific article, page, or document at a known URL. Unless separate calls are requested, batch up to 5 related URLs per call. Reuse saved evidence. Best for: reading known articles, fetching specific documents, extracting content from URLs found in search results.',
       parameters: {
         type: 'object',
         properties: {
@@ -1347,7 +1347,7 @@ export const tavilyWebExtract: ToolDefinition = {
             description: 'Question to prioritize relevant passages. Include when verifying claims.',
           },
           full_text: {
-            type:'boolean', description:'Request the complete text if targeted passages are insufficient.',
+            type:'boolean', description:'Omit for focused queries. Set true to read the complete text without a provider query.',
           },
           format: {
             type: 'string',
@@ -1380,12 +1380,13 @@ export const tavilyWebExtract: ToolDefinition = {
     const urls = Array.isArray(args.urls) ? [...new Set(args.urls)] : [];
     if (!urls.length || urls.length > 5)
       return JSON.stringify({ error: 'Provide 1 to 5 distinct URLs per extraction.', errorCode: 'INVALID_INPUT' });
-    if (!urls.some(isExtractionUrl))
+    if (!urls.every(isExtractionUrl))
       return JSON.stringify({ error: 'Provide a valid URL to extract.', errorCode: 'INVALID_INPUT' });
     const { enabled, config } = await getWebSearchConfig();
     if (!enabled)
       return JSON.stringify({ error: 'Public extraction unavailable.', errorCode: 'SEARCH_DISABLED' });
-    const query = args.full_text ? undefined : args.query;
+    const focus = typeof args.query === 'string' ? args.query.trim() : '';
+    const query = args.full_text ? undefined : focus || undefined;
     const options = {
       extractDepth: args.extract_depth ?? (turn && query ? ('basic' as const) : undefined),
       format: args.format,
@@ -1393,9 +1394,24 @@ export const tavilyWebExtract: ToolDefinition = {
       chunksPerSource: turn && query ? 3 : undefined,
       timeoutMs: turn ? (args.full_text ? 18000 : 9500) : undefined,
     };
-    const run = async () => JSON.stringify(await extractWebContent(urls, options, config));
-    if (!turn) return run();
-    const key = searchKey(ctx, { urls: [...urls].sort(), options }, [], {});
+    const primary = (targets: string[]) => extractWebContent(targets, options, config);
+    if (!turn) return JSON.stringify(await primary(urls));
+    const fullOptions = { extractDepth: options.extractDepth, format: options.format, timeoutMs: 18000 };
+    const key = searchKey(ctx, { urls: [...urls].sort(), options, focus }, [], {});
+    const run = async () => {
+      const message = ctx.userMessage ?? '';
+      if (/\b(?:do not|don['’]t|never|no|without)\s+(?:retry(?:ing)?|retries|full[- ]text)\b/i.test(message))
+        return JSON.stringify(await primary(urls));
+      const exactOnly = /\b(?:no (?:other|alternate|alternative)|(?:do not|don['’]t|never) (?:use (?:other|alternate|alternative)|substitute)|only (?:these|the (?:given|listed|supplied|provided|exact))) (?:sources?|urls?|links?)\b/i.test(message);
+      const scope = searchKey(ctx, fullOptions, [], [ctx.agentPath, ctx.threadId, ctx.researchBatch?.id, exactOnly]);
+      const rows = await turn.recovery.run(scope, urls, focus, primary, async targets => {
+        if (!webAccess(getRequestContext()).search) return [];
+        const current = await getWebSearchConfig();
+        if (!current.enabled) return [];
+        return extractWebContent(targets, fullOptions, current.config);
+      }, () => turn.reserveRecovery(), exactOnly, !query);
+      return JSON.stringify(rows);
+    };
     return turn.extract('extract:' + key, run, config);
   },
 };

@@ -107,7 +107,7 @@ export async function generateHtmlFromSource(options: HtmlSourceOptions): Promis
   <style>${css}</style>
 </head>
 <body>
-  <header class="site-header">
+  ${orgName || logoHtml || toc.length || sanitizedHtml.length > 4000 ? `<header class="site-header">
     <div class="header-left">
       ${logoHtml}
       ${orgName ? `<span class="header-org">${escapeHtml(orgName)}</span>` : ''}
@@ -116,18 +116,14 @@ export async function generateHtmlFromSource(options: HtmlSourceOptions): Promis
     <div class="header-right">
       <input type="search" class="search-bar" placeholder="Search..." oninput="searchDocs(this.value)" aria-label="Search documentation">
     </div>
-  </header>
+  </header>` : ''}
   <div class="layout">
     ${tocHtml}
     <main class="main-content" role="main">
       <h1>${escapeHtml(title)}</h1>
       ${sanitizedHtml}
-      <p style="margin-top:32px;font-size:0.8rem;color:#9ca3af">Converted ${date}${orgName ? ' · ' + escapeHtml(orgName) : ''}</p>
     </main>
   </div>
-  <footer class="site-footer">
-    ${orgName ? escapeHtml(orgName) + ' · ' : ''}${escapeHtml(title)} · Converted ${date}
-  </footer>
   <script>${js}</script>
 </body>
 </html>`;

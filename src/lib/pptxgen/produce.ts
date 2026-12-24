@@ -41,6 +41,7 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
     const { hints } = prepared;
     let result: Candidate;
     let reflowed = false;
+    const rerouted = new Set<number>();
     let plan: Candidate['plan'] | undefined = prepared.plan;
     for (;;) {
       try {
@@ -55,6 +56,28 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
         options.signal?.throwIfAborted();
         const targets = layoutTargets(error);
         if (!capabilities.repair || !targets.length) throw error;
+        if (error instanceof SlideProblem && error.field === 'geometry') {
+          const slides = prepared.story.slides.slice();
+          let changed = false;
+          for (const n of targets) {
+            const slide = slides[n-1];
+            if (!slide || rerouted.has(n)) continue;
+            const graph = slide.exhibit?.blocks.flatMap((b,i) => b.kind === 'graph' && b.nodes.length >= 4 ? [i] : []);
+            if (graph?.length) {
+              slides[n-1] = { ...slide, reviewStyle: { ...slide.reviewStyle, foldGraph: graph } };
+            } else if (slide.processData && !slide.processData.orientation) {
+              slides[n-1] = { ...slide, processData: { ...slide.processData, orientation: 'vertical' } };
+            } else continue;
+            rerouted.add(n);
+            changed = true;
+            prepared.repairs.push('Slide ' + n + ' · Rerouted diagram after rendered geometry check.');
+          }
+          if (changed) {
+            prepared.story = {...prepared.story, slides};
+            plan = undefined;
+            continue;
+          }
+        }
         const recovered = !reflowed && recoverLayout(prepared.story, targets, prepared.repairs);
         if (recovered) {
           prepared.story = recovered;

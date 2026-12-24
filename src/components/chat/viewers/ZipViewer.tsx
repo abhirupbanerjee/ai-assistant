@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { FileArchive, FileText } from 'lucide-react';
 import type { ArtifactCanvasItem } from '@/types';
 
@@ -8,7 +9,19 @@ interface ZipViewerProps {
 }
 
 export default function ZipViewer({ artifact }: ZipViewerProps) {
-  const entries = artifact.zipEntries || [];
+  const [listing, setListing] = useState<{url:string; files:ArtifactCanvasItem['zipEntries']}>();
+  const url = artifact.downloadUrl;
+  const current = listing?.url === url ? listing : undefined;
+  const entries = artifact.zipEntries ?? current?.files;
+  useEffect(() => {
+    if (artifact.zipEntries || !/^\/api\/documents\/\d+\/download$/.test(url)) return;
+    const controller = new AbortController();
+    fetch(url + '?entries=1', {signal:controller.signal})
+      .then(res => res.ok ? res.json() : null)
+      .then(data => setListing({url,files:data?.entries}))
+      .catch(() => { if (!controller.signal.aborted) setListing({url,files:undefined}); });
+    return () => controller.abort();
+  }, [url, artifact.zipEntries]);
 
   return (
     <div className="w-full h-full overflow-auto bg-white p-4">
@@ -18,7 +31,7 @@ export default function ZipViewer({ artifact }: ZipViewerProps) {
         </div>
         <div>
           <h4 className="text-sm font-medium text-gray-900">{artifact.title}</h4>
-          <p className="text-xs text-gray-500">{entries.length} file{entries.length === 1 ? '' : 's'}</p>
+          <p className="text-xs text-gray-500">{entries ? entries.length + (entries.length === 1 ? ' file' : ' files') : 'ZIP archive'}</p>
         </div>
         <a
           href={artifact.downloadUrl}
@@ -29,7 +42,7 @@ export default function ZipViewer({ artifact }: ZipViewerProps) {
         </a>
       </div>
 
-      {entries.length > 0 ? (
+      {entries?.length ? (
         <ul className="border rounded-lg divide-y">
           {entries.map((entry, idx) => (
             <li key={idx} className="flex items-center gap-2 px-3 py-2">
@@ -42,7 +55,7 @@ export default function ZipViewer({ artifact }: ZipViewerProps) {
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-gray-500">Archive contents not available.</p>
+        <p className="text-sm text-gray-500">{entries ? 'This archive is empty.' : current || !url.startsWith('/api/documents/') ? 'Archive listing unavailable.' : 'Reading archive…'}</p>
       )}
     </div>
   );

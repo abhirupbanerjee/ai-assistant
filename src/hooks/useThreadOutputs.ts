@@ -13,7 +13,7 @@ interface ThreadOutputsData {
  * Fetches thread outputs from the durable thread_outputs table.
  * These survive summarization and provide expiration metadata.
  */
-export function useThreadOutputs(threadId: string | null): ThreadOutputsData {
+export function useThreadOutputs(threadId: string | null, completed?: number): ThreadOutputsData {
   const [outputs, setOutputs] = useState<ThreadOutputItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,8 +27,7 @@ export function useThreadOutputs(threadId: string | null): ThreadOutputsData {
       return;
     }
 
-    // Skip if same thread
-    if (lastThreadId.current === threadId) return;
+    if (lastThreadId.current !== threadId) setOutputs([]);
     lastThreadId.current = threadId;
 
     let cancelled = false;
@@ -61,7 +60,7 @@ export function useThreadOutputs(threadId: string | null): ThreadOutputsData {
     return () => {
       cancelled = true;
     };
-  }, [threadId]);
+  }, [threadId, completed]);
 
   return { outputs, loading, error };
 }

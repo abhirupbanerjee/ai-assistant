@@ -439,7 +439,7 @@ test('optional GPT6 off effort is not stripped by a Chat parameter retry', async
 test('shared compatible stream never parameter-retries after hidden tool output', async () => {
   let calls = 0;
   const failure = Object.assign(new Error('400 reasoning_effort is unsupported'), { status: 400 });
-  const api = loadFunctions('./openai.ts', ['streamOneCompletion', 'streamOneCompletionWithThinkingRetry'], {
+  const api = loadFunctions('./openai.ts', ['generationSignal', 'streamOneCompletion', 'streamOneCompletionWithThinkingRetry'], {
     ...base, logger: { warn: noop }, FIRST_CHUNK_TIMEOUT_MS: 1000, FIRST_CHUNK_TIMEOUT_OLLAMA_MS: 1000,
     getStreamingConfigMs: async () => ({ TOOL_TIMEOUT_MS: 1000 }), isThinkTagModel: () => false,
   }) as { streamOneCompletionWithThinkingRetry: (...args: unknown[]) => Promise<unknown> };
@@ -471,7 +471,7 @@ test('Fireworks aliases and transport IDs use the same direct endpoint', () => {
 });
 
 test('compatible tool stream validates fragments before execution and replay', async () => {
-  const api = loadFunctions('./openai.ts', ['streamOneCompletion', 'streamOneCompletionWithThinkingRetry'], {
+  const api = loadFunctions('./openai.ts', ['generationSignal', 'streamOneCompletion', 'streamOneCompletionWithThinkingRetry'], {
     ...base, logger: { warn: noop }, FIRST_CHUNK_TIMEOUT_MS: 1000, FIRST_CHUNK_TIMEOUT_OLLAMA_MS: 1000,
     getStreamingConfigMs: async () => ({ TOOL_TIMEOUT_MS: 1000 }), isThinkTagModel: () => false,
     recordProjectUsage: noop,

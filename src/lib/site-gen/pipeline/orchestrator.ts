@@ -10,6 +10,7 @@
  * 6. Package into downloadable zip
  */
 
+import { escapeHtml } from '../../docgen/html/markdown/escape';
 import { writeFileSync, mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -29,6 +30,7 @@ export interface PipelineInput {
   explicitTheme?: ThemeId;
   explicitPages?: string[];
   siteName?: string;
+  pageContent?: {title: string; paragraphs: string[]}[];
   config: SiteGenConfig;
 }
 
@@ -61,11 +63,12 @@ function planPages(
 ): PlannedPage[] {
   if (explicitPages?.length) {
     return explicitPages.slice(0, maxPages).map((pt, i) => {
-      const pageType = pt as PageTypeId;
+      const pageType = pt.toLowerCase().trim().replace(/\.html$/, '').replace(/\s+/g,'-') as PageTypeId;
+      if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(pageType)) throw Error('Invalid page name');
       const status = getAvailability(themeId, pageType);
       return {
         pageType,
-        title: pageType.charAt(0).toUpperCase() + pageType.slice(1).replace(/-/g, ' '),
+        title: pageType === 'faq' ? 'FAQ' : pageType.charAt(0).toUpperCase() + pageType.slice(1).replace(/-/g, ' '),
         slug: i === 0 ? 'index' : pageType,
         hasTemplate: status === 'full' || status === 'partial',
       };
@@ -157,6 +160,18 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
 
   // 3. Determine site name
   const resolvedSiteName = siteName || deriveSiteName(requirement);
+  const copy = input.pageContent;
+  if (copy?.length && !explicitPages?.length) {
+    plannedPages.splice(0, plannedPages.length, ...copy.slice(0,config.maxPagesPerSite).map((_,i) => ({
+      pageType: 'detail' as const, title: 'Page ' + (i+1), slug: i ? 'page-'+(i+1) : 'index', hasTemplate: false,
+    })));
+  }
+  if (!plannedPages.length || new Set(plannedPages.map(p => p.slug)).size !== plannedPages.length)
+    throw Error('Each page needs a unique name.');
+  if (copy?.length && copy.length !== plannedPages.length) throw Error('Supply content for each requested page.');
+  plannedPages.forEach((page,i) => {
+    if (copy?.[i]?.title?.trim()) page.title = copy[i].title.trim();
+  });
 
   // 4. Generate each page
   const outputDir = join(tmpdir(), `site-gen-${randomUUID()}`);
@@ -165,7 +180,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
 
   const pages: PageInfo[] = plannedPages.map(p => ({
     slug: p.slug,
-    title: p.title,
+    title: escapeHtml(p.title),
     isActive: false,
   }));
 
@@ -177,21 +192,25 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutput>
 
     let pageContent: string;
 
-    if (planned.hasTemplate && templateExists(planned.pageType)) {
+    if (copy?.length || ['home','faq','index'].includes(planned.pageType) ||
+        (explicitPages?.length && planned.pageType === 'landing' && /\d/.test(requirement))) {
+      pageContent = renderBriefPage(planned, requirement, copy?.[i]?.paragraphs);
+    } else if (planned.hasTemplate && templateExists(planned.pageType)) {
       // Use pre-built template
       const template = loadTemplate(planned.pageType);
       pageContent = renderTemplate(template, data);
     } else {
-      // LLM fallback — generate minimal placeholder
+      // No template exists. Use only the supplied brief.
       fallbackCount++;
-      pageContent = generateFallbackHtml(planned.pageType, themeId, data);
+      pageContent = renderBriefPage(planned, requirement);
     }
 
     // Wrap in full HTML document
-    const fullHtml = wrapPage(pageContent, planned.title, {
+    const fullHtml = wrapPage(pageContent, escapeHtml(planned.title), {
       themeId,
       themeName: themeId.charAt(0).toUpperCase() + themeId.slice(1),
-      siteName: resolvedSiteName,
+      siteName: escapeHtml(resolvedSiteName),
+      localFontsOnly: true,
       pages,
     }, i);
 
@@ -239,35 +258,23 @@ function copyThemeCss(themeId: ThemeId, cssDir: string): void {
   }
 }
 
-/**
- * Generate minimal fallback HTML when no template is available.
- * Full LLM-based fallback will be implemented in Phase 6.
- */
-function generateFallbackHtml(
-  pageType: PageTypeId,
-  _themeId: ThemeId,
-  data: Record<string, unknown>
-): string {
-  const title = (data.page_title as string) || pageType;
-
-  return `
-<section class="page-section" style="padding: var(--spacing-section) var(--spacing-md);">
-  <div class="container" style="max-width: var(--content-width); margin: 0 auto;">
-    <h1 style="font-family: var(--font-heading); font-size: var(--font-size-h1); color: var(--color-text); margin-bottom: var(--spacing-md);">
-      ${title}
-    </h1>
-    <div style="
-      background: var(--color-surface);
-      border: 1px solid var(--color-border);
-      border-radius: var(--border-radius);
-      padding: var(--spacing-lg);
-      text-align: center;
-    ">
-      <p style="font-family: var(--font-body); color: var(--color-text-muted);">
-        This ${pageType.replace(/-/g, ' ')} page is generated as a placeholder.
-        Full template support is coming in a future update.
-      </p>
-    </div>
-  </div>
-</section>`;
+// Older saved tool calls may have only a brief. Keep factual sentences,
+// never template demo data, executable markup or page-building instructions.
+function renderBriefPage(page: PlannedPage, brief: string, paragraphs?: string[]): string {
+  const lines = (paragraphs ?? brief.split(/\n+|(?<=[.!?])\s+/)
+    .filter(line => !/^(?:please\s+)?(?:create|make|build|generate|use |include |only |do not|no |add |return |provide |write |PILOT-)/i.test(line.trim())))
+    .map(s => s.trim()).filter(Boolean);
+  if (!lines.length || lines.some(line => /lorem ipsum|generated as a placeholder|full template support is coming/i.test(line)))
+    throw Error('Supply final page copy for ' + page.title + ' before exporting.');
+  const content = lines.map((line,i) => {
+    if (page.pageType !== 'faq') return '<p>' + escapeHtml(line) + '</p>';
+    const question = line.indexOf('?');
+    const label = question > 0 ? line.slice(0,question+1)
+      : /\d/.test(line) ? 'What figures are available?' : i ? 'How does it work?' : 'What is this about?';
+    const answer = question > 0 ? line.slice(question+1).trim() : line;
+    if (!answer) throw Error('Supply the FAQ answer before exporting.');
+    return '<details open><summary><strong>' + escapeHtml(label) + '</strong></summary><p>' + escapeHtml(answer) + '</p></details>';
+  }).join('\n');
+  return '<section style="max-width:48rem;margin:3rem auto;padding:1.5rem;line-height:1.65;overflow-wrap:anywhere"><h1>' +
+    escapeHtml(page.title) + '</h1>' + content + '</section>';
 }

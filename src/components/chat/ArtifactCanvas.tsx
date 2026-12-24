@@ -334,7 +334,8 @@ function ArtifactCanvasContent({
         <>
           <CanvasToolbar
             title={artifact.title}
-            downloadUrl={artifact.downloadUrl || undefined}
+            downloadUrl={artifact.artifactType === 'html' && /^\/api\/documents\/\d+\/download$/.test(artifact.downloadUrl)
+              ? artifact.downloadUrl + '?attachment=1' : artifact.downloadUrl || undefined}
             onClose={onClose}
             artifact={artifact}
             hasPrev={hasPrev}

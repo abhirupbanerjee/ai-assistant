@@ -487,7 +487,7 @@ export async function getToolDefinitions(
         const last = tools[tools.length - 1];
         tools[tools.length - 1] = { ...last, function: { ...last.function,
           description: budgetInstructions(presentation?.config.maxSlides) + '\n' +
-            (descriptionOverride && !descriptionOverride.includes(sourceGuide) ? diagramInstructions + '\n' : '') +
+            (descriptionOverride && !descriptionOverride.includes(diagramInstructions) ? diagramInstructions + '\n' : '') +
             (last.function.description ?? ''),
         } };
       }

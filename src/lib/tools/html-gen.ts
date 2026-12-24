@@ -32,6 +32,7 @@ import {
   generateDocumentFilename,
   mergeBrandingConfigs,
 } from '../docgen/branding';
+import { resolveDiagramPageType } from '../docgen/html/parsing/page-type';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -85,7 +86,7 @@ const DEFAULT_HTML_PROMPT_LINES = [
   '  Zone 5 (charts): emit 1–6 ```chart blocks. Each chart MUST include a "description" field (≤ 12 words) explaining what the chart shows. Standard chart fields: {"title":"...","description":"...","data":[...],"x_field":"...","y_fields":["..."],"recommended_chart":"bar"}.',
   '  DATA RULES (critical): If the user references a configured data source, call data_source first to compute aggregates, then build chart blocks from those aggregates. If the user uploaded a file or pasted raw tables, call aggregate_data first. NEVER compute aggregates yourself when these tools are available. Hard caps: max 6 KPIs, max 6 charts, max 4 filter slicers — the renderer will truncate beyond these.',
   '- book: Create a structured HTML ebook with a cover page and numbered chapters. You MUST emit a single ```book fenced block containing valid JSON (schema below). The cover page is auto-generated from frontMatter. Each chapter has a title and sections with headings and markdown content.',
-  '- report: Create a formal HTML report with a cover page, executive summary, and typed sections. You MUST emit a single ```report fenced block containing valid JSON (schema below). Section types control visual treatment: findings (blue), recommendations (green), analysis (purple), methodology (gray), background (amber).',
+  '- report: For diagram reports use page_type report with Markdown headings and fenced mermaid blocks. For other reports follow these rules. Create a formal HTML report with a cover page, executive summary, and typed sections. You MUST emit a single ```report fenced block containing valid JSON (schema below). Section types control visual treatment: findings (blue), recommendations (green), analysis (purple), methodology (gray), background (amber).',
   '- website: Create a comprehensive front-end webpage mockup with header, hero, sections, and footer. Keep backend/API routes as stubs only.',
   '- playbook: Create an interactive government/organizational HTML playbook page. IMPORTANT heading contract: the tool title parameter is the page title; do not repeat the page title as content. In the content argument, use markdown heading syntax only for playbook structure: ## for each category/part/card, ### for each question/step/topic/accordion row inside a card, and #### only for lower-level details inside a topic. Do not use raw <h2>, <h3>, or <h4> HTML tags for playbook structure. Never put all content under a single ## Overview unless the user explicitly asks for a one-card overview. Avoid hard-coding phases or predefined sections unless the source content or user request explicitly includes them. Derive accent colors from branding.primaryColor or country/organization identity. Search bar in hero is mandatory.',
   '- roadmap: Create a Sun Ray Diagram — a visual strategic roadmap showing progression from Current State to Future State. You MUST emit a single ```roadmap fenced block containing valid JSON (schema below). Concentric arc bands (inner=current, outer=future) are divided by diagonal ray lines into segments representing strategic pillars.',
@@ -429,7 +430,7 @@ export const htmlGenTool: ToolDefinition = {
         '- auto: use only when user does not explicitly choose a format; otherwise use an explicit page_type.',
         '- dashboard: Power BI-style page with 6 fixed zones: header, KPI strip, left filters, right insights/details, center charts, and footer. Use 4–6 ```kpi blocks, at most one ```filters block with ≤4 slicers, one optional ```insights block, optional ```data block, and 1–6 ```chart blocks. Each chart MUST include a short "description" field. If the user references a configured data source, call data_source first; if they uploaded or pasted raw tables, call aggregate_data first. Never compute aggregates yourself when those tools are available.',
         '- book: Structured HTML ebook with cover page and numbered chapters. MUST use a ```book JSON block with frontMatter and chapters array. Each chapter has sections with heading and markdown content.',
-        '- report: Formal HTML report with cover page, executive summary, and typed sections. MUST use a ```report JSON block with metadata, executiveSummary, sections (with type: findings|recommendations|analysis|methodology|background), and optional appendices.',
+        '- report: For diagram reports use page_type report with Markdown headings and fenced mermaid blocks. For other reports follow these rules. Formal HTML report with cover page, executive summary, and typed sections. MUST use a ```report JSON block with metadata, executiveSummary, sections (with type: findings|recommendations|analysis|methodology|background), and optional appendices.',
         '- website: comprehensive frontend webpage mockup (header, hero, sections, footer), backend APIs as stubs only.',
         '- playbook: interactive government/organizational HTML playbook with sticky top bar, hero search bar, accordion section cards from ## headings, topic rows from ### headings. The title argument is the page title; do not duplicate it in content.',
         '- roadmap: Sun Ray Diagram — visual strategic roadmap showing Current State → Future State. MUST use a ```roadmap JSON block with topic, bands (concentric layers), and rays (strategic pillars). Hover over segments for details, click to expand cards.',
@@ -613,8 +614,11 @@ export const htmlGenTool: ToolDefinition = {
       }
 
       // Determine page type
+      await context.generation?.check();
       const requestedPageType = args.page_type || htmlGenConfig.defaultPageType;
-      const explicitPageType = mapPageType(requestedPageType);
+      const explicitPageType = resolveDiagramPageType(
+        mapPageType(requestedPageType), context.userMessage?.trim() || args.title, args.content,
+      );
 
       // Generate HTML
       const {reviewDocument}=await import('../artifact-review/documents');
@@ -630,9 +634,11 @@ export const htmlGenTool: ToolDefinition = {
             day: 'numeric',
           }),
         },
+        dashboardRequest: context.userMessage,
         pageType: explicitPageType,
       }, !!context.htmlWriter));
 
+      await context.generation?.check();
       // Check file size limit
       const fileSizeMB = htmlResult.buffer.length / (1024 * 1024);
       if (fileSizeMB > htmlGenConfig.maxDocumentSizeMB) {

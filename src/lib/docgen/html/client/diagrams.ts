@@ -1,3 +1,4 @@
+import { boardScript } from './board';
 import { drawingScript } from '../../../diagram-gen/drawing';
 import { mermaidInitConfigJson } from '../../../diagram-gen/mermaid-config';
 
@@ -7,6 +8,7 @@ export function diagramViewerScript() {
   return String.raw`
 (() => {
   const prepare = ${drawingScript()};
+  const enableBoard = ${boardScript()};
   const engine = window.mermaid;
   if (engine) engine.initialize(${mermaidInitConfigJson()});
   let serial = 0;
@@ -52,7 +54,8 @@ export function diagramViewerScript() {
     const initial = box.querySelector('svg');
     if (!initial || !initial.viewBox.baseVal.width || box.dataset.ready) return;
     box.dataset.ready = '1';
-    const source = box.nextElementSibling?.querySelector('pre')?.textContent || '';
+    const disclosure = box.nextElementSibling?.querySelector('pre');
+    const source = disclosure?.textContent || '';
     const fixed = /^\s*%%\s+layout\s+(fixed|original)\s*$/im.test(source);
     const adaptive = initial.hasAttribute('data-workflow') && /^(?:flowchart|graph)\s+(?:TD|TB)\b/i.test(source);
     let layoutWidth = 0, layout = initial, original, requesting = false;
@@ -106,10 +109,15 @@ export function diagramViewerScript() {
       const next = (narrow && !keep && alternate) || (keep && original) || layout;
       if (svg !== next) { svg = next; box.replaceChildren(svg); }
       const view = svg.viewBox.baseVal;
-      const fit = Math.min(width / view.width, parseFloat(getComputedStyle(box).maxHeight) / view.height, 1);
-      if (mode === 'read') scale = Math.max(.875, Math.min(1,width / view.width));
+      const heightLimit = parseFloat(getComputedStyle(box).maxHeight) || Math.min(innerHeight * .68,650);
+      const fit = Math.min(width / view.width, heightLimit / view.height, 1);
+      if (mode === 'read') scale = width < 600 ? 1 : Math.max(.875, Math.min(1,width / view.width));
+      const tall = mode === 'read' && width < 600 && !box.closest('dialog');
+      box.style.maxHeight = tall ? 'none' : '';
       if (mode === 'fit') scale = fit;
       if (mode === 'large') scale = Math.max(1, width * 1.35 / view.width);
+      status.textContent = view.width * scale > width + 1
+        ? 'Scroll sideways to see the whole diagram or choose Fit.' : '';
       svg.style.cssText = 'display:block;max-width:none;margin:auto;width:' + (view.width*scale) + 'px;height:' + (view.height*scale) + 'px';
       fitButton.textContent = scale > fit + .00001 ? 'Fit' : 'Enlarge';
       fitButton.setAttribute('aria-label',fitButton.textContent + ' diagram');
@@ -158,6 +166,14 @@ export function diagramViewerScript() {
     }));
     const direction = toggle('Original','Switch flow direction',()=>{ keep=!keep; more.open=false; summary.focus(); setMode('read'); });
     menu.append(direction);
+    if (engine && disclosure && /^kanban\b/.test(source)) {
+      enableBoard(frame,disclosure,async code=>{
+        const next=await draw(code,box.clientWidth);
+        if(!next?.viewBox?.baseVal?.width) throw Error('Missing board');
+        layout=next;
+        resize();
+      });
+    }
     new ResizeObserver(resize).observe(box);
     resize();
     let drag;

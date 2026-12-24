@@ -25,7 +25,9 @@ export type MermaidDiagramType =
   | 'block'
   | 'quadrant'
   | 'architecture'
-  | 'gitGraph';
+  | 'gitGraph'
+  | 'swimlane'
+  | 'kanban';
 
 export type FlowDirection = 'TD' | 'LR' | 'BT' | 'RL';
 
@@ -36,7 +38,7 @@ export interface DiagramGenToolArgs {
   diagram_type: MermaidDiagramType;
   /** Description of what the diagram should show */
   description: string;
-  /** Direction for flowcharts (default: TD) */
+  /** Direction for flowcharts and swimlanes (default: TD) */
   direction?: FlowDirection;
   /** Title for the diagram (optional) */
   title?: string;

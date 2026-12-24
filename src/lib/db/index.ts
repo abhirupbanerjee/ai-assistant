@@ -102,8 +102,9 @@ function initializeSchema(database: Database.Database): void {
 
   let schema: string | null = null;
   for (const schemaPath of possiblePaths) {
-    if (fs.existsSync(schemaPath)) {
-      schema = fs.readFileSync(schemaPath, 'utf-8');
+    // The canonical SQL file is explicitly included by next.config.ts.
+    if (fs.existsSync(/* turbopackIgnore: true */ schemaPath)) {
+      schema = fs.readFileSync(/* turbopackIgnore: true */ schemaPath, 'utf-8');
       break;
     }
   }

@@ -4,6 +4,8 @@ import { sanitizeMermaidCode } from './sanitize';
 export function diagramTitle(code: string) {
   const title = code.match(/^\s*title\s+(.+)$/im)?.[1].trim();
   const names: Record<string, string> = {
+    swimlane: 'Swimlane',
+    kanban: 'Kanban board',
     graph: 'Flowchart',
     flowchart: 'Flowchart',
     sequencediagram: 'Sequence diagram',

@@ -73,6 +73,16 @@ export const diagrams = {
     'Git branches, merges and commit history',
     ['git graph', 'git branching', 'git diagram'],
   ],
+  swimlane: [
+    'swimlane-beta',
+    'Who does each step? Show handoffs, approvals and rework across owners. Use one subgraph per owner, assign every step once and link the steps',
+    ['swimlane', 'swim lane', 'cross functional flowchart', 'cross functional workflow', 'handoff diagram'],
+  ],
+  kanban: [
+    'kanban',
+    'What is the status of each task? Group independent cards by work state, with supplied assignees and priorities. Use status[Column] and indent each unique task[Card] below its status',
+    ['kanban board', 'sprint board', 'task board', 'work status board'],
+  ],
 } as const satisfies Record<MermaidDiagramType, readonly [string, string, readonly string[]]>;
 
 export const diagramTypes = Object.keys(diagrams) as MermaidDiagramType[];
@@ -87,6 +97,7 @@ const headers = new Map<string, MermaidDiagramType>(
   diagramTypes.map((t) => [diagrams[t][0].toLowerCase(), t]),
 );
 for (const [key, type] of Object.entries({
+  swimlane: 'swimlane',
   graph: 'flowchart',
   statediagram: 'stateDiagram',
   quadrant: 'quadrant',
@@ -115,6 +126,8 @@ export function namedDiagram(text: string) {
     .replace(/[.?!]$/, '');
   if (isDiagramType(exact)) return exact;
   const matches = new Set(aliases.filter((a) => a.match.test(text)).map((a) => a.type));
+  if (matches.has('swimlane') && /\b(?:cross[ -]functional|swim[ -]?lane) flowchart\b/i.test(text) &&
+      !/\b(?:and|plus|or) (?:an? )?flowchart\b/i.test(text)) matches.delete('flowchart');
   return matches.size === 1 ? [...matches][0] : undefined;
 }
 export function technicalDiagram(text: string) {
@@ -158,6 +171,6 @@ export async function diagramIntent(
     type = id;
   }
   const direction =
-    type === 'flowchart' ? (directions.find((d) => d === task.direction) ?? flowDirection(text)) : undefined;
+    type === 'flowchart' || type === 'swimlane' ? (directions.find((d) => d === task.direction) ?? flowDirection(text)) : undefined;
   return { diagram_type: type, direction, askedModel };
 }

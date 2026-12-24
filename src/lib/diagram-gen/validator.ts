@@ -76,30 +76,44 @@ export function validateMermaidSyntax(
     }
   }
 
+  if (expectedType === 'kanban') {
+    const rows = cleanCode.split('\n').slice(1).filter(l=>l.trim() && !l.trimStart().startsWith('%%'));
+    const indent = (s:string) => s.length - s.trimStart().length;
+    const base = rows.length ? indent(rows[0]) : 0;
+    const cards = rows.filter(l=>indent(l)>base);
+    if (rows.some(l=>indent(l)<base) || !cards.length)
+      errors.push('Indent task cards beneath their status columns.');
+    if (cards.length > COMPLEXITY_LIMITS.kanban.maxNodes)
+      errors.push('Split Kanban boards larger than 24 cards.');
+    const ids = rows.map(l=>l.match(/^\s*([\w-]+)\[/)?.[1]).filter(Boolean);
+    if (new Set(ids).size !== ids.length) errors.push('Each Kanban column and card needs a unique ID.');
+  }
+
   // Flowchart-specific validation
-  if (expectedType === 'flowchart') {
-    if (!cleanCode.match(/flowchart\s+(TD|TB|LR|RL|BT)/i)) {
+  if (expectedType === 'flowchart' || expectedType === 'swimlane') {
+    if (expectedType === 'flowchart' && !cleanCode.match(/flowchart\s+(TD|TB|LR|RL|BT)/i)) {
       suggestions.push('Flowchart should specify direction: flowchart TD, LR, BT, or RL');
     }
     // Count distinct references, including bare IDs in chains and fan-out.
     const ids = new Set<string>();
     const statements = cleanCode.replace(/"[^"\n]*"|\|[^|\n]*\||\[[^\]\n]*\]|\{[^}\n]*\}|\([^\)\n]*\)/g, ' ');
     for (const line of statements.split(/[;\n]/)) {
-      if (/^\s*(?:flowchart|graph|subgraph|direction|classDef|class|style|linkStyle|end|click|%%)\b/i.test(line)) continue;
+      if (/^\s*(?:flowchart|swimlane|graph|subgraph|direction|classDef|class|style|linkStyle|end|click|%%)\b/i.test(line)) continue;
       const edges = line.replace(/--\s+.+?\s+-->/g, '-->');
       for (const part of edges.split(/(?:<?[-=.]{2,}[>ox]?|&)/)) {
         const id = part.trim().match(/^[\w\u0080-\uffff]+(?:-[\w\u0080-\uffff]+)*/)?.[0];
         if (id) ids.add(id);
       }
     }
-    const limit = COMPLEXITY_LIMITS.flowchart.maxNodes;
-    if (ids.size > limit) errors.push(`Flowchart has ${ids.size} nodes — maximum is ${limit}. Split the flow into smaller diagrams.`);
+    const limit = COMPLEXITY_LIMITS[expectedType].maxNodes;
+    if (ids.size > limit) errors.push(`${expectedType === 'swimlane' ? 'Swimlane' : 'Flowchart'} has ${ids.size} nodes — maximum is ${limit}. Split the flow into smaller diagrams.`);
     // Subgraph/end balance: every `subgraph` keyword must be closed by a
     // standalone `end` keyword. An imbalance is a HARD error — mermaid throws
     // "Expecting 'SEMI'/'NEWLINE'/'EOF'... got 'X'" when a subgraph is left
     // open (the most common symptom of LLM output truncation mid-subgraph).
     const subgraphCount = (cleanCode.match(/^\s*subgraph\b/gim) || []).length;
     const endCount = (cleanCode.match(/^\s*end\s*$/gim) || []).length;
+    if (expectedType === 'swimlane' && !subgraphCount) errors.push('Declare owner lanes with subgraph and end.');
     if (subgraphCount !== endCount) {
       errors.push(
         `Unbalanced subgraph/end: ${subgraphCount} subgraph, ${endCount} end — ` +

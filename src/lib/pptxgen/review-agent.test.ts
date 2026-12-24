@@ -639,3 +639,15 @@ test('the review worker covers every page of a 100-slide deck in five bounded ba
   assert.equal(result.review.finalReview?.calls, 5);
   assert.equal(result.review.finalReview?.status, 'passed');
 });
+
+test('partial original review records actual pages separately from verified coverage',async()=>{
+  let count=0;
+  const result=await reviewCandidate(story,await candidate('Trial',7),options(async()=>{
+    if (++count>1) throw Error('unavailable');
+    return answer({...clean,checkedPages:[1,2,3,4,5]});
+  }),unexpected,signal);
+  const review=result.review.finalReview!;
+  assert.equal(review.pages,7);
+  assert.equal(review.reviewedPages,5);
+  assert.equal(result.review.passed,false);
+});

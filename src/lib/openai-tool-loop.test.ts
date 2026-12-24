@@ -1,3 +1,5 @@
+import { presentationSources } from './pptxgen/research-check';
+import { genericChartTrigger, technicalDiagram } from './diagram-gen/catalog';
 import { longHtmlKind, outlineGuide } from './docgen/html/long-form';
 import { reviewNotices } from './artifact-review/notices';
 import { artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet } from './artifact-review/batch';
@@ -74,7 +76,7 @@ test('delegated fallback stops after prior tools or an explicit post-compaction 
 const tools = [{ type: 'function', function: { name: 'inspect', parameters: { type: 'object', properties: {} } } }];
 const source = readFileSync(new URL('./openai.ts', import.meta.url), 'utf8');
 const parsed = ts.createSourceFile('openai.ts', source, ts.ScriptTarget.Latest, true);
-const names = ['detectProviderForToolCompletion', 'streamAnthropicCompletion', 'generateToolCompletion', 'generateToolCompletionWithFallback',
+const names = ['generationSignal', 'detectProviderForToolCompletion', 'streamAnthropicCompletion', 'generateToolCompletion', 'generateToolCompletionWithFallback',
   'generateResponseWithTools', 'convertToolsToAnthropic', 'truncateContextToBudget',
   'trimToolResultsToBudget', 'trimAnthropicToolResultsToBudget', 'enforceRequestBudgetBeforeCall'];
 const declarations = parsed.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text ?? ''));
@@ -132,6 +134,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckStatus,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
     getToolDefinitions: async () => tools,
     resolveSkills: async () => ({}), resolveToolRouting: async () => ({ matches: [] }),
+    presentationSources, genericChartTrigger, technicalDiagram,
     determineToolChoice: () => 'required',
     executeTool: async () => JSON.stringify({ success: true, data: [] }),
     isAgentTool: () => false, isTerminalTool: async () => false,
@@ -1432,7 +1435,7 @@ test('parallel extraction reports native call IDs and individual durations, then
   const template = mock.outputs[1][2];
   assert.ok(template.name);
   mock.outputs[1].splice(2, 1, ...[1, 2, 3].map(i => ({
-    ...template, name: 'web_extract', call_id: 'extract_' + i, id: 'item_extract_' + i, arguments: JSON.stringify({ i }),
+    ...template, name: 'web_extract', call_id: 'extract_' + i, id: 'item_extract_' + i, arguments: JSON.stringify({ i, query: 'key finding' }),
   })));
   mock.outputs.push([{ ...template, name: 'web_extract', call_id: 'extract_4', id: 'item_extract_4', arguments: '{"i":4}' }]);
   const starts: string[] = [];
@@ -1447,14 +1450,17 @@ test('parallel extraction reports native call IDs and individual durations, then
       const { i } = JSON.parse(raw);
       return researchTurn.extract(String(i), async () => {
         if (i === 1) await new Promise(resolve => setTimeout(resolve, 60));
-        return JSON.stringify([{ success: true, url: 'https://example.org/' + i, content: 'text' }]);
+        return JSON.stringify([{ success: true, url: 'https://example.org/' + i, content: 'noise '.repeat(700) + 'key finding' }]);
       }, { extractStandardLimit: 4 });
     },
   });
-  await api.generateResponseWithTools('system', [], '', userMessage, true, [], {
+  const response = await api.generateResponseWithTools('system', [], '', userMessage, true, [], {
     onToolStart: (_, __, id) => starts.push(id!),
     onToolEnd: (_, success, duration, __, id) => { ends.set(id!, { success, duration }); },
   }, undefined, undefined, undefined, undefined, undefined, undefined, 'gpt-6.2-sol');
+  assert.deepEqual(response.toolExecutionResults.filter(row => row.toolName === 'web_extract')
+    .map(row => row.resultCount), [1,1,1,1]);
+  assert.match(JSON.stringify(mock.requests[2].input), /key finding/);
   assert.deepEqual(starts, ['call_1', 'extract_1', 'extract_2', 'extract_3', 'extract_4']);
   assert.deepEqual([...ends.keys()], starts);
   assert.ok(ends.get('extract_1')!.duration > ends.get('extract_2')!.duration);

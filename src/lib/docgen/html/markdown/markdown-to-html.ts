@@ -18,6 +18,10 @@ export function markdownToHtml(md: string): string {
     return `<h${level} id="${id}">${escapeHtml(text)}</h${level}>`;
   });
 
+  // Blanks in templates are literal. Underscore emphasis must not consume
+  // neighbouring table cells or turn a row of blanks into one italic span.
+  html = html.replace(/_{3,}/g, run => '&#95;'.repeat(run.length));
+
   // Bold and italic
   html = html.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
   html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
@@ -59,12 +63,12 @@ export function markdownToHtml(md: string): string {
   // Tables
   html = html.replace(/(\|.+\|\n\|[-:| ]+\|\n(?:\|.+\|\n?)+)/g, (match) => {
     const rows = match.trim().split('\n');
-    const header = rows[0].split('|').filter(c => c.trim()).map(c => `<th>${c.trim()}</th>`).join('');
+    const header = rows[0].trim().slice(1,-1).split('|').map(c => `<th>${c.trim()}</th>`).join('');
     const body = rows.slice(2).map(row => {
-      const cells = row.split('|').filter(c => c.trim()).map(c => `<td>${c.trim()}</td>`).join('');
+      const cells = row.trim().slice(1,-1).split('|').map(c => `<td>${c.trim()}</td>`).join('');
       return `<tr>${cells}</tr>`;
     }).join('');
-    return `<table><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table>`;
+    return `<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table></div>`;
   });
 
   // Paragraphs (double newline)
@@ -75,8 +79,8 @@ export function markdownToHtml(md: string): string {
   html = html.replace(/<p>\s*<\/p>/g, '');
   html = html.replace(/<p>(<h[1-6])/g, '$1');
   html = html.replace(/(<\/h[1-6]>)<\/p>/g, '$1');
-  html = html.replace(/<p>(<ul|<ol|<table|<blockquote|<pre|<hr)/g, '$1');
-  html = html.replace(/(<\/ul>|<\/ol>|<\/table>|<\/blockquote>|<\/pre>)<\/p>/g, '$1');
+  html = html.replace(/<p>(<ul|<ol|<div|<table|<blockquote|<pre|<hr)/g, '$1');
+  html = html.replace(/(<\/ul>|<\/ol>|<\/div>|<\/table>|<\/blockquote>|<\/pre>)<\/p>/g, '$1');
 
   return html.replace(/\x00LINK(\d+)\x00/g, (token,index) => links[Number(index)] ?? token);
 }

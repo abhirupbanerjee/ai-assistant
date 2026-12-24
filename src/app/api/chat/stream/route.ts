@@ -1,3 +1,4 @@
+import { watchStop, validAttempt } from '@/lib/chat-stop';
 import { webRows, ResearchTurn } from '@/lib/tools/research-turn';
 import {deckTask, directDeckRequest} from '@/lib/pptxgen/turn';
 import { readEffort } from '@/lib/effort';
@@ -88,6 +89,7 @@ export async function POST(request: NextRequest) {
 
   const stream = new ReadableStream({
     async start(controller) {
+      let generation: ReturnType<typeof watchStop> | undefined;
       let htmlRecovery: HtmlRecovery | undefined;
       let controllerClosed = false;
       const safeClose = () => {
@@ -197,6 +199,11 @@ export async function POST(request: NextRequest) {
           cleanup();
           safeClose();
           return;
+        }
+
+        if (mode === 'normal' && validAttempt(body.submissionId)) {
+          generation = watchStop(threadId, body.submissionId);
+          await generation.check();
         }
 
         // Validate references before any message truncation, persistence, or image
@@ -870,6 +877,7 @@ export async function POST(request: NextRequest) {
           {
             threadId,
             messageId: assistantMessageId,
+            generation,
             htmlRecovery,
             effort,
             projectModel,
@@ -970,7 +978,7 @@ export async function POST(request: NextRequest) {
             const modelSwitches = capabilitySwitch ? [capabilitySwitch] : [];
             // Persist an actionable outcome even when no provider returned a final message.
             const saveDeckFailure = async (error: unknown, model?: string) => {
-              if (!requestedDeck || htmlRecovery?.state || request.signal.aborted) return;
+              if (generation?.signal.aborted || !requestedDeck || htmlRecovery?.state || request.signal.aborted) return;
               const truncated = error instanceof Error && 'finishReason' in error &&
                 (error.finishReason === 'length' || error.finishReason === 'MAX_TOKENS');
               const reason = !model ? 'No eligible model was available.' : truncated
@@ -1304,7 +1312,7 @@ export async function POST(request: NextRequest) {
             try {
               const fallbackResult = await withModelFallback({
                 modelsToTry, refreshBackups: true,
-                canFallback: () => !htmlRecovery?.state && fallbackSafe,
+                canFallback: () => !generation?.signal.aborted && !htmlRecovery?.state && fallbackSafe,
                 execute: (model) => generateResponseWithTools(
                   effectiveSystemPrompt,
                   conversationHistory.slice(0, -1), // Full history, context manager optimizes
@@ -1342,6 +1350,7 @@ export async function POST(request: NextRequest) {
                 context: { threadId, userId: user.id },
               });
 
+              await generation?.check();
               toolResult = fallbackResult.result;
               usedModel = fallbackResult.usedModel;
 
@@ -1557,6 +1566,7 @@ export async function POST(request: NextRequest) {
               tokensEstimated: !toolResult.totalTokens,
             });
 
+            await generation?.check();
             const checkpointed = !!htmlRecovery?.state;
             if (htmlRecovery?.state?.kind === 'artifact' && htmlRecovery.state.steps.some(
               s => !s.failed && !s.output && !s.result && !s.site)) {
@@ -1667,6 +1677,7 @@ export async function POST(request: NextRequest) {
         const message = error instanceof Error ? error.message : 'Unknown error';
         send({ type: 'error', code: 'UNKNOWN_ERROR', message, recoverable: false });
       } finally {
+        generation?.close();
         await htmlRecovery?.close().catch(() => console.warn('[HTML] Checkpoint release deferred.'));
         cleanup();
         safeClose();

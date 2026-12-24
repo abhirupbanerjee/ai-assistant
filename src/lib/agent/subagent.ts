@@ -337,7 +337,7 @@ export async function runSubagentTaskLoop(
     `Task: ${task.description}\n` +
     `Target: ${task.target || '(none)'}` +
     (task.diagram_type ? `\nUse diagram_type ${task.diagram_type}.` : '') +
-    (task.direction ? `\nPreserve flowchart direction ${task.direction}.` : '');
+    (task.direction ? `\nPreserve diagram direction ${task.direction}.` : '');
 
   // Visible progress is not native reasoning and has no replay guarantee.
   if (!executorSelection.model.thinking_enabled && !getModelCompatibility(effectiveModel)?.alwaysThinking) {

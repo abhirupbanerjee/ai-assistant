@@ -40,6 +40,16 @@ Use `make build-app` for a first installation without Drive. For the full stack,
 
 Verify PostgreSQL initialization and application migrations, sign in, send a chat, retrieve a known category document and reopen an output. Test a second account outside the category. A running container alone does not establish readiness. If startup fails, check the selected profiles, database password and volume, write permissions on data mounts, and [tenancy flag dependencies](AI-API-Setup-Redesign.md).
 
+## Building on small VMs
+
+Run `docker build --target builder --progress=plain .` to test the application build without starting services. The release command `make build` also starts services after a successful image build.
+
+`npm run build` generates route types and checks the application with `tsconfig.build.json` before compilation. A type error stops the build. After “Application and route types verified”, Next skips its duplicate check. Keep `npm run type-check` in CI for the wider project, including tests and scripts.
+
+By default production builds reuse incremental TypeScript data and leave Turbopack disk caching off to reduce peak RAM. On a larger builder, set `POLICYBOT_TURBOPACK_CACHE=1` in the shell before `npm run build` or in the Compose environment for faster repeated builds. For a direct Docker build, pass `--build-arg POLICYBOT_TURBOPACK_CACHE=1`. Development caching is independent.
+
+Run `node --test scripts/test-production-build.mjs` after a local build to verify type coverage and standalone packaging.
+
 ## Optional services
 
 Add profiles to the existing comma-separated list. Keep the base profiles when adding features.

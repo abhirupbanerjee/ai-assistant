@@ -13,6 +13,7 @@ import { AsyncLocalStorage } from 'async_hooks';
  * Context available during request processing
  */
 export interface RequestContext {
+  generation?: { signal: AbortSignal; check: () => Promise<void> };
   exportIndex?: number;
   htmlRecovery?: import('./docgen/html/recovery').HtmlRecovery;
   htmlWriter?: Omit<import('./docgen/html/long-form').WriterOptions, 'validateDiagram'>;
@@ -47,6 +48,8 @@ export interface RequestContext {
   userMessage?: string;
   /** Current instructions, including the prior brief for a presentation export retry. */
   presentationRequest?: string;
+  /** Successful public web retrievals scoped to one presentation turn. */
+  presentationSources?: Map<string,string>;
   agentTask?: string;
   /** Immutable ancestry. Parallel siblings have independent paths. */
   agentPath?: readonly string[];

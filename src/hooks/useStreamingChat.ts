@@ -167,6 +167,7 @@ export interface UseStreamingChatReturn {
   sendMessage: (message: string, threadId: string, mode?: 'normal' | 'autonomous' | 'swarm', preferences?: ChatPreferences, options?: SendMessageOptions) => Promise<void>;
   /** Abort current streaming */
   abort: () => void;
+  stopGeneration: () => Promise<boolean>;
   /** Toggle processing details expansion */
   toggleProcessingDetails: () => void;
   /** Reset state for new conversation */
@@ -254,6 +255,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
   const contentBufferRef = useRef('');
   const thinkingBufferRef = useRef('');
   const rafRef = useRef<number | undefined>(undefined);
+  const attemptRef = useRef<{ threadId: string; submissionId: string } | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messageVersionRef = useRef(0); // Prevents stale updates from aborted streams
   const completedRef = useRef(false); // Prevents double onComplete when done event fires
@@ -1060,6 +1062,8 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
 
     // Create new abort controller
     abortControllerRef.current = new AbortController();
+    const submissionId = crypto.randomUUID();
+    attemptRef.current = mode === 'normal' ? {threadId, submissionId} : null;
 
     try {
       const response = await fetch('/api/chat/stream', {
@@ -1072,7 +1076,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
           threadId,
           sourcePolicy: preferences?.sourcePolicy,
           sourcePolicyRevision: preferences?.sourcePolicyRevision,
-          submissionId: crypto.randomUUID(),
+          submissionId,
           activeCategoryId: preferences?.activeCategoryId,
           mode,
           // Include chat preferences if provided
@@ -1152,6 +1156,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         }
       }
 
+      if (currentVersion !== messageVersionRef.current) return;
       // Safety: if stream closed without explicit 'done' event, finalize with
       // buffered content so ChatWindow can reset loading instead of being stuck.
       streamAliveRef.current = false;
@@ -1179,6 +1184,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         );
       }
     } catch (error) {
+      if (currentVersion !== messageVersionRef.current) return;
       streamAliveRef.current = false;
       if (error instanceof Error && error.name === 'AbortError') {
         // User aborted, reset state
@@ -1230,6 +1236,22 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
       },
     }));
   }, []);
+
+  // Navigation and transport errors must not cancel server work.
+  const stopGeneration = useCallback(async () => {
+    const attempt = attemptRef.current;
+    attemptRef.current = null;
+    messageVersionRef.current++;
+    abort();
+    if (!attempt) return true;
+    try {
+      const res = await fetch('/api/chat/stop', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(attempt), keepalive: true,
+      });
+      return res.ok;
+    } catch { return false; }
+  }, [abort]);
 
   /**
    * Toggle processing details expansion
@@ -1434,6 +1456,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
   return {
     state,
     sendMessage,
+    stopGeneration,
     abort,
     toggleProcessingDetails,
     reset,

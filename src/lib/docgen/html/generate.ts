@@ -1,3 +1,4 @@
+import { prepareDashboard } from './parsing/dashboard';
 /**
  * Main HTML generation orchestrator.
  */
@@ -30,6 +31,8 @@ export async function generateHtml(options: HtmlOptions, requireRenderedDiagrams
 
   // Determine page type
   const pageType: HtmlPageType = options.pageType || detectPageType(segments, title);
+
+  if (pageType === 'dashboard') prepareDashboard(segments,options.dashboardRequest);
 
   // Extract TOC for book and report pages (documentation removed)
   const toc = (pageType === 'book' || pageType === 'report') ? extractToc(segments) : [];

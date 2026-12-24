@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { Kysely, PostgresDialect, sql } = require('kysely');
 const { Pool } = require('pg');
-const { migrateHtmlRecovery, migrateArtifactRecovery } = require('../src/lib/db/html-recovery-migration');
+const { migrateHtmlRecovery, migrateArtifactRecovery, migrateChatStops } = require('../src/lib/db/html-recovery-migration');
 const socket = process.env.HTML_TEST_SOCKET;
 assert.match(socket || '', /^\/tmp\/[A-Za-z0-9_-]+\/socket$/);
 const schema = 'html_' + randomUUID().replaceAll('-', '');
@@ -41,6 +41,28 @@ async function run() {
     await migrateHtmlRecovery(db);
     await migrateArtifactRecovery(db);
     await migrateArtifactRecovery(db);
+    await migrateChatStops(db);
+    await migrateChatStops(db);
+    const { watchStop, requestStop, validAttempt } = require('../src/lib/chat-stop');
+    const attempt = randomUUID();
+    assert.ok(validAttempt(attempt));
+    assert.equal(validAttempt('not-a-uuid'), false);
+    const active = watchStop('a', attempt);
+    const other = watchStop('b', attempt);
+    const resume = watchStop('a', randomUUID());
+    try {
+      await active.check();
+      await requestStop('a', attempt);
+      await requestStop('a', attempt);
+      await assert.rejects(active.check(), /Generation stopped/);
+      assert.ok(active.signal.aborted);
+      await other.check();
+      await resume.check();
+      await sql`UPDATE chat_stops SET created_at=now()-interval '2 hours'`.execute(db);
+      const expired = watchStop('a', attempt);
+      try { await expired.check(); } finally { expired.close(); }
+    } finally { active.close(); other.close(); resume.close(); }
+    console.log('PASS: Stop isolates attempts, threads, Resume and expired markers');
     const who = { owner: 1, organization: 1, threadId: 'a', messageId: 'm', categories: [4, 5] };
     const plan = { title: 'Test', outline: 'outline', kind: 'book', model: 'model', total: 2 };
     const first = new HtmlRecovery(who);

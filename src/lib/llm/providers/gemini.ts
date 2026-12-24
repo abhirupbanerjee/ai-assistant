@@ -1,3 +1,4 @@
+import { getRequestContext } from '../../request-context';
 import { geminiDeckSchema, decodeGeminiDeck } from './gemini-schema';
 /**
  * Google Gemini Direct Provider (Route 2)
@@ -308,6 +309,7 @@ export async function callGeminiChat(
     model: cleanModel,
     contents,
     config: {
+      abortSignal: getRequestContext().generation?.signal,
       ...config,
       ...(effectiveSystemInstruction ? { systemInstruction: { parts: [{ text: effectiveSystemInstruction }] } } : {}),
     } as any,
@@ -378,6 +380,9 @@ export async function streamGeminiCompletion(
   const firstChunkTimeoutMs = options?.firstChunkTimeoutMsOverride ?? FIRST_CHUNK_TIMEOUT_MS;
 
   const controller = new AbortController();
+  const stop = getRequestContext().generation?.signal;
+  stop?.throwIfAborted();
+  const signal = stop ? AbortSignal.any([controller.signal, stop]) : controller.signal;
   const replay: GeminiPart[] = [];
   let finishReason = '';
   let wasAborted = false;
@@ -427,7 +432,7 @@ export async function streamGeminiCompletion(
       contents,
       config: {
         ...config,
-        abortSignal: controller.signal,
+        abortSignal: signal,
         ...(geminiTools ? { tools: geminiTools } : {}),
         ...(geminiToolConfig ? { toolConfig: geminiToolConfig } : {}),
       } as any,

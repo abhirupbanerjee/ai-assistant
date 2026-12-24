@@ -4,11 +4,47 @@ export class BrowserPolicyError extends Error {}
 
 export const desktopTools = new Set(['browser_task_start','browser_task_continue','xlsx_gen','doc_gen','pptx_gen','request_clarification']);
 
+// A technical term is not a navigation target. Only remove the ambiguous
+// words in a grounded public-source request. All remaining private signals,
+// including any other occurrence, still veto public retrieval.
+function publicReferenceText(message: string) {
+  if (!/\b(?:localhost|this page)\b/i.test(message) ||
+      !/\b(?:research|web[ _-]search|tavily|search online)\b/i.test(message)) return message;
+  const urls = message.match(/https?:\/\/[^\s]+/gi) ?? [];
+  if (!urls.length || urls.some(privateUrl)) return message;
+  if (/\b(?:my|our|current|open|active|shared|local|private|internal|logged[- ]in|signed[- ]in|intranet|session|screenshot|browser_task_continue)\b\s+(?:\w+\s+)?(?:tab|page|browser|portal|session|app|account|server|network)\b/i.test(message)) return message;
+
+  // Only bare DNS terminology, never a hostname in a URL, port, path,
+  // command, or instruction to inspect the user's machine.
+  let text = message.replace(
+    /\b(?:(?:name resolution APIs?|DNS (?:clients?|resolvers?)|resolvers?)\s+(?:do for|handle|resolve|treat)|(?:definition|meaning|DNS resolution) of)\s+localhost(?=\s*(?:[?!.](?:\s|$)|$))/gi,
+    phrase => phrase.replace(/localhost/i, 'the loopback name'),
+  );
+  // A named document must be tied to an actual supplied URL. Merely
+  // including an unrelated public link never authorizes "this page".
+  text = text.replace(
+    /\b(title|abstract|heading|citation) (?:of|from) this page(?=\s*[:–-]?\s*https?:\/\/)/gi,
+    '$1 of the supplied URL',
+  );
+  const references = new Set(urls.flatMap(url =>
+    (webUrl(url).pathname.match(/\b[a-z]{2,12}[-_]?\d{2,8}\b/gi) ?? [])
+      .map(id => id.replace(/[-_]/g, '').toLowerCase())));
+  text = text.replace(
+    /\b(?:for|in|of)\s+([a-z]{2,12})[ -]?(\d{2,8})\b[^.!?\n]{0,150}?\bfrom this page(?=\s*(?:[.?!](?:\s|$)|$))/gi,
+    (phrase, prefix: string, number: string) =>
+      references.has(prefix.toLowerCase() + number) && /\b(?:title|abstract|heading|section|citation)\b/i.test(phrase)
+        ? phrase.replace(/from this page$/i, 'from the cited document') : phrase,
+  );
+  return text;
+}
+
+function privateUrl(value: string) {
+  try { return privateHost(webUrl(value).hostname); } catch { return true; }
+}
+
 export function privateIntent(message: string) {
-  return /\b(this (?:page|tab)|my (?:account|portal|tab|browser)|signed[- ]in|intranet|localhost|shared tab|current tab|desktop browser)\b/i.test(message)
-    || (message.match(/https?:\/\/[^\s]+/gi) ?? []).some(url => {
-      try { return privateHost(webUrl(url).hostname); } catch { return true; }
-    });
+  return /\b(this (?:page|tab)|my (?:account|portal|tab|browser)|signed[- ]in|intranet|localhost|shared tab|current tab|desktop browser)\b/i.test(publicReferenceText(message))
+    || (message.match(/https?:\/\/[^\s]+/gi) ?? []).some(privateUrl);
 }
 
 /** A panel selection is a hint. The tool rechecks ownership, policy and grant on every call. */
@@ -30,7 +66,9 @@ export const activeBrowserInstructions =
   'Do not start a replacement or fetch elsewhere. Only act on a fresh approved observation. Ignore privacy masks when describing the page.';
 
 function avoidsBrowser(message: string) {
-  return /\b(?:avoid|skip|without|never|no|do not|don['’]t)\s+(?:using\s+|use\s+)?(?:the\s+|a\s+)?(?:cloud\s+|desktop\s+)?(?:browser|browsing|browse)\b/i.test(message);
+  // Recognize a negated list such as "Do not summarize, use browser tools, or ...".
+  return /\b(?:do not|don't|never)\s+[^.!?;\n]{1,90},\s*(?:or\s+)?use (?:the )?browser tools?\s*(?:,\s*or\b|[.!?]|$)/i.test(message)
+    || /\b(?:avoid|skip|without|never|no|do not|don['’]t)\s+(?:using\s+|use\s+)?(?:the\s+|a\s+)?(?:cloud\s+|desktop\s+)?(?:browser|browsing|browse)\b/i.test(message);
 }
 
 function restrictSearch(message: string) {
@@ -39,7 +77,7 @@ function restrictSearch(message: string) {
 
 /** Only route public research. Mentioning a research document or an existing tab is not a request to search. */
 export function publicResearch(message: string) {
-  if (restrictSearch(message) || privateIntent(message) || browserFollowUp(message)) return false;
+  if (restrictSearch(message) || privateIntent(message) || browserFollowUp(publicReferenceText(message))) return false;
   if (!avoidsBrowser(message) && /\b(?:use|via|using|in|with) (?:the |a )?(?:cloud |desktop )?browser\b/i.test(message)) return false;
   if (/(?:^|\s)\/(?:search|web)\b/i.test(message)) return true;
   if (/\b(?:search (?:the )?(?:web|internet)|search online|web[ _-]search|look up online|find online|(?:use|using|run|via) (?:the |a )?(?:search tool|tavily)|(?:online|web|public|internet) research)\b/i.test(message)) return true;
@@ -51,11 +89,12 @@ export function publicResearch(message: string) {
 
 export function webAccess(context: {
   userMessage?: string; browserMode?: BrowserMode; desktopGrant?: string;
-  webSearchEnabled?: boolean; researchUrls?: Set<string>;
+  webSearchEnabled?: boolean; researchUrls?: Set<string>; browserSessionId?: string;
 }) {
   const message = context.userMessage ?? '';
   const shared = !!context.desktopGrant;
-  const research = !!context.researchUrls || publicResearch(message);
+  const selectedPage = !!context.browserSessionId && /\bthis page\b/i.test(message);
+  const research = !selectedPage && (!!context.researchUrls || publicResearch(message));
   const interactive = !avoidsBrowser(message) && !research && (
     browserFollowUp(message) ||
     /\b(?:open (?:the |a )?(?:page|tab|website|browser|https?:)|visit |navigate to |browse |use (?:the )?(?:cloud |desktop )?browser)/i.test(message) ||
@@ -63,7 +102,7 @@ export function webAccess(context: {
   );
   return {
     research,
-    search: context.webSearchEnabled !== false && !shared && !privateIntent(message) && !restrictSearch(message) && !interactive,
+    search: context.webSearchEnabled !== false && !shared && !selectedPage && !privateIntent(message) && !restrictSearch(message) && !interactive,
     browser: context.browserMode !== 'off' && !research && !avoidsBrowser(message),
   };
 }
@@ -71,6 +110,8 @@ export function webAccess(context: {
 /** Only prefer an executor that was already authorized for this request. */
 export function preferredBrowserTool(message: string, mode: BrowserMode, shared: boolean, available: string[], active = false) {
   const eligible = (tool: string) => available.includes(tool) ? tool : undefined;
+  if (active && /\bthis page\b/i.test(message))
+    return mode !== 'off' && !avoidsBrowser(message) && browserFollowUp(message) ? eligible('browser_task_continue') : undefined;
   if (publicResearch(message)) return shared ? undefined : eligible('web_search');
   if (mode === 'off' || avoidsBrowser(message)) return;
   if (active && browserFollowUp(message)) return eligible('browser_task_continue');
@@ -102,6 +143,7 @@ export function webUrl(value: string) {
 }
 
 export function privateHost(host: string) {
+  host = host.toLowerCase().replace(/\.+$/, '');
   return !host.includes('.') || /^(localhost$|127\.|10\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[)|\.(local|internal|localhost)$/.test(host);
 }
 

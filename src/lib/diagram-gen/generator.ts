@@ -228,7 +228,9 @@ export async function generateMermaidDiagram(
       // Sanitize the code
       const cleaned = sanitizeMermaidCode(rawCode);
       // The caller's direction survives even if the writer defaults to TD.
-      const code = diagramType === 'flowchart' && direction
+      const code = diagramType === 'swimlane' && direction
+        ? cleaned.replace(/^swimlane-beta(?:[ \t]+(?:LR|RL|TB|TD|BT))?\b/i, 'swimlane-beta ' + direction)
+        : diagramType === 'flowchart' && direction
         ? cleaned.replace(/^(flowchart|graph)\s+(?:LR|RL|TB|TD|BT)\b/i, '$1 ' + direction)
         : cleaned;
 

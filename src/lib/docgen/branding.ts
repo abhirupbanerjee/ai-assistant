@@ -7,7 +7,6 @@
 
 import sharp from 'sharp';
 import * as fs from 'fs';
-import * as path from 'path';
 import { fetchWithSsrfGuard, getSsrfAllowedHosts, validateUrlIsPublic } from '../ssrf-guard';
 
 // ============ Types ============
@@ -384,16 +383,7 @@ export function validateBrandingConfig(config: Partial<BrandingConfig>): string[
 
 // ============ Storage Utilities ============
 
-/**
- * Get the output directory for generated documents
- */
-export function getOutputDirectory(): string {
-  const outputDir = process.env.DOC_OUTPUT_DIR || path.join(process.cwd(), 'data', 'outputs');
-  if (!fs.existsSync(outputDir)) {
-    fs.mkdirSync(outputDir, { recursive: true });
-  }
-  return outputDir;
-}
+export { getOutputDirectory } from '../output-directory';
 
 /**
  * Generate a unique filename for a document

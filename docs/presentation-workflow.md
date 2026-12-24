@@ -77,6 +77,29 @@ Set any of the following environment variables to `false` to disable the capabil
 
 ## Editable diagrams
 
+Choose the diagram by the audience's question. For ownership, approval paths and transfers between teams, author a native `swimlane` with `swimlaneData`. For the current status of independent work items, author a native `kanban` with `kanbanData.columns`. Include supplied assignees and priority in the card text. For a sequence with no owner lanes use `process`. For dated dependencies use a Gantt chart.
+
+Both native slide types work directly without calling Mermaid. Omit `mermaid` and `mermaidMode` on these slides. Use this form when someone needs to move a step and keep its connectors attached.
+
+```json
+{
+  "title": "Review handoff",
+  "type": "swimlane",
+  "swimlaneData": {
+    "lanes": ["Sales", "Legal"],
+    "steps": [
+      {"number": 1, "title": "Submit terms", "lane": "Sales"},
+      {"number": 2, "title": "Check terms", "lane": "Legal"}
+    ],
+    "edges": [{"from": 1, "to": 2}]
+  }
+}
+```
+
+For supplied Mermaid, use a `mermaid` slide. The pinned engine uses `swimlane-beta` or `kanban`. Auto mode converts simple flat owner lanes and standard boards into editable objects when supported. Vector mode preserves Mermaid layout as a picture. Native mode rejects unsupported conversions. The generated slides retain the original source in speaker notes. Chat and HTML support the same two Mermaid types. Standard HTML boards offer local card moves by drag or status selector. Reloading resets the board.
+
+The [Mermaid swimlane syntax](https://mermaid.js.org/syntax/swimlanes) and [Kanban syntax](https://mermaid.js.org/syntax/kanban.html) explain the grouping rules. [Microsoft’s PowerPoint connector guide](https://support.microsoft.com/en-us/powerpoint/draw-or-delete-a-line-or-connector) describes attachment when shapes move.
+
 Use `timelineData.events` for roadmaps. Each milestone groups its marker, date, title and optional detail. Set `orientation` to `horizontal` or `vertical`. Roadmaps and linear processes use up to four items per page, fewer when measured text needs more space. Internal slide destinations follow the new page numbers.
 
 Use `processData` for workflows or `swimlaneData` for a swimlane. Give steps unique positive numbers in reading order. For a swimlane, list owner names in `lanes` and assign each step a matching `lane`. Horizontal swimlanes have one row per owner. Vertical swimlanes have one column per owner.

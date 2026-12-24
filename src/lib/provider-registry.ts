@@ -277,7 +277,8 @@ export function detectDeveloperToolIntegrations(cwd: string = process.cwd()): In
   const presence = {} as IntegrationPresence;
   for (const capabilityId of DEVELOPER_TOOL_CAPABILITIES) {
     try {
-      presence[capabilityId] = existsSync(resolve(cwd, INTEGRATION_PATHS[capabilityId]));
+      // Probe the caller's checkout only. Standalone startup uses buildFullRegistry().
+      presence[capabilityId] = existsSync(/* turbopackIgnore: true */ resolve(cwd, INTEGRATION_PATHS[capabilityId]));
     } catch {
       presence[capabilityId] = false;
     }

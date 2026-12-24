@@ -5,6 +5,8 @@ node_modules
 
 # Build outputs
 .next
+*.tsbuildinfo
+next-env.d.ts
 out
 build
 dist

@@ -107,6 +107,7 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
     const images: string[] = [],
       issues = new Set<string>();
     let text = '';
+    const diagramViews: NonNullable<Inspection['diagramViews']> = [];
     for (const width of diagram ? [1280] : [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
       if (diagram) {
@@ -137,19 +138,43 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
             (href.startsWith('#') && !document.getElementById(href.slice(1)))
           );
         });
-        const rectangles = [...document.querySelectorAll('g.node')].map((n) => n.getBoundingClientRect());
-        const overlap =
-          rectangles.length < 400 &&
-          rectangles.some((a, i) =>
-            rectangles
-              .slice(i + 1)
-              .some(
-                (b) =>
-                  Math.min(a.right, b.right) > Math.max(a.left, b.left) + 5 &&
-                  Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 5,
-              ),
+        // Check each SVG in its own coordinate space. Ignore the positions of
+        // hidden nodes in collapsed source disclosures and neighbouring charts.
+        const figures = [...document.querySelectorAll<HTMLElement>('.diagram-svg-container')].map(
+          (box, i) => {
+            const svg = box.querySelector(':scope > svg');
+            const rect = svg?.getBoundingClientRect();
+            const bounds = box.getBoundingClientRect();
+            const clipped =
+              !rect ||
+              !rect.width ||
+              !rect.height ||
+              rect.left < bounds.left - 1 ||
+              rect.top < bounds.top - 1 ||
+              rect.right > bounds.right + 1 ||
+              rect.bottom > bounds.bottom + 1;
+            return { index: i + 1, top: Math.floor(bounds.top), bottom: Math.ceil(bounds.bottom), clipped };
+          },
+        );
+        const overlap = [...document.querySelectorAll('svg')].some((svg) => {
+          const rectangles = [...svg.querySelectorAll('g.node')]
+            .filter((n) => n.closest('svg') === svg)
+            .map((n) => n.getBoundingClientRect());
+          return (
+            rectangles.length < 400 &&
+            rectangles.some((a, i) =>
+              rectangles
+                .slice(i + 1)
+                .some(
+                  (b) =>
+                    Math.min(a.right, b.right) > Math.max(a.left, b.left) + 5 &&
+                    Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 5,
+                ),
+            )
           );
+        });
         return {
+          figures,
           structured: !!document.querySelector('main.book-main, main.report-main'),
           text: body.innerText,
           height: Math.max(body.scrollHeight, document.documentElement.scrollHeight),
@@ -166,22 +191,50 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
       if (info.missing || info.canvas)
         issues.add('One or more images or dynamic charts could not be verified offline.');
       if (info.overlap) issues.add('Diagram nodes overlap.');
+      if (info.figures.length) {
+        const clipped = info.figures.filter((f) => f.clipped).map((f) => f.index);
+        if (clipped.length)
+          issues.add(
+            'Check missing or clipped static diagram previews at ' +
+              width +
+              'px (' +
+              clipped.slice(0, 25).join(', ') +
+              ').',
+          );
+        diagramViews.push({
+          width,
+          firstImage: images.length + 1,
+          figures: info.figures.length,
+          clipped: clipped.slice(0, 50),
+        });
+      }
       // Review every pixel of long chapters within the existing 50-image budget.
       // Reserve up to 25 tiles per viewport and bound each to 2000px.
       if (!info.height || info.height > (info.structured ? 50000 : 18000)) throw Error();
       const tileHeight = info.structured ? Math.max(1200, Math.ceil(info.height / 25)) : 1200;
-      for (let y = 0; y < info.height; y += tileHeight) {
+      for (let y = 0, count = 0; y < info.height; count++) {
+        // Prefer a boundary between drawings. Preserve continuous coverage
+        // and the 25-image limit even for an unusually tall individual figure.
+        const minEnd = info.height - (24 - count) * 2000;
+        let end = Math.min(y + tileHeight, info.height);
+        const cut = info.figures.find((f) => f.top < end && end < f.bottom);
+        if (cut && end < info.height) {
+          if (cut.bottom <= y + 2000) end = cut.bottom;
+          else if (cut.top > y + 240) end = cut.top;
+        }
+        end = Math.min(info.height, Math.max(minEnd, end));
         const screen = await page.screenshot({
           type: 'jpeg',
           quality: 84,
-          clip: { x: 0, y, width, height: Math.min(tileHeight, info.height - y) },
+          clip: { x: 0, y, width, height: end - y },
           animations: 'disabled',
           fullPage: true,
         });
         images.push(screen.toString('base64'));
+        y = end;
       }
     }
     if (!text.trim() && !diagram) issues.add('No visible page text.');
-    return { text, images, issues: [...issues] };
+    return { text, images, issues: [...issues], ...(diagramViews.length ? { diagramViews } : {}) };
   });
 }

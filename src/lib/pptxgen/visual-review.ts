@@ -1,7 +1,7 @@
 import type { Frame } from './storyboard';
 
 type Box = { x: number; y: number; width: number; height: number };
-type Layout = { width: number; height: number; boxes: (Box & { text: string })[] };
+type Layout = { strokes?: {x:number;y:number;u:number;v:number}[]; width: number; height: number; boxes: (Box & { text: string })[] };
 type Point = { x: number; y: number };
 type Stroke = { start: Point; end: Point; radius: number; name: string };
 const all = (e: Document | Element, t: string) => Array.from(e.getElementsByTagName(t));
@@ -103,6 +103,12 @@ export function inspectVisuals(doc: Document, frame: Frame, width: number, heigh
   if (!layout) return issues;
   const sx = width / layout.width,
     sy = height / layout.height;
+  if (frame.diagram?.wires.length) {
+    for (const { x,y,u,v } of layout.strokes ?? []) {
+      rules.push({start:{x:x*sx,y:height-y*sy},end:{x:u*sx,y:height-v*sy},
+        name:'in rendered diagram',radius:0.35});
+    }
+  }
   const runs = layout.boxes
     .map((b) => ({
       x: b.x * sx,

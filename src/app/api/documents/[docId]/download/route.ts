@@ -53,6 +53,14 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       }
     }
 
+    const listEntries = request.nextUrl.searchParams.get('entries') === '1';
+    if (listEntries) {
+      const { getThread } = await import('@/lib/threads');
+      if (String(doc.fileType) !== 'zip' || !doc.threadId || !await getThread(user.id, doc.threadId)) {
+        return new Response(null, { status: 404 });
+      }
+    }
+
     // Check if file exists on disk
     if (!fs.existsSync(doc.filepath)) {
       return NextResponse.json(
@@ -64,6 +72,13 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     // Read file contents
     const fileBuffer = fs.readFileSync(doc.filepath);
 
+    if (listEntries) {
+      const {default: Zip} = await import('adm-zip');
+      const entries = new Zip(fileBuffer).getEntries().filter(e => !e.isDirectory)
+        .map(e => ({name: e.entryName, size: e.header.size}));
+      return NextResponse.json({entries}, {headers:{'Cache-Control':'private, no-store'}});
+    }
+
     // Increment download count
     await incrementDownloadCount(docIdNum);
 
@@ -72,7 +87,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const contentType = getContentType(fileType);
 
     // Use inline disposition for HTML and audio; attachment for downloads
-    const disposition = (fileType === 'mp3' || fileType === 'wav' || fileType === 'html') ? 'inline' : 'attachment';
+    const disposition = request.nextUrl.searchParams.get('attachment') !== '1' && (fileType === 'mp3' || fileType === 'wav' || fileType === 'html') ? 'inline' : 'attachment';
 
     // Create response with file
     const response = new NextResponse(fileBuffer, {

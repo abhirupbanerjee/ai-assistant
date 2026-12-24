@@ -68,6 +68,7 @@ export type Inspection = {
   source?: string;
   calculated?: import('./turn').Fact[];
   notes?: string[];
+  diagramViews?: { width: number; firstImage: number; figures: number; clipped: number[] }[];
 };
 export type Candidate = { buffer: Buffer };
 export interface Job<T extends Candidate> {
@@ -83,7 +84,7 @@ const rules: Record<Job<Candidate>['format'], string> = {
   docx: 'Respect a requested cover. An intentional title page is not a blank page. Distinguish template styling from literal unrendered markup. Inspect section order, heading hierarchy, orphan headings, spacing, broken tables, clipping, page breaks and repeated headers.',
   pdf: 'Inspect all page boundaries, cut-off content, pagination, references, tables, blank or missing pages.',
   md: 'Inspect title, heading levels, code fences, links and table structure.',
-  html: 'Compare desktop and mobile views, missing charts, links, overflowing labels, navigation and layout.',
+  html: 'Compare desktop and mobile views, missing charts, links, overflowing labels, navigation and layout. HTML images are consecutive tiles taken without scripts. For diagramViews the figures are static overviews. The clipped list identifies absent or out-of-frame SVGs at that width. Check adjacent tiles and supplied labels before reporting missing content. Interactive Fit, zoom and internal scrolling are unavailable in these screenshots. Distinguish small overview text from lost content. Report actual missing labels, internal clipping and collisions even if the outer SVG fits.',
   xlsx: 'Recalculate formulas independently. Check missing formulas, references, subtotals, totals, units, numeric formats, inconsistent rows, chart data, widths and print layout. Allowed edit {"op":"width","sheet":"Data","column":"B","width":24}.',
   image:
     'The user’s explicit brief is authoritative. The generation prompt and style settings are implementation details, not additional requirements. Do not impose a strict ink count, exact color values or aspect ratio unless the user specified them. Allow natural highlights, shadows and tints consistent with the requested palette. Verify requested words, count, orientation and subject. Check the actual image against the brief, composition, branding, requested text and spelling, missing objects and visual defects. If necessary suggest {"op":"regenerate","instruction":"specific correction to the original image prompt"}.',
@@ -119,7 +120,10 @@ export async function review<T extends Candidate>(
     ctx = getRequestContext(),
     { original, format } = job;
   const author = job.author ?? ctx.browserModel ?? ctx.projectModel;
-  const signal = test?.signal ?? AbortSignal.timeout(120000);
+  const timeoutSignal = test?.signal ?? AbortSignal.timeout(120000);
+  const stop = getRequestContext().generation?.signal;
+  stop?.throwIfAborted();
+  const signal = stop ? AbortSignal.any([stop,timeoutSignal]) : timeoutSignal;
   let model: ReviewModel | undefined,
     calls = 0,
     tokens = 0,
@@ -242,6 +246,7 @@ export async function review<T extends Candidate>(
         text: view.text,
         source: view.source,
         technicalIssues: defects,
+        diagramViews: view.diagramViews,
         priorFindings: history.prior,
         batch: p.crossFile ? ctx.artifactBatch : undefined,
         related: other,

@@ -54,6 +54,9 @@ function mermaidToTextFallback(code: string): string {
   else if (/^C4Dynamic/i.test(firstLine)) diagramType = 'C4 Dynamic Diagram';
   else if (/^C4Deployment/i.test(firstLine)) diagramType = 'C4 Deployment Diagram';
 
+  else if (/^swimlane\b/i.test(firstLine)) diagramType = 'Swimlane';
+  else if (/^kanban\b/i.test(firstLine)) diagramType = 'Kanban board';
+
   // Extract title if present
   const titleMatch = code.match(/^\s*title\s+(.+)$/m);
   const title = titleMatch?.[1]?.trim();
@@ -61,6 +64,10 @@ function mermaidToTextFallback(code: string): string {
   const result: string[] = [];
   result.push(`=== ${title || diagramType} ===`);
   result.push('');
+
+  if (/^(?:swimlane|kanban)\b/i.test(firstLine)) {
+    return result.concat(lines.slice(1)).join('\n');
+  }
 
   // Build a label map: id → label (for resolving references in edges)
   const labelMap = new Map<string, string>();
@@ -570,6 +577,9 @@ export default function MermaidDiagram({
 export function isMermaidCode(code: string): boolean {
   const trimmed = code.trim();
   const mermaidKeywords = [
+    'swimlane-beta',
+    'swimlane',
+    'kanban',
     'mindmap',
     'flowchart',
     'graph ',

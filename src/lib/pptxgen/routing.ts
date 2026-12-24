@@ -97,6 +97,14 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
       )
         return;
       let score = path.length * 0.41 + path.reduce((n, b) => n + b.w + b.h, 0);
+      // Importers can simplify multi-bend connectors to a single elbow.
+      // Prefer paths that are clear even after that simplification.
+      if (points.length === 5) {
+        const a = points[0], b = points[4];
+        const elbow = start % 2 ? { x: b.x, y: a.y } : { x: a.x, y: b.y };
+        if (segments([a, elbow, b]).some(s => boxes.some(box =>
+            box !== from && box !== to && overlap(s, box, 0.04)))) score += 30;
+      }
       for (const p of path)
         for (const q of occupied) {
           if (!overlap(p, q, 0.04)) continue;

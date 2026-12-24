@@ -1,4 +1,5 @@
 import { providerUsage } from './provider-usage';
+import { getRequestContext } from './request-context';
 import { recordTokenUsage } from './token-logger';
 import { withClaudeCache } from './anthropic-cache';
 import { clientCredentialId } from './provider-client-factory';
@@ -583,6 +584,7 @@ export function supportsInternalCompletionModel(model: string): boolean {
 }
 
 export async function createInternalCompletion(opts: InternalCompletionOptions): Promise<string> {
+  getRequestContext().generation?.signal.throwIfAborted();
   const model = opts.model || (await getLlmSettings()).model;
   if (!opts.effort && !opts.reasoningMode) opts = {...opts, effort:{mode:'auto',stage:'utility'}};
   // Internal utilities append an assistant prefix to steer JSON generation.

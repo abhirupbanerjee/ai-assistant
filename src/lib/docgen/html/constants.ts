@@ -33,6 +33,8 @@ export const BARE_MERMAID_PATTERNS = [
   /^erdiagram\b/,
   /^(?:journey|userjourney)$/,
   /^gantt\b/,
+  /^kanban$/,
+  /^swimlane(?:-beta)?(?:\s+(?:td|tb|lr|rl|bt))?$/,
   /^gitgraph\b/,
   /^pie\b/,
   /^requirementdiagram\b/,

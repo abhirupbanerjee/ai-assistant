@@ -86,7 +86,9 @@ export const diagramTheme = {
     taskTextColor: '#172f43',
     taskTextOutsideColor: '#172f43',
   },
-  gantt: { useWidth: 1000, fontSize: 15, sectionFontSize: 15, barHeight: 28, barGap: 7 },
+  // Leave room for the shaft as well as the arrow marker between adjacent blocks.
+  block: { padding: 42 },
+  gantt: { useWidth: 935, fontSize: 17, sectionFontSize: 16, barHeight: 31, barGap: 8 },
   pie: { legendPosition: 'bottom' as const },
   quadrantChart: { chartWidth: 380, chartHeight: 400, pointLabelFontSize: 14, quadrantLabelFontSize: 15 },
   c4: {
@@ -105,6 +107,29 @@ export const diagramTheme = {
     rankSpacing: 40,
     padding: 11,
     diagramPadding: 12,
+  },
+};
+
+// Use the renderer's own layout settings before measuring artwork. Scaling
+// an already flattened SVG cannot make cramped labels fit a wide slide.
+export const slideTheme = {
+  ...diagramTheme,
+  themeVariables: { ...diagramTheme.themeVariables, fontSize: '19px' },
+  mindmap: { ...diagramTheme.mindmap, padding: 10 },
+  journey: { width: 126, taskMargin: 26, taskFontSize: 18, leftMargin: 46 },
+  er: { nodeSpacing: 52, rankSpacing: 92, fontSize: 18 },
+  c4: {
+    ...diagramTheme.c4,
+    c4ShapePadding: 14,
+    c4ShapeMargin: 60,
+    width: 206,
+    boundaryFontSize: 18,
+    messageFontSize: 17,
+    ...Object.fromEntries(['person', 'system', 'container', 'component'].flatMap(kind =>
+      ['', '_db', '_queue'].flatMap(suffix => [
+        [kind + suffix + 'FontSize', 18], ['external_' + kind + suffix + 'FontSize', 18],
+      ]),
+    )),
   },
 };
 

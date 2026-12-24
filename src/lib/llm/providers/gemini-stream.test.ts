@@ -8,11 +8,12 @@ import * as schema from './gemini-schema';
 const compiled = ts.transpileModule(readFileSync(new URL('./gemini.ts', import.meta.url), 'utf8'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
-function harness(chunks: object[]) {
+function harness(chunks: object[], signal?: AbortSignal) {
   const adapter = {} as typeof import('./gemini');
   const client = { models: { generateContentStream: () => (async function* () { yield* chunks; })() } };
   const dependencies: Record<string,unknown> = {
     './gemini-schema': schema,
+    '../../request-context': { getRequestContext: () => signal ? {generation: {signal}} : {} },
     '../../provider-credential': {
       resolveProviderCredentialForRequest: async () => ({ apiKey: 'mock' }),
       sharedProviderClientFactory: { getClient: () => ({ kind: 'google-genai', client }) },
@@ -71,4 +72,9 @@ test('Neon dispatches decoded slides but replays the signed wire envelope verbat
   assert.deepEqual(api.convertMessagesToGemini([{role:'assistant',tool_calls:response.tool_calls}]).contents[0].parts,parts);
   const invalid = harness([chunk([{functionCall:{name:'pptx_gen',args:{...args,slidesJson:['{']}}}],'STOP')]);
   await assert.rejects(invalid.streamGeminiCompletion('gemini-4-neon',[],{}), /Invalid Gemini presentation JSON/);
+});
+
+test('Gemini rejects a stopped chat before opening the provider stream', async () => {
+  const api = harness([], AbortSignal.abort(new Error('Generation stopped.')));
+  await assert.rejects(api.streamGeminiCompletion('gemini-test', []), /Generation stopped/);
 });

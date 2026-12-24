@@ -59,6 +59,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        POLICYBOT_TURBOPACK_CACHE: "${POLICYBOT_TURBOPACK_CACHE:-0}"
     container_name: policy-bot-app
     environment:
       # environment overrides env_file, including explicit shell/Compose overrides.

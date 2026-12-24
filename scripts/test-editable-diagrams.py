@@ -122,7 +122,10 @@ def check_mermaid(desktop, root, name):
     workflows = name == 'workflows'
     changes = [(0, 'User request', 'New request', 13),
                (1, 'Display error and terminate', 'Report error', 10)] if workflows else [
-               (0, 'Start', 'Begin', 5), (11, 'Jan 2024', 'Jan 2025', 0)]
+               (0, 'Start', 'Begin', 5), (11, 'Jan 2024', 'Jan 2025', 0),
+               (19, 'Submit request', 'File request', 4), (20, 'Check budget', 'Set budget', 0)]
+    if name == 'native':
+        changes = [(0, 'Submit form', 'Send form', 4), (1, 'VPN access', 'VPN review', 0)]
     doc = load(name + '.pptx')
     before = {}
     for i, old, new, count in changes:
@@ -135,7 +138,7 @@ def check_mermaid(desktop, root, name):
             y = step.Position.Y
             before[i] = (attached, y)
             step.Position = Point(step.Position.X, y + 90)
-    if not workflows:
+    if name == 'diagrams':
         model = chart(doc.DrawPages[9])
         values = [list(row) for row in model.Data.Data]
         values[0][0] += 1
@@ -153,14 +156,20 @@ def check_mermaid(desktop, root, name):
         if count:
             previous, y = before[i]
             after = connections(page)
-            assert previous.keys() == after.keys()
+            # Impress can return the reopened page before it has rebound the
+            # connector targets. Wait for the actual pairs, still fail on any change.
+            deadline = time.monotonic() + 5
+            while previous.keys() != after.keys() and time.monotonic() < deadline:
+                time.sleep(.2)
+                after = connections(page)
+            assert previous.keys() == after.keys(), previous.keys() ^ after.keys()
             step = next(g for g in groups(page) if g.Name == 'Step 1')
             assert abs(step.Position.Y - y - 90) < 20
             for pair in after:
                 if pair[0] == 'Step 1':
                     assert abs(after[pair][0] - previous[pair][0] - 90) < 25
         print(name, 'reopened slide', i + 1, new, count, 'attached connectors', flush=True)
-    if not workflows:
+    if name == 'diagrams':
         assert chart(doc.DrawPages[9]).Data.Data[0][0] == values[0][0]
         print('Editable chart data round trip passed', flush=True)
     page = step = None
@@ -190,13 +199,15 @@ def run(root):
             raise RuntimeError('Impress failed to open')
         desktop = ctx.ServiceManager.createInstanceWithContext('com.sun.star.frame.Desktop', ctx)
         if '--mermaid' in sys.argv:
-            for name in ('workflows', 'diagrams'):
+            for name in ('workflows', 'diagrams', 'native'):
                 check_mermaid(desktop, root, name)
             return
         for name in ('sample', 'swimlane', 'graph'):
             verify(desktop, root, name)
     finally:
         if desktop:
+            for doc in desktop.Components:
+                doc.close(True)
             desktop.terminate()
         try:
             process.wait(timeout=5)

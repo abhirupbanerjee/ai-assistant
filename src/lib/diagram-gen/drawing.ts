@@ -17,7 +17,15 @@ function prepareSvg(svg: string, code: string, available: number, layout: typeof
       w: Number(r.getAttribute('width')),
       h: Number(r.getAttribute('height')),
     }));
-    for (const connector of connectors) {
+    const boundaries = Array.from(root.querySelectorAll('rect[fill="none"][stroke-dasharray]'), (r) => ({
+      x: Number(r.getAttribute('x')),
+      y: Number(r.getAttribute('y')),
+      w: Number(r.getAttribute('width')),
+      h: Number(r.getAttribute('height')),
+    }));
+    // Reciprocal calls share a midpoint. Offset the two shafts to opposite
+    // sides, then position their labels outside the pair.
+    const paths = Array.from(connectors).map((connector) => {
       // The parsed SVG is detached. Read endpoints rather than asking the
       // layout engine to measure paths before they have a document.
       const points =
@@ -27,12 +35,27 @@ function prepareSvg(svg: string, code: string, available: number, layout: typeof
               .getAttribute('d')
               ?.match(/-?\d*\.?\d+(?:e[+-]?\d+)?/gi)
               ?.map(Number);
+      return { connector, points };
+    });
+    for (const { connector, points } of paths) {
       if (!points || points.length < 4 || !points.every(Number.isFinite)) continue;
       const x = (points[0] + points[points.length - 2]) / 2;
       let y = (points[1] + points[points.length - 1]) / 2 - 13;
       const next = connector.nextElementSibling;
       const [x1, y1] = points;
       const [x2, y2] = points.slice(-2);
+      const horizontal = Math.abs(y1 - y2) < 24 && Math.abs(x1 - x2) > 60;
+      const paired =
+        horizontal &&
+        paths.some(
+          ({ points: p }) =>
+            p &&
+            p.length >= 4 &&
+            Math.abs(p[0] - x2) < 4 &&
+            Math.abs(p.at(-2)! - x1) < 4 &&
+            Math.abs(p[1] - y2) < 16 &&
+            Math.abs(p.at(-1)! - y1) < 16,
+        );
       const obstacles = boxes.filter(
         (b) =>
           b.x > Math.min(x1, x2) &&
@@ -66,6 +89,18 @@ function prepareSvg(svg: string, code: string, available: number, layout: typeof
         connector.replaceWith(path);
         y = bend - 10;
       }
+      if (!obstacles.length && paired) {
+        const offset = x2 > x1 ? -12 : 12;
+        connector.setAttribute('transform', 'translate(0 ' + offset + ')');
+        y = (y1 + y2) / 2 + offset * 2.4;
+      }
+      // Keep protocol and verb together above the boundary stroke.
+      for (const b of boundaries) {
+        if (x < b.x || x > b.x + b.w) continue;
+        for (const edge of [b.y, b.y + b.h]) {
+          if (y >= edge - 34 && y <= edge + 12) y = edge - 40;
+        }
+      }
       for (let text = next; text?.tagName === 'text'; text = text.nextElementSibling) {
         while (used.some((p) => Math.abs(p.x - x) < 90 && Math.abs(p.y - y) < 18)) y += 22;
         text.setAttribute('x', String(x));
@@ -87,6 +122,52 @@ function prepareSvg(svg: string, code: string, available: number, layout: typeof
     document.body.appendChild(stage);
     try {
       stage.appendChild(root);
+      // Mermaid fits <<type>> into the measured width of type alone.
+      // Centre the full label without squeezing the angle brackets together.
+      if (c4) {
+        for (const label of root.querySelectorAll<SVGTextElement>('text[textLength]')) {
+          if (!label.textContent?.startsWith('<<')) continue;
+          const x = Number(label.getAttribute('x')) + Number(label.getAttribute('textLength')) / 2;
+          label.setAttribute('x', String(x));
+          label.setAttribute('text-anchor', 'middle');
+          label.removeAttribute('textLength');
+          label.removeAttribute('lengthAdjust');
+          label.removeAttribute('font-style');
+        }
+      }
+      // A relationship label has to fit between adjacent components. Wrap
+      // at word boundaries without changing its wording or shrinking the type.
+      if (c4) {
+        for (const text of root.querySelectorAll<SVGTextElement>('text[paint-order]')) {
+          const edge = text.previousElementSibling;
+          if (!edge || !['line', 'path'].includes(edge.tagName) || text.children.length !== 1) continue;
+          const bbox = (edge as SVGGraphicsElement).getBBox();
+          const label = text.textContent?.trim();
+          if (!label || bbox.height > 24 || bbox.width < 65 || text.getComputedTextLength() < bbox.width - 8)
+            continue;
+          const words = label.split(/\s+/);
+          if (words.length < 2) continue;
+          const center = Number(text.getAttribute('y'));
+          const down = center > bbox.y + bbox.height / 2;
+          const x = text.getAttribute('x')!;
+          const span = text.firstElementChild!;
+          let split = 1;
+          for (let i = 2; i < words.length; i++) {
+            if (
+              Math.abs(words.slice(0, i).join(' ').length - label.length / 2) <
+              Math.abs(words.slice(0, split).join(' ').length - label.length / 2)
+            )
+              split = i;
+          }
+          const extra = span.cloneNode(false) as Element;
+          span.textContent = words.slice(0, split).join(' ') + ' ';
+          extra.textContent = words.slice(split).join(' ');
+          extra.setAttribute('x', x);
+          extra.setAttribute('dy', '1.15em');
+          if (!down) text.setAttribute('y', String(center - 20));
+          text.append(extra);
+        }
+      }
       const title = c4 ? root.querySelector(':scope > text:last-child') : null;
       if (title) {
         title.remove();
@@ -106,20 +187,92 @@ function prepareSvg(svg: string, code: string, available: number, layout: typeof
 
   const root = new DOMParser().parseFromString(svg, 'text/html').querySelector('svg');
   if (!root) throw Error('Diagram has no drawing.');
+  // Route long diagonal block edges through an empty row gap, clear
+  // of intermediate blocks. Leave composite grids and labeled paths alone.
+  if (/^block(?:-beta)?\b/i.test(code) && !root.querySelector('g.node g.node, .edgeLabel')) {
+    const boxes = Array.from(root.querySelectorAll('g.node')).flatMap((node) => {
+      const rect = node.querySelector(':scope > rect');
+      const m = node.getAttribute('transform')?.match(/^translate\(([-.\d]+)[, ]+([-.\d]+)\)$/);
+      return rect && m
+        ? [
+            {
+              x: +m[1],
+              y: +m[2],
+              w: Number(rect.getAttribute('width')),
+              h: Number(rect.getAttribute('height')),
+            },
+          ]
+        : [];
+    });
+    for (const edge of root.querySelectorAll('path.flowchart-link[marker-end]:not([marker-start])')) {
+      const p = edge
+        .getAttribute('d')
+        ?.match(/-?[\d.]+/g)
+        ?.map(Number);
+      if (!p || p.length < 4) continue;
+      const at = (x: number, y: number) =>
+        boxes.find((b) => Math.abs(x - b.x) <= b.w / 2 + 6 && Math.abs(y - b.y) <= b.h / 2 + 6);
+      const a = at(p[0], p[1]),
+        b = at(p.at(-2)!, p.at(-1)!);
+      if (!a || !b || Math.abs(a.x - b.x) < a.w || a.y === b.y) continue;
+      const direction = Math.sign(b.y - a.y);
+      const start = a.y + (direction * a.h) / 2,
+        end = b.y - (direction * b.h) / 2;
+      // For a fan-out, use the gap immediately before the destination.
+      // The nearer branch leaves on the inside to avoid crossing the longer one.
+      const between = boxes.filter(
+        (c) => c !== a && c !== b && (c.y - a.y) * direction > 0 && (b.y - c.y) * direction > 0,
+      );
+      const exit = a.x + Math.sign(b.x - a.x) * a.w * (between.length ? -0.2 : 0.2);
+      if (between.some((c) => Math.abs(exit - c.x) <= c.w / 2 + 6)) continue;
+      const previous =
+        Math.max(start * direction, ...between.map((c) => c.y * direction + c.h / 2)) * direction;
+      if ((end - previous) * direction < 30) continue;
+      const mid = (previous + end) / 2;
+      edge.setAttribute(
+        'd',
+        'M' + exit + ',' + start + ' V' + mid + ' H' + b.x + ' V' + (end - 4 * direction),
+      );
+    }
+  }
   if (/^C4/i.test(code) && !/UpdateRelStyle/i.test(code)) positionRelationships(root);
-  if (/^(?:C4|pie)/i.test(code)) frameDiagram(root, /^C4/i.test(code));
+  if (/^(?:C4|pie|journey|timeline|architecture-beta)/i.test(code)) frameDiagram(root, /^C4/i.test(code));
   const [, , width, height] = (root.getAttribute('viewBox') || '').trim().split(/[ ,]+/).map(Number);
   if (!(width > 0 && height > 0 && Number.isFinite(width + height)))
     throw Error('Missing diagram dimensions.');
-  // Drop crowded intermediate date ticks without changing the time scale.
+  // Calendar intervals can have a short final step. Measure the rendered
+  // tick positions, preserving the first and last date when both fit.
   if (/^gantt\b/i.test(code)) {
-    const ticks = Array.from(root.querySelectorAll('.tick text'));
-    const maxChars = Math.max(1, ...ticks.map((tick) => tick.textContent?.length || 0));
-    const every = Math.ceil((ticks.length * (maxChars * 8 + 12)) / Math.max(1, width - 150));
-    ticks.forEach((tick, index) => {
-      if (index % every) tick.remove();
-      else (tick as SVGElement).style.fontSize = '14px';
-    });
+    const stage = document.createElement('div');
+    stage.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none';
+    document.body.append(stage);
+    const original = root.getAttribute('style');
+    try {
+      stage.append(root);
+      root.style.cssText = 'max-width:none;width:' + width + 'px;height:' + height + 'px';
+      const ticks = Array.from(root.querySelectorAll<SVGTextElement>('.tick text'));
+      for (const tick of ticks) tick.style.fontSize = '16px';
+      const labels = ticks
+        .map((tick) => ({ tick, rect: tick.getBoundingClientRect() }))
+        .sort((a, b) => a.rect.left - b.rect.left);
+      let right = -Infinity;
+      const end = labels.at(-1);
+      for (const item of labels) {
+        const { tick, rect } = item;
+        if (
+          rect.left < right + 10 ||
+          (item !== labels[0] && item !== end && rect.right + 10 > end!.rect.left)
+        ) {
+          tick.remove();
+        } else {
+          right = rect.right;
+        }
+      }
+    } finally {
+      if (original === null) root.removeAttribute('style');
+      else root.setAttribute('style', original);
+      stage.remove();
+    }
   }
   if (/^(flowchart|graph)\b/i.test(code) && available > 0) {
     const ctx = document.createElement('canvas').getContext('2d');
@@ -146,6 +299,7 @@ function prepareSvg(svg: string, code: string, available: number, layout: typeof
         svg.id = root.id;
         svg.setAttribute('xmlns', ns);
         svg.setAttribute('width', '100%');
+        svg.style.maxWidth = width + 'px';
         svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
         svg.setAttribute('data-workflow', '1');
         svg.setAttribute('role', 'img');

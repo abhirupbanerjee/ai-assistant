@@ -4,6 +4,8 @@ import type { Frame } from './storyboard';
 // not change the architecture brief.
 export function architectureIntent(request: string) {
   const clauses = request
+    .replace(/^\s*\x60{3,}mermaid\b[\s\S]*?^\s*\x60{3,}\s*$/gim, '')
+    .replace(/^\s*#{1,6}\s+(?:\d+[.)]?\s+)?architecture(?:-beta)?\s*$/gim, '')
     .toLowerCase()
     .split(
       /[,;\n]|[.!?]\s+(?=(?:add|include|prepare|create|provide|show|generate|build)\b)|\band\s+(?=(?:an?\s+)?(?:excel|xlsx|word|docx|markdown|pdf)\s+(?:data|catalog|register|report|memo))/,
@@ -54,11 +56,11 @@ export function architectureIssues(request: string, pages: Frame[]) {
           (b) =>
             (b.kind === 'layers' && b.rows.length >= 3) ||
             (b.kind === 'graph' &&
-              b.nodes.every((n) => n.detail || n.role) &&
+              (/architecture/i.test(p.title) || b.nodes.every((n) => n.detail || n.role)) &&
               b.edges.length >= b.nodes.length - 1),
         ) ||
           (/architecture/i.test(p.title) &&
-            !!(p.processData ?? p.swimlaneData)?.steps.every((s) => s.description || s.lane))),
+            !!p.diagram?.wires.length)),
     )
   )
     issues.push(

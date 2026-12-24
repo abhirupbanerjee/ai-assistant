@@ -182,7 +182,7 @@ const TOOL_REGISTRY: Record<ExecutorToolType, { explicitTypes: string[]; keyword
   xlsx_gen:    { explicitTypes: ['xlsx', 'xlsx_gen', 'spreadsheet'], keywords: ['spreadsheet', 'excel', 'xlsx', 'data export', 'table export'] },
   pptx_gen:    { explicitTypes: ['pptx', 'pptx_gen', 'presentation'], keywords: ['presentation', 'slides', 'powerpoint', 'pptx', 'deck'] },
   podcast_gen: { explicitTypes: ['podcast', 'podcast_gen'], keywords: ['podcast', 'audio', 'narrate', 'voice', 'listen'] },
-  diagram_gen: { explicitTypes: ['diagram', 'diagram_gen'], keywords: ['diagram', 'flowchart', 'architecture', 'process flow', 'mindmap', 'mermaid'] },
+  diagram_gen: { explicitTypes: ['diagram', 'diagram_gen'], keywords: ['diagram', 'flowchart', 'swimlane', 'kanban', 'architecture', 'process flow', 'mindmap', 'mermaid'] },
   web_search:  { explicitTypes: ['search', 'web_search'], keywords: ['search', 'web', 'internet', 'online', 'lookup', 'research'] },
   web_extract: { explicitTypes: ['extract', 'web_extract', 'read_url'], keywords: ['extract', 'read', 'fetch', 'scrape', 'url', 'page content'] },
   web_crawl:   { explicitTypes: ['crawl', 'web_crawl', 'explore_site'], keywords: ['crawl', 'explore', 'site', 'website', 'browse', 'traverse'] },

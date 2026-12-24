@@ -7,7 +7,7 @@ import {migrateDevReviews} from './dev-review-migration';
 import { migrateRetentionCleanup } from './retention-cleanup-migration';
 import { startCleanupWorker } from '../retention-cleanup';
 import { migrateChatRetention, runRetention } from '../chat-retention';
-import { migrateHtmlRecovery, migrateArtifactRecovery } from './html-recovery-migration';
+import { migrateHtmlRecovery, migrateArtifactRecovery, migrateChatStops } from './html-recovery-migration';
 import { migrateTaskRuns } from './task-run-migration';
 import { migrateBrowserSessions, purgeExpiredBrowserData } from './browser-migration';
 import { migrateStrictSourceRetry } from './strict-source-retry-migration';
@@ -1724,6 +1724,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await migrateTaskRuns(database);
   await runMigration(database, '2026-12-23-html-recovery-v1', migrateHtmlRecovery);
   await runMigration(database, '2026-12-23-artifact-recovery-v1', migrateArtifactRecovery);
+  await runMigration(database, '2026-12-23-chat-stops', migrateChatStops);
   await migrateBrowserSessions(database);
   console.log('[Kysely] Ensured browser_sessions table + indexes exist');
 
