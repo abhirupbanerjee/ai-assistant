@@ -2,6 +2,13 @@ import { sql, type Kysely } from 'kysely';
 import type { DB } from '../db/db-types';
 import { specialists, presets } from './catalogue';
 
+export async function migrateCapabilities(db: Kysely<DB>) {
+  await sql`CREATE TABLE IF NOT EXISTS agent_capability_history(
+    revision bigserial PRIMARY KEY, model_id text NOT NULL, author integer NOT NULL,
+    prior_catalog text, prior_legacy text, tier text NOT NULL CHECK(tier IN ('unclassified','swarm_full','swarm_limited')),
+    created_at timestamptz NOT NULL DEFAULT now())`.execute(db);
+}
+
 export async function migrateSpecialists(db: Kysely<DB>) {
   const apply = async (tx: Kysely<DB>) => {
     await sql`SELECT pg_advisory_xact_lock(72824,18)`.execute(tx);

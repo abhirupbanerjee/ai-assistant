@@ -327,7 +327,7 @@ export default function AgentRegistryTab({ readOnly = false }: { readOnly?: bool
             Agent models and prompts
           </h2>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-            Manage registered agents, their role families, bound models, and capability tiers.
+            Manage roles, prompts and model bindings. Set team eligibility under Model capabilities.
             Template agents (category: Global) apply to all categories.
           </p>
         </div>

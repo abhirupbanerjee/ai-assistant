@@ -36,7 +36,8 @@ mock('db/compat/swarm-control', {
   isRoleAllowedForceSwarm: async () => true,
 });
 mock('agent-registry/http', { endpoint: (f) => f });
-const { migrateSpecialists } = require('../src/lib/agent-registry/migrate.ts');
+const { classify } = require('../src/lib/agent-registry/capabilities.ts');
+const { migrateCapabilities, migrateSpecialists } = require('../src/lib/agent-registry/migrate.ts');
 const { directory, inventory } = require('../src/lib/agent-registry/directory.ts');
 const { configure, history, recentChats } = require('../src/lib/agent-registry/admin.ts');
 const { executeSelection } = require('../src/lib/agent-registry/execute.ts');
@@ -206,6 +207,38 @@ async function run() {
  CREATE TABLE token_usage_log(metadata_json text,total_tokens int,cost_usd numeric,cost_incomplete boolean,cache_read_tokens int,cache_write_tokens int,organization_id int);
  CREATE TABLE enabled_models(id text PRIMARY KEY); INSERT INTO enabled_models VALUES('primary'),('backup'); CREATE TABLE agent(updated_at timestamptz,id text PRIMARY KEY,name text,role_family text,category_id int,model_id text,system_prompt text,tool_allowlist jsonb,config jsonb,enabled boolean);
  INSERT INTO agent VALUES(now(),'tpl-researcher','Custom research','researcher',null,'primary','custom','["web_search","site_project"]','{}',true);`);
+  await migrateCapabilities(db);
+  await migrateCapabilities(db);
+  await query(`ALTER TABLE enabled_models ADD COLUMN capability_tier text DEFAULT 'unclassified', ADD COLUMN updated_at timestamptz;
+    CREATE TABLE model_catalog (id text PRIMARY KEY,capability_tier text,capability_id text,updated_at timestamptz);
+    INSERT INTO model_catalog SELECT id,capability_tier,'llm',NULL FROM enabled_models;
+    INSERT INTO users VALUES (3,'admin@example.test','admin',7);`);
+  const tierChange = { id: 'primary', catalog: 'unclassified', legacy: 'unclassified', tier: 'swarm_full' };
+  await assert.rejects(classify(db, 3, [tierChange]), /super admin/);
+  await assert.rejects(classify(db, 1, [{ ...tierChange, tier: 'invalid' }]));
+  await assert.rejects(classify(db, 1, [{ ...tierChange, id: 'inactive' }]));
+  await assert.rejects(classify(db, 1, [tierChange, tierChange]));
+  await assert.rejects(
+    classify(db, 1, [tierChange, { ...tierChange, id: 'backup', catalog: 'swarm_full' }]),
+    /changed/,
+  );
+  assert.equal((await query('SELECT count(*) FROM agent_capability_history')).rows[0].count, '0');
+  await classify(db, 1, [tierChange, { ...tierChange, id: 'backup', tier: 'swarm_limited' }]);
+  await assert.rejects(classify(db, 1, [tierChange]), /changed/);
+  assert.deepEqual(
+    (
+      await query(
+        'SELECT e.capability_tier AS legacy,m.capability_tier AS catalog FROM enabled_models e JOIN model_catalog m USING(id) ORDER BY e.id',
+      )
+    ).rows,
+    [
+      { legacy: 'swarm_limited', catalog: 'swarm_limited' },
+      { legacy: 'swarm_full', catalog: 'swarm_full' },
+    ],
+  );
+  await classify(db, 1, [{ ...tierChange, catalog: 'swarm_full', legacy: 'swarm_full', tier: 'unclassified' }]);
+  assert.equal((await query('SELECT count(*) FROM agent_capability_history WHERE author=1')).rows[0].count, '3');
+  console.log('Capability roles, stale snapshots, atomic rollback, dual writes, history and removal passed');
   await migrateSpecialists(db);
   await migrateSpecialists(db);
   const all = await inventory(db);
@@ -214,6 +247,24 @@ async function run() {
   assert.equal((await query('SELECT count(*) FROM agent_versions')).rows[0].count, '18');
   const scope = { surface: 'chat', user: 1, thread: 'a' };
   process.env.AGENT_REGISTRY_SUGGESTIONS = 'true';
+  const initialTiers = models.map((m) => m.capabilityTier);
+  process.env.AGENT_REGISTRY_CHAMP = 'true';
+  for (const tier of ['unclassified', 'swarm_limited', 'swarm_full']) {
+    models.forEach((m, i) => (m.capabilityTier = i === 0 ? tier : 'unclassified'));
+    for (const surface of ['chat', 'dev', 'sites', 'champ']) {
+      const { options } = await directory(db, { user: 1, surface });
+      const teams = options.filter((o) => o.kind === 'team' && o.id !== 'verification');
+      assert.equal(
+        teams.length,
+        tier === 'swarm_full'
+          ? { chat: 6, dev: 1, sites: 1, champ: 2 }[surface]
+          : tier === 'swarm_limited' && ['chat', 'champ'].includes(surface)
+            ? 1
+            : 0,
+      );
+    }
+  }
+  models.forEach((m, i) => (m.capabilityTier = initialTiers[i]));
   const { options, rules } = await directory(db, scope);
   assert(options.length > 12);
   assert.equal(options.find((o) => o.id === 'tpl-researcher').name, 'Custom research');

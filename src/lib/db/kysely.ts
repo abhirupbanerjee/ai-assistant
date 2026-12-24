@@ -1538,6 +1538,8 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await sql`ALTER TABLE enabled_models ADD COLUMN IF NOT EXISTS capability_tier TEXT NOT NULL DEFAULT 'unclassified'`.execute(database);
   console.log('[Kysely] Ensured enabled_models.capability_tier column exists (Phase 1)');
 
+  await runMigration(database, '2026-12-24-agent-capabilities-v1', (await import('../agent-registry/migrate')).migrateCapabilities);
+
   // Seed capability tiers for known platform models. Tier values:
   //   'swarm_full'   — may fill any swarm role (planner/executor/critic/researcher/presenter)
   //   'swarm_limited'— may fill executor/researcher/presenter only (no planner/critic)
@@ -1551,6 +1553,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
       'anthropic/claude-sonnet-4', 'anthropic/claude-opus-4',
       'fireworks/deepseek-v4-pro', 'moonshot/kimi-k2.6'
     ) AND capability_tier = 'unclassified'
+    AND NOT EXISTS (SELECT 1 FROM agent_capability_history h WHERE h.model_id=enabled_models.id)
   `.execute(database);
   await sql`
     UPDATE enabled_models SET capability_tier = 'swarm_limited'
@@ -1558,6 +1561,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
       'gpt-4o-mini', 'gpt-4.1-mini',
       'fireworks/deepseek-v4-flash', 'mistral-medium'
     ) AND capability_tier = 'unclassified'
+    AND NOT EXISTS (SELECT 1 FROM agent_capability_history h WHERE h.model_id=enabled_models.id)
   `.execute(database);
   console.log('[Kysely] Seeded capability_tier for known models (Phase 1)');
 

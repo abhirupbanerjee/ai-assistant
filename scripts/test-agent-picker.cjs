@@ -55,8 +55,18 @@ async function smoke() {
       if (req.method() === 'POST') writes.push(req.postDataJSON());
       if (path === '/api/admin/agent-teams')
         return reply({
+          canClassify: true,
+          teamsEnabled: true,
+          champEnabled: true,
           models: [
-            { id: 'primary', name: 'Primary' },
+            {
+              id: 'primary',
+              name: 'Primary',
+              tier: 'unclassified',
+              legacy: 'unclassified',
+              catalog: 'unclassified',
+              tools: true,
+            },
             { id: 'other', name: 'Other' },
           ],
           agents: [
@@ -131,12 +141,24 @@ async function smoke() {
     await page.getByText('Test lab').click();
     await page.getByText('Run paid comparison').waitFor();
     assert.equal(writes.length, 1);
+    await page.getByRole('button', { name: 'Model capabilities' }).click();
+    const tier = page.getByLabel('Tier for primary');
+    await tier.selectOption('swarm_limited');
+    await page.getByText('Discard edits').click();
+    assert.equal(await tier.inputValue(), 'unclassified');
+    await tier.selectOption('swarm_full');
+    await page.getByText('Save classifications').click();
+    await page.getByText(/Classifications saved/).waitFor();
+    assert.deepEqual(writes[1], {
+      kind: 'capabilities',
+      changes: [{ id: 'primary', catalog: 'unclassified', legacy: 'unclassified', tier: 'swarm_full' }],
+    });
     await open('dev');
     await page.getByLabel('Choose an agent or team').selectOption({ index: 1 });
     await page.getByText('Run review').click();
     await page.getByText('Add to change plan').click();
     assert.match(await page.title(), /approved findings/);
-    assert.equal(writes.length, 2);
+    assert.equal(writes.length, 3);
     assert.deepEqual(errors, []);
     console.log('Desktop, phone, explicit approval, admin primary and Auto fallback, Dev review handoff passed');
   } finally {

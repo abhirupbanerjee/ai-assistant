@@ -1,7 +1,8 @@
 import { sql } from 'kysely';
 import { activeOrganization } from '../active-membership';
 import { getChatModels } from '../chat-models';
-import { inventory, displayName, deny, type Store } from './directory';
+import { capabilityPairs, classify } from './capabilities';
+import { inventory, displayName, deny, enabled, type Store } from './directory';
 import { surfaces, type Surface } from './catalogue';
 import { endpoint } from './http';
 
@@ -98,13 +99,28 @@ export async function configure(db: Store, user: number, data: Input) {
   });
 }
 export const management = endpoint(async (db, user, data, req) => {
-  if (req.method !== 'GET') return configure(db, user, data);
-  const [{ agents, teams, rules }, models] = await Promise.all([inventory(db), getChatModels()]);
-  const legacy = new Set((await db.selectFrom('enabled_models').select('id').execute()).map((m) => m.id));
+  if (req.method !== 'GET') {
+    if (data.kind === 'capabilities') return classify(db, user, data.changes);
+    return configure(db, user, data);
+  }
+  const [{ agents, teams, rules }, models, pairs, actor] = await Promise.all([
+    inventory(db),
+    getChatModels(),
+    capabilityPairs(db),
+    db.selectFrom('users').select('role').where('id', '=', user).executeTakeFirst(),
+  ]);
   return {
-    models: models
-      .filter((m) => legacy.has(m.id))
-      .map((m) => ({ id: m.id, name: m.displayName, tier: m.capabilityTier })),
+    canClassify: actor?.role === 'super_admin',
+    teamsEnabled: process.env.AGENT_REGISTRY_ENABLED !== 'false' && process.env.AGENT_REGISTRY_TEAMS !== 'false',
+    champEnabled: enabled('champ'),
+    models: models.map((m) => ({
+      ...pairs.get(m.id),
+      id: m.id,
+      name: m.displayName,
+      tier: m.capabilityTier,
+      tools: m.toolCapable,
+      isDefault: m.isDefault,
+    })),
     agents: agents.map((a) => {
       const model = a.model_id ? models.find((m) => m.id === a.model_id) : models.find((m) => m.isDefault);
       return {

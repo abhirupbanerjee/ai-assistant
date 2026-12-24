@@ -29,6 +29,22 @@ Expand **Agents & teams → Run history** to inspect results after reload. Saved
 
 The versioned migration adds five agents to the thirteen existing templates. They are Fact Checker, Business Analyst, Solution Architect, Monitoring Analyst and QA & Test Engineer. Eight teams cover research, consulting, proposals, presentations, competitive intelligence, software, websites and tenders. Research Verification is a separate two-step admin pilot.
 
+## Model capabilities
+
+Open **Admin → Agents → Model capabilities**. The switch summary shows deployment settings. Actual eligibility also depends on the active organization, role, category, workspace, credentials, tool support and Swarm Control. A published team needs an eligible model for every step.
+
+| Classification | Team roles |
+| --- | --- |
+| Full | All roles, including planner and critic |
+| Limited | Executor, researcher and presenter |
+| Unclassified | None. Compatible individual agents can still use the model. |
+
+Super admins can change several classifications together. Review pending rows, then select **Save classifications**. These changes apply across organizations. A stale edit rejects the entire batch. Refresh before retrying. The app records the previous tiers, new tier, administrator ID and time in `agent_capability_history`. It updates matching catalogue and legacy rows together. To reverse a change, select and save the prior tier. Restoring Unclassified excludes that route from team steps.
+
+Use **Agents → Configure** for each primary model and Auto fallback. A primary binding needs a matching legacy entry. For resilience, verify a second eligible route for each role, especially planners and critics. A classification describes team eligibility. It does not grant access, enable a provider, change the default model or verify credentials. Review the models shown on existing selections after changes.
+
+The app process runs Champ analysis. Set `AGENT_REGISTRY_CHAMP=true` for that service and recreate the app to show the selector in eligible responsibilities. The task worker collects evidence. It needs no model credentials. The owner must select and save analysis on the brief, and only complete changed findings can trigger it.
+
 ## Other workspaces
 
 - **Champ** lets the owner authorize analysis when previewing and saving a responsibility. Only complete, changed, nonduplicate results enqueue analysis. The app worker checks the schedule, permission, version and report expiry. It uses current findings and a prior authorized report while available. Daily reports may have no prior evidence left within the 24-hour window. Results expire with the report. Analysis has its own token allowance and charges in addition to page checks. It cannot change the schedule, alerts or approvals.

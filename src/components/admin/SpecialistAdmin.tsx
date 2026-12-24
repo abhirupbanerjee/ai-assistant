@@ -1,5 +1,6 @@
 'use client';
-import { useEffect, useState } from 'react';
+import ModelCapabilities, { type RegistryModel, type Classification } from './ModelCapabilities';
+import { useEffect, useRef, useState } from 'react';
 import SlashCommandsTab from './SlashCommandsTab';
 import TestLab from './SpecialistTestLab';
 import AgentRegistryTab from './AgentRegistryTab';
@@ -9,7 +10,10 @@ import { RunTable, type Receipt } from '@/components/chat/RunTable';
 
 type Agent = Member & { model?: string; tier?: string; modelSource: string };
 type Data = {
-  models: { id: string; name: string; tier: string }[];
+  models: RegistryModel[];
+  canClassify: boolean;
+  teamsEnabled: boolean;
+  champEnabled: boolean;
   agents: Agent[];
   teams: Team[];
   rules: Record<string, string>;
@@ -30,8 +34,17 @@ type Draft = {
 };
 const field = 'block w-full rounded-lg border p-2 text-sm bg-white';
 const button = 'rounded-lg border px-3 py-2 font-medium hover:bg-teal-50 disabled:opacity-50';
-const sections = ['Overview', 'Agents', 'Teams', 'Commands', 'Usage', 'Model & prompt editor', 'Test lab'];
-async function api(url: string, body?: Draft) {
+const sections = [
+  'Overview',
+  'Agents',
+  'Teams',
+  'Model capabilities',
+  'Commands',
+  'Usage',
+  'Model & prompt editor',
+  'Test lab',
+];
+async function api(url: string, body?: Draft | { kind: 'capabilities'; changes: Classification[] }) {
   const resp = await fetch('/api/admin/' + url, {
     cache: 'no-store',
     ...(body
@@ -60,14 +73,36 @@ export default function SpecialistAdmin() {
   const [message, tell] = useState('');
   const [saving, lock] = useState(false);
   const [query, search] = useState('');
+  const request = useRef(0);
+  const [loading, load] = useState(true);
   async function refresh() {
+    const id = ++request.current;
+    load(true);
     try {
-      set(await api('agent-teams'));
-      const usage = await api('agent-usage');
+      const [registry, usage] = await Promise.all([api('agent-teams'), api('agent-usage')]);
+      if (id !== request.current) return;
+      set(registry);
       history(usage.rows);
       setRecent(usage.recent ?? []);
     } catch {
-      tell('Some registry data could not be loaded.');
+      if (id === request.current) tell('Some registry data could not be loaded. Refresh the page.');
+    } finally {
+      if (id === request.current) load(false);
+    }
+  }
+  async function classify(changes: Classification[]) {
+    lock(true);
+    tell('');
+    try {
+      await api('agent-teams', { kind: 'capabilities', changes });
+      tell('Classifications saved. Reopen existing team selections to see the updated models.');
+      await refresh();
+      return true;
+    } catch (e) {
+      tell((e as Error).message || 'Unable to save classifications.');
+      return false;
+    } finally {
+      lock(false);
     }
   }
   useEffect(() => {
@@ -119,6 +154,7 @@ export default function SpecialistAdmin() {
         {sections.map((s) => (
           <button
             key={s}
+            disabled={saving}
             aria-pressed={page === s}
             className={page === s ? 'rounded-lg bg-teal-800 px-3 py-2 font-medium text-white' : button}
             onClick={() => {
@@ -133,7 +169,35 @@ export default function SpecialistAdmin() {
         ))}
       </nav>
       {message && <p role="status">{message}</p>}
-      {page === 'Commands' ? (
+      {loading && <p role="status">Refreshing registry…</p>}
+      {data && ['Overview', 'Teams', 'Model capabilities'].includes(page) && (
+        <div className="space-y-1 rounded-xl border bg-slate-50 p-3">
+          <p>
+            Deployment switches · Teams {data.teamsEnabled ? 'on' : 'off'} · Champ analysis{' '}
+            {data.champEnabled ? 'on' : 'off'}
+          </p>
+          <p>
+            {data.models.filter((m) => m.tier === 'swarm_full').length} full ·{' '}
+            {data.models.filter((m) => m.tier === 'swarm_limited').length} limited ·{' '}
+            {data.models.filter((m) => m.tier === 'unclassified').length} unclassified
+          </p>
+          {!data.models.some((m) => m.tier === 'swarm_full') && (
+            <p className="text-amber-900">
+              Teams with a planner or reviewer need a Full model. Check Model capabilities.
+            </p>
+          )}
+        </div>
+      )}
+      {page === 'Model capabilities' ? (
+        data && (
+          <ModelCapabilities
+            models={data.models}
+            canEdit={data.canClassify}
+            save={classify}
+            busy={saving || loading}
+          />
+        )
+      ) : page === 'Commands' ? (
         <SlashCommandsTab />
       ) : page === 'Model & prompt editor' ? (
         <AgentRegistryTab />
@@ -314,14 +378,17 @@ export default function SpecialistAdmin() {
                         onChange={(e) => change({ modelId: e.target.value || null })}
                       >
                         <option value="">Inherit project or default model</option>
-                        {draft.modelId && !data.models.some((m) => m.id === draft.modelId) && (
-                          <option value={draft.modelId}>{draft.modelId} · Unavailable</option>
-                        )}
-                        {data.models.map((m) => (
-                          <option value={m.id} key={m.id}>
-                            {m.name || m.id} · {m.tier}
-                          </option>
-                        ))}
+                        {draft.modelId &&
+                          !data.models.some((m) => m.legacy !== null && m.id === draft.modelId) && (
+                            <option value={draft.modelId}>{draft.modelId} · Unavailable</option>
+                          )}
+                        {data.models
+                          .filter((m) => m.legacy !== null)
+                          .map((m) => (
+                            <option value={m.id} key={m.id}>
+                              {m.name || m.id} · {m.tier}
+                            </option>
+                          ))}
                       </select>
                     </label>
                     <label className="block">
@@ -392,7 +459,9 @@ export default function SpecialistAdmin() {
                 </div>
               ))
             ) : page === 'Usage' ? (
-              <RunTable rows={rows} />
+              loading ? null : (
+                <RunTable rows={rows} />
+              )
             ) : (
               <>
                 <input
