@@ -576,7 +576,7 @@ export async function runSubagentTaskLoop(
       try {
         const artifact = ['doc_gen','xlsx_gen','pptx_gen','html_gen','file_to_html','chart_gen','diagram_gen','image_gen'].includes(toolName);
         result = artifact
-          ? await runWithContextAsync({browserModel: actualModelUsed,agentTask:task.description}, () => tool.execute(approvedArgs))
+          ? await runWithContextAsync({browserModel: actualModelUsed, agentTask:task.description, privateExecutor:task.executor_profile === 'local_private'}, () => tool.execute(approvedArgs))
           : await tool.execute(approvedArgs);
         if(artifact)callbacks?.onReview?.(toolName,result);
         callbacks?.onToolEnd?.(toolName, true, Date.now() - startTime, undefined, task.id);

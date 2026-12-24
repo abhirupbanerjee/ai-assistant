@@ -50,7 +50,10 @@ export interface RequestContext {
   presentationRequest?: string;
   /** Successful public web retrievals scoped to one presentation turn. */
   presentationSources?: Map<string,string>;
+  presentationExtract?:(urls:string[])=>Promise<void>;
   agentTask?: string;
+  /** Keep a local-only executor on its own author route. */
+  privateExecutor?: boolean;
   /** Immutable ancestry. Parallel siblings have independent paths. */
   agentPath?: readonly string[];
   projectModel?: string;

@@ -1,3 +1,4 @@
+import { presentationAuthorForTurn } from '@/lib/pptxgen/author-model';
 import { webRows } from '@/lib/tools/research-turn';
 /**
  * Workspace Chat Stream API
@@ -291,6 +292,8 @@ export async function POST(
             let userDocPaths: string[] = [];
             let imageContents: ImageContent[] = [];
 
+            effectiveWorkspaceModel = await presentationAuthorForTurn(message, conversationHistory, categoryIds)
+              ?? effectiveWorkspaceModel;
             // Check image processing capabilities for current model
             const imageCapabilities = await getImageCapabilities(effectiveWorkspaceModel);
 

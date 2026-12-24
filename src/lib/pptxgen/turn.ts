@@ -310,6 +310,26 @@ export function deckStatus(data: Record<string, unknown>) {
   const verified = releasable(review,(data.document as {digest?:string}|undefined)?.digest);
   const concerns = (review?.warnings ?? []).filter(s => typeof s === 'string');
   const count = review?.finalReview?.corrections?.length ?? 0;
+  const receipt=review?.receipt;
+  if(review&&receipt){
+    const final=review.finalReview;
+    const status=receipt.digest===(data.document as {digest?:string}|undefined)?.digest&&
+      (verified||!receipt.disposition.startsWith('Approved'))?receipt.disposition:'Verification incomplete';
+    const lines=[
+      'PowerPoint · '+status+'. '+(final?.checkedPages?.length??0)+' of '+review.pages+' pages reviewed.',
+      ...receipt.blockers.slice(0,8),
+      ...(receipt.blockers.length>8?['Additional unresolved findings: '+(receipt.blockers.length-8)]:[]),
+      receipt.unchecked.length?'Unchecked pages: '+receipt.unchecked.join(', '):'',
+      final?.verificationFailure?'Review interrupted ('+final.verificationFailure+').':'',
+      receipt.exceptions.length?'Text hints on pages '+receipt.exceptions.join(', ')+'.':'',
+      ...review.issues.filter(i=>i.includes('uses a text hint')),
+      count?'Retained and rechecked '+count+' correction'+(count===1?'':'s')+'.':'',
+      ...new Set([...(final?.corrections??[]),...(review.correctedIssues??[])]),
+      final?.model?'Reviewer: '+final.model+(final.fallback?' (backup after '+final.fallback.reason+')':'')+'.':'',
+      ...[...new Set([...(final?.minorNotes??[]),...concerns])].slice(0,6).map(v=>'Advisory · '+v)
+    ];
+    return lines.filter(Boolean).join('\n');
+  }
   const notices = reviewNotices(
     verified,
     [...(review?.issues ?? []), ...(review?.finalReview?.unresolvedIssues ?? [])],

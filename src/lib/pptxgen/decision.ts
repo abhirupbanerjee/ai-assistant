@@ -168,9 +168,15 @@ export function reviewDecision(story: Story, pages: Frame[]) {
       warnings.push('Open with the decision or recommendation.');
     if (!d?.owner || !d.approver || !d.action)
       warnings.push('Name the operating owner, decision-maker and final action.');
-    if (d?.approver && !content.at(-1)?.toLowerCase().includes(d.approver.toLowerCase()))
+    const closing = (phrase:string)=>{
+      const terms=(s:string)=>s.toLowerCase().match(/[\p{L}\d]{4,}/gu)?.filter(t=>!['this','that','with','from','will','would','should','please','proposed'].includes(t))??[];
+      const words=terms(phrase), text=terms([content.at(-1),pages.at(-1)?.speakerNotes].join(' '));
+      return content.at(-1)?.toLowerCase().includes(phrase.toLowerCase())||
+        (words.length>0&&words.filter(w=>text.some(t=>t.slice(0,5)===w.slice(0,5))).length>=Math.ceil(words.length*.6));
+    };
+    if (d?.approver && !closing(d.approver))
       warnings.push('Identify the final approver in the closing slide.');
-    if (d?.action && !content.at(-1)?.toLowerCase().includes(d.action.toLowerCase()))
+    if (d?.action && !closing(d.action))
       warnings.push('Reconcile the closing request with the planned action.');
     const limit = content.findIndex((v) => /\b(cannot|uncertainty|limitations?|unknowns?)\b/i.test(v));
     const workflow = pages.findIndex((p) => p.type === 'process' || p.type === 'swimlane');

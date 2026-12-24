@@ -542,6 +542,10 @@ async function generatePptxOutput(params: {
     organizationName: branding?.organizationName,
   });
 
+  if(result.review){
+    const {sealReview}=await import('../pptxgen/disposition');
+    sealReview(result.review,result.buffer);
+  }
   const verified=releasable(result.review,result.review?.digest)
   const filename=generateFilename((verified?'':'Draft - ')+(title||'presentation'),'pptx',jobId)
   const filepath=path.join(outputDir,filename)

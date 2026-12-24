@@ -15,7 +15,25 @@ export interface PresentationBrief {
   purpose: 'pitch' | 'review' | 'walkthrough' | 'training' | 'solution' | 'performance';
   decision: string;
 }
+export type PresentationDisposition = 'Approved' | 'Approved with advisories' | 'Delivered with exceptions' | 'Verification incomplete' | 'Draft';
+export interface ReviewEvent {
+  digest: string; pages: number[]; actor: 'reviewer'|'author'|'renderer'|'research';
+  state: 'checked'|'rejected'|'retained'|'rolled-back'|'proposed'|'pending'|'attempted';
+  model?:string; reason?:string; elapsedMs?:number; tokens?:number; group?:string;
+}
 export interface PresentationReview {
+  receipt?: {
+    version:2; digest:string; disposition:PresentationDisposition; unchecked:number[]; exceptions:number[];
+    blockers:string[]; manifestDigest?:string; requirementGaps:string[];
+    findings:{id:string;issue:string;pages:number[];state:'open'|'resolved'|'exception';proof?:string}[];
+  };
+  physicalMap?: {id:string;source:number;part:number;objects:number[];fingerprint:string}[];
+  /** Requested defaults and actual participants for this export. */
+  models?: { author?: string; editor?: string; reviewer?: string; requestedAuthor?: string; requestedReviewer?: string };
+  events?: ReviewEvent[];
+  verifiedFindings?: {issue: string; proof: string}[];
+  evidence?: {page:number;sourceIds:string[];claimIds:string[];status:'cited'|'unverified'|'no_external_claims'}[];
+
   correctedIssues?: string[];
   finalReview?: {
     minorNotes?: string[];
@@ -28,6 +46,8 @@ export interface PresentationReview {
     /** Physical pages in the saved file. Coverage is recorded separately. */
     pages: number;
     reviewedPages?: number;
+    checkedPages?:number[];
+    verificationFailure?:string;
     calls: number;
     tokens: number;
     elapsedMs: number;

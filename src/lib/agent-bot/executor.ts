@@ -1,3 +1,4 @@
+import { runWithContextAsync } from '../request-context';
 /**
  * Agent Bot Executor
  *
@@ -216,6 +217,7 @@ async function executeLlm(
 ): Promise<{
   content: string;
   tokenUsage?: TokenUsage;
+  author?: string;
   sources: Source[];
 }> {
   const { version } = ctx;
@@ -258,6 +260,15 @@ async function executeLlm(
   // The output generator owns the single PowerPoint attachment and review.
   if (ctx.outputType === 'pptx' && !excludedTools.includes('pptx_gen')) excludedTools.push('pptx_gen');
 
+  if (ctx.outputType === 'pptx') {
+    const { defaultPresentationAuthor } = await import('../pptxgen/author-model');
+    effectiveModel = await defaultPresentationAuthor(version.category_ids, false) ?? effectiveModel;
+    if (!effectiveModel) {
+      const { getLlmSettings } = await import('../db/compat/config');
+      effectiveModel = (await getLlmSettings()).model;
+    }
+  }
+
   // Execute LLM with tools
   const result = await generateResponseWithTools(
     systemPrompt,
@@ -283,6 +294,7 @@ async function executeLlm(
 
   return {
     content: result.content,
+    author: effectiveModel,
     sources: ragSources,
     tokenUsage: {
       promptTokens,
@@ -439,13 +451,17 @@ export async function executeInvocation(
     const llmResult = await executeLlm(ctx, systemPrompt, ragResult.context, ragResult.sources, userMessage);
 
     // 9. Generate output using the output generator module
-    const generatedOutput = await generateOutputFile({
+    const generate = () => generateOutputFile({
       outputType,
       content: llmResult.content || '',
       jobId: job.id,
       version,
       title: request.input.title as string | undefined,
     });
+
+    const generatedOutput = outputType === 'pptx'
+      ? await runWithContextAsync({ browserModel: llmResult.author }, generate)
+      : await generate();
 
     // 10. Save output to database
     const savedOutput = await addJobOutput({

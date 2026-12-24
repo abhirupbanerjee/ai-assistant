@@ -1,3 +1,4 @@
+import { presentationAuthorForTurn } from '@/lib/pptxgen/author-model';
 import {deckTask} from '@/lib/pptxgen/turn';
 import { readEffort } from '@/lib/effort';
 import { NextRequest, NextResponse } from 'next/server';
@@ -173,7 +174,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if(deckTask(message))console.info('[Presentation] selection',{entry:'chat',auto:autoDeckModel,model:effectiveModel});
     if (!effectiveModel) {
       return NextResponse.json({ error: 'Choose a model on an enabled route.' }, { status: 503 });
     }
@@ -181,8 +181,11 @@ export async function POST(request: NextRequest) {
     // Build models to try based on capabilities
     // Non-streaming route doesn't handle images, so no vision requirement
     const scope = { userMessage: message, organizationId: organizationId ?? undefined, modelCredentialTags: new Map<string, string>() };
+    const deckAuthor = await runWithContextAsync(scope,
+      () => presentationAuthorForTurn(message, conversationHistory.slice(0, -1), categoryIds));
+    if(deckTask(message))console.info('[Presentation] selection',{entry:'chat',auto:autoDeckModel,model:deckAuthor ?? effectiveModel});
     const { models: modelsToTry, capabilitySwitch } = await runWithContextAsync(scope, () => buildModelsToTry(
-      effectiveModel,  // Resolved model
+      deckAuthor ?? effectiveModel,
       false,           // No vision requirement (images handled by streaming route)
       true             // Tools are enabled
     ));

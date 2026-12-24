@@ -12,7 +12,9 @@ import {
   reviewFailure,
   reviewScope,
 } from '../artifact-review/protocol';
-import type { PresentationReview } from '@/types/pptx-gen';
+import { fingerprint } from './disposition';
+import type { RepairGroup, AuthorRepair } from './author-repair';
+import type { PresentationReview, ReviewEvent } from '@/types/pptx-gen';
 import { reviewPageImages } from '../artifact-preview/validation';
 import { reviewResponse, applyReviewEdits, type Assessment } from './review-edits';
 import type { Story } from './storyboard';
@@ -32,9 +34,19 @@ export interface ReviewInput {
   signal: AbortSignal;
 }
 export interface ReviewOptions {
+  author?: AuthorRepair;
+  /** Correction model, which may differ from the original author. */
+  editorId?: string;
+  requestId?: string;
+  checkpoint?: (key: string, value?: string) => Promise<string | undefined>;
+  validate?: (deck: Candidate, slides: Set<number>, signal: AbortSignal) => Promise<void>;
+  timeoutMs?: number;
+  callTimeoutMs?: number;
+  maxCalls?: number;
   batch?: string[];
   advisories?: string[];
   publicEvidence?: string[][];
+  evidenceFor?: (pages: Candidate["plan"]["pages"]) => string[][];
   dataIssues?: string[];
   related?: import('../artifact-review/turn').Peer[];
   autoCorrect: boolean;
@@ -77,11 +89,12 @@ function reviewData(story: Story, deck: Candidate, options: ReviewOptions, histo
   // generation prompts, local paths or internal layout objects to the model.
   return JSON.stringify({
     priorFindings: history.prior,
-    publicEvidence: options.publicEvidence,
+    publicEvidence: options.evidenceFor?.(deck.plan.pages) ?? options.publicEvidence,
     related: options.related,
     batch: options.batch,
     pageMap: deck.plan.pages.map((page, i) => ({
-      physical: i + 1, authored: (page.sourceIndex ?? i) + 1,
+      physical: i + 1,
+      authored: (page.sourceIndex ?? i) + 1,
       suppliedExample: page.mermaid ? suppliedExample(story.request ?? '', page.mermaid) : undefined,
     })),
     title: story.title,
@@ -94,10 +107,12 @@ function reviewData(story: Story, deck: Candidate, options: ReviewOptions, histo
     checks: deck.review.checks,
     advisories: [...new Set([...(options.advisories ?? []), ...deck.review.warnings])]
       .slice(0, 12)
-      .map((warning) => physicalReferences(warning,deck.plan.pages).slice(0, 300)),
+      .map((warning) => physicalReferences(warning, deck.plan.pages).slice(0, 300)),
     technicalIssues: deck.review.issues.filter((issue) => issue !== designPending),
     pages: deck.review.outline,
-    slides: deck.plan.pages.map(({ capture, imagePrompt, diagram, placement, rowHeights, reviewStyle, ...slide }) => slide),
+    slides: deck.plan.pages.map(
+      ({ capture, imagePrompt, diagram, placement, rowHeights, reviewStyle, ...slide }) => slide,
+    ),
   });
 }
 
@@ -110,15 +125,43 @@ function bounded<T>(request: Promise<T>, signal: AbortSignal) {
   });
 }
 
+// A timeout passed directly to AbortSignal.any() can be collected while
+// the provider is still pending on Node 20. Keep the abort controller alive
+// via a timer and clear it when the guarded operation settles.
+export function reviewDeadline(parent: AbortSignal, ms: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException('Review deadline', 'TimeoutError')), Math.max(1, ms));
+  timer.unref?.();
+  return {
+    signal: AbortSignal.any([parent, controller.signal]),
+    close: () => clearTimeout(timer),
+  };
+}
+
 export async function reviewCandidate(
   story: Story,
   original: Candidate,
   options: ReviewOptions,
-  rebuild: (story: Story) => Promise<Candidate>,
+  rebuild: (story: Story, signal?: AbortSignal) => Promise<Candidate>,
   parent: AbortSignal,
 ): Promise<Candidate> {
+  const window = reviewDeadline(parent, options.timeoutMs ?? 120_000);
+  try {
+    return await reviewWithinBudget(story, original, options, rebuild, parent, window.signal);
+  } finally {
+    window.close();
+  }
+}
+
+async function reviewWithinBudget(
+  story: Story,
+  original: Candidate,
+  options: ReviewOptions,
+  rebuild: (story: Story, signal?: AbortSignal) => Promise<Candidate>,
+  parent: AbortSignal,
+  signal: AbortSignal,
+): Promise<Candidate> {
   const start = Date.now();
-  const signal = AbortSignal.any([parent, AbortSignal.timeout(120_000)]);
   let calls = 0,
     tokens = 0,
     costCeiling: number | undefined = 0,
@@ -147,8 +190,10 @@ export async function reviewCandidate(
     const r = deck.review;
     const elapsedMs = Date.now() - start;
     const changed = new Set([...(original.review.correctedIssues ?? []), ...(r.correctedIssues ?? [])]);
-    if (status === 'passed') {
-      for (const issue of history.corrected) changed.add(issue);
+    r.events = events;
+    r.verifiedFindings = history.verifiedFindings;
+    for (const issue of history.resolved) changed.add(issue);
+    if (changes.length) {
       for (const action of changes) if (action.includes(' · recalculated ')) changed.add(action);
     }
     r.correctedIssues = [...changed];
@@ -159,6 +204,8 @@ export async function reviewCandidate(
       digest: r.digest!,
       pages: r.pages,
       reviewedPages: covered,
+      checkedPages: accepted.covered,
+      verificationFailure: accepted.failure,
       calls,
       tokens,
       elapsedMs,
@@ -167,7 +214,7 @@ export async function reviewCandidate(
       minorNotes: notes,
       fallback,
     };
-    r.issues = [...issues, ...r.issues.filter((i) => i !== designPending)];
+    r.issues = [...new Set([...issues, ...r.issues.filter((i) => i !== designPending)])];
     r.finalReview.unresolvedIssues = r.issues;
     r.repairs.push(...changes);
     const checks = r.checks!;
@@ -200,198 +247,539 @@ export async function reviewCandidate(
     });
     return deck;
   }
-  async function inspect(input: Story, deck: Candidate, allowEdits: boolean) {
-    signal.throwIfAborted();
-    if (!deck.pdf || !model) throw Error();
-    stage = 'images';
-    const images = await reviewPageImages(deck.pdf, signal, true);
-    for (const check of deck.plan.dataChecks ?? []) history.require(check);
-    const data = reviewData(input, deck, options, history);
-    if (!images.length || images.length !== deck.plan.pages.length || images.length !== deck.review.pages)
-      throw Error();
-    stage = 'context';
-    if (data.length > 160000) throw Error();
-    // A switched reviewer must see every page. Never discard a prior finding.
-    for (;;) {
-      if (!model) throw Error();
-      const capacity = model.maxInputTokens - model.maxOutputTokens - 1500;
-      // Smaller batches leave room for page-specific issues and corrections.
-      // Keep the five-call bound, including decks up to one hundred pages.
-      const batchSize = Math.min(
-        Math.max(switched || /minimax/i.test(model.id) ? 3 : 5, Math.ceil(images.length / 5)),
-        Math.floor((capacity - Math.ceil(Buffer.byteLength(data) / 2)) / 1600),
-      );
-      if (batchSize < 1 || Math.ceil(images.length / batchSize) > 5) {
-        if (await switchReviewer('context')) continue;
+  type Check = {
+    issues: string[];
+    edits: Assessment['edits'];
+    notes: string[];
+    findings: Assessment['issues'];
+    covered: number[];
+    failure?: string;
+  };
+  const events: ReviewEvent[] = [];
+  const deadline = start + (options.timeoutMs ?? 120000);
+  const history0 = new ReviewHistory();
+  const sources = (deck: Candidate, p: number) => (deck.plan.pages[p - 1]?.sourceIndex ?? p - 1) + 1;
+  const physical = (deck: Candidate, ids: number[]) =>
+    deck.plan.pages.flatMap((_, i) => (ids.includes(sources(deck, i + 1)) ? [i + 1] : []));
+  let history = history0;
+  let selected = original,
+    selectedInput = story;
+  let accepted: Check = { issues: [], notes: [], edits: [], findings: [], covered: [] };
+  const retained: string[] = [];
+  const seen = new Set([original.review.digest]);
+  const event = (deck: Candidate, entry: Omit<ReviewEvent, 'digest'>) => {
+    const item = { digest: deck.review.digest!, ...entry };
+    events.push(item);
+    console.info('[Presentation] review event', { requestId: options.requestId, ...item });
+  };
+  async function inspect(
+    input: Story,
+    deck: Candidate,
+    allowEdits: boolean,
+    ledger: ReviewHistory,
+  ): Promise<Check> {
+    const findings: Assessment['issues'] = [],
+      edits: Assessment['edits'] = [],
+      minor: MinorFinding[] = [],
+      completed: number[] = [];
+    const observed: string[] = [];
+    let failure: string | undefined;
+    const held = (v: string) => v.match(/^(?:Page|Slide) (\d+) uses a text hint/);
+    const hinted = deck.review.issues.flatMap((v) => (held(v) ? [+held(v)![1]] : []));
+    for (const check of deck.plan.dataChecks ?? []) ledger.require(check);
+    ledger.restart();
+    try {
+      signal.throwIfAborted();
+      if (!deck.pdf || !model) throw Error();
+      stage = 'images';
+      const images = await bounded(reviewPageImages(deck.pdf, signal, true), signal);
+      if (!images.length || images.length !== deck.plan.pages.length || images.length !== deck.review.pages)
         throw Error();
-      }
-      if (deck === original) covered = 0;
-      history.restart();
-      const issues: string[] = [];
-      let unsupportedAccuracy = false;
-      const reported: { issue: string; page: number }[] = [];
-      const minor: MinorFinding[] = [];
-      const edits: Assessment['edits'] = [];
-      let restart = false;
-      for (let i = 0; i < images.length; i += batchSize) {
+      const data = reviewData(input, deck, options, ledger);
+      let reduced = 0;
+      for (let i = 0; i < images.length;) {
+        stage = 'context';
+        if (!model) throw Error();
         signal.throwIfAborted();
-        const batch = images.slice(i, i + batchSize);
+        if (calls >= (options.maxCalls ?? 18)) {
+          failure = 'call_limit';
+          break;
+        }
+        const capacity = model.maxInputTokens - model.maxOutputTokens - 1800;
+        let count = Math.min(
+          images.length - i,
+          reduced || Math.max(switched || /minimax/i.test(model.id) ? 3 : 5, Math.ceil(images.length / 5)),
+        );
+        let payload = data;
+        while (count > 0) {
+          if (Math.ceil(Buffer.byteLength(data) / 2) + 1600 * count > capacity || data.length > 160000) {
+            const scoped = JSON.parse(data);
+            const slides = scoped.slides;
+            scoped.slides = slides.map((s: Record<string, unknown>, j: number) =>
+              j >= i && j < i + count
+                ? s
+                : { title: s.title, type: s.type, claims: s.claims, takeaway: s.takeaway, contextOnly: true },
+            );
+            const local = JSON.stringify(scoped.slides.slice(i, i + count));
+            scoped.publicEvidence = options.evidenceFor?.(deck.plan.pages.slice(i, i + count)) ??
+              scoped.publicEvidence?.filter(([url]: string[]) => local.includes(url));
+            payload = JSON.stringify(scoped);
+          }
+          if (
+            Math.ceil(Buffer.byteLength(payload) / 2) + 1600 * count <= capacity &&
+            payload.length <= 160000
+          )
+            break;
+          count--;
+        }
+        if (!count) {
+          if (await switchReviewer('context')) continue;
+          failure = 'context';
+          break;
+        }
+        const batch = images.slice(i, i + count);
         const pages = batch.map((_, offset) => i + offset + 1);
-        stage = 'provider';
-        calls++;
-        let result: Assessment;
-        const callSignal = AbortSignal.any([signal, AbortSignal.timeout(50_000)]);
+        const call = reviewDeadline(signal, options.callTimeoutMs ?? 50000);
+        const callSignal = call.signal;
+        const at = Date.now();
+        let used = 0;
+        const actor = 'reviewer' as const;
+        const id = model.id;
+        const system = [
+          instructions,
+          diagramReviewGuide(input.request ?? '', deck.plan.pages),
+          'Compare decision authority, scope, conditions and phase ordering. A proposed plan is not a reported result. Do not require citations for original proposals, invented deadlines or extra deliverables. A paraphrase is not a conflict. For contradictions identify the actual conflicting propositions and page numbers. For graphs trace arrow endpoints, return paths and decisions against the notes. Do not repeat a placeholder as a cosmetic issue. Report missing mandatory content.',
+          'For material external assertions including notes, validate each comparison row, status qualifier and licence against the actual evidence supplied. A URL alone is not proof. Report unsupported scope separately from factual contradiction. Cite the affected phrase and what the source establishes. Use short direct JSON, without reasoning.',
+          allowEdits ? editInstructions : 'Verification only. Return edits as an empty array.',
+          pageContract(pages),
+        ].join('\n');
+        const key = fingerprint([
+          deck.review.digest,
+          deck.review.production?.pdfDigest,
+          pages,
+          system,
+          payload,
+          id,
+        ]);
+        let cached = false;
+        const valid: string[] = [];
         try {
-          const output = await bounded(
-            options.complete(model, {
-              system: [
-                instructions,
-                diagramReviewGuide(input.request ?? '', deck.plan.pages),
-                allowEdits ? editInstructions : 'Verification only. Return edits as an empty array.',
-                pageContract(pages),
-              ].join('\n'),
-              data: 'Images in order for physical pages ' + pages.join(', ') + '\n' + data,
-              images: batch,
-              signal: callSignal,
-            }),
-            callSignal,
-          );
-          tokens += output.tokens_used;
+          stage = 'provider';
+          const saved = await options.checkpoint?.(key);
+          callSignal.throwIfAborted();
+          cached = !!saved;
+          if (!saved) calls++;
+          const output = saved
+            ? { content: saved, tokens_used: 0, finishReason: 'stop' }
+            : await bounded(
+                options.complete(model, {
+                  signal: callSignal,
+                  system,
+                  data: 'Images in order for physical pages ' + pages.join(', ') + '\n' + payload,
+                  images: batch,
+                }),
+                callSignal,
+              );
+          used = output.tokens_used;
+          tokens += used;
           costCeiling =
             costCeiling == null || model.ceiling == null
               ? undefined
-              : costCeiling + (output.tokens_used * model.ceiling) / 1e6;
+              : costCeiling + (used * model.ceiling) / 1e6;
           stage = 'response';
-          result = decodeReview(
+          const result = decodeReview(
             output.content,
             reviewResponse,
             pages,
             allowEdits,
             output.finishReason,
-            (findings) => history.observe(findings.map(describeIssue)),
+            (issues) => valid.push(...issues.map(describeIssue)),
           );
-          for (const issue of result.issues) {
-            if (issue.kind !== 'format') reported.push({ issue: describeIssue(issue), page: issue.page });
-          }
-          try {
-            history.confirm(result.resolutions, pages);
-          } catch {
-            throw new InvalidReview('resolution_target', false);
-          }
-          if (result.issues.some((issue) => !pages.includes(issue.page)))
+          if (result.issues.some((v) => !pages.includes(v.page)))
             throw new InvalidReview('issue_page', false);
-          if (
-            result.edits.some(
-              (edit) =>
-                !(
-                  edit.op === 'recalculate' ? result.issues : [...result.issues, ...(result.minor ?? [])]
-                ).some((v) => (deck.plan.pages[v.page - 1]?.sourceIndex ?? v.page - 1) === edit.slide - 1),
-            )
-          )
+          const supported = result.edits.filter((edit) =>
+            result.issues.some(
+              (v) =>
+                sources(deck, v.page) === edit.slide &&
+                (edit.op === 'recalculate' ? v.kind === 'accuracy' : v.kind !== 'accuracy'),
+            ),
+          );
+          if (result.edits.length !== supported.length)
+            event(deck, { actor, pages, state: 'rejected', reason: 'unsupported_edit' });
+          if (result.edits.length && !supported.length && result.issues.every((v) => v.kind === 'format'))
             throw new InvalidReview('edit_target', false);
-        } catch (error) {
-          signal.throwIfAborted();
-          const reason = reviewFailure(error, callSignal.aborted, true);
-          logRejection('pptx', model.id, pages, error, reason);
-          if (!reason || issues.length || minor.length || !(await switchReviewer(reason))) {
-            throw error;
+          for (const r of result.resolutions ?? []) {
+            const f = ledger.prior[r.id - 1];
+            if (!f || (f.page !== undefined && !pages.includes(f.page)))
+              throw new InvalidReview('resolution_target', false);
           }
-          restart = true;
+          ledger.confirm(result.resolutions, pages);
+          findings.push(...result.issues);
+          minor.push(...(result.minor ?? []));
+          edits.push(...supported);
+          completed.push(...pages);
+          event(deck, {
+            actor,
+            model: id,
+            pages,
+            state: 'checked',
+            tokens: used,
+            elapsedMs: Date.now() - at,
+            reason: cached ? 'checkpoint' : undefined,
+          });
+          if (!saved) await options.checkpoint?.(key, JSON.stringify(result));
+          i += count;
+        } catch (error) {
+          const reason = reviewFailure(error, callSignal.aborted, true);
+          const code = error instanceof InvalidReview ? error.rule : (reason ?? 'provider');
+          event(deck, {
+            actor,
+            model: id,
+            pages,
+            state: 'rejected',
+            tokens: used,
+            reason: code,
+            elapsedMs: Date.now() - at,
+          });
+          logRejection('pptx', id, pages, error, reason);
+          observed.push(...valid);
+          signal.throwIfAborted();
+          if (!reason || valid.length) {
+            failure = code;
+            break;
+          }
+          // Resume only the missing pages. Valid prior findings are immutable.
+          if (await switchReviewer(reason)) continue;
+          if (!reduced && count > 1 && reason === 'output_limit') {
+            reduced = Math.ceil(count / 2);
+            continue;
+          }
+          failure = code;
           break;
+        } finally {
+          call.close();
         }
-        if (deck === original) covered += pages.length;
-        issues.push(...result.issues.map(describeIssue));
-        minor.push(...(result.minor ?? []));
-        // Appearance-only edits cannot reconcile a factual discrepancy. The
-        // only supported data mutation is a reproducible stat recalculation.
-        if (
-          result.issues.some(
-            (issue) =>
-              issue.kind === 'accuracy' &&
-              !result.edits.some(
-                (edit) =>
-                  edit.op === 'recalculate' &&
-                  edit.slide === (deck.plan.pages[issue.page - 1].sourceIndex ?? issue.page - 1) + 1,
-              ),
-          )
-        )
-          unsupportedAccuracy = true;
-        edits.push(...result.edits);
       }
-      if (!restart) {
-        issues.push(...history.outstanding);
-        for (const finding of reported) history.require(finding.issue, finding.page);
-        return { issues, edits: unsupportedAccuracy ? [] : edits, notes: minorNotes(minor, 'pptx') };
-      }
+    } catch {
+      parent.throwIfAborted();
+      failure = signal.aborted ? 'deadline' : stage;
     }
+    for (const item of findings) if (item.kind !== 'format') ledger.require(describeIssue(item), item.page);
+    const issues = [...new Set([...findings.map(describeIssue), ...observed, ...ledger.outstanding])];
+    for (const page of hinted)
+      if (!findings.some((v) => v.page === page))
+        findings.push({
+          page,
+          kind: 'format',
+          message: 'Restore the original material in a simpler layout. A text hint replaced this page.',
+        });
+    return { edits, findings, covered: completed, issues, notes: minorNotes(minor, 'pptx'), failure };
   }
-  const history = new ReviewHistory();
-  for (const check of original.plan.dataChecks ?? []) history.require(check);
-  const material = checkExcerpts(original.buffer, original.plan.pages, options.dataIssues ?? []);
-  for (const problem of material) history.require('Preliminary data check · ' + physicalReferences(problem,original.plan.pages));
+
+  const preliminary = checkExcerpts(original.buffer, original.plan.pages, options.dataIssues ?? []);
+  for (const issue of preliminary)
+    history.require('Preliminary data check · ' + physicalReferences(issue, original.plan.pages));
+  const limit = options.autoCorrect ? Math.max(0, Math.min(2, options.cycles ?? 1)) : 0;
   try {
     parent.throwIfAborted();
-    if (!original.pdf) throw Error();
     stage = 'selection';
+    if (!original.pdf) throw Error();
     model = await bounded(options.resolve(), signal);
     if (!model && !(await switchReviewer('unavailable'))) throw Error();
-    const limit = options.autoCorrect ? Math.max(0, Math.min(2, options.cycles ?? 1)) : 0;
-    let current = original;
-    let source = story;
-    const changes: string[] = [];
-    const seen = new Set([original.review.digest]);
-    for (let attempt = 0; ; attempt++) {
-      const check = await inspect(source, current, attempt < limit);
-      // Rechecks of a rejected revision cannot overwrite original coverage.
-      if (!check.edits.length) {
-        if (check.issues.length)
-          return finish(
-            original,
-            'failed',
-            attempt ? [...history.all, 'The proposed revision did not pass recheck.'] : history.all,
-          );
-        const accepted = finish(current, 'passed', [], changes, check.notes);
-        if (!attempt) return accepted;
-        if (!accepted.review.passed) throw Error();
-        return { ...accepted, revisedSlides: source.slides };
+    accepted = await inspect(story, original, limit > 0, history);
+    for (let round = 0; round < limit; round++) {
+      if (signal.aborted || deadline - Date.now() < 1500) break;
+      const base = selected;
+      const input = selectedInput;
+      const ledger = history;
+      const proposals: RepairGroup[] = [];
+      const bySlide = new Map<number, Assessment['edits']>();
+      for (const edit of accepted.edits) {
+        const group = bySlide.get(edit.slide) ?? [];
+        if (!group.some((x) => JSON.stringify(x) === JSON.stringify(edit))) group.push(edit);
+        bySlide.set(edit.slide, group);
       }
-      stage = 'correction';
-      const revision = applyReviewEdits(source, check.edits);
-      const next = await bounded(rebuild(revision.story), signal);
-      const checks = next.review.checks;
-      history.observe(
-        next.review.issues.filter((i) => i !== designPending).map((i) => 'Revised file · ' + i),
+      for (const [id, group] of bySlide) {
+        const valid: Assessment['edits'] = [];
+        for (const edit of group)
+          try {
+            applyReviewEdits(input, [...valid, edit]);
+            valid.push(edit);
+          } catch {
+            event(base, {
+              actor: 'renderer',
+              pages: physical(base, [id]),
+              state: 'rejected',
+              reason: 'invalid_edit',
+            });
+          }
+        if (!valid.length) continue;
+        const patch = applyReviewEdits(input, valid);
+        proposals.push({
+          slides: [id],
+          frames: [patch.story.slides[id - 1]],
+          repairs: patch.repairs,
+          actor: 'renderer',
+        });
+      }
+      const needs = accepted.findings.filter(
+        (v) => !proposals.some((p) => p.slides.includes(sources(base, v.page)) && v.kind === 'format'),
       );
       if (
-        !checks ||
-        [checks.content, checks.editability, checks.layout, checks.render].some(
-          (check) => check !== 'passed',
-        ) ||
-        !next.pdf ||
-        !next.review.digest ||
-        seen.has(next.review.digest) ||
-        next.review.pages !== original.review.pages ||
-        next.review.issues.some((i) => i !== designPending) ||
-        next.plan.pages.some((p, i) => p.sourceIndex !== original.plan.pages[i].sourceIndex)
-      )
-        throw Error();
-      seen.add(next.review.digest);
-      changes.push(...revision.repairs);
-      next.review.attempts = [...(current.review.attempts ?? []), ...(next.review.attempts ?? [])];
-      source = { ...revision.story, slides: next.revisedSlides ?? revision.story.slides };
-      current = next;
+        options.author &&
+        needs.length &&
+        !signal.aborted &&
+        calls < (options.maxCalls ?? 18) - 1 &&
+        deadline - Date.now() > 7000
+      ) {
+        const pages = [...new Set(needs.map((v) => v.page))];
+        const at = Date.now();
+        stage = 'author';
+        calls++;
+        const remaining = deadline - Date.now();
+        const reserve = Math.max(5000, Math.min(30000, Math.floor(remaining / 2)));
+        const authorClock = reviewDeadline(signal, Math.min(45000, remaining - reserve));
+        const authorSignal = authorClock.signal;
+        event(base, { actor: 'author', pages, state: 'attempted', model: options.editorId });
+        try {
+          const result = await bounded(options.author(input, base, needs, authorSignal), authorSignal);
+          tokens += result.tokens;
+          costCeiling = undefined;
+          event(base, {
+            actor: 'author',
+            model: options.editorId,
+            pages,
+            tokens: result.tokens,
+            elapsedMs: Date.now() - at,
+            state: result.groups.length ? 'proposed' : 'rejected',
+            reason: result.groups.length ? undefined : 'no_supported_patch',
+          });
+          for (const group of result.groups)
+            if (!proposals.some((p) => p.slides.some((s) => group.slides.includes(s)))) proposals.push(group);
+        } catch {
+          event(base, {
+            actor: 'author',
+            model: options.editorId,
+            pages,
+            state: 'rejected',
+            reason: authorSignal.aborted ? 'deadline' : 'author_response',
+          });
+        } finally {
+          authorClock.close();
+        }
+      }
+      if (!proposals.length) break;
+      let pending = proposals.slice(0, 12);
+      const trace = (group: RepairGroup, state: ReviewEvent['state'], reason?: string, version = base) =>
+        event(version, {
+          actor: group.actor,
+          model: group.actor === 'author' ? options.editorId : undefined,
+          pages: physical(base, group.slides),
+          group: fingerprint([base.review.digest, group.slides]).slice(0, 16),
+          state,
+          reason,
+        });
+      for (const g of pending) trace(g, 'proposed');
+      // Validate disjoint groups together. Bisect failed builds without regenerating unaffected pages.
+      let attempt = 0,
+        committed = false;
+      while (pending.length && attempt++ < 5 && !signal.aborted) {
+        const slides = input.slides.slice();
+        for (const group of pending) group.slides.forEach((n, i) => (slides[n - 1] = group.frames[i]));
+        const draft = { ...input, slides },
+          authorized = new Set(pending.flatMap((p) => p.slides));
+        stage = 'correction';
+        let next: Candidate;
+        try {
+          next = await bounded(rebuild(draft, signal), signal);
+          const r = next.review,
+            c = r.checks;
+          const added = r.issues.filter((i) => i !== designPending && !base.review.issues.includes(i));
+          if (
+            !c ||
+            c.render !== 'passed' ||
+            c.layout !== 'passed' ||
+            c.editability !== 'passed' ||
+            !next.pdf ||
+            !r.digest ||
+            fingerprint(next.buffer) !== r.digest ||
+            seen.has(r.digest) ||
+            r.pages !== base.review.pages ||
+            added.length ||
+            next.plan.pages.some(
+              (p, i) =>
+                p.sourceIndex !== base.plan.pages[i].sourceIndex ||
+                (!authorized.has((p.sourceIndex ?? i) + 1) &&
+                  fingerprint(p) !== fingerprint(base.plan.pages[i])),
+            )
+          )
+            throw Error('revision_invalid');
+          seen.add(r.digest);
+          await options.validate?.(next, authorized, signal);
+        } catch (e) {
+          parent.throwIfAborted();
+          const n = (e as { slide?: number })?.slide;
+          const bad = n ? pending.filter((p) => p.slides.includes(n)) : [];
+          for (const g of bad.length ? bad : pending.slice(Math.floor(pending.length / 2)))
+            trace(g, 'rolled-back', 'build_validation');
+          pending = bad.length
+            ? pending.filter((p) => !bad.includes(p))
+            : pending.slice(0, Math.floor(pending.length / 2));
+          continue;
+        }
+        const nextLedger = ledger.fork();
+        const revised = { ...draft, slides: next.revisedSlides ?? draft.slides };
+        const check = await inspect(revised, next, round + 1 < limit, nextLedger);
+        const failed = pending.filter((g) => {
+          const pages = physical(base, g.slides);
+          if (pages.some((n) => !check.covered.includes(n))) return true;
+          const active = check.issues.filter((i) => pages.some((n) => i.startsWith('Page ' + n + ' ·')));
+          if (active.length) return true;
+          return check.issues.some((i) => !/^Page \d+ ·/.test(i) && !accepted.issues.includes(i));
+        });
+        if (failed.length) {
+          for (const g of failed) trace(g, 'rolled-back', 'unresolved_or_unverified', next);
+          // A subsequent permitted edit on the same group may finish a multi-step repair.
+          if (failed.length === pending.length && round + 1 < limit && check.edits.length && !check.failure) {
+            const more = check.edits.filter((e) => authorized.has(e.slide));
+            if (more.length)
+              try {
+                const change = applyReviewEdits(revised, more);
+                pending = pending.map((g) => ({
+                  ...g,
+                  frames: g.slides.map((i) => change.story.slides[i - 1]),
+                  repairs: [...g.repairs, ...change.repairs],
+                }));
+                round++;
+                continue;
+              } catch {
+                /* Reject the unverified group. */
+              }
+          }
+          pending = pending.filter((g) => !failed.includes(g));
+          continue;
+        }
+        for (const g of pending) {
+          trace(g, 'retained', undefined, next);
+          retained.push(...g.repairs);
+        }
+        next.review.attempts = [...(base.review.attempts ?? []), ...(next.review.attempts ?? [])];
+        history = nextLedger;
+        selected = next;
+        selectedInput = revised;
+        accepted = check;
+        committed = true;
+        break;
+      }
+      if (!committed) break;
     }
   } catch {
     parent.throwIfAborted();
-    if (history.all.length)
-      return finish(original, 'failed', [
-        ...history.all,
-        covered === original.review.pages
-          ? 'The proposed edits could not be verified. Kept the original.'
-          : 'Some pages could not be verified. Kept the original. Reviewed ' + covered + ' of ' + original.review.pages + ' pages.',
-      ]);
-    return finish(original, 'unavailable', [
-      'Final presentation review unavailable (' + stage + '). Check the draft before sharing.',
-    ]);
+    if (!accepted.covered.length) accepted.failure = signal.aborted ? 'deadline' : stage;
   }
+  parent.throwIfAborted();
+  // Material assertions specifically rejected by the independent reviewer
+  // may not survive a failed repair in notes or other invisible slide parts.
+  if (story.protectHintNotes && options.autoCorrect && options.cycles !== 0) {
+    const unsafe = accepted.findings.filter(
+      (f) =>
+        f.kind === 'accuracy' &&
+        /\b(unsupported|unsubstantiated|incorrect|misattribut\w*|wrong|contradicts|does not support|not supported|false claim|inaccurate|misleading)\b/i.test(
+          f.message,
+        ),
+    );
+    const ids = [...new Set(unsafe.map((v) => sources(selected, v.page)))];
+    if (ids.length) {
+      const draft = selectedInput.slides.slice();
+      if (ids.length >= draft.length || ids.length > 8) throw Error('Cannot isolate unsupported material.');
+      for (const id of ids) {
+        const p = draft[id - 1];
+        if (
+          !p ||
+          p.capture ||
+          p.imagePrompt ||
+          p.chartLinks?.length ||
+          p.agendaData ||
+          p.exhibit?.required?.length ||
+          p.exhibit?.blocks.some((b) => 'items' in b && b.items.some((item) => item.slide != null))
+        )
+          throw Error('Unsupported material affects protected content.');
+        draft[id - 1] = {
+          type: 'content',
+          title: 'Verification required',
+          jump: p.jump,
+          content:
+            'A claim on this slide could not be verified. Confirm the primary source and scope before restoring it.',
+        };
+      }
+      const heldPageCounts = new Map(ids.map(id => [id, physical(selected, [id]).length]));
+      const input = { ...selectedInput, slides: draft, heldPageCounts };
+      const hold = reviewDeadline(parent, 30000);
+      let safe: Candidate;
+      try {
+        safe = await bounded(rebuild(input, hold.signal), hold.signal);
+      } finally {
+        hold.close();
+      }
+      const safePages = physical(safe, ids);
+      if (
+        !safe.pdf ||
+        !safe.review.digest ||
+        safe.review.pages !== selected.review.pages ||
+        safe.plan.pages.length !== selected.plan.pages.length ||
+        safePages.length !== physical(selected, ids).length ||
+        safe.plan.pages.some(
+          (p, i) =>
+            p.sourceIndex !== selected.plan.pages[i].sourceIndex ||
+            (!safePages.includes(i + 1) && fingerprint(p) !== fingerprint(selected.plan.pages[i])),
+        ) ||
+        safePages.some((p) => {
+          const frame = safe.plan.pages[p - 1];
+          return frame.type !== 'content' || !/^Verification required(?:  \(\d+\/\d+\))?$/.test(frame.title) ||
+            !!frame.speakerNotes || frame.content !== draft[sources(safe, p) - 1]?.content;
+        })
+      )
+        throw Error('Unsafe hold mapping.');
+      const residual = history.fork();
+      const replacements = safePages.map(
+        (page) => 'Page ' + page + ' uses a text hint. The disputed assertion and notes were withheld.',
+      );
+      safe.review.issues.push(...replacements);
+      const after = await inspect(input, safe, false, residual);
+      parent.throwIfAborted();
+      // Never project a prior clean result onto a different digest.
+      safe.review.attempts = [...(selected.review.attempts ?? []), ...(safe.review.attempts ?? [])];
+      for (const id of ids)
+        event(safe, { pages: physical(safe, [id]), actor: 'renderer', state: 'retained', reason: 'evidence_hold' });
+      for (const f of accepted.findings) {
+        if (ids.includes(sources(selected, f.page))) continue;
+        if (f.kind === 'format' && !after.covered.includes(f.page)) after.issues.push(describeIssue(f));
+      }
+      for (let i = retained.length - 1; i >= 0; i--)
+        if (ids.some((n) => new RegExp('(?:slide|slides) ' + n + '\\b', 'i').test(retained[i])))
+          retained.splice(i, 1);
+      selected = safe;
+      selectedInput = input;
+      history = residual;
+      accepted = after;
+    }
+  }
+  parent.throwIfAborted();
+  covered = accepted.covered.length;
+  const issues = [...new Set([...accepted.issues, ...history.outstanding])];
+  if (accepted.failure)
+    issues.push(
+      covered
+        ? 'Some pages could not be verified. Reviewed ' + covered + ' of ' + selected.review.pages + ' pages.'
+        : 'Final presentation review unavailable (' + accepted.failure + '). Check the draft before sharing.',
+    );
+  const result = finish(
+    selected,
+    accepted.failure && issues.length <= 1 ? 'unavailable' : issues.length ? 'failed' : 'passed',
+    issues,
+    retained,
+    accepted.notes,
+  );
+  if (selected !== original) result.revisedSlides = selectedInput.slides;
+  return result;
 }

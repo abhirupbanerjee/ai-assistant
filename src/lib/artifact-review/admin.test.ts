@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { normalizeModelId } from '../model-compatibility';
 import { readPolicy } from './config';
 import { policySchema } from './settings';
 import { getRequestContext, runWithContextAsync } from '../request-context';
@@ -11,6 +12,8 @@ test('admin controls verify organization eligibility, reject incomplete saves an
     role = 'admin';
   const mocks: Record<string, unknown> = {
     'next/server': { NextResponse: Response },
+    '@/lib/model-compatibility': { normalizeModelId },
+    '@/lib/db/compat/tool-config': { getToolConfig: async () => ({ config: { reviewerModel: 'openai/live' } }) },
     '@/lib/auth': {
       getCurrentUser: async () => ({ role, email: 'admin@example.test' }),
       isAdminRole: (r: string) => r === 'admin',
@@ -20,7 +23,7 @@ test('admin controls verify organization eligibility, reject incomplete saves an
     '@/lib/llm-fallback': {
       getEligibleFallbackModels: async () => {
         assert.equal(getRequestContext().organizationId, 11);
-        return [{ id: 'live', displayName: 'Available' }];
+        return ['live', 'anthropic/live', 'independent'].map((id) => ({ id, displayName: id }));
       },
     },
     '@/lib/artifact-review/settings': { policySchema },
@@ -51,6 +54,19 @@ test('admin controls verify organization eligibility, reject incomplete saves an
   assert.equal((await save({ ...saved, reviewers: { docx: 'live', image: '' } })).status, 200);
   assert.deepEqual((await (await api.GET()).json()).settings.reviewers, { docx: 'live', image: '' });
   assert.equal((await save({ ...saved, reviewers: { docx: '' } })).status, 200);
+  assert.equal((await (await api.GET()).json()).inheritedReviewer, 'openai/live');
+  for (const pptxAuthor of ['live', 'not-enabled', ' live ', null, 3, 'a'.repeat(257)]) {
+    assert.equal((await save({ ...saved, pptxAuthor })).status, 400);
+  }
+  assert.equal((await save({ ...saved, pptxAuthor: 'live', reviewers: { pptx: 'anthropic/live' } })).status, 400);
+  assert.equal(saved.pptxAuthor, '');
+  assert.equal((await save({ ...saved, pptxAuthor: 'live', reviewers: { pptx: 'independent' } })).status, 200);
+  const { pptxAuthor, ...legacy } = (await (await api.GET()).json()).settings;
+  assert.equal(pptxAuthor, 'live');
+  assert.equal((await save(legacy)).status, 200);
+  assert.equal(saved.pptxAuthor, 'live');
+  assert.equal((await save({ ...saved, pptxAuthor: '', reviewers: { pptx: '' } })).status, 200);
+  assert.equal(saved.pptxAuthor, '');
   role = 'user';
   assert.equal((await save(saved)).status, 403);
   assert.equal((await api.GET()).status, 403);

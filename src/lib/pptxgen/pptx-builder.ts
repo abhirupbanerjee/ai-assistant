@@ -16,6 +16,8 @@ import { type DisclaimerConfig } from '../disclaimer';
 // ============ Builder Options ============
 
 export interface PptxOptions {
+  protectHintNotes?:boolean;
+  signal?:AbortSignal;
   allowTextHints?: boolean;
   figures?: import('./figures').Figure[];
   reviewer?: import('./review-agent').ReviewOptions;
@@ -54,6 +56,7 @@ export class PptxBuilder {
         footer: options.disclaimerConfig?.enabled ? options.disclaimerConfig.fullText : undefined,
       },
       {
+        signal:options.signal,
         allowTextHints: options.allowTextHints,
         convert: options.convert,
         reviewer: options.reviewer,

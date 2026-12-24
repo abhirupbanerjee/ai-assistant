@@ -26,6 +26,7 @@ export function deckSettings<
   return {
     ...legacy,
     cycles: policy.cycles,
+    authorModel: policy.pptxAuthor,
     reviewEnabled: policy.enabled && legacy.reviewEnabled !== false,
     autoCorrect: policy.autoCorrect && policy.cycles > 0 && legacy.autoCorrect !== false,
     reviewerModel: policy.reviewers.pptx ?? legacy.reviewerModel,

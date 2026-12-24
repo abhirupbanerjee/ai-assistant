@@ -3,6 +3,7 @@ import { preflight, layoutTargets, recoverLayout } from './preflight';
 import { addHints, pageLayoutProblem } from './text-hint';
 import { SlideProblem } from './problem';
 import { capabilities } from './features';
+import { crossingCount } from './routing';
 import { manifest } from './manifest';
 import { conclude, designPending } from './policy';
 import { canvas, compose, mastersFor } from './exhibits';
@@ -35,7 +36,8 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
   // Reuse slide images across correction cycles. Register only the final candidate.
   const drawings = new Map<string, DiagramArt>();
   const images = new Map<number, Buffer | undefined>();
-  const build = async (input: Story):Promise<Candidate> => {
+  const build = async (input: Story, revisionSignal?:AbortSignal):Promise<Candidate> => {
+    revisionSignal?.throwIfAborted();
     options.signal?.throwIfAborted();
     const prepared = preflight(input, options.reviewer?.autoCorrect, options.allowTextHints);
     const { hints } = prepared;
@@ -46,7 +48,7 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
     for (;;) {
       try {
         plan ??= storyboard(prepared.story, false, hints);
-        result = await buildCandidate(prepared.story, options, images, drawings, plan, hints);
+        result = await buildCandidate(prepared.story, {...options,signal:revisionSignal??options.signal}, images, drawings, plan, hints);
         if (options.allowTextHints && capabilities.repair) {
           const problem = pageLayoutProblem(result.review.issues, result.plan.pages);
           if (problem) throw problem;
@@ -236,6 +238,10 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
       sourceSlide: (p.sourceIndex ?? 0) + 1,
     }));
     review.warnings.push(...plan.warnings);
+    plan.pages.forEach((p,i)=>{
+      if(p.diagram?.wires.length&&crossingCount(p.diagram.wires))
+        review.warnings.push('Page '+(i+1)+' · Inspect crossing paths for ambiguous branches and arrow endpoints.');
+    });
     review.repairs = [...new Set([...repairs, ...plan.repairs])];
     attempts.push({
       digest: review.digest,

@@ -16,6 +16,15 @@ export function releasable(review: PresentationReview | undefined, digest?: stri
     digest !== review.digest
   )
     return false;
+  if (review.receipt) {
+    const r = review.receipt, final = review.finalReview;
+    const checked = new Set(final?.checkedPages);
+    if (r.version !== 2 || r.digest !== digest || !['Approved', 'Approved with advisories'].includes(r.disposition)
+        || r.blockers.length || r.unchecked.length || r.exceptions.length || r.requirementGaps.length
+        || r.findings.some(f=>f.state!=='resolved') || !final || final.verificationFailure
+        || checked.size !== review.pages || final.checkedPages?.length !== review.pages
+        || [...checked].some(n => !Number.isInteger(n) || n<1 || n>review.pages)) return false;
+  }
   const c = review.checks;
   return (
     !!c &&

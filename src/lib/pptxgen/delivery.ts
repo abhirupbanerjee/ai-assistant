@@ -78,6 +78,12 @@ export function exportFailure(error: unknown, stage: Stage, requestId: string, h
     };
   }
   const message = error instanceof Error ? error.message : '';
+  if (stage === 'render' && /^(?:Unsafe hold mapping|Unsupported material affects protected content|Cannot isolate unsupported material|Invalid evidence hold)/.test(message)) {
+    return {
+      success: false, stage: 'review', requestId, errorCode: 'EVIDENCE_HOLD_FAILED', retryable: false,
+      error: 'A disputed claim could not be isolated without changing other pages. No file was released.',
+    };
+  }
   const slide = Number(message.match(/\bslide (\d+)\b/i)?.[1]) || undefined;
   const crowded =
     /overlapping text|intersects text|beyond its shape|outside the canvas|clipped content|crosses the page|needs more room|pagination exceeds|wider layout|widen column|break long words|no clear route/i.test(
@@ -129,4 +135,29 @@ export function exportFailure(error: unknown, stage: Stage, requestId: string, h
     retryable,
     error: (slide ? 'Slide ' + slide + '. ' : '') + reason,
   };
+}
+
+// A retry may arrive after a successful registration but before the chat
+// acknowledgement. Match the scoped, server-generated operation ID only.
+export async function existingDeck(ctx:Context,thread:string,requestId:string){
+  const db=await getDb();
+  const fields=['id','filename','filepath','file_size','generation_config','expires_at'] as const;
+  const pattern='{"requestId":"'+requestId+'",%';
+  const rows=ctx.isWorkspace?await db.selectFrom('workspace_outputs').select(fields)
+    .where('workspace_id','=',ctx.workspaceId!).where('session_id','=',ctx.sessionId!)
+    .where('file_type','=','pptx').where('generation_config','like',pattern).limit(2).execute():
+    await db.selectFrom('thread_outputs').select(fields).where('thread_id','=',thread)
+      .where('file_type','=','pptx').where('generation_config','like',pattern).limit(2).execute();
+  if(!rows.length)return;
+  const row=rows[0];
+  if(rows.length!==1||!row.generation_config||row.expires_at&&Date.parse(row.expires_at)<=Date.now())
+    throw Error('Unable to verify a previously registered file');
+  const {review,requestId:stored}=JSON.parse(row.generation_config);
+  const {fingerprint}=await import('./disposition');
+  const bytes=await readFile(row.filepath);
+  if(stored!==requestId||bytes.length!==Number(row.file_size)||review?.receipt?.digest!==fingerprint(bytes))
+    throw Error('Saved file does not match its receipt');
+  return JSON.stringify({success:true,requestId,review,document:{id:Number(row.id),filename:row.filename,
+    fileSize:bytes.length,slideCount:review.pages,digest:review.digest,fileType:'pptx',
+    downloadUrl:(ctx.isWorkspace?'/api/workspace-documents/':'/api/documents/')+row.id+'/download'}});
 }

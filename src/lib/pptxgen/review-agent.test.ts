@@ -7,7 +7,8 @@ import { reviewBudget, chooseReviewer, presentationReviewer, visualBackup } from
 import { reviewCandidate, type ReviewOptions } from './review-agent';
 import { applyReviewEdits, reviewResponse } from './review-edits';
 import type { Candidate } from './produce';
-import type { Story } from './storyboard';
+import { storyboard, type Story } from './storyboard';
+import { exportFailure } from './delivery';
 import { designPending, releasable } from './policy';
 
 test('presentation overrides stay fixed, fallback follows admin preference then priced order', () => {
@@ -270,7 +271,7 @@ test('layout corrections preserve editable data and reject out-of-bounds or dupl
   assert.equal(story.slides[0].title, 'Trial');
 });
 
-test('one reviewer outage triggers complete backup review, preserving usage and final identity', async () => {
+test('one reviewer outage resumes missing batches, preserving usage and final identity', async () => {
   const seen: string[] = [];
   const reviewer = options(async (m, input) => {
     seen.push(m.id);
@@ -287,10 +288,8 @@ test('one reviewer outage triggers complete backup review, preserving usage and 
     'model-from-catalog',
     'alternate',
     'alternate',
-    'alternate',
-    'alternate',
   ]);
-  assert.equal(out.review.finalReview?.tokens, 75);
+  assert.equal(out.review.finalReview?.tokens, 45);
   assert.equal(out.review.finalReview?.model, 'alternate');
   assert.equal(out.review.finalReview?.fallback?.reason, 'rate_limit');
   assert.equal(out.review.finalReview?.pages, 11);
@@ -339,7 +338,7 @@ test('visual backup ranks scoped, recently proven image review before an incompa
   assert.equal(visualBackup(models.slice(0, 1), history, 'unknown'), undefined);
 });
 
-test('ten-slide invalid response restarts from page one and requires complete coverage by backup', async () => {
+test('ten-slide invalid response preserves verified pages and switches only for missing coverage', async () => {
   const batches: string[] = [];
   const optionsForReview = options(async (m, input) => {
     const pages = input.data.split('\n')[0].match(/\d+/g)!.map(Number);
@@ -360,17 +359,15 @@ test('ten-slide invalid response restarts from page one and requires complete co
   assert.deepEqual(batches, [
     'model-from-catalog:1,2,3,4,5',
     'model-from-catalog:6,7,8,9,10',
-    'backup:1,2,3',
-    'backup:4,5,6',
-    'backup:7,8,9',
-    'backup:10',
+    'backup:6,7,8',
+    'backup:9,10',
   ]);
   assert.equal(out.review.finalReview?.pages, 10);
-  assert.equal(out.review.finalReview?.tokens, 90);
+  assert.equal(out.review.finalReview?.tokens, 60);
   assert.ok(out.review.passed);
 });
 
-test('a later invalid response cannot erase an earlier defect or switch to a clean backup', async () => {
+test('a later invalid response can resume missing pages without erasing earlier defects', async () => {
   let switches = 0,
     calls = 0;
   const r = options(async () =>
@@ -383,7 +380,7 @@ test('a later invalid response cannot erase an earlier defect or switch to a cle
     return undefined;
   };
   const out = await reviewCandidate(story, await candidate('trial', 6), r, unexpected, signal);
-  assert.equal(switches, 0);
+  assert.equal(switches, 1);
   assert.equal(out.review.passed, false);
   assert.match(out.review.issues.join(), /Required uppercase heading missing/);
 });
@@ -650,4 +647,118 @@ test('partial original review records actual pages separately from verified cove
   assert.equal(review.pages,7);
   assert.equal(review.reviewedPages,5);
   assert.equal(result.review.passed,false);
+});
+
+test('an independent valid edit remains on a draft when page two has a different open issue',async()=>{
+  for(const kind of ['accuracy','consistency']){
+    let rounds=0;
+    const source:Story={title:'Deck',slides:[story.slides[0],{type:'title',title:'Pending date'}]};
+    const build=async (s:Story)=>{
+      const d=await candidate(s.slides[0].title,2);
+      d.plan.pages[1]={...source.slides[1],sourceIndex:1};
+      return d;
+    };
+    const other={kind,page:2,message:'Unsupported launch date.'};
+    const reviewer=options(async()=>answer({checkedPages:[1,2],
+      issues:++rounds===1?[...repair.issues,other]:[other],edits:rounds===1?[heading]:[]}));
+    const result=await reviewCandidate(source,await build(source),reviewer,build,signal);
+    assert.equal(result.buffer.toString(),'TRIAL');
+    assert.equal(result.review.passed,false);
+    assert.equal(result.review.finalReview?.corrections.length,1);
+    assert.deepEqual(result.review.finalReview?.checkedPages,[1,2]);
+    assert.equal(result.review.issues.length,1);
+    assert.match(result.review.issues[0],/Unsupported launch date/);
+  }
+});
+
+test('a backup can finish a later failed batch without erasing a previous material finding',async()=>{
+  const batches:number[][]=[];
+  const reviewer=options(async(m,input)=>{
+    const checkedPages=input.data.split('\n')[0].match(/\d+/g)!.map(Number);
+    batches.push(checkedPages);
+    if(batches.length===2)return {content:null,finishReason:'length',tokens_used:40};
+    return answer({...clean,checkedPages,issues:m.id==='backup'?[]:[{page:1,kind:'accuracy',message:'Missing evidence'}]});
+  });
+  reviewer.backup=async()=>({id:'backup',maxInputTokens:64000,maxOutputTokens:4096});
+  const out=await reviewCandidate(story,await candidate('Trial',7),reviewer,unexpected,signal);
+  assert.deepEqual(batches,[[1,2,3,4,5],[6,7],[6,7]]);
+  assert.equal(out.review.finalReview?.reviewedPages,7);
+  assert.equal(out.review.passed,false);
+  assert.match(out.review.issues.join(),/Missing evidence/);
+});
+
+test('a slow reviewer is aborted before backup even during garbage collection', async () => {
+  let first: AbortSignal | undefined;
+  const policy = options(async (model, input) => {
+    if (model.id === 'alternate') return answer(clean);
+    first = input.signal;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 400);
+      input.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+    });
+    return answer(clean);
+  });
+  policy.callTimeoutMs = 100;
+  policy.backup = async () => ({ id: 'alternate', maxInputTokens: 64000, maxOutputTokens: 4096 });
+  const original = await candidate();
+  const pressure = setInterval(() => global.gc?.(), 15);
+  try {
+    const out = await reviewCandidate(story, original, policy, unexpected, signal);
+    assert.ok(first?.aborted);
+    assert.equal(out.review.finalReview?.fallback?.reason, 'timeout');
+    assert.equal(out.review.finalReview?.calls, 2);
+    assert.deepEqual(out.review.finalReview?.checkedPages, [1]);
+    assert.equal(out.review.finalReview?.model, 'alternate');
+  } finally {
+    clearInterval(pressure);
+  }
+});
+
+test('a stalled reviewer selection cannot outrun the total deadline during collection', async () => {
+  const policy = options(unexpected);
+  policy.timeoutMs = 75;
+  policy.resolve = () => new Promise(resolve => setTimeout(() => resolve(undefined), 400));
+  const original = await candidate();
+  const pressure = setInterval(() => global.gc?.(), 10);
+  try {
+    const out = await reviewCandidate(story, original, policy, unexpected, signal);
+    assert.equal(out.review.finalReview?.calls, 0);
+    assert.equal(out.review.finalReview?.verificationFailure, 'deadline');
+    assert.equal(out.review.passed, false);
+  } finally {
+    clearInterval(pressure);
+  }
+});
+
+test('withholding a disputed multi-page table keeps all page locations and removes its notes', async () => {
+  const input: Story = {
+    title:'Public evidence check', protectHintNotes:true,
+    slides:[
+      {type:'table',title:'Candidate values',speakerNotes:'Disputed detail',tableData:{
+        headers:['Item','Owner'],rows:Array.from({length:22},(_,i)=>['Case '+i, 'Unverified owner']),
+      }},
+      {type:'content',title:'Unaffected',content:'Continue',speakerNotes:'Keep this',jump:{label:'Return',slide:1}},
+    ],
+  };
+  const render = async (s: Story) => {
+    const plan = storyboard(s);
+    return {...await candidate(s.slides[0].title,plan.pages.length), plan};
+  };
+  const original = await render(input);
+  const count = original.plan.pages.length;
+  assert.ok(count > 2);
+  const out = await reviewCandidate(input,original,options(async (_,v)=>{
+    const checkedPages=v.data.split('\n')[0].match(/\d+/g)!.map(Number);
+    return answer({checkedPages, edits:[],issues:checkedPages.includes(2) && v.data.includes('Disputed detail') ?
+      [{kind:'accuracy',page:2,message:'Unsupported owner statement.'}]:[]});
+  }),render,signal);
+  assert.equal(out.plan.pages.length,count);
+  assert.deepEqual(out.plan.pages.at(-1),original.plan.pages.at(-1));
+  assert.ok(out.plan.pages.slice(0,-1).every(p=>p.title.startsWith('Verification required')));
+  assert.doesNotMatch(JSON.stringify(out.plan.pages),/Unverified owner|Disputed detail/);
+  assert.equal(out.review.finalReview?.reviewedPages,count);
+  assert.equal(out.review.passed,false);
+  const failure=exportFailure(Error('Unsafe hold mapping.'),'render','test',false);
+  assert.equal(failure.errorCode,'EVIDENCE_HOLD_FAILED');
+  assert.equal(failure.retryable,false);
 });

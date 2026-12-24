@@ -325,12 +325,14 @@ export async function resolveExecutorModelForTask(
     return { model: profileModel, profileUsed: profile };
   };
 
-  if (task.executor_profile) {
-    return resolveFromProfile(task.executor_profile);
+  const profile = task.executor_profile ?? inferExecutorProfileForTask(task, availableProfileKeys, plan, budgetStatus);
+  const selection = resolveFromProfile(profile);
+  if (profile !== 'local_private' && detectToolForTask(task, plan?.id) === 'pptx_gen') {
+    const { defaultPresentationAuthor } = await import('../pptxgen/author-model');
+    const author = await defaultPresentationAuthor(getRequestContext().categoryIds);
+    if (author) return { ...selection, model: { model: author, provider: detectProvider(author), temperature: undefined } };
   }
-
-  const inferredProfile = inferExecutorProfileForTask(task, availableProfileKeys, plan, budgetStatus);
-  return resolveFromProfile(inferredProfile);
+  return selection;
 }
 
 function inferExecutorProfileForTask(
@@ -510,6 +512,7 @@ export async function executeTask(
     // Perform task execution with timeout enforcement
     const result = await Promise.race([
       runWithContextAsync({threadId:plan.thread_id??(plan as any).threadId,userId:plan.user_id??(plan as any).userId,
+        privateExecutor:task.executor_profile === 'local_private',
         agentTask:task.description},()=>performTaskExecution(task, plan, modelConfig, callbacks, executorSelection)),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error(`Task execution timed out after ${timeoutMinutes} minutes`)), timeoutMs)

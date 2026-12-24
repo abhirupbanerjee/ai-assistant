@@ -1,4 +1,5 @@
 import { applyReviewEdits, type Assessment } from './review-edits';
+import { repairTables } from './calculated-claims';
 import { claimValue } from './decision';
 import { capabilities } from './features';
 import { resolveFigures } from './figures';
@@ -83,6 +84,7 @@ export function preflight(input: Story, autoCorrect = false, allowTextHints = fa
   const correctedIssues: string[] = [];
   let story = resolveFigures(input, autoCorrect ? repairs : undefined, correctedIssues);
   if (autoCorrect && !story.figures?.length && !story.evidenceMap?.length) {
+    story=repairTables(story,repairs,correctedIssues);
     const edits: Assessment['edits'] = [];
     story.slides.forEach((s, i) => {
       if (s.type !== 'stats' || !Array.isArray(s.stats) || !Array.isArray(s.claims)) return;
@@ -95,9 +97,9 @@ export function preflight(input: Story, autoCorrect = false, allowTextHints = fa
           edits.push({ op: 'recalculate', slide: i + 1, claim, stat });
       });
     });
-    if (edits.length) {
+    for (const edit of edits) {
       try {
-        const result = applyReviewEdits(story, edits);
+        const result = applyReviewEdits(story, [edit]);
         story = result.story;
         repairs.push(...result.repairs);
         correctedIssues.push(...result.repairs);

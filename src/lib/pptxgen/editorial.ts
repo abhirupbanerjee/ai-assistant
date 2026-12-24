@@ -264,6 +264,13 @@ export function editorialOutline(args: PptxGenToolArgs, request = '') {
       ['icon','weights','columnWidths','takeaway','progress'].includes(key) ? undefined : value);
   }
   if (outline.length <= 16000) return { outline, partial: false };
+  // Summarize each section with its decisions and source presence. Never silently
+  // drop later slides or slice serialized JSON.
+  const sections=material.slides.map((s,i)=>({page:i+1,title:reviewExcerpt(s.title,100),type:s.type,
+    gate:reviewExcerpt([s.takeaway,s.description,s.copy].filter(Boolean).join(' '),180),hasSource:s.hasSource}));
+  const compact=JSON.stringify({scope:'Brief excerpts only. Do not infer missing content or sources from excerpts.',
+    brief:material.brief,decisionData:material.decisionData,slides:sections});
+  if(compact.length<=16000)return {outline:compact,partial:true};
   // Preserve every page number and the order of the deck. The independent
   // rendered review still receives the complete authored slides.
   outline = JSON.stringify({
@@ -285,8 +292,7 @@ export function editorialOutline(args: PptxGenToolArgs, request = '') {
   return { outline, partial: true };
 }
 
-export async function editorialReview(args: PptxGenToolArgs, context: RequestContext, request = context.userMessage ?? '') {
-  const model = context.browserModel;
+export async function editorialReview(args: PptxGenToolArgs, context: RequestContext, request = context.userMessage ?? '', model = context.browserModel) {
   const mode = context.effort?.mode ?? 'auto';
   if (
     !model ||
@@ -327,7 +333,7 @@ export async function editorialReview(args: PptxGenToolArgs, context: RequestCon
     reason = 'response';
     const assessment = applyCritic(args, response.content, !partial);
     if (partial) {
-      assessment.warnings.push('The outline review covered headlines and source presence only. Check the detailed claims.');
+      assessment.warnings.push('The preliminary outline used excerpts. Refer to the final page review for detailed checks.');
     }
     return {
       ...assessment,

@@ -8,6 +8,7 @@ type Data = {
   settings: Policy;
   models: { id: string; displayName: string }[];
   fallback?: string;
+  inheritedReviewer?: string;
   recent: Summary[] | null;
 };
 export default function ArtifactReviewSettings() {
@@ -108,11 +109,27 @@ function ReviewForm() {
               </select>
             </label>
           ))}
+          <label className="grid gap-1">
+            PowerPoint author / editor
+            <select
+              className="w-full rounded border p-2"
+              value={s.pptxAuthor}
+              onChange={(e) => change({ pptxAuthor: e.target.value })}
+            >
+              <option value="">Use the request model</option>
+              {s.pptxAuthor && !models.some((m) => m.id === s.pptxAuthor) && (
+                <option value={s.pptxAuthor}>Unavailable · {s.pptxAuthor}</option>
+              )}
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>{m.displayName || m.id}</option>
+              ))}
+            </select>
+          </label>
           {formats.map((f) => {
             const id = s.reviewers[f] ?? (f === 'pptx' ? '__inherit' : '');
             return (
               <label key={f} className="grid gap-1">
-                {formatNames[f]}
+                {f === 'pptx' ? 'PowerPoint reviewer' : formatNames[f]}
                 <select
                   className="w-full rounded border p-2"
                   value={id}
@@ -123,7 +140,7 @@ function ReviewForm() {
                     change({ reviewers });
                   }}
                 >
-                  {f === 'pptx' && <option value="__inherit">Use Presentation Generator settings</option>}
+                  {f === 'pptx' && <option value="__inherit">Use Presentation Generator settings{data.inheritedReviewer ? ' · ' + data.inheritedReviewer : ''}</option>}
                   <option value="">Global fallback · {fallbackName}</option>
                   {id && id !== '__inherit' && !models.some((m) => m.id === id) && (
                     <option value={id}>Unavailable · {id}</option>
@@ -143,8 +160,11 @@ function ReviewForm() {
           discrepancies and unresolved findings. Unresolved data issues always keep the file in draft.
         </p>
         <p className="text-sm">
-          PowerPoint retains its tool-level review and correction switches. Selecting a reviewer here
-          overrides its model and backup choice.
+          The PowerPoint author handles dedicated presentation requests and eligible slide corrections.
+          If unavailable, the request model takes over. For mixed requests and prepared slides, the
+          original author stays on record. The reviewer must be independent of both authors and editors.
+          Selecting a reviewer here overrides the Presentation Generator’s reviewer and backup choice.
+          Its review and correction switches still apply.
         </p>
         <button className="rounded bg-blue-700 px-4 py-2 text-white" onClick={save}>
           {saving ? 'Saving…' : 'Save settings'}
@@ -167,8 +187,13 @@ function ReviewForm() {
                   'Time',
                   'Type',
                   'Author',
+                  'Correction editor',
                   'Reviewer',
+                  'Reviewer switch',
                   'Result',
+                  'Coverage',
+                  'Hints',
+                  'Rejected attempts',
                   'Corrected findings',
                   'Outstanding',
                   'Edits',
@@ -190,9 +215,15 @@ function ReviewForm() {
                   {[
                     new Date(r.at).toLocaleString(),
                     formatNames[r.format],
-                    r.author,
+                    r.requestedAuthor && r.author && r.requestedAuthor !== r.author
+                      ? r.author + ' (default ' + r.requestedAuthor + ')' : r.author,
+                    r.editor,
                     r.reviewer,
-                    r.passed ? (r.minorCount ? 'Passed with notes (' + r.minorCount + ')' : 'Passed') : 'Draft',
+                    r.backup && [r.requestedReviewer, r.backup].filter(Boolean).join(' · '),
+                    r.disposition ?? (r.passed ? (r.minorCount ? 'Passed with notes (' + r.minorCount + ')' : 'Passed') : 'Draft'),
+                    r.pages ? (r.reviewedPages??0)+'/'+r.pages : undefined,
+                    r.hints,
+                    r.rejected,
                     r.correctedCount,
                     r.unresolvedCount,
                     r.edits,

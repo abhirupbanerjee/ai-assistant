@@ -23,6 +23,22 @@ export class ReviewHistory {
   private observed = new Set<string>();
   private verified = new Map<number, string>();
 
+  fork() {
+    const next = new ReviewHistory();
+    next.findings = [...this.findings];
+    next.observed = new Set(this.observed);
+    next.verified = new Map(this.verified);
+    return next;
+  }
+  get verifiedFindings() {
+    return this.findings.flatMap(f => {
+      const proof = this.verified.get(f.id);
+      return proof ? [{ issue: f.issue, proof }] : [];
+    });
+  }
+  get resolved() {
+    return this.verifiedFindings.map(f => f.issue + ' → ' + f.proof);
+  }
   get prior() {
     return this.findings;
   }

@@ -33,6 +33,9 @@ export type Frame = SlideDefinition & {
   agendaColumns?: number;
 };
 export interface Story {
+  protectHintNotes?: boolean;
+  // Private to a correction rebuild. Never accepted from model output.
+  heldPageCounts?: ReadonlyMap<number, number>;
   figures?: import('./figures').Figure[];
   evidenceMap?: Evidence[];
   decisionData?: Decision;
@@ -414,8 +417,12 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
       throw planFailure(e, i + 1);
     }
     if (hints?.has(i + 1)) {
-      s = textHint(s, font);
-      pageIssues.push('Page ' + (pages.length + 1) + ' uses a text hint because the original layout did not fit. Review the speaker notes.');
+      if(story.protectHintNotes){
+        s={type:'content',title:'Slide needs review',sourceIndex:i,jump:s.jump,
+          content:'The original layout did not fit. Verify the source and restore this material before presenting.'};
+      }else s = textHint(s, font);
+      pageIssues.push('Page ' + (pages.length + 1) + ' uses a text hint because the original layout did not fit.'+
+        (story.protectHintNotes?' Unverified details were withheld.':' Review the speaker notes.'));
     }
     if (
       /__preview=|https?:\/\/preview--/i.test(
@@ -457,7 +464,14 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
     starts.push(pages.length + 1);
     let parts: Frame[];
     try {
-      parts = paginate(s, font, compact, pack);
+      const count = story.heldPageCounts?.get(i + 1);
+      if (count !== undefined) {
+        if (!Number.isSafeInteger(count) || count < 1 || count > MAX_SLIDES ||
+            s.type !== 'content' || s.title !== 'Verification required' || s.speakerNotes)
+          throw Error('Invalid evidence hold');
+        // Keep page numbers stable even if the original table had continuations.
+        parts = Array.from({length: count}, () => ({...s}));
+      } else parts = paginate(s, font, compact, pack);
     } catch (err) {
       const root = s.type === 'mermaid' ? 'mermaid' : s.type === 'timeline' ? 'timelineData' : s.swimlaneData ? 'swimlaneData' : 'processData';
       throw planFailure(err, i + 1, root);
@@ -539,6 +553,8 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
       (['stats', 'table', 'chart', 'comparison-matrix'].includes(p.type) ||
         (p.type === 'mermaid' && /^pie\b/i.test(p.mermaid?.trim() ?? ''))) &&
       !hasSources(p) &&
+      !(p.type==='table' && /\b(propos(?:ed|al)|recommended|design choice)\b/i.test([p.title,p.speakerNotes,p.description].join(' ')) &&
+        !/\b(?:country|observed|reported|historical|actual|licen[cs]e|statistics|current law)\b/i.test([p.title,JSON.stringify(p.tableData)].join(' '))) &&
       !(p.mermaid && suppliedExample(story.request ?? '', p.mermaid)) &&
       !(illustrativeOnly(story.request ?? '') && /\b(illustrative|fictional|synthetic|hypothetical|simulated)\b/i.test(
         [p.title, p.description, p.speakerNotes, p.chartData?.series.map(v => v.name).join(' ')].join(' '))) &&

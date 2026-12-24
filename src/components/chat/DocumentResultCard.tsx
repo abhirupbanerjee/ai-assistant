@@ -144,12 +144,16 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
           {review.verified ? 'Review passed' : 'Draft · review before sharing'} {review.issue}
         </p>}
         {check && <p className="px-1 text-xs text-slate-700 [overflow-wrap:anywhere]">
-          {check.verified ? 'Rendering checked' : 'Draft · review before sharing'}
+          {check.disposition ?? (check.verified ? 'Rendering checked' : 'Draft · review before sharing')}
+          {check.coverage && ' · '+check.coverage+' pages reviewed'}
+          {!!check.exceptions?.length && ' · Text hints on '+check.exceptions.join(', ')}
           {check.design === 'unavailable' && ' · design review pending'} {check.issue}
         </p>}
         {details && !isExpired && <div className="mt-2 space-y-2 border-t p-2 text-xs text-slate-700 [overflow-wrap:anywhere]">
           {review?.reviewer && <p>Review · {review.reviewer}</p>}
           {!!review?.corrections && <p>Corrections applied · {review.corrections}</p>}
+          {!!check?.unchecked?.length&&<p>Unchecked pages · {check.unchecked.join(', ')}</p>}
+          {check?.backup && <p>Backup reviewer · {check.backup}</p>}
           {check?.reviewer && <p>Final review · {check.reviewer} · {check.design}</p>}
           {!!check?.corrections && <p>Corrections rechecked ({check.corrections})</p>}
           {!isWarning && expirationText && <p>{expirationText}</p>}
@@ -190,7 +194,11 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
             </div>}
             {document.fileType==='pptx'&&document.presentationCheck&&(
               <div className="mt-1 text-xs text-gray-700">
-                <p>{document.presentationCheck.verified?'Rendering checked':'Draft · review before sharing'}{document.presentationCheck.design==='unavailable'?' · design review pending':''}</p>
+                <p>{document.presentationCheck.disposition ?? (document.presentationCheck.verified?'Rendering checked':'Draft · review before sharing')}
+                  {document.presentationCheck.coverage && ' · '+document.presentationCheck.coverage+' pages reviewed'}
+                  {!!document.presentationCheck.exceptions?.length && ' · Text hints on '+document.presentationCheck.exceptions.join(', ')}{document.presentationCheck.design==='unavailable'?' · design review pending':''}</p>
+                {!!document.presentationCheck.unchecked?.length&&<p>Unchecked pages · {document.presentationCheck.unchecked.join(', ')}</p>}
+                {document.presentationCheck.backup&&<p>Backup reviewer · {document.presentationCheck.backup}</p>}
                 {document.presentationCheck.reviewer && <p className="break-words">
                   Final review · {document.presentationCheck.reviewer} · {document.presentationCheck.design}
                   {!!document.presentationCheck.corrections && ' · Corrections rechecked ('+document.presentationCheck.corrections+')'}

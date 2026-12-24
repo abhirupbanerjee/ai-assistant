@@ -1,3 +1,6 @@
+import { sealReview,fingerprint } from '../pptxgen/disposition';
+import { runState } from '../pptxgen/run-state';
+import { urls,publicKey,reviewerEvidence } from '../pptxgen/research-check';
 import { checkExcerpts, physicalReferences } from '../pptxgen/review-excerpts';
 import { MAX_SLIDES, MIN_SLIDE_LIMIT, presentationBudget, validSlideLimit } from '../pptxgen/budget';
 import { inReviewTurn } from '../artifact-review/turn';
@@ -9,8 +12,8 @@ import { chartLinkSchema, figureSchema } from '../pptxgen/figures';
 import { exhibitSchema, evidenceSchema, toolSchema } from '../pptxgen/planning';
 import { slideBounds } from '../pptxgen/constraints';
 import {randomUUID} from 'node:crypto';
-import { registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
-import { presentationReviewer } from '../pptxgen/reviewer-model';
+import { existingDeck, registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
+import { presentationWorkflow } from '../pptxgen/reviewer-model';
 import { citationConcerns, diagramConcerns, editorialReview, numericalConcerns, storyInstructions, teamSlideGuide } from '../pptxgen/editorial';
 /**
  * PPTX Generation Tool
@@ -663,7 +666,8 @@ For image slides, provide an imagePrompt describing the visual.`,
   configSchema: pptxGenConfigSchema,
 
   execute: async (args: PptxGenToolArgs): Promise<string> => inReviewTurn(async () => {
-    const requestId=randomUUID();
+    let requestId:string=randomUUID();
+    let release:(()=>Promise<void>)|undefined;
     let stage:Stage="plan";
     let hasImages=false;
     const started=Date.now();
@@ -714,6 +718,11 @@ For image slides, provide an imagePrompt describing the visual.`,
       const policy=await getPolicy();
       const related=peers(policy.crossFile);
       const config = deckSettings((toolConfig?.config as Partial<PptxGenConfig>) || {},policy);
+      if(context.messageId&&(context.userId||context.browserUserId)){
+        const slot=context.exportIndex??(context.artifactBatch?.length?args.title:0);
+        const key=fingerprint([context.organizationId,context.userId??context.browserUserId,threadId,context.messageId,slot]);
+        requestId=[key.slice(0,8),key.slice(8,12),'4'+key.slice(13,16),'a'+key.slice(17,20),key.slice(20,32)].join('-');
+      }
       const organizationName = config.branding?.organizationName || '';
 
       // Check if tool is enabled
@@ -725,10 +734,28 @@ For image slides, provide an imagePrompt describing the visual.`,
         } as PptxGenResponse);
       }
 
+      if(context.messageId&&(context.userId||context.browserUserId)){
+        if(process.env.REDIS_URL){
+          const {getRedisClient}=await import('../redis');
+          const redis=await getRedisClient(),owner=randomUUID(),key='pptx:run:'+requestId;
+          if(!await redis.set(key,owner,{NX:true,EX:900})){
+            const previous=await existingDeck(threadContext,threadId,requestId);
+            if(previous)return previous;
+            return JSON.stringify({success:false,requestId,retryable:false,errorCode:'EXPORT_PENDING',error:'Presentation already in progress.'});
+          }
+          release=async()=>{await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",
+            {keys:[key],arguments:[owner]});};
+        }
+        const saved=await existingDeck(threadContext,threadId,requestId);
+        if(saved)return saved;
+      }
+
       // Use admin-configured limits, falling back to defaults
       const request = context.presentationRequest ?? context.userMessage ?? context.effort?.task ?? '';
       const adminMax = presentationBudget(config.maxSlides);
-      const {max:maxSlides} = slideBounds(request,adminMax);
+      const {max:maxSlides,min:minSlides} = slideBounds(request,adminMax);
+      if(minSlides>adminMax)return reject({success:false,stage,requestId,retryable:false,errorCode:'INVALID_INPUT',
+        error:'The request exceeds the slide limit of '+adminMax+' including pagination.'});
       const maxImageSlides = config.maxImageSlides ?? PPTX_GEN_DEFAULTS.maxImageSlides;
 
       if(config.captureFailedDecks===true) snapshot={args,request,maxSlides,requestId,threadId,
@@ -852,36 +879,56 @@ For image slides, provide an imagePrompt describing the visual.`,
       );
 
       // Check pagination and exhibit data before any paid model review.
+      const state=runState(context,[policy,config.reviewerModel,maxSlides,context.browserModel,requestId]);
+      const origin=await state.diagram(request,slidesToProcess);
       const guard = prepareExport({ ...args, slides: slidesToProcess, request, maxSlides },
         config.reviewEnabled !== false && config.autoCorrect !== false);
       let prepared = guard.build();
+      const sources=context.presentationSources??new Map<string,string>();
+      const candidates=[...new Set(prepared.plan.pages.flatMap(urls).map(publicKey).filter((k):k is string=>!!k&&sources.has(k)&&sources.get(k)!.length<500))];
+      if(candidates.length&&context.presentationExtract&&config.autoCorrect&&config.reviewEnabled){
+        try{await context.presentationExtract(candidates);}catch{context.generation?.signal.throwIfAborted();}
+      }
       const sourceChecks = context.presentationSources && await checkResearch(prepared.plan.pages, context.presentationSources);
       const sourceIssues = new Map<number,string>();
       for (const [page,advice] of sourceChecks?.problems ?? []) {
         const index = prepared.plan.pages[page].sourceIndex ?? page;
         if (!guard.held.has(index) && !guard.hold(index,advice)) sourceIssues.set(index,advice);
       }
+      if(sourceIssues.size)throw new SlideProblem('INVALID_INPUT',[...sourceIssues.keys()][0]+1,'evidence',
+        'Cannot isolate unsupported evidence without removing required content. Supply verified evidence.');
       if (guard.held.size) prepared = guard.build();
       slidesToProcess = prepared.story.slides;
-      const diagramIssues = diagramConcerns(prepared.plan.pages, request);
-      const editorial = await editorialReview({...args,slides:slidesToProcess},context,request);
+      const initialDiagrams = diagramConcerns(prepared.plan.pages, request);
+      const author = context.browserModel ?? context.projectModel;
+      const eligibleSources = new Map([...sources].filter(([url]) => !sourceChecks?.stale.has(url)));
+      const reviewer = await presentationWorkflow(
+        context.privateExecutor ? { ...config, authorModel: '' } : config, author, eligibleSources,
+      );
+      const editorial = await editorialReview({...args,slides:slidesToProcess},context,request,reviewer?.editorId);
       const logo=config.branding?.enabled && config.branding.logoUrl;
       const localLogo=logo && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo) && logo.length<1400000
         ? Buffer.from(logo.split(',')[1],'base64') : undefined;
       if(logo && !localLogo) editorial.warnings.push('Use a local PNG or JPEG data URL for the brand logo.');
       stage='render';
       hasImages=slidesToProcess.some(slide=>slide.type==='image');
-      const reviewer=presentationReviewer(config, context.browserModel, args.brief?.reviewRequired);
       const preliminary = 'dataIssues' in editorial ? editorial.dataIssues : [];
       if (reviewer) {
-        reviewer.publicEvidence = sourceChecks?.excerpts;
+        reviewer.requestId=requestId;
+        reviewer.checkpoint=state.checkpoint;
+        reviewer.publicEvidence=sourceChecks?.excerpts;
+        if(sources.size) reviewer.evidenceFor = pages => reviewerEvidence(pages,eligibleSources);
         reviewer.advisories = editorial.warnings;
-        reviewer.dataIssues = preliminary;
+        reviewer.dataIssues = [...preliminary,...initialDiagrams,...numericalConcerns(slidesToProcess,editorial.warnings),
+          ...citationConcerns(editorial.warnings,slidesToProcess)];
       }
       if(reviewer&&related.length)reviewer.related=related;
       if(reviewer&&policy.crossFile)reviewer.batch=context.artifactBatch;
+      await context.generation?.check();
       const result = await generatePptx({
+        signal:context.generation?.signal,
         allowTextHints: true,
+        protectHintNotes:!!context.presentationSources,
         reviewer,
         figures:prepared.story.figures,
         logo:localLogo,evidenceMap:args.evidenceMap,decisionData:args.decisionData,brief:args.brief,font:args.font,maxSlides,request,
@@ -895,6 +942,16 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(result.review){
         if('critic' in editorial) result.review.critic=editorial.critic;
         const authored = result.revisedSlides ?? slidesToProcess;
+        const diagramIssues = diagramConcerns(authored,request);
+        if(origin)result.review.repairs.push('Reused a previously verified native architecture with unchanged connections and evidence.');
+        const physical=result.review.manifest??[];
+        result.review.evidence=physical.map(p=>{
+          const page=authored[p.source-1], links=page?urls(page):[];
+          const refs=links.map(publicKey).filter((k):k is string=>!!k&&sources.has(k));
+          const claims=(page?.claims??[]).map(c=>fingerprint([c.label,c.unit,c.period,c.status]));
+          return {page:p.page,sourceIds:refs.map(u=>fingerprint([u,sources.get(u)])),claimIds:claims,
+            status:links.length&&refs.length!==links.length?'unverified':links.length?'cited':'no_external_claims'};
+        });
         const pages = result.review.manifest?.map(p => ({ sourceIndex: p.source - 1 })) ?? authored.map((_, sourceIndex) => ({ sourceIndex }));
         editorial.warnings = checkExcerpts(result.buffer, pages, editorial.warnings);
         const heldIssues = pages.flatMap((p,i)=>{
@@ -902,49 +959,52 @@ For image slides, provide an imagePrompt describing the visual.`,
           if (guard.held.has(n)) return ['Page ' + (i+1) + ' uses a text hint. ' + guard.held.get(n)];
           return sourceIssues.has(n) ? ['Page ' + (i+1) + ' · ' + sourceIssues.get(n)] : [];
         });
-        const contentIssues = [
-          ...numericalConcerns(result.revisedSlides ?? slidesToProcess, editorial.warnings),
-          ...citationConcerns(editorial.warnings, result.revisedSlides ?? slidesToProcess),
-        ];
-        if(!result.review.finalReview?.model) contentIssues.push(...checkExcerpts(result.buffer, pages, preliminary));
-        result.review.warnings.push(...editorial.warnings.filter(w => !contentIssues.some(i => i.endsWith(w)))
-          .map(w => physicalReferences(w,pages)));
-        contentIssues.splice(0,contentIssues.length,...heldIssues,...contentIssues.map(w=>physicalReferences(w,pages)));
-        if (diagramIssues.length || contentIssues.length) {
-          result.review.issues.push(...diagramIssues, ...contentIssues);
-          if(result.review.checks)result.review.checks.content='failed';
-          result.review.passed = false;
-          result.review.verified = 'draft';
-        }
+        const contentIssues = citationConcerns([],authored);
+        if(!result.review.finalReview?.model)contentIssues.push(...checkExcerpts(result.buffer,pages,preliminary),
+          ...numericalConcerns(authored,editorial.warnings),...citationConcerns(editorial.warnings,authored));
+        result.review.warnings.push(...editorial.warnings.filter(w=>!contentIssues.includes(w)&&
+          !(result.review?.correctedIssues??[]).some(i=>i.includes(w))).map(w=>physicalReferences(w,pages)));
+        const extra=[...diagramIssues,...contentIssues.map(i=>physicalReferences(i,pages))];
+        if(sources.size)for(const binding of result.review.evidence??[])if(binding.status==='unverified')
+          extra.push('Page '+binding.page+' · Verify the unmatched public citation against its original source.');
         result.review.repairs.push(...prepared.repairs, ...editorial.repairs);
         const r=result.review,final=r.finalReview;
-        if(r.digest){
-          try{
-            const {readSlides}=await import('../projects/office');
-            const mismatch: string[] = [];
-            const entry = peer('pptx', r.digest, readSlides(result.buffer).map(p => p.text).join('\n'), [], mismatch);
-            mismatch.push(...conflicts(entry.facts, related));
-            if (mismatch.length) r.issues.push(...new Set(mismatch));
-            else if (r.passed && policy.crossFile) remember(entry);
-          } catch { r.issues.push('Slide data inspection unavailable.'); }
-          if(r.issues.length){
-            r.passed=false;r.verified='draft';
-            if(r.checks)r.checks.content='failed';
-          }
+        if(!r.digest||r.pages!==result.slideCount||r.pages>maxSlides||r.pages<minSlides)throw Error('Slide count changed.');
+        const {readSlides}=await import('../projects/office');
+        const exported=readSlides(result.buffer);
+        if(exported.length!==r.pages)throw Error('Export page mapping failed.');
+        const mismatch:string[]=[];
+        const entry=peer('pptx',r.digest,exported.map(p=>p.text).join('\n'),[],mismatch);
+        if(policy.crossFile)mismatch.push(...conflicts(entry.facts,related));
+        extra.push(...mismatch);
+        for(const p of physical){
+          if(!guard.held.has(p.source-1))continue;
+          const exportedText=exported[p.page-1].text;
+          if(!exportedText.includes('Verification required'))throw Error('Missing evidence hold.');
         }
-        r.correctedIssues = [...new Set([...prepared.correctedIssues,...(r.correctedIssues ?? [])])];
-        if (final) {
-          final.correctedIssues = r.correctedIssues;
-          final.unresolvedIssues = r.issues;
-          if (!r.passed && final.status === 'passed') final.status = 'failed';
-        }
-        recordSummary({at:new Date().toISOString(),format:'pptx',author:context.browserModel,reviewer:final?.model,passed:r.passed,calls:final?.calls??0,tokens:final?.tokens??0,durationMs:Date.now()-started,
-          correctedCount: r.passed ? r.correctedIssues.length : 0, unresolvedCount: r.issues.length,
-          minorCount: r.passed ? final?.minorNotes?.length ?? 0 : 0,
+        r.correctedIssues=[...new Set([...prepared.correctedIssues,...(r.correctedIssues??[])])];
+        if(final)final.correctedIssues=r.correctedIssues;
+        sealReview(r,result.buffer,heldIssues,extra);
+        if(r.passed&&policy.crossFile)remember(entry);
+        r.models = {
+          author,
+          requestedAuthor: config.authorModel || undefined,
+          editor: r.events?.find(v => v.actor === 'author' && v.state === 'attempted')?.model,
+          requestedReviewer: final?.fallback?.from || config.reviewerModel || undefined,
+          reviewer: final?.model,
+        };
+        recordSummary({at:new Date().toISOString(),format:'pptx',disposition:r.receipt?.disposition,
+          reviewedPages:final?.reviewedPages,pages:r.pages,hints:r.receipt?.exceptions.length,
+          rejected:r.events?.filter(v=>v.state==='rejected'||v.state==='rolled-back').length,
+          ...r.models,passed:r.passed,calls:final?.calls??0,tokens:final?.tokens??0,durationMs:Date.now()-started,
+          correctedCount: r.correctedIssues.length, unresolvedCount: r.issues.length,
+          minorCount: final?.minorNotes?.length ?? 0,
           edits:final?.corrections.length??0,checks:r.attempts?.length??1,peers:related.length,backup:final?.fallback?.reason,costCeiling:final?.costCeiling});
       }
+      await context.generation?.check();
       stage='write';
-      const filename = generateDocumentFilename((result.review?.passed?'':'Draft - ')+args.title, 'pptx', threadId)
+      const prefix=result.review?.passed?'':(result.review?.receipt?.disposition??'Draft')+' - ';
+      const filename = generateDocumentFilename(prefix+args.title, 'pptx', threadId)
         .replace(/\.pptx$/, '_'+requestId.slice(0,8)+'.pptx');
       const filepath = path.join(getOutputDirectory(),filename);
       fs.writeFileSync(filepath,result.buffer,{flag:'wx'});
@@ -952,6 +1012,17 @@ For image slides, provide an imagePrompt describing the visual.`,
       const docId = await registerDeck(threadContext,threadId,requestId,filename,filepath,result.buffer,result.review?.finalReview,result.review);
       const downloadUrlPrefix=threadContext.isWorkspace?'/api/workspace-documents':'/api/documents';
       const review=result.review;
+      if(review?.receipt){
+        const verified=new Set<number>();
+        const blocked=new Set(review.receipt.findings.filter(f=>f.state!=='resolved').flatMap(f=>f.pages));
+        const global=review.receipt.findings.some(f=>f.state==='open'&&!f.pages.length);
+        if(!global&&review.checks?.editability==='passed'&&review.checks.render==='passed'&&review.checks.layout==='passed'){
+          const map=review.physicalMap??[];
+          for(const p of map)if(map.every((part,i)=>part.source!==p.source||
+            (!blocked.has(i+1)&&!review!.receipt!.unchecked.includes(i+1))))verified.add(p.source-1);
+        }
+        if(verified.size)await state.diagram(request,result.revisedSlides??slidesToProcess,{digest:review.receipt.digest,verified});
+      }
       if(review&&!review.passed) await record({stage:'review',errorCode:'DRAFT',retryable:false});
       console.info('[PptxGen] verified', { requestId, bytes:result.buffer.length, status:review?.verified,
         author:context.browserModel,reviewer:review?.finalReview?.model,reviewStatus:review?.finalReview?.status,
@@ -998,6 +1069,8 @@ For image slides, provide an imagePrompt describing the visual.`,
           ?.match(/[\w.-]+\.[jt]s:\d+:\d+/)?.[0] : undefined;
       await record(failure,location);
       return JSON.stringify(failure);
+    } finally {
+      if(release)await release().catch(()=>console.warn('[PptxGen] lease expiry pending',{requestId}));
     }
   }),
 };

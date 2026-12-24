@@ -1,0 +1,136 @@
+import { createHash } from 'node:crypto';
+import type { PresentationReview, PresentationDisposition } from '@/types/pptx-gen';
+import { designPending } from './policy';
+
+export const fingerprint = (value: unknown) =>
+  createHash('sha256')
+    .update(Buffer.isBuffer(value) ? value : JSON.stringify(value))
+    .digest('hex');
+const unique = <T>(list: T[]) => [...new Set(list)];
+const location = (text: string) =>
+  unique(
+    [...text.matchAll(/\b(?:page|slide)s?\s+(\d+)(?:[–-](\d+))?/gi)].flatMap((m) =>
+      [+m[1], Number(m[2])].filter((n) => n > 0),
+    ),
+  );
+const hint = /^Page \d+ uses a text hint/i;
+const incomplete =
+  /^(?:Final presentation review unavailable|Some pages could not be verified|Independent design review requested|Slide data inspection unavailable|Independent review (?:unavailable|disabled))/i;
+const requirement =
+  /requested|mandatory|include (?:a dedicated|an editable)|required (?:architecture|flow|diagram|content|slide)|missing (?:architecture|diagram|workflow)/i;
+
+// Fold observations only after all validators have seen the selected bytes.
+export function sealReview(r: PresentationReview, bytes: Buffer, holds: string[] = [], extra: string[] = []) {
+  const digest = fingerprint(bytes),
+    f = r.finalReview;
+  if (!r.pages || digest !== r.digest || (f && (f.digest !== digest || f.pages !== r.pages)))
+    throw Error('Presentation receipt mismatch');
+  if (r.manifest) {
+    if (r.manifest.length !== r.pages || r.manifest.some((m, i) => m.page !== i + 1 || m.source < 1))
+      throw Error('Invalid physical slide map');
+    const counts = new Map<number, number>();
+    r.physicalMap = r.manifest.map((m) => {
+      const part = (counts.get(m.source) ?? 0) + 1;
+      counts.set(m.source, part);
+      return {
+        id: 's' + m.source + '-p' + part,
+        source: m.source,
+        part,
+        objects: m.objects.map((o) => o.id),
+        fingerprint: fingerprint(m),
+      };
+    });
+  }
+  const checked = new Set(f?.checkedPages ?? []);
+  if (
+    f &&
+    (f.checkedPages?.length !== checked.size ||
+      checked.size !== f.reviewedPages ||
+      [...checked].some((n) => !Number.isInteger(n) || n < 1 || n > r.pages))
+  )
+    throw Error('Invalid page coverage');
+  const unchecked = Array.from({ length: r.pages }, (_, i) => i + 1).filter((n) => !checked.has(n));
+  const all = unique(
+    [...r.issues, ...(f?.unresolvedIssues ?? []), ...holds, ...extra].filter((i) => i !== designPending),
+  );
+  const hints = all.filter((i) => hint.test(i)),
+    exceptions = unique(hints.flatMap(location));
+  const gaps = all.filter((i) => !hint.test(i) && !incomplete.test(i) && requirement.test(i));
+  const blockers = all.filter((i) => {
+    if (hint.test(i) || incomplete.test(i)) return false;
+    // A reviewer describing an already recorded placeholder adds no second defect.
+    return !(
+      /^Page \d+ · format ·/i.test(i) &&
+      location(i).every((n) => exceptions.includes(n)) &&
+      /text hint|placeholder|substitut|replaced by|rebuild (?:the|this)|speaker notes instead/i.test(i) &&
+      !requirement.test(i)
+    );
+  });
+  if (r.checks) {
+    const { layout, editability, render } = r.checks;
+    if ([layout, editability, render].includes('failed') && !blockers.length)
+      blockers.push('Technical validation failed.');
+    if (extra.some((i) => !incomplete.test(i))) r.checks.content = 'failed';
+    if (r.checks.content === 'failed' && !blockers.length && !exceptions.length)
+      blockers.push('Content validation failed.');
+  }
+  const pending =
+    unchecked.length > 0 ||
+    !!f?.verificationFailure ||
+    !f?.model ||
+    all.some((i) => incomplete.test(i)) ||
+    !r.checks ||
+    [r.checks.render, r.checks.editability, r.checks.layout].some((x) => x !== 'passed');
+  const advisories = unique([...(f?.minorNotes ?? []), ...r.warnings]);
+  const disposition: PresentationDisposition =
+    blockers.length || gaps.length
+      ? 'Draft'
+      : pending
+        ? 'Verification incomplete'
+        : exceptions.length
+          ? 'Delivered with exceptions'
+          : !r.passed ||
+              f?.status !== 'passed' ||
+              r.checks?.design !== 'passed' ||
+              r.checks.content !== 'passed'
+            ? 'Draft'
+            : advisories.length
+              ? 'Approved with advisories'
+              : 'Approved';
+  r.passed = disposition === 'Approved' || disposition === 'Approved with advisories';
+  r.verified = r.passed ? 'render' : 'draft';
+  const coverage = unchecked.length ? 'Pages awaiting review: ' + unchecked.join(', ') : '';
+  r.issues = unique(
+    [...blockers, ...all.filter((i) => incomplete.test(i)), coverage, ...hints].filter(Boolean),
+  );
+  if (!r.passed && !r.issues.length) r.issues.push('Independent review unavailable or unresolved.');
+  if (f) f.unresolvedIssues = [...r.issues];
+  const record = (issue: string, state: 'open' | 'resolved' | 'exception') => {
+    // A diagram label or a proof can itself contain one or more arrows.
+    const match = state === 'resolved'
+      ? r.verifiedFindings?.find(f => f.issue + ' → ' + f.proof === issue)
+      : undefined;
+    const text = match?.issue ?? issue;
+    const proof = match?.proof;
+    return { id: fingerprint(text).slice(0, 16), issue: text, pages: location(text), state, proof };
+  };
+  r.receipt = {
+    version: 2,
+    disposition,
+    digest,
+    unchecked,
+    exceptions,
+    blockers,
+    requirementGaps: gaps,
+    manifestDigest: r.physicalMap ? fingerprint(r.physicalMap) : undefined,
+    findings: [
+      ...blockers.map((i) => record(i, 'open')),
+      ...hints.map((i) => record(i, 'exception')),
+      ...unique(r.correctedIssues ?? []).map((i) => record(i, 'resolved')),
+    ],
+  };
+  const last = r.attempts?.at(-1);
+  if (last?.digest === digest)
+    Object.assign(last, { verified: r.verified, passed: r.passed, issues: [...r.issues] });
+  return r;
+}

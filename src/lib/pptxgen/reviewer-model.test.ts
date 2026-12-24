@@ -1,3 +1,4 @@
+import { deckSettings, readPolicy } from '../artifact-review/config';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -74,7 +75,7 @@ test('live preference is resolved at review time and sends tool-free JPEG messag
         resolveProviderCredentialForRequest: async () => ({ available: true, credentialId: 'scope' }),
       },
       '../agent/llm-router': { detectProvider: () => 'provider' },
-      '../request-context': { runWithContextAsync: (_: unknown, fn: () => unknown) => fn() },
+      '../request-context': { getRequestContext:()=>({}), runWithContextAsync: (_: unknown, fn: () => unknown) => fn() },
       '../token-logger': {
         recordTokenUsage: (entry: { totalTokens: number; credentialId: string }) => {
           assert.equal(entry.credentialId, 'scope');
@@ -135,4 +136,51 @@ test('reviewer backup respects named pins, price ranking, independent authorship
   assert.equal((await auto.backup!(await auto.resolve()))?.id, 'other');
   limit = 1;
   assert.equal(await auto.backup!(await auto.resolve()), undefined);
+});
+
+test('PowerPoint roles apply to prepared slides, reject aliases on both routes and respect correction switches', async () => {
+  const policy = readPolicy({ pptxAuthor: 'editor', reviewers: { pptx: 'critic' }, backupPinned: true });
+  let eligible = ['provider/writer', 'editor', 'openai/editor', 'critic', 'backup'];
+  let available = true;
+  const calls: string[] = [];
+  const models = load<typeof import('./reviewer-model')>('src/lib/pptxgen/reviewer-model.ts', {
+    '../model-compatibility': { normalizeModelId },
+    '../llm-fallback': {
+      getEligibleFallbackModels: async () => eligible.map((id) => ({ id })),
+      fallbackCost: () => 1,
+    },
+    '../request-context': { getRequestContext: () => ({ browserModel: 'writer' }) },
+    '../db/compat/config': { getLlmFallbackSettings: async () => ({ universalFallback: 'editor' }) },
+    '../db/compat/tool-config': { getToolConfig: async () => ({ config: { reviewerModel: 'legacy' } }) },
+    '../artifact-review/config': { getPolicy: async () => policy, deckSettings, history: async () => [] },
+    './author-model': { availableAuthor: async (id?: string) => available ? id : undefined },
+    './author-repair': { presentationEditor: (id: string) => { calls.push(id); return async () => ({ groups: [], tokens: 0 }); } },
+  });
+  const shared = (await models.configuredPresentationReviewer())!;
+  assert.equal(shared.editorId, 'editor');
+  assert.deepEqual(calls, ['editor']);
+  assert.equal((await shared.resolve())?.id, 'critic');
+  assert.equal((await shared.backup!(await shared.resolve()))?.id, 'backup');
+  const config = deckSettings({}, policy);
+  const conflict = (await models.presentationWorkflow({ ...config, reviewerModel: 'openai/editor' }, 'writer'))!;
+  assert.equal(await conflict.resolve(), undefined);
+  assert.equal((await conflict.backup!())?.id, 'critic');
+  const strict = (await models.presentationWorkflow({ ...config, reviewerModel: 'provider/writer', reviewerFallback: false }, 'writer'))!;
+  assert.equal(await strict.resolve(), undefined);
+  assert.equal(await strict.backup!(), undefined);
+  const automatic = (await models.presentationWorkflow({ ...config, reviewerModel: '' }, 'writer'))!;
+  assert.equal((await automatic.resolve())?.id, 'critic');
+  eligible = eligible.slice(0, 3);
+  assert.equal(await automatic.resolve(), undefined);
+  assert.equal(await automatic.backup!(), undefined);
+  available = false;
+  const inherited = (await models.presentationWorkflow(config, 'writer'))!;
+  assert.equal(inherited.editorId, 'writer');
+  assert.equal((await models.presentationWorkflow(config))?.author, undefined);
+  assert.equal(await models.presentationWorkflow({ ...config, reviewEnabled: false }, 'writer'), undefined);
+  for (const change of [{ autoCorrect: false }, { cycles: 0 }]) {
+    const review = await models.presentationWorkflow({ ...config, ...change }, 'writer');
+    assert.ok(review);
+    assert.equal(review.author, undefined);
+  }
 });

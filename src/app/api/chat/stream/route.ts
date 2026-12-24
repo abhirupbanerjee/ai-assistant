@@ -1,3 +1,4 @@
+import { presentationAuthorForTurn } from '@/lib/pptxgen/author-model';
 import { watchStop, validAttempt } from '@/lib/chat-stop';
 import { webRows, ResearchTurn } from '@/lib/tools/research-turn';
 import {deckTask, directDeckRequest} from '@/lib/pptxgen/turn';
@@ -773,7 +774,9 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        if(deckTask(message))console.info('[Presentation] selection',{entry:'stream',auto:autoDeckModel,model:effectiveModel});
+        const deckAuthor = await runWithContextAsync({ organizationId: organizationId ?? undefined },
+          () => presentationAuthorForTurn(message, conversationHistory.slice(0, -1), categoryIds));
+        if(deckTask(message))console.info('[Presentation] selection',{entry:'stream',auto:autoDeckModel,model:deckAuthor ?? effectiveModel});
         // Get memory and summary context
         const memoryContext = [personalMemory.promptContext, categoryMemory.promptContext].filter(Boolean).join('\n\n');
 
@@ -806,7 +809,7 @@ export async function POST(request: NextRequest) {
 
         // Check image processing capabilities for the actual model being used
         const llmSettings = await getLlmSettings();
-        const imageCapabilities = await getImageCapabilities(effectiveModel || llmSettings.model);
+        const imageCapabilities = await getImageCapabilities(deckAuthor || effectiveModel || llmSettings.model);
 
         // Document paths for RAG text extraction (PDFs, DOCX, etc.)
         // Also include images for OCR text extraction as additional context
@@ -958,7 +961,7 @@ export async function POST(request: NextRequest) {
             // Determine models to try based on capabilities and health status
             const hasImages = imageContents.length > 0;
             const { models: modelsToTry, capabilitySwitch } = await buildModelsToTry(
-              effectiveModel,
+              deckAuthor ?? effectiveModel,
               hasImages,  // requiresVision
               true        // requiresTools (generally enabled)
             );

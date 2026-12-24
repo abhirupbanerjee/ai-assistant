@@ -149,6 +149,10 @@ export async function buildDeck(
       if(review.checks)review.checks.content='failed';
     }
   }
+  if(review.finalReview?.checkedPages){
+    const {sealReview}=await import('../pptxgen/disposition');
+    sealReview(review,bytes);
+  }
   const title=purpose==='solution'?'Solution design and architecture':purpose==='performance'?'Performance and KPI architecture':'Executive review';
   const deck = await saveFile(
     tx,
@@ -161,7 +165,7 @@ export async function buildDeck(
   if(deck.digest!==review.digest)throw Error('Saved presentation differs from reviewed bytes.');
   const {saveReview}=await import('./file-review');
   await saveReview(tx,deck.id,{digest:deck.digest,policy:1,head,source:d.digest,verified:releasable(review,deck.digest)&&!!pdf,results:[
-    {name:'Presentation and source review',status:review.passed?'passed':'failed',detail:review.passed?review.pages+' pages · '+review.verified:review.issues.slice(0,10).join(' · ')},
+    {name:'Presentation and source review',status:review.passed?'passed':'failed',detail:(review.receipt?review.receipt.disposition+' · '+(review.finalReview?.reviewedPages??0)+'/'+review.pages+' · ':'')+(review.passed?review.pages+' pages · '+review.verified:review.issues.slice(0,10).join(' · '))},
     ...review.repairs.map((detail,i)=>({name:'Repair '+(i+1),status:'passed' as const,detail}))
   ]});
   if (review.passed && pdf) await saveFile(tx, p, title+'.pdf', pdf, origin, d.revision);

@@ -58,6 +58,7 @@ export function presentationReviewer(
   author?: string,
   independent = false,
   stage = 'presentation-review',
+  editor?: string,
 ): ReviewOptions | undefined {
   if (config.reviewEnabled === false) return;
   return {
@@ -68,7 +69,7 @@ export function presentationReviewer(
       const { getLlmFallbackSettings } = await import('../db/compat/config');
       const [eligible, settings] = await Promise.all([getEligibleFallbackModels(), getLlmFallbackSettings()]);
       const selected = chooseReviewer(
-        eligible.map((m) => ({
+        eligible.filter((m) => !editor || normalizeModelId(m.id) !== normalizeModelId(editor)).map((m) => ({
           id: m.id,
           priced: fallbackCost(m) !== null,
           ceiling: fallbackCost(m) === null ? undefined : Math.max(m.inputCostPer1M!, m.outputCostPer1M!),
@@ -89,7 +90,7 @@ export function presentationReviewer(
       const [catalog, settings] = await Promise.all([getEligibleFallbackModels(), getLlmFallbackSettings()]);
       if ((settings.maxRetryAttempts ?? 2) < 2) return;
       const excluded = new Set(
-        [previous?.id, config.reviewerModel, author].filter((s): s is string => !!s).map(normalizeModelId),
+        [previous?.id, config.reviewerModel, author, editor].filter((s): s is string => !!s).map(normalizeModelId),
       );
       const eligible = catalog.filter((m) => !excluded.has(normalizeModelId(m.id)));
       let proven;
@@ -127,13 +128,17 @@ export function presentationReviewer(
       const { detectProvider } = await import('../agent/llm-router');
       const { recordTokenUsage } = await import('../token-logger');
       const { resolveProviderCredentialForRequest } = await import('../provider-credential');
-      const { runWithContextAsync } = await import('../request-context');
+      const { runWithContextAsync, getRequestContext } = await import('../request-context');
+      const parent=getRequestContext().generation;
       const provider = detectProvider(model.id);
       const credential = await resolveProviderCredentialForRequest(provider);
       if (!credential.available)
         throw Object.assign(Error('Reviewer credential unavailable'), { code: 'REVIEW_CREDENTIAL' });
       input.signal.throwIfAborted();
-      const result = await runWithContextAsync({ effort: { mode: 'standard', stage: 'critic' } }, () =>
+      const result = await runWithContextAsync({ generation: {
+        signal:parent ? AbortSignal.any([input.signal,parent.signal]) : input.signal,
+        check:async()=>{input.signal.throwIfAborted();await parent?.check();}},
+        effort: { mode: 'standard', stage: 'critic' } }, () =>
         generateToolCompletion(
           { provider, model: model.id, temperature: undefined },
           [
@@ -190,13 +195,34 @@ export function presentationReviewer(
   };
 }
 
+// All application-level PowerPoint paths share the same reviewer and
+// correction policy. The low-level renderer remains usable offline.
+export async function presentationWorkflow(
+  config: Partial<PptxGenConfig> & { cycles?: number; authorModel?: string },
+  author?: string,
+  sources = new Map<string, string>(),
+) {
+  if (config.reviewEnabled === false) return;
+  const correct = config.autoCorrect !== false && config.cycles !== 0;
+  const { availableAuthor } = await import('./author-model');
+  const editor = correct ? (await availableAuthor(config.authorModel)) || author : undefined;
+  const reviewer = presentationReviewer(config, author, true, 'presentation-review', editor)!;
+  if (editor) {
+    const { presentationEditor, validateRevision } = await import('./author-repair');
+    reviewer.editorId = editor;
+    reviewer.author = presentationEditor(editor, sources);
+    reviewer.validate = (deck, ids, signal) => validateRevision(deck, ids, sources, signal);
+  }
+  return reviewer;
+}
+
 export async function configuredPresentationReviewer() {
   const { getToolConfig } = await import('../db/compat/tool-config');
   const { getRequestContext } = await import('../request-context');
   const context = getRequestContext();
   const tool = await getToolConfig('pptx_gen');
   const { deckSettings, getPolicy } = await import('../artifact-review/config');
-  return presentationReviewer(
+  return presentationWorkflow(
     deckSettings(tool?.config ?? {}, await getPolicy()),
     context.browserModel ?? context.projectModel,
   );

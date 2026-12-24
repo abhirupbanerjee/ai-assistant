@@ -9,7 +9,7 @@ type Sources = Map<string,string>;
 
 // Only successful public retrievals in this chat are eligible. Never probe a
 // URL proposed by an author or one copied from a private document.
-function publicKey(value: string) {
+export function publicKey(value: string) {
   const u = probeUrl(value);
   if (!u || u.search || u.hostname.startsWith('preview--')) return;
   return u.href.replace(/\/$/,'');
@@ -22,7 +22,7 @@ export function presentationSources(history: Message[]) {
     if (!key || (sources.size >= 160 && !sources.has(key))) return;
     if ((sources.get(key)?.length ?? 0) < content.length) sources.set(key,content.slice(0,12000));
   };
-  for (const message of history.slice(-6).reverse()) {
+  for (const message of history.slice(-16).reverse()) {
     if (message.role !== 'assistant') continue;
     for (const s of message.sources ?? []) {
       if (s.documentName?.startsWith('[WEB] ') && !s.evidence && !s.browserObservation && !s.retrievalMethod)
@@ -39,8 +39,8 @@ export function presentationSources(history: Message[]) {
   return { sources, collect };
 }
 
-function urls(s: Frame) {
-  const text = [s.evidence,s.speakerNotes,s.content,...(s.claims ?? []).map(c => c.source)].join('\n');
+export function urls(s: Frame) {
+  const text = [s.evidence,s.speakerNotes,s.content,s.description,s.takeaway,JSON.stringify([s.tableData,s.exhibit?.blocks]).replace(/["\\]/g,' '),...(s.claims ?? []).map(c => c.source)].join('\n');
   return [...new Set((text.match(/https?:\/\/[^\s<>"']+/gi) ?? []).map(u => u.replace(/[.,;:)\]]+$/, '')))];
 }
 
@@ -66,6 +66,7 @@ export function statusConflict(text: string, source: string) {
     const seen = cited.get(key) ?? [];
     const only = (fragments:string[], a:RegExp,b:RegExp) => fragments.length>0 &&
       fragments.every(v=>a.test(v) && !b.test(v));
+    if (only(claim,/\bactivated\b/i,/\bdistributed\b/i) && only(seen,/\bdistributed\b/i,/\bactivated\b/i)) return true;
     if ((only(claim,target,actual) && only(seen,actual,target)) ||
         (only(claim,actual,target) && only(seen,target,actual))) return true;
   }
@@ -122,8 +123,36 @@ function unsupportedLicence(page:Frame,keys:string[],sources:Sources) {
   return false;
 }
 
+// Bind supporting passages to each version of the physical pages. A later
+// page citing the same source must not overwrite an earlier page's evidence.
+export function relevantPassage(excerpt: string, visible: string, limit = 2) {
+  const words = (v: string) => v.toLowerCase().match(/[\p{L}\d-]{4,}|\d+%?/gu) ?? [];
+  const terms = new Set(words(visible.replace(/https?:\/\/[^"\s]+/g, '')));
+  const windows = excerpt.match(/[\s\S]{1,560}/g) ?? [];
+  const scores = windows.map((value, i) => {
+    const hits = [...new Set(words(value))].filter(t => terms.has(t));
+    return {value, i, score: hits.reduce((n,t) => n + (/^\d/.test(t) ? 3 : 1), 0)};
+  });
+  return scores.sort((a,b) => b.score-a.score).slice(0,limit).sort((a,b)=>a.i-b.i).map(t => t.value).join(' … ');
+}
+
+export function reviewerEvidence(pages: Frame[], sources: Sources) {
+  const citations = new Map<string, Set<string>>();
+  for (const page of pages) {
+    const visible = JSON.stringify([page.title,page.content,page.description,page.takeaway,
+      page.tableData,page.stats,page.exhibit?.blocks,page.speakerNotes,page.claims]);
+    for (const raw of urls(page)) {
+      const key = publicKey(raw);
+      if (!key || !sources.has(key)) continue;
+      const values = citations.get(key) ?? new Set<string>();
+      values.add(relevantPassage(sources.get(key)!, visible));
+      citations.set(key, values);
+    }
+  }
+  return [...citations].flatMap(([url, values]) => [...values].map(text => [url,text]));
+}
+
 export async function checkResearch(pages: Frame[], sources: Sources, probe = checkCitation) {
-  const cited = new Map<string, string>();
   const problems = new Map<number,string>();
   const pending = new Set<string>();
   const signal = AbortSignal.timeout(4500);
@@ -142,7 +171,7 @@ export async function checkResearch(pages: Frame[], sources: Sources, probe = ch
           problems.set(i,'Verify the full URL against the retrieved source before presenting this slide. The addresses differ.');
         return [];
       }
-      if (pending.size < 24) pending.add(key);
+      if (pending.size < 80) pending.add(key);
       return [key];
     });
     if(sources.size && unsupportedLicence(p,keys,sources))
@@ -159,17 +188,23 @@ export async function checkResearch(pages: Frame[], sources: Sources, probe = ch
   }));
   matches.forEach((keys,i)=>{
     const p = pages[i];
-    const visible = JSON.stringify([p.title,p.content,p.description,p.takeaway,p.tableData,p.stats,p.exhibit?.blocks]);
+    const visible = JSON.stringify([p.title,p.content,p.description,p.takeaway,p.tableData,p.stats,p.exhibit?.blocks,p.speakerNotes]).replace(/https?:\/\/[^"\\\s]+/g,'');
+    const rows=[...(p.tableData?[p.tableData]:[]),...(p.exhibit?.blocks??[]).filter(b=>b.kind==='table')].filter(t=>/\b(country|countries|jurisdiction|country example)\b/i.test(t.headers.join(' '))).flatMap(t=>t.rows);
+    if (sources.size && rows.length && keys.length && rows.some(row=>{
+      const country=String(row[0]??'').trim().toLowerCase().split(/\s*[·:–(]/)[0];
+      return country.length>2 && !keys.some(k=>[sources.get(k),k].join(' ').toLowerCase().includes(country)) &&
+        !(p.speakerNotes??'').split('\n').some(s=>s.toLowerCase().includes(country)&&keys.some(u=>s.includes(u)));
+    })) problems.set(i,'Match every country comparison to a retrieved source or a labelled document reference.');
     for (const url of keys) {
       const excerpt = sources.get(url)!;
       if (stale.has(url)) {
         problems.set(i,'Replace the unavailable citation with a verified source before using these claims.');
       } else if (statusConflict(visible,excerpt)) {
         problems.set(i,'Verify whether the cited figure is a target or a reported result before using it.');
-      } else if (cited.size<24) cited.set(url,excerpt.slice(0,420));
+      }
     }
   });
-  return {problems, excerpts:[...cited]};
+  return {problems, excerpts:reviewerEvidence(pages,sources).filter(([url])=>!stale.has(url)),matches,stale};
 }
 
 // Fail closed for deck-wide validation, navigation, mandatory visible text,

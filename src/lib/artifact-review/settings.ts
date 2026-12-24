@@ -21,6 +21,8 @@ export const policySchema = z
     crossFile: z.boolean().default(true),
     cycles: z.number().int().min(0).max(2).default(2),
     imageRetries: z.number().int().min(0).max(1).default(1),
+    // Empty keeps the author selected for this request.
+    pptxAuthor: z.string().max(256).refine((s) => s === s.trim()).default(''),
     reviewers: z
       .record(
         z.enum(formats),
@@ -34,9 +36,17 @@ export const policySchema = z
   .strict();
 export type Policy = z.infer<typeof policySchema>;
 export interface Summary {
+  disposition?: import('@/types/pptx-gen').PresentationDisposition;
+  reviewedPages?:number;
+  pages?:number;
+  hints?:number;
+  rejected?:number;
   at: string;
   format: Format;
   author?: string;
+  editor?: string;
+  requestedAuthor?: string;
+  requestedReviewer?: string;
   reviewer?: string;
   passed: boolean;
   calls: number;

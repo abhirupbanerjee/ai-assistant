@@ -62,7 +62,21 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
       }
     }
   }
-  return routeOrdered(edges, nodes, area, font, false);
+  let best=routeOrdered(edges,nodes,area,font,false);
+  // Try scarce ports first on a second pass, then reverse the order.
+  // Preserve the exact authored edges and directions on output.
+  if(edges.length>2 && edges.length<=16 && crossingCount(best)){
+    const degree=(n:number)=>edges.filter(v=>v.from===n||v.to===n).length;
+    const priority=[...edges].sort((a,b)=>degree(b.from)+degree(b.to)-degree(a.from)-degree(a.to));
+    for(const order of [priority,[...edges].reverse()]){
+      try{
+        const candidate=routeOrdered(order,nodes,area,font,false);
+        if(crossingCount(candidate)<crossingCount(best))best=edges.map(e=>candidate[order.indexOf(e)]);
+        if(!crossingCount(best))break;
+      }catch{/* Only the optional alternative failed. */}
+    }
+  }
+  return best;
 }
 
 function routeOrdered(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, font: string, verticalLanes: boolean) {

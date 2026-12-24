@@ -58,7 +58,7 @@ export function architectureIssues(request: string, pages: Frame[]) {
         !/performance|kpi/i.test(p.title) &&
         (p.exhibit?.blocks.some(
           (b) =>
-            (b.kind === 'layers' && b.rows.length >= 3) ||
+            (!/\b(?:editable|native|attached connectors)\b/i.test(request) && b.kind === 'layers' && b.rows.length >= 3) ||
             (b.kind === 'graph' &&
               (/architecture/i.test(p.title) || b.nodes.every((n) => n.detail || n.role)) &&
               b.edges.length >= b.nodes.length - 1),
