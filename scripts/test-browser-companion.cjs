@@ -93,10 +93,13 @@ test('companion shares only reviewed titles and tables and can revoke the snapsh
       if (include) assert.deepEqual(body.tables[0],[['Apples','42']]);
       else assert.deepEqual(body.tables,[]);
       const site = ctx.pages()[0];
-      await review.locator('#step').waitFor({timeout:9000});
-      assert.equal(await site.evaluate(()=>scrollY),0);
-      await review.click(include?'#allow':'#decline');
-      await review.waitForFunction(()=>document.querySelector('#activity').textContent.length>0);
+      if (!include) {
+        await review.uncheck('#autoScroll');
+        await review.locator('#step').waitFor({timeout:9000});
+        assert.equal(await site.evaluate(()=>scrollY),0);
+        await review.click('#decline');
+      }
+      await review.waitForFunction(()=>document.querySelector('#activity').textContent.length>0,null,{timeout:9000});
       assert.equal(await site.evaluate(()=>scrollY),include?180:0);
       const done = review.waitForResponse(r => r.url().endsWith('/companion'));
       await review.click('#pause');

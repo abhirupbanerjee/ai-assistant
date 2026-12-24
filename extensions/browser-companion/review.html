@@ -5,12 +5,28 @@
 <header>AI ASSISTANT &nbsp; / &nbsp; DESKTOP</header>
 <h1>Review your snapshot</h1>
 <p id="status" role="status">Reading visible content…</p>
+<section id="research" hidden>
+<h2>Supervised Marketplace search</h2>
+<p>Use this tab to read up to 10 listings on www.facebook.com. The run scrolls results up to three times, opens individual listings here and can expand descriptions. It leaves the tab on the last listing. No messages or purchases.</p>
+<fieldset id="plan">
+<label>Search area<select id="area"><option value="current">Current results and filters</option><option value="nassau">Nassau, Bahamas · vehicles within 65 km</option></select></label>
+<div class="limits">
+<label>Year from<input type="number" id="fromYear" min="1886" max="2100" placeholder="Any"></label>
+<label>Through<input type="number" id="toYear" min="1886" max="2100" placeholder="Any"></label>
+<label>Visit limit<input type="number" id="limit" min="1" max="10" value="6" required></label>
+</div>
+<p>Listings without a clear year may be opened to check. Verify location and condition in the evidence. Starting replaces the current preview.</p>
+<button id="run">Start read-only search</button>
+</fieldset>
+<button id="cancel" hidden>Stop search</button>
+<ol id="log" aria-live="polite"></ol>
+</section>
 <main hidden>
 <strong id="site"></strong>
 <p>Only the preview below goes to your assistant server and its AI model. Answers and generated documents may retain details. Remove private information before sharing.</p>
 <label>Page title (clear to omit)<input id="pageTitle" type="text" maxlength="160" autocomplete="off"></label>
-<label>Page text (excludes tables)<textarea id="text" rows="7"></textarea></label>
-<details><summary id="summary"></summary><pre id="tables"></pre></details>
+<label>Reviewed text<textarea id="text" rows="7" maxlength="12000"></textarea></label>
+<div id="extras"><details><summary id="summary"></summary><pre id="tables"></pre></details>
 <label><input type="checkbox" id="includeTables" checked> Include these tables and show tables in the image</label>
 <button id="capture">Preview an image</button>
 <div id="crop" hidden>
@@ -18,12 +34,15 @@
 <canvas id="preview"></canvas>
 <button id="discard">Remove image</button>
 </div>
+</div>
 <label>Pairing link from this conversation<input type="password" autocomplete="off" id="code" placeholder="Paste the link from Browser → Share tab"></label>
 <p id="destination"></p>
+<p>During sharing, permitted scroll requests run automatically. You can turn this off while sharing. Focus still requires approval.</p>
 <button id="share" disabled>Share for five minutes</button>
 </main>
 <aside hidden>
 <p>Keep this window open. Changing pages ends sharing. Updates require a new snapshot.</p>
+<label><input id="autoScroll" type="checkbox" checked> Automatically scroll this tab on assistant requests (up to 1,600 pixels per step)</label>
 <section id="step" hidden>
 <strong id="proposal"></strong>
 <button id="allow">Allow once</button>
@@ -34,5 +53,6 @@
 <button id="pause">Pause and revoke access</button>
 <button id="stop">Disconnect and close</button>
 </aside>
+<script src="marketplace.js"></script>
 <script src="review.js"></script>
 </body></html>

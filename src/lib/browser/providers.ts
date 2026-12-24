@@ -18,8 +18,8 @@ export function adapter(p: Access, session: BrowserSessionInfo): BrowserAdapter 
       async execute(action, images) {
         if (action.type === 'scroll' && p.config.desktopScroll === true && action.expectedRevision === grant) {
           await requestDesktopStep(p,grant,action.deltaY);
-          return {success:false,state:'needs_form_input',checkpoint:'needs_form_input',
-            message:'Review the scroll request in the companion. Share a fresh snapshot to show any changes.'};
+          return {success:true,state:'observing',checkpoint:null,
+            message:'Scroll queued for the companion. Local settings control execution. The approved snapshot stays unchanged until shared again.'};
         }
         if (action.type !== 'observe') throw new BrowserPolicyError('Desktop only supports approved snapshots.');
         return { success: true, state: 'observing', checkpoint: null, ...await readDesktop(p, grant, images && p.images) };

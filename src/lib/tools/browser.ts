@@ -150,7 +150,7 @@ export const browserTaskStartTool: ToolDefinition = {
   configSchema: {
     type: 'object',
     properties: {
-      desktopScroll: { type:'boolean', title:'Allow scroll requests reviewed in the desktop companion', default:false },
+      desktopScroll: { type:'boolean', title:'Allow scroll requests in the desktop companion', default:false },
       fileTransfers: { type:'boolean', title:'Allow reviewed plain text file transfers during cloud takeover', default:false },
       autoEnabled: { type: 'boolean', title: 'Allow automatic browser routing', default: true },
       desktopEnabled: { type: 'boolean', title: 'Enable desktop snapshots', default: false },
@@ -225,7 +225,7 @@ export const browserTaskContinueTool: ToolDefinition = {
     function: {
       name: 'browser_task_continue',
       description:
-        'Use observe after handback. Desktop reads the approved snapshot and can request locally reviewed scrolling when enabled. Cloud can navigate and, when enabled, scroll or wait. ' +
+        'Use observe after handback. Desktop reads the approved snapshot and can queue scrolling when enabled. Scrolling does not refresh the shared snapshot. Cloud can navigate and, when enabled, scroll or wait. ' +
         'Use the latest expectedRevision and only selectors in that observation. Interactive steps need review in the viewer. ' +
         'On a checkpoint or review request stop calling tools and tell the user what is pending. Never infer success from a click. ' +
         'Use takeover for private values, transfers, sending or submission. Never pass credentials as tool arguments.',

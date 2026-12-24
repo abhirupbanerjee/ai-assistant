@@ -7,13 +7,11 @@ let tab, page, doc, grant, destination, timer, stopped = false;
 const canvas = el('preview');
 const ctx = canvas.getContext('2d');
 const masked = document.createElement('canvas');
-let selection, start;
+let selection, start, research, controller;
 
 // Runs in the extension's isolated world. No form values, cookies or page scripts.
 function collect() {
-  if (document.querySelector('input[type=password],input[autocomplete=one-time-code],input[autocomplete^="cc-"]')) {
-    throw new Error('Private page');
-  }
+  if (document.querySelector('input[type=password],input[autocomplete=one-time-code],input[autocomplete^="cc-"]')) return null;
   const excluded = 'input,textarea,select,[contenteditable],iframe,[hidden],[aria-hidden=true i],script,style,noscript';
   const visible = node => !node.closest(excluded) && node.checkVisibility({visibilityProperty:true,opacityProperty:true});
   function read(node,limit,excludeTables = false) {
@@ -71,6 +69,8 @@ async function send(body) {
 async function stop() {
   if (stopped) return;
   stopped = true;
+  controller?.abort();
+  el('research').hidden = true;
   clearInterval(timer);
   main.hidden = aside.hidden = true;
   statusLine('Sharing stopped. Pair again for a new snapshot.');
@@ -109,12 +109,14 @@ async function decide(allow) {
     const result = await send({...grant,action:'decide',token:step.token,allow});
     if (!allow) { activity('Request declined.'); return; }
     if (stopped || result.step?.token !== step.token || step.expires <= Date.now()) throw Error();
-    await focusSharedTab();
+    if (result.step.deltaY !== step.deltaY) throw Error();
+    if (step.deltaY === 0) await focusSharedTab();
+    else await verify();
     if (step.deltaY && Number.isSafeInteger(step.deltaY) && Math.abs(step.deltaY)<=1600) {
       await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[doc]},
         func:y=>window.scrollBy({top:y,behavior:'instant'}),args:[step.deltaY]});
     }
-    activity('Request completed. Shared snapshot unchanged.');
+    activity(step.deltaY ? 'Scrolled '+step.deltaY+' pixels. Shared snapshot unchanged.' : 'Tab focused.');
   } catch { await stop(); }
 }
 el('allow').onclick = () => decide(true);
@@ -124,17 +126,18 @@ el('stop').onclick = async () => { await stop(); window.close(); };
 window.addEventListener('pagehide',()=>{ void stop(); });
 chrome.tabs.onRemoved.addListener(id=>{ if (tab?.id === id) void stop(); });
 chrome.tabs.onUpdated.addListener((id,change)=>{
-  if (tab?.id === id && (change.status === 'loading' || change.url)) void stop();
+  if (tab?.id === id && (change.status === 'loading' || change.url) && !research?.accepts(change)) void stop();
 });
 
 el('capture').onclick = async () => {
   try {
     await verify(true);
     const [before] = await chrome.scripting.executeScript({target:{tabId:tab.id},func:collect});
+    if (!before.result || before.documentId !== doc) throw Error();
     const data = await chrome.tabs.captureVisibleTab(tab.windowId,{format:'jpeg',quality:80});
     await verify(true);
     const [after] = await chrome.scripting.executeScript({target:{tabId:tab.id},func:collect});
-    if (before.documentId !== doc || after.documentId !== doc ||
+    if (!after.result || after.documentId !== doc ||
         JSON.stringify(before.result) !== JSON.stringify(after.result)) throw Error();
     const img = new Image();
     img.src = data;
@@ -191,7 +194,7 @@ function crop() {
 }
 
 el('share').onclick = async () => {
-  el('share').disabled = true;
+  el('share').disabled = el('run').disabled = true;
   try {
     const pair = pairing();
     destination = pair.origin;
@@ -204,22 +207,86 @@ el('share').onclick = async () => {
     if (!checked.images && selection) throw Error();
     if (!confirm('Share the reviewed content from '+origin+' with '+checked.recipient+' on '+destination+'? Only proceed if this is your account.')) {
       el('share').disabled=false;
+      el('run').disabled=false;
       return;
     }
     await verify();
     grant = await send({action:'approve',code:pair.code,origin,
       tab:crypto.randomUUID(), title:el('pageTitle').value.trim(), text:el('text').value,tables:el('includeTables').checked?page.tables:[],image:crop()});
     if (stopped) { await send({...grant,action:'stop'}); return; }
-    main.hidden = true; aside.hidden = false;
+    el('research').hidden = main.hidden = true; aside.hidden = false;
     el('code').value = '';
     await chrome.action.setBadgeText({tabId:tab.id,text:'ON'});
     statusLine('Read-only snapshot shared with '+destination);
+    let polling = false;
     timer = setInterval(async () => {
-      try { await verify(); showStep((await send({...grant,action:'pulse'})).step); } catch { await stop(); }
+      if (polling) return;
+      polling = true;
+      try {
+        await verify();
+        const {step} = await send({...grant,action:'pulse'});
+        if (stopped) return;
+        showStep(step);
+        if (step && el('autoScroll').checked && Number.isSafeInteger(step.deltaY) &&
+            step.deltaY !== 0 && Math.abs(step.deltaY)<=1600 && step.expires>Date.now()) await decide(true);
+      } catch { await stop(); }
+      finally { polling = false; }
     },6000);
   } catch {
     statusLine('Sharing failed. Check the website policy and pairing link. Try without an image if disabled.');
-    el('share').disabled = false;
+    el('share').disabled = el('run').disabled = false;
+  }
+};
+
+el('cancel').onclick = () => {
+  controller?.abort();
+  el('cancel').hidden = true;
+  statusLine('Search stopped. Nothing shared. Reopen the companion on your results to retry.');
+};
+el('run').onclick = async () => {
+  const inputs = ['fromYear','toYear','limit'].map(el);
+  if (!inputs.every(input => input.reportValidity())) return;
+  const [from,to,limit] = inputs.map(input=>input.valueAsNumber);
+  if (from > to) return statusLine('Check your year range.');
+  if (stopped || research || grant || !marketResults(tab.url)) return;
+  controller = new AbortController();
+  const log = message => {
+    const line = document.createElement('li');
+    line.textContent = message;
+    el('log').append(line);
+    el('log').scrollTop = el('log').scrollHeight;
+  };
+  el('plan').hidden = main.hidden = true;
+  el('cancel').hidden = false;
+  discardImage();
+  el('extras').hidden = true;
+  el('includeTables').checked = false;
+  el('code').value = el('destination').textContent = el('text').value = '';
+  el('share').disabled = true;
+  statusLine('Searching in this tab. Nothing has been shared.');
+  try {
+    await verify();
+    research = marketplaceSession(tab,doc,log,controller.signal);
+    const text = await searchMarketplace({from:from||0,to:to||Infinity,filtered:!!(from||to),limit,
+      nassau:el('area').value==='nassau'},research);
+    const result = research.final();
+    tab.url = result.url;
+    doc = result.documentId;
+    research = undefined;
+    await verify();
+    if (controller.signal.aborted) return;
+    if (text.length > 12000) throw Error('Too much evidence. Retry with fewer listings.');
+    page = {tables:[]};
+    el('pageTitle').value = 'Marketplace listing comparison';
+    el('text').rows = 16;
+    el('text').value = text;
+    main.hidden = false;
+    statusLine('Review the listing text and links below, then get a fresh pairing link. Nothing has been shared.');
+  } catch (error) {
+    if (!stopped && !controller.signal.aborted) statusLine('Search ended. Nothing shared. '+error.message);
+  } finally {
+    research = undefined;
+    el('cancel').hidden = true;
   }
 };
 
@@ -232,6 +299,12 @@ async function init() {
   doc = result.documentId;
   await verify();
   el('site').textContent = new URL(tab.url).origin;
+  if (marketResults(tab.url)) el('research').hidden = false;
+  if (!page) {
+    if (!marketResults(tab.url)) throw Error();
+    statusLine('Only listing collection is available. Close any sign-in prompt yourself before starting.');
+    return;
+  }
   el('pageTitle').value = page.title;
   el('text').value = page.text;
   el('tables').textContent = page.tables.map(rows=>rows.map(row=>row.join(' | ')).join('\n')).join('\n\n');

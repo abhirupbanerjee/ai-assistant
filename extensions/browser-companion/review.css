@@ -11,3 +11,13 @@ button:disabled {opacity:.5;cursor:default}
 #share,#stop {background:#16685e;color:white}
 canvas {width:100%;cursor:crosshair;touch-action:none}
 #status {color:#175b50;font-weight:600}
+[hidden] {display:none!important}
+#research {border-block:1px solid #c7d2df;margin-block:16px}
+h2 {font-size:17px}
+fieldset {border:none;padding:0;margin:0}
+.limits {display:flex;gap:12px}
+.limits label {flex:1;margin:0;min-width:0}
+input[type=number],select {font:inherit;padding:8px;width:100%;box-sizing:border-box;border:1px solid #c7d2df;border-radius:8px;background:white}
+#run {background:#16685e;color:white}
+#cancel {color:#922b21}
+#log {max-height:160px;overflow:auto;padding-left:24px}

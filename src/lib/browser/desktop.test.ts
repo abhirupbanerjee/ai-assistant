@@ -22,7 +22,7 @@ function load<T>(name: string, dependencies: Record<string,unknown>): T {
 async function fixture(cloud = false) {
   const kv = new Map<string,string>();
   const events: unknown[][] = [];
-  const controls = { autoEnabled:true, version: 1, org:3, enabled:true, restricted:false, categoryDisabled:false, images:true };
+  const controls = { desktopScroll:false, autoEnabled:true, version: 1, org:3, enabled:true, restricted:false, categoryDisabled:false, images:true };
   const redis = {
     multi(){return this;},
     async exec(){},
@@ -46,7 +46,7 @@ async function fixture(cloud = false) {
           assert.equal(table,'tool_configs');
           return ['browser_task_start','browser_task_continue'].map(tool_name => ({
             id:tool_name,tool_name,version:String(controls.version),is_enabled:Number(controls.enabled),
-            config_json:JSON.stringify({autoEnabled:controls.autoEnabled,desktopEnabled:true,cloudEnabled:cloud,allowlist:'example.test',screenshotEnabled:controls.images}),
+            config_json:JSON.stringify({desktopScroll:controls.desktopScroll,autoEnabled:controls.autoEnabled,desktopEnabled:true,cloudEnabled:cloud,allowlist:'example.test',screenshotEnabled:controls.images}),
           }));
         },
         executeTakeFirst(){
@@ -109,7 +109,16 @@ test('desktop on a cloud-disabled deployment enforces ownership, tenant, policy 
   assert.equal(focus?.deltaY,0);
   await assert.rejects(desktop.requestDesktopStep(scope,id,300));
   assert.equal(await desktop.pulse(id,secret,false,{token:focus!.token,allow:false}),undefined);
-  await desktop.requestDesktopStep(scope,id,-300);
+  const scroll = (expectedRevision:string) => providers.command(1, {...session,task:null,routeReason:null,currentUrl:null,pageTitle:null,
+    pendingCheckpoint:null,expiresAt:null,createdAt:'',updatedAt:''},{type:'scroll',expectedRevision,deltaY:-300});
+  await assert.rejects(scroll(id));
+  controls.desktopScroll = true;
+  await assert.rejects(scroll('wrong-grant'));
+  const queued = await scroll(id);
+  assert.equal(queued.success,true);
+  assert.equal(queued.checkpoint,null);
+  assert.match(queued.message!,/queued/);
+  assert.equal(queued.observation,undefined);
   const step = await desktop.pulse(id,secret,false);
   const decision = {token:step!.token,allow:true};
   assert.equal((await desktop.pulse(id,secret,false,decision))?.deltaY,-300);

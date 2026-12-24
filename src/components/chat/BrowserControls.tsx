@@ -150,6 +150,9 @@ export default function BrowserControls({threadId, preferences, change, disabled
     {settings.desktop && (mode==='auto' || mode==='desktop') && !grant &&
       (threadId ? <button type="button" disabled={disabled || pairing} className="font-medium text-blue-700" onClick={begin}>Share tab</button>
         : <span>Start a chat to share a tab.</span>)}
+    {settings.desktop && mode === 'desktop' && !grant && !pair && <span className="w-full">
+      Comparing Marketplace listings? Start a supervised search in the companion on your results page, then review the text before pairing.
+    </span>}
     {threadId && onOpen && <button type="button" className="underline" onClick={async () => {
       if (sessions) return setSessions(undefined);
       try {
