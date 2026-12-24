@@ -12,6 +12,10 @@ import {
   proposalMembers,
 } from '@/lib/agent-registry/output';
 import {
+  DEFAULT_TEAM_TOKENS,
+  effectiveTeamBudget,
+  validTeamBudget,
+  TEAM_TOKEN_RANGE,
   MAX_REVISIONS,
   MAX_TEAM_TOKENS,
   MIN_TEAM_TOKENS,
@@ -50,6 +54,44 @@ type Draft = {
 };
 const field = 'block w-full rounded-lg border p-2 text-sm bg-white';
 const button = 'rounded-lg border px-3 py-2 font-medium hover:bg-teal-50 disabled:opacity-50';
+const budgetPresets = [128_000, 250_000, DEFAULT_TEAM_TOKENS, 1_000_000, MAX_TEAM_TOKENS];
+
+function TeamBudgetPreview({
+  agents,
+  members,
+  configured,
+  compact = false,
+}: {
+  agents: Agent[];
+  members: string[];
+  configured: number;
+  compact?: boolean;
+}) {
+  const selected = members.flatMap((id) => agents.filter((a) => a.id === id));
+  const ready = selected.length === members.length && new Set(members).size === members.length;
+  const effective = ready ? effectiveTeamBudget(configured, selected) : undefined;
+  return (
+    <div className="text-xs text-slate-600" aria-live={compact ? undefined : 'polite'}>
+      <span>
+        Configured {configured.toLocaleString()} · Effective {effective?.toLocaleString() ?? '—'} tokens per
+        run
+      </span>
+      {!compact &&
+        (effective === undefined ? (
+          <p>Choose distinct agents to see the effective budget.</p>
+        ) : (
+          effective < configured && (
+            <p className="mt-1 text-amber-800">
+              Member limits cap this team at {effective.toLocaleString()} tokens.{' '}
+              {selected.map((a) => a.name + ' ' + a.max_tokens.toLocaleString()).join(' + ')}. Changing an
+              agent’s allowance affects every team that uses it.
+            </p>
+          )
+        ))}
+    </div>
+  );
+}
+
 const sections = [
   'Overview',
   'Agents',
@@ -345,7 +387,7 @@ export default function SpecialistAdmin() {
                     version: 0,
                     members: ['', ''],
                     maxRevisions: MAX_REVISIONS,
-                    runTokens: MAX_TEAM_TOKENS,
+                    runTokens: DEFAULT_TEAM_TOKENS,
                     surfaces: ['chat'],
                     published: false,
                     keywords: '',
@@ -445,17 +487,44 @@ export default function SpecialistAdmin() {
                         />
                       </label>
                     </div>
+                    <div role="group" aria-label="Team budget presets" className="flex flex-wrap gap-2">
+                      {budgetPresets.map((tokens) => (
+                        <button
+                          key={tokens}
+                          type="button"
+                          aria-pressed={draft.runTokens === tokens}
+                          className={
+                            button +
+                            ' aria-pressed:border-teal-700 aria-pressed:bg-teal-50 aria-pressed:text-teal-900'
+                          }
+                          onClick={() => change({ runTokens: tokens })}
+                        >
+                          {tokens >= 1_000_000 ? tokens / 1_000_000 + 'M' : tokens / 1_000 + 'K'}
+                        </button>
+                      ))}
+                    </div>
+                    {validTeamBudget(draft.runTokens) ? (
+                      <TeamBudgetPreview
+                        agents={data.agents}
+                        members={draft.members}
+                        configured={draft.runTokens}
+                      />
+                    ) : (
+                      <p role="alert" className="text-red-700">
+                        Enter {TEAM_TOKEN_RANGE} whole tokens.
+                      </p>
+                    )}
                     <p className="text-xs text-slate-600">
-                      One revision repeats the selected step and the steps after it. All agents share one
-                      budget of 1,000 to 128,000 tokens including input, output and tool rounds. Individual
-                      limits still apply. The final Chat answer and Test lab comparison are billed separately.
+                      All steps share {TEAM_TOKEN_RANGE} tokens for input, output and tool rounds. A revision
+                      repeats the selected step and all later steps within the same budget. The final Chat
+                      answer and direct Test lab comparison are billed separately.
                     </p>
-                    {draft.runTokens !== undefined &&
-                      (!Number.isInteger(draft.runTokens) ||
-                        draft.runTokens < MIN_TEAM_TOKENS ||
-                        draft.runTokens > MAX_TEAM_TOKENS) && (
-                        <p role="alert">Enter 1,000 to 128,000 whole tokens.</p>
-                      )}
+                    {draft.surfaces.includes('champ') && (
+                      <p className="text-xs text-amber-800">
+                        A higher budget can increase spending on scheduled Champ runs. Refresh affected briefs
+                        after saving.
+                      </p>
+                    )}
                     {draft.members.map((m, i) => (
                       <div key={i} className="flex items-center gap-2">
                         {i + 1}
@@ -627,13 +696,7 @@ export default function SpecialistAdmin() {
                   )}
                 <button
                   className="mr-2 rounded-lg bg-teal-800 px-4 py-2 text-white"
-                  disabled={
-                    draft.kind === 'team' &&
-                    draft.runTokens !== undefined &&
-                    (!Number.isInteger(draft.runTokens) ||
-                      draft.runTokens < MIN_TEAM_TOKENS ||
-                      draft.runTokens > MAX_TEAM_TOKENS)
-                  }
+                  disabled={draft.kind === 'team' && !validTeamBudget(draft.runTokens)}
                   onClick={() => void save()}
                 >
                   Save version
@@ -650,9 +713,14 @@ export default function SpecialistAdmin() {
                     <b>{t.name}</b> · v{t.version} · {t.published ? 'Published' : 'Draft'}{' '}
                     {t.pilot && '· Admin pilot'} · {t.surfaces.join(', ')}
                     <p className="text-xs text-slate-600">
-                      Revision limit {t.max_revisions ?? MAX_REVISIONS} · Team budget{' '}
-                      {(t.max_run_tokens ?? MAX_TEAM_TOKENS).toLocaleString()} tokens
+                      Revision limit {t.max_revisions ?? MAX_REVISIONS}
                     </p>
+                    <TeamBudgetPreview
+                      compact
+                      agents={data.agents}
+                      members={t.members}
+                      configured={t.max_run_tokens ?? DEFAULT_TEAM_TOKENS}
+                    />
                     <p>{t.members.map((m) => data.agents.find((a) => a.id === m)?.name || m).join(' → ')}</p>
                   </div>
                   <button
@@ -663,7 +731,7 @@ export default function SpecialistAdmin() {
                         ...t,
                         kind: 'team',
                         maxRevisions: t.max_revisions ?? MAX_REVISIONS,
-                        runTokens: t.max_run_tokens ?? MAX_TEAM_TOKENS,
+                        runTokens: t.max_run_tokens ?? DEFAULT_TEAM_TOKENS,
                         keywords: data.rules['team:' + t.id] ?? '',
                       });
                     }}

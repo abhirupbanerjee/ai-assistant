@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { DEFAULT_TEAM_TOKENS, effectiveTeamBudget, validTeamBudget } from './catalogue';
 import { nextMember } from './iterations';
 import { charged, reserveOutput, settleOutput, type SpecialistMeter } from './output';
 
@@ -90,4 +91,25 @@ test('unexpected provider overruns stop execution and revisions cannot reset the
   settleOutput(retry);
   assert.throws(() => reserveOutput(retry, 500, 50), { code: 'call_limit' });
   assert.equal(retry.calls, 1);
+});
+
+test('team budget boundaries, defaults and member ceilings are independent', () => {
+  assert.equal(DEFAULT_TEAM_TOKENS, 500000);
+  for (const value of [1000, 128001, 500000, 2000000]) assert(validTeamBudget(value));
+  for (const value of [null, undefined, NaN, Infinity, false, 999, 1000.5, '500000', 2000001])
+    assert(!validTeamBudget(value));
+  assert.equal(effectiveTeamBudget(3000000, Array(5).fill({ max_tokens: 500000 })), 2000000);
+  assert.equal(effectiveTeamBudget(128000, [{ max_tokens: 128000 }, { max_tokens: 64000 }]), 128000);
+});
+
+test('Suriname research still respects its own allowance when the team ceiling increases', () => {
+  const runRemaining =
+    effectiveTeamBudget(
+      DEFAULT_TEAM_TOKENS,
+      [64000, 128000, 64000].map((max_tokens) => ({ max_tokens })),
+    ) - 10289;
+  assert.equal(runRemaining, 245711);
+  const research = { ...meter(), runRemaining, used: 43988, limit: 128000 };
+  assert.throws(() => reserveOutput({ ...research, limit: 64000 }, 16384, 20012), { code: 'step_budget' });
+  assert.equal(reserveOutput(research, 16384, 32000), 16384);
 });

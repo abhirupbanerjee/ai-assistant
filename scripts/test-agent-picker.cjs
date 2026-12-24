@@ -98,8 +98,8 @@ async function smoke() {
             {
               id: 'proposal',
               name: 'Proposal Development',
-              max_revisions: writes.find((w) => w.kind === 'team')?.maxRevisions ?? 2,
-              max_run_tokens: writes.find((w) => w.kind === 'team')?.runTokens ?? 128000,
+              max_revisions: writes.findLast((w) => w.kind === 'team')?.maxRevisions ?? 2,
+              max_run_tokens: writes.findLast((w) => w.kind === 'team')?.runTokens ?? 128000,
               version: 1,
               members: proposal,
               surfaces: ['chat'],
@@ -187,7 +187,29 @@ async function smoke() {
     await open('admin');
     await page.getByRole('button', { name: 'Teams', exact: true }).click();
     await page.getByText('Create team').click();
-    await page.getByRole('combobox', { name: 'Step 1' }).waitFor();
+    const firstStep = page.getByRole('combobox', { name: 'Step 1' });
+    await firstStep.waitFor();
+    const budget = page.getByLabel('Token budget per team run');
+    assert.equal(await budget.inputValue(), '500000');
+    assert.equal(await budget.getAttribute('max'), '2000000');
+    assert.equal(await budget.getAttribute('min'), '1000');
+    await firstStep.selectOption(proposal[0]);
+    await page.getByRole('combobox', { name: 'Step 2' }).selectOption(proposal[1]);
+    await page.getByText(/Configured 500,000 · Effective 128,000/).waitFor();
+    await page.getByText(/Member limits cap this team at 128,000/).waitFor();
+    for (const [preset, value] of [
+      ['128K', '128000'],
+      ['250K', '250000'],
+      ['500K', '500000'],
+      ['1M', '1000000'],
+      ['2M', '2000000'],
+    ]) {
+      const select = page.getByRole('button', { name: preset, exact: true });
+      await select.click();
+      assert.equal(await budget.inputValue(), value);
+      assert.equal(await select.getAttribute('aria-pressed'), 'true');
+    }
+    assert.equal(writes.length, 0);
     await page.getByRole('button', { name: 'Commands', exact: true }).click();
     await page.getByRole('heading', { name: 'Commands', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Agents', exact: true }).click();
@@ -242,7 +264,7 @@ async function smoke() {
     assert.equal(await page.getByLabel(/Suggest for these phrases/).inputValue(), 'consulting proposal');
     assert.equal(writes.length, 4);
     const revisions = page.getByLabel('Maximum revision rounds');
-    const budget = page.getByLabel('Token budget per team run');
+
     assert.equal(await revisions.inputValue(), '2');
     assert.deepEqual(await revisions.locator('option').evaluateAll((opts) => opts.map((o) => o.value)), [
       '0',
@@ -251,8 +273,13 @@ async function smoke() {
     ]);
     assert.equal(await budget.inputValue(), '128000');
     await revisions.selectOption('1');
+    for (const invalid of ['', '999', '1000.5', '2000001']) {
+      await budget.fill(invalid);
+      assert(await page.getByText('Save version').isDisabled());
+      await page.getByText('Enter 1,000 to 2,000,000 whole tokens.').waitFor();
+    }
     await budget.fill('128001');
-    assert(await page.getByText('Save version').isDisabled());
+    assert(await page.getByText('Save version').isEnabled());
     await budget.fill('48000');
     await page.getByText('Save version').click();
     await page.getByText(/Saved. Existing/).waitFor();
@@ -261,6 +288,18 @@ async function smoke() {
     await page.getByText('Edit', { exact: true }).click();
     assert.equal(await revisions.inputValue(), '1');
     assert.equal(await budget.inputValue(), '48000');
+    await page.getByRole('button', { name: '2M', exact: true }).click();
+    await page.getByText(/Configured 2,000,000 · Effective 256,000/).waitFor();
+    await page.getByText('Save version').click();
+    await page.getByText(/Saved. Existing/).waitFor();
+    assert.equal(writes[5].runTokens, 2000000);
+    await open('admin');
+    await page.getByRole('button', { name: 'Teams', exact: true }).click();
+    await page.getByText(/Configured 2,000,000 · Effective 256,000/).waitFor();
+    await page.getByText('Edit', { exact: true }).click();
+    assert.equal(await budget.inputValue(), '2000000');
+    assert.equal(await revisions.inputValue(), '1');
+    console.log('500K default, live member limits, presets, manual validation and 2M save/reload passed');
     assert.deepEqual(errors, []);
     console.log(
       'Desktop, phone, explicit approval, admin primary and Auto fallback, Dev review handoff passed',

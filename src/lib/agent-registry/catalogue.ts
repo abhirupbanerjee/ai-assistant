@@ -1,6 +1,22 @@
 export const MAX_REVISIONS = 2;
-export const MAX_TEAM_TOKENS = 128_000;
 export const MIN_TEAM_TOKENS = 1_000;
+export const DEFAULT_TEAM_TOKENS = 500_000;
+export const MAX_TEAM_TOKENS = 2_000_000;
+export const TEAM_TOKEN_RANGE = `${MIN_TEAM_TOKENS.toLocaleString('en-US')} to ${MAX_TEAM_TOKENS.toLocaleString('en-US')}`;
+
+export function validTeamBudget(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= MIN_TEAM_TOKENS &&
+    value <= MAX_TEAM_TOKENS
+  );
+}
+
+// A higher team cap never increases an individual member's allowance.
+export function effectiveTeamBudget(configured: number, members: readonly { max_tokens: number }[]) {
+  return Math.min(MAX_TEAM_TOKENS, configured, members.reduce((sum, member) => sum + member.max_tokens, 0));
+}
 
 export const surfaces = ['chat', 'champ', 'dev', 'sites'] as const;
 export type Surface = (typeof surfaces)[number];

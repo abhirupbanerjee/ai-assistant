@@ -3,7 +3,14 @@ import { activeOrganization } from '../active-membership';
 import { getChatModels } from '../chat-models';
 import { capabilityPairs, classify } from './capabilities';
 import { directory, inventory, displayName, deny, enabled, type Store } from './directory';
-import { MAX_REVISIONS, MAX_TEAM_TOKENS, MIN_TEAM_TOKENS, surfaces, type Surface } from './catalogue';
+import {
+  DEFAULT_TEAM_TOKENS,
+  MAX_REVISIONS,
+  TEAM_TOKEN_RANGE,
+  validTeamBudget,
+  surfaces,
+  type Surface,
+} from './catalogue';
 import { getModelTokenLimits } from '../db/compat/config';
 import { MAX_OUTPUT, PROPOSAL_OUTPUT, proposalMembers } from './output';
 import { endpoint } from './http';
@@ -73,7 +80,7 @@ export async function configure(db: Store, user: number, data: Input) {
       const revisions =
         data.maxRevisions === undefined ? (existing?.max_revisions ?? MAX_REVISIONS) : data.maxRevisions;
       const tokens =
-        data.runTokens === undefined ? (existing?.max_run_tokens ?? MAX_TEAM_TOKENS) : data.runTokens;
+        data.runTokens === undefined ? (existing?.max_run_tokens ?? DEFAULT_TEAM_TOKENS) : data.runTokens;
       if (
         typeof revisions !== 'number' ||
         !Number.isSafeInteger(revisions) ||
@@ -81,13 +88,7 @@ export async function configure(db: Store, user: number, data: Input) {
         revisions > MAX_REVISIONS
       )
         throw deny('Choose 0, 1 or 2 revisions.');
-      if (
-        typeof tokens !== 'number' ||
-        !Number.isSafeInteger(tokens) ||
-        tokens < MIN_TEAM_TOKENS ||
-        tokens > MAX_TEAM_TOKENS
-      )
-        throw deny('Choose a team budget between 1,000 and 128,000 tokens.');
+      if (!validTeamBudget(tokens)) throw deny(`Choose a team budget of ${TEAM_TOKEN_RANGE} whole tokens.`);
       if (
         typeof data.published !== 'boolean' ||
         (existing?.version ?? 0) !== data.version ||

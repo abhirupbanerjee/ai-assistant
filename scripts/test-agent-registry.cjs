@@ -36,13 +36,18 @@ mock('db/compat/swarm-control', {
   getEffectiveKillSwitch: async () => ({ swarmEnabled: true }),
   isRoleAllowedForceSwarm: async () => true,
 });
-mock('agent-registry/http', { endpoint: (f) => f });
+let actor = { email: 'reader@example.test', isAdmin: false };
+mock('auth', { getCurrentUser: async () => actor });
+mock('db/kysely', { getReadyDb: async () => db });
+mock('rate-limiter', { rateLimitMiddleware: () => null });
+mock('http-origin', { isSameOrigin: () => true });
 const { classify } = require('../src/lib/agent-registry/capabilities.ts');
 const {
   migrateCapabilities,
   migrateSpecialists,
   migrateSpecialistOutput,
   migrateTeamLimits,
+  migrateTeamBudget,
 } = require('../src/lib/agent-registry/migrate.ts');
 const { directory, inventory } = require('../src/lib/agent-registry/directory.ts');
 const {
@@ -54,6 +59,137 @@ const {
 const { executeSelection } = require('../src/lib/agent-registry/execute.ts');
 const { asSelection, assigned, matchSuggestions } = require('../src/lib/agent-registry/catalogue.ts');
 const { getRequestContext } = require('../src/lib/request-context.ts');
+
+async function migrationCases() {
+  const budgets = async () =>
+    (await query('SELECT team_id,version,max_run_tokens,max_revisions FROM agent_team_versions ORDER BY 1,2'))
+      .rows;
+  const fresh = await budgets();
+  assert.equal(fresh.length, 9);
+  assert(fresh.every((t) => t.max_run_tokens === 500000));
+  await migrateTeamBudget(db);
+  assert.deepEqual(await budgets(), fresh);
+
+  // Reconstruct the original v3 column, including its generated constraint name.
+  await query('ALTER TABLE agent_team_versions DROP COLUMN max_run_tokens');
+  await migrateTeamLimits(db);
+  await query(
+    "UPDATE agent_team_versions SET max_run_tokens=48000,max_revisions=1 WHERE team_id='consulting'",
+  );
+  const legacy = await budgets();
+  assert(legacy.some((t) => t.max_run_tokens === 48000 && t.max_revisions === 1));
+  await assert.rejects(query('UPDATE agent_team_versions SET max_run_tokens=128001'), { code: '23514' });
+  await migrateTeamBudget(db);
+  await migrateTeamBudget(db);
+  assert.deepEqual(await budgets(), legacy);
+  for (const invalid of [999, 2000001])
+    await assert.rejects(query('UPDATE agent_team_versions SET max_run_tokens=$1', [invalid]), {
+      code: '23514',
+    });
+  const seeded = await query(`INSERT INTO agent_team_versions(team_id,version,name,members,surfaces)
+    SELECT team_id,99,name,members,surfaces FROM agent_team_versions WHERE team_id='consulting'
+    RETURNING max_run_tokens`);
+  assert.equal(seeded.rows[0].max_run_tokens, 500000);
+  console.log(
+    'Fresh 500K seeds, v3 upgrade, saved settings, SQL default, bounds and migration replay passed',
+  );
+}
+
+async function largeBudgetCases(scope) {
+  const { reserveOutput, settleOutput, proposalMembers } = require('../src/lib/agent-registry/output.ts');
+  const settings = {
+    kind: 'team',
+    id: 'large',
+    name: 'Large',
+    published: true,
+    surfaces: ['chat'],
+    keywords: '',
+    members: proposalMembers,
+  };
+  const read = async () => (await directory(db, scope)).options.find((o) => o.id === settings.id);
+  // Simulate four high-capacity members without issuing provider requests.
+  await query('UPDATE agent_workspace_assignments SET max_tokens=500000 WHERE agent_id=ANY($1::text[])', [
+    proposalMembers,
+  ]);
+  await configure(db, 1, { ...settings, version: 0, runTokens: 128001 });
+  const initial = await read();
+  assert.equal(initial.maxTokens, 128001);
+  await configure(db, 1, { ...settings, version: 1 });
+  assert.equal((await read()).maxTokens, 128001);
+  await assert.rejects(configure(db, 1, { ...settings, version: 1, runTokens: 500000 }), /Refresh/);
+  await configure(db, 1, { ...settings, version: 2, runTokens: 500000 });
+  assert.equal((await read()).maxTokens, 500000);
+  const { POST } = require('../src/app/api/admin/agent-teams/route.ts');
+  const saveBudget = (runTokens) =>
+    POST(
+      new Request('https://fixture.test/api/admin/agent-teams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', origin: 'https://fixture.test' },
+        body: JSON.stringify({ ...settings, version: 3, runTokens }),
+      }),
+    );
+  assert.equal((await saveBudget(2000000)).status, 403);
+  actor = { email: 'test@example.test', isAdmin: true };
+  assert.equal((await saveBudget(2000001)).status, 409);
+  assert.equal((await read()).maxTokens, 500000);
+  assert.equal((await saveBudget(2000000)).status, 200);
+  const team = await read();
+  assert.equal(team.maxTokens, 2000000);
+  const calls = [];
+  const invoke = async (input) => {
+    const meter = getRequestContext().specialist;
+    calls.push(meter.runRemaining);
+    for (let i = 0; i < 5; i++) {
+      assert.equal(reserveOutput(meter, 16384, 90000), i === 4 ? 10000 : 16384);
+      meter.used += 100000;
+      settleOutput(meter);
+    }
+    return {
+      modelUsed: input.modelOverride,
+      response: {
+        roleFamily: 'researcher',
+        confidence: 1,
+        artifact: { type: 'text', content: 'Verified' },
+        suggestedNext: { action: 'complete', reason: 'done' },
+      },
+    };
+  };
+  const job = (selection) => ({
+    scope,
+    selection: asSelection(selection),
+    requestId: randomUUID(),
+    task: 'Test large budgets',
+    evidence: async () => '',
+  });
+  await assert.rejects(executeSelection(db, job(initial), invoke), /changed/);
+  const result = await executeSelection(db, job(team), invoke, async () => 'primary');
+  assert.deepEqual(calls, [2000000, 1500000, 1000000, 500000]);
+  const rows = await history(db, 1, result.runId);
+  assert.equal(rows.length, 4);
+  assert(rows.every((r) => r.token_limit === 2000000 && r.run_used === 2000000 && r.status === 'completed'));
+  await configure(db, 1, {
+    ...settings,
+    version: 4,
+    runTokens: 2000000,
+    members: proposalMembers.slice(0, 3),
+  });
+  assert.equal((await read()).maxTokens, 1500000);
+  await configure(db, 1, {
+    ...settings,
+    version: 5,
+    runTokens: 2000000,
+    members: proposalMembers.slice(0, 2),
+  });
+  assert.equal((await read()).maxTokens, 1000000);
+  await query('UPDATE agent_workspace_assignments SET max_tokens=64000 WHERE agent_id=ANY($1::text[])', [
+    proposalMembers,
+  ]);
+  assert.equal((await read()).maxTokens, 128000);
+  assert.equal((await history(db, 1, result.runId))[0].token_limit, 2000000);
+  console.log(
+    '2M run, 20 simulated calls, stale versions, omitted budgets, member caps and historical receipts passed',
+  );
+}
 
 async function iterationCases(scope) {
   const { finding } = require('../src/lib/agent-registry/admin.ts');
@@ -72,12 +208,13 @@ async function iterationCases(scope) {
   const read = async () => (await directory(db, scope)).options.find((o) => o.id === settings.id);
   for (const maxRevisions of [-1, 1.2, 3, '1', null])
     await assert.rejects(configure(db, 1, { ...settings, maxRevisions }), /revisions/);
-  for (const runTokens of [999, 1000.1, 128001, '1000', null])
+  for (const runTokens of [999, 1000.1, 2000001, '1000', null])
     await assert.rejects(configure(db, 1, { ...settings, runTokens }), /team budget/);
   await configure(db, 1, settings);
   const initial = await read();
   assert.equal(initial.maxRevisions, 2);
-  assert.equal(initial.maxTokens, 128000);
+  assert.equal((await inventory(db)).teams.find((t) => t.id === settings.id).max_run_tokens, 500000);
+  assert.equal(initial.maxTokens, 192000); // three agents at 64K each
   const messageId = randomUUID();
   await query("INSERT INTO messages(id,thread_id,role) VALUES ($1,'a','user')", [messageId]);
   const calls = [],
@@ -478,6 +615,7 @@ async function workspaceCases() {
       return { cards: [] };
     },
   });
+  mock('agent-registry/http', { endpoint: (f) => f });
   const { POST } = require('../src/app/api/agents/assist/route.ts');
   const submit = (surface, target) =>
     POST(db, 1, {
@@ -568,6 +706,7 @@ async function run() {
   await migrateSpecialistOutput(db);
   await migrateTeamLimits(db);
   await migrateTeamLimits(db);
+  await migrationCases();
   const all = await inventory(db);
   assert.equal(all.agents.length, 18);
   assert.equal(all.teams.length, 9);
@@ -701,6 +840,19 @@ async function run() {
   await champCases();
   await proposalCases(scope);
   await iterationCases(scope);
+  await largeBudgetCases(scope);
+  for (const [surface, id] of [
+    ['dev', 'software'],
+    ['sites', 'website'],
+    ['champ', 'tender'],
+    ['chat', 'consulting'],
+  ]) {
+    const t = (await inventory(db)).teams.find((t) => t.id === id);
+    await configure(db, 1, { ...t, kind: 'team', keywords: '', runTokens: 2000000 });
+    const selected = (await directory(db, { surface, user: 1 })).options.find((o) => o.id === id);
+    assert.equal(selected.maxTokens, 64000 * t.members.length);
+  }
+  console.log('Admin-only writes and effective team budgets in Chat, Champ, Dev and Sites passed');
   await workspaceCases();
   const agent = (await inventory(db)).agents.find((a) => a.id === 'tpl-researcher');
   const settings = {

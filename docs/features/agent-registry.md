@@ -31,7 +31,9 @@ The versioned migration adds five agents to the thirteen existing templates. The
 
 ## Team revisions and spending limits
 
-In **Admin → Agents → Teams → Edit**, set **Maximum revision rounds** to 0, 1 or 2. Existing and new teams default to 2. Use 0 for a single forward pass. **Token budget per team run** accepts 1,000 to 128,000 tokens and defaults to 128,000. Select **Save version** and refresh the selection in each affected workspace.
+In **Admin → Agents → Teams → Edit**, set **Maximum revision rounds** to 0, 1 or 2. Existing and new teams default to 2. Use 0 for a single forward pass. **Token budget per team run** accepts whole numbers from 1,000 to 2,000,000. New teams default to 500,000. Upgrades preserve each saved budget. Select 128K, 250K, 500K, 1M or 2M, or type a custom value. Select **Save version** and refresh affected selections and scheduled Champ briefs.
+
+**Configured** shows the team budget you save. **Effective** shows how much the team can use with the current members. For example, a team set to 500,000 with member limits of 64,000, 128,000 and 64,000 can use up to 256,000. Four agents with allowances of 500,000 each can reach 2,000,000. Changing an agent’s limit affects every team that uses it. Higher budgets can increase spending on scheduled runs.
 
 A completed step advances automatically. A handoff may go only to the next assigned agent. A correction request can return to the current or an earlier step. Without a target it returns one step, or repeats the first step. The target receives the review and prior findings as evidence. The team repeats the remaining steps in order. Only the latest approved findings for each position reach the final writer. For example, a reviewer can send a proposal back to Research Analyst without repeating Business Analyst.
 

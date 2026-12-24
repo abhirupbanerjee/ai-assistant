@@ -9,6 +9,31 @@ export async function migrateCapabilities(db: Kysely<DB>) {
     created_at timestamptz NOT NULL DEFAULT now())`.execute(db);
 }
 
+// Fresh installs seed teams with the new default in CREATE TABLE below.
+// Upgrade the v3 column in place without rewriting any saved budget or version.
+export async function migrateTeamBudget(db: Kysely<DB>) {
+  await sql`
+    DO $budget$
+    DECLARE
+      budget_check text;
+    BEGIN
+      SELECT regexp_replace(pg_get_expr(conbin, conrelid), '[()[:space:]]', '', 'g') INTO budget_check
+      FROM pg_constraint
+      WHERE conrelid = 'agent_team_versions'::regclass AND contype = 'c'
+        AND conname = 'agent_team_versions_max_run_tokens_check';
+
+      IF budget_check = 'max_run_tokens>=1000ANDmax_run_tokens<=128000' THEN
+        ALTER TABLE agent_team_versions
+          DROP CONSTRAINT agent_team_versions_max_run_tokens_check,
+          ADD CONSTRAINT agent_team_versions_max_run_tokens_check CHECK(max_run_tokens BETWEEN 1000 AND 2000000);
+      ELSIF budget_check IS DISTINCT FROM 'max_run_tokens>=1000ANDmax_run_tokens<=2000000' THEN
+        RAISE EXCEPTION 'Unexpected agent_team_versions max_run_tokens constraint: %', budget_check;
+      END IF;
+      ALTER TABLE agent_team_versions ALTER COLUMN max_run_tokens SET DEFAULT 500000;
+    END $budget$;
+  `.execute(db);
+}
+
 export async function migrateTeamLimits(db: Kysely<DB>) {
   await sql`
     ALTER TABLE agent_team_versions
@@ -64,6 +89,7 @@ export async function migrateSpecialists(db: Kysely<DB>) {
  CREATE TABLE IF NOT EXISTS agent_team_versions (
   team_id text REFERENCES agent_teams(id), version int NOT NULL, name text NOT NULL, members text[] NOT NULL,
   surfaces text[] NOT NULL, author integer, created_at timestamptz DEFAULT now(), PRIMARY KEY(team_id,version),
+  max_run_tokens integer NOT NULL DEFAULT 500000 CHECK(max_run_tokens BETWEEN 1000 AND 2000000),
   CHECK(cardinality(members) BETWEEN 2 AND 4));
  CREATE TABLE IF NOT EXISTS agent_routing_rules (key text PRIMARY KEY, keywords text NOT NULL);
  CREATE TABLE IF NOT EXISTS agent_runs (

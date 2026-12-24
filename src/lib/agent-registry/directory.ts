@@ -9,7 +9,7 @@ import { projectDefaults } from '../db/compat/threads';
 import { userHasCategoryAccess } from '../db/compat/direct-share';
 import { getEffectiveKillSwitch, isRoleAllowedForceSwarm, type SwarmRole } from '../db/compat/swarm-control';
 import {
-  MAX_TEAM_TOKENS,
+  effectiveTeamBudget,
   MAX_REVISIONS,
   agentDisplayName,
   type Option,
@@ -199,11 +199,7 @@ export async function directory(db: Store, scope: Scope) {
         description: names.join(' → '),
         steps: names,
         members: t.members,
-        maxTokens: Math.min(
-          MAX_TEAM_TOKENS,
-          t.max_run_tokens,
-          steps.reduce((n, a) => n + a.max_tokens, 0),
-        ),
+        maxTokens: effectiveTeamBudget(t.max_run_tokens, steps),
         maxRevisions: Math.min(MAX_REVISIONS, t.max_revisions),
         models: steps.map((a) =>
           a.candidates.some((m) => m.id === a.model && tierAllowed(m.capabilityTier, a.role_family))
