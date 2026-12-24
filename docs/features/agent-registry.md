@@ -29,6 +29,16 @@ Expand **Agents & teams → Run history** to inspect results after reload. Saved
 
 The versioned migration adds five agents to the thirteen existing templates. They are Fact Checker, Business Analyst, Solution Architect, Monitoring Analyst and QA & Test Engineer. Eight teams cover research, consulting, proposals, presentations, competitive intelligence, software, websites and tenders. Research Verification is a separate two-step admin pilot.
 
+## Team revisions and spending limits
+
+In **Admin → Agents → Teams → Edit**, set **Maximum revision rounds** to 0, 1 or 2. Existing and new teams default to 2. Use 0 for a single forward pass. **Token budget per team run** accepts 1,000 to 128,000 tokens and defaults to 128,000. Select **Save version** and refresh the selection in each affected workspace.
+
+A completed step advances automatically. A handoff may go only to the next assigned agent. A correction request can return to the current or an earlier step. Without a target it returns one step, or repeats the first step. The target receives the review and prior findings as evidence. The team repeats the remaining steps in order. Only the latest approved findings for each position reach the final writer. For example, a reviewer can send a proposal back to Research Analyst without repeating Business Analyst.
+
+The entire team shares the revision counter and token budget. The effective ceiling is the smaller of the team budget and the sum of the member allowances. Each agent keeps its own cumulative token limit and six-call ceiling through all revisions. Before each model call, the runner deducts estimated input from the remaining allowance and caps output accordingly. Usage includes model calls following tools. A successful call without usage consumes its full reservation. The runner stops on reported overrun. Provider tokenization can differ from the estimate. The final Chat writer, direct Test lab comparison and separate tool fees are outside this limit.
+
+Invalid targets, requests for human review and exhausted limits stop the run. **Usage** shows the requested action, revision, stop reason and budget consumed. In the original Chat, open **Agents & teams → Run history → Review findings** to inspect a validated step and its explanation, even after a later failure. Access requires the current chat owner and an eligible agent. Deleting the original message deletes these saved findings. Organization usage excludes the text. Older runs have no backfill. A new submission starts a separately billed run.
+
 ## Specialist output limits
 
 **Agents → Configure** shows the maximum output per model call alongside the total token budget per step. Blank means 4,096 output tokens. The 64,000 default step budget covers input and output over at most six calls. A model can use at most half the step budget per call. A lower model override, catalogue ceiling, context window or remaining balance reduces that allowance. A larger configured value does not reserve an additional budget. Normal Chat and the final writer keep their own settings.

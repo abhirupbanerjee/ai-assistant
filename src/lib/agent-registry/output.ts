@@ -24,6 +24,11 @@ export type SpecialistMeter = {
   calls: number;
   requested: number;
   usedBeforeCall?: number;
+  // Balance at the start of this visit. A repeat never resets the run or member allowance.
+  runRemaining?: number;
+  previousCalls?: number;
+  reserved?: number;
+  unreported?: number;
   compactContext?: (chars: number) => string;
   effective?: number;
   finish?: string;
@@ -31,11 +36,15 @@ export type SpecialistMeter = {
 };
 
 export function reserveOutput(meter: SpecialistMeter, ceiling: number, input: number) {
-  const available = Math.min(ceiling, meter.limit - meter.used - input);
-  if (meter.calls >= 6 || available < 1) {
-    meter.error = meter.calls >= 6 ? 'call_limit' : 'step_budget';
+  const calls = (meter.previousCalls ?? 0) + meter.calls;
+  const step = meter.limit - charged(meter) - input;
+  const run = (meter.runRemaining ?? Infinity) - charged(meter) - input;
+  const available = Math.min(ceiling, step, run);
+  if (calls >= 6 || !Number.isSafeInteger(available) || available < 1) {
+    meter.error = calls >= 6 ? 'call_limit' : run <= step ? 'run_budget' : 'step_budget';
     throw Object.assign(new Error(failures[meter.error]), { code: meter.error, recoverable: false });
   }
+  meter.reserved = input + available;
   meter.usedBeforeCall = meter.used;
   meter.calls++;
   meter.finish = undefined;
@@ -43,7 +52,29 @@ export function reserveOutput(meter: SpecialistMeter, ceiling: number, input: nu
   return available;
 }
 
+export function charged(meter: SpecialistMeter) {
+  return meter.used + (meter.unreported ?? 0);
+}
+
+// A successful call without a usage receipt still consumes its full reservation.
+// Keep this separate from the billed total. Failed pre-response attempts may still fall back.
+export function settleOutput(meter: SpecialistMeter) {
+  if (meter.reserved && meter.used === meter.usedBeforeCall) {
+    meter.unreported = (meter.unreported ?? 0) + meter.reserved;
+  }
+  meter.reserved = undefined;
+  if (charged(meter) > (meter.runRemaining ?? Infinity)) meter.error = 'run_budget';
+  else if (charged(meter) > meter.limit) meter.error = 'step_budget';
+  if (meter.error)
+    throw Object.assign(new Error(failures[meter.error]), { code: meter.error, recoverable: false });
+}
+
 export const failures = {
+  run_budget: 'The team token budget cannot cover another call.',
+  revision_limit: 'The team reached its revision limit.',
+  invalid_handoff: 'The requested handoff does not match the next approved agent.',
+  invalid_revision: 'The requested revision target is outside the completed steps.',
+  escalated: 'The specialist requested human review.',
   output_limit: 'The model reached its output limit.',
   step_budget: 'The step has insufficient tokens for another request.',
   call_limit: 'The step reached its six-call limit.',
@@ -71,6 +102,7 @@ const codes = new Set([
   'content_filter',
   'interrupted',
   'step_budget',
+  'run_budget',
   'call_limit',
   'request_budget_exceeded',
   'rate_limit',
@@ -106,7 +138,7 @@ export function diagnose(meter: SpecialistMeter, error: unknown) {
     if (['length', 'max_tokens', 'max_output_tokens', 'output_limit'].includes(code))
       return (meter.error = 'output_limit');
     if (code === 'request_budget_exceeded') return (meter.error = 'input_limit');
-    if (code === 'step_budget' || code === 'call_limit') return (meter.error = code);
+    if (code === 'step_budget' || code === 'run_budget' || code === 'call_limit') return (meter.error = code);
     if (/^invalid_|^incomplete_output$/.test(code)) return (meter.error = 'invalid_response');
     timeout ||= code === 'timeout' || code === 'etimedout';
   }

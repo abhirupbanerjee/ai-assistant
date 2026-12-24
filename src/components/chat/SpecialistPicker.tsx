@@ -141,7 +141,8 @@ export function useSpecialists(
       {selected && (
         <p className="my-1 break-words">
           {selected.description} · {selected.models.join(' → ')} · Up to {selected.maxTokens.toLocaleString()}{' '}
-          additional tokens. Runs on send.
+          additional tokens. {selected.kind === 'team' && <>Revision limit {selected.maxRevisions ?? 0}. </>}
+          Runs on send.
         </p>
       )}
       {problem && (

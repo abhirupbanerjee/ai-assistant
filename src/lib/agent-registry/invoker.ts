@@ -308,7 +308,7 @@ export async function invokeAgent(
     logger.error('Agent invoker LLM call failed', { agentId, modelUsed, error: message, code: meter?.error,
       reason: meter?.finish, requested: meter?.requested, effective: meter?.effective, used: meter?.used });
     const failure=synthesizeError(agentId, agent.roleFamily, `LLM call failed: ${message}`, modelUsed);
-    if (meter && !meter.used && (meter.error === 'provider_error' || meter.error === 'timeout')) {
+    if (meter && !meter.used && !meter.unreported && (meter.error === 'provider_error' || meter.error === 'timeout')) {
       failure.retryReason = (await import('../llm-fallback-policy')).classifyFallbackError(err) ?? undefined;
     }
     return failure;
@@ -318,7 +318,7 @@ export async function invokeAgent(
   const parsed = parseAgentOutput(rawOutput);
   const response = validateAgentResponse(parsed, agentId, agent.roleFamily);
 
-  if (researchUrls && response.suggestedNext.action === 'complete' &&
+  if (researchUrls && ['complete', 'handoff'].includes(response.suggestedNext.action) &&
       !hasResearchCitation(response.artifact, researchUrls)) {
     return synthesizeError(agentId, agent.roleFamily,
       'Research incomplete. No cited URL matched a successful web_search result. Run web_search or report the missing evidence.', modelUsed);

@@ -42,6 +42,7 @@ const {
   migrateCapabilities,
   migrateSpecialists,
   migrateSpecialistOutput,
+  migrateTeamLimits,
 } = require('../src/lib/agent-registry/migrate.ts');
 const { directory, inventory } = require('../src/lib/agent-registry/directory.ts');
 const {
@@ -53,6 +54,166 @@ const {
 const { executeSelection } = require('../src/lib/agent-registry/execute.ts');
 const { asSelection, assigned, matchSuggestions } = require('../src/lib/agent-registry/catalogue.ts');
 const { getRequestContext } = require('../src/lib/request-context.ts');
+
+async function iterationCases(scope) {
+  const { finding } = require('../src/lib/agent-registry/admin.ts');
+  const { reserveOutput, settleOutput } = require('../src/lib/agent-registry/output.ts');
+  const members = ['tpl-business-analyst', 'tpl-researcher', 'tpl-critic'];
+  const settings = {
+    kind: 'team',
+    id: 'bounded',
+    version: 0,
+    name: 'Bounded',
+    members,
+    published: true,
+    surfaces: ['chat'],
+    keywords: '',
+  };
+  const read = async () => (await directory(db, scope)).options.find((o) => o.id === settings.id);
+  for (const maxRevisions of [-1, 1.2, 3, '1', null])
+    await assert.rejects(configure(db, 1, { ...settings, maxRevisions }), /revisions/);
+  for (const runTokens of [999, 1000.1, 128001, '1000', null])
+    await assert.rejects(configure(db, 1, { ...settings, runTokens }), /team budget/);
+  await configure(db, 1, settings);
+  const initial = await read();
+  assert.equal(initial.maxRevisions, 2);
+  assert.equal(initial.maxTokens, 128000);
+  const messageId = randomUUID();
+  await query("INSERT INTO messages(id,thread_id,role) VALUES ($1,'a','user')", [messageId]);
+  const calls = [],
+    events = [],
+    delivered = [];
+  let loops = 1;
+  let reviseFirst = false;
+  const invoke = async (input) => {
+    const meter = getRequestContext().specialist;
+    const pos = members.indexOf(input.agentId) + 1;
+    const prior = calls.filter((p) => p === pos).length;
+    assert.equal(meter.previousCalls, prior);
+    assert.equal(meter.limit, 64000 - 500 * prior);
+    if (prior && pos === 1) {
+      assert.match(input.context, /update scope/);
+      assert.match(input.context, /draft 1 pass 0/);
+    }
+    if (prior && pos === 2) {
+      assert.match(input.context, /clarify criteria/);
+      assert.match(input.context, /draft 2/);
+    }
+    if (prior && pos === 3) assert(!input.context.includes('draft 2 pass 0'));
+    calls.push(pos);
+    assert(reserveOutput(meter, 4096, 100) >= 400);
+    meter.used += 500;
+    settleOutput(meter);
+    const suggestedNext =
+      reviseFirst && pos === 1 && !prior
+        ? { action: 'loop_back', reason: 'update scope' }
+        : pos === 1
+          ? { action: 'handoff', target_role: members[1], reason: 'forward' }
+          : pos === 3 && prior < loops
+            ? { action: 'loop_back', target_subtask: members[1], reason: 'clarify criteria' }
+            : { action: 'complete', reason: 'done' };
+    return {
+      modelUsed: input.modelOverride,
+      response: {
+        roleFamily: 'researcher',
+        confidence: 1,
+        artifact: { type: 'text', content: 'draft ' + pos + ' pass ' + prior },
+        suggestedNext,
+      },
+    };
+  };
+  const run = async (team) => {
+    calls.length = events.length = delivered.length = 0;
+    return executeSelection(
+      db,
+      {
+        scope,
+        messageId,
+        task: 'Review',
+        selection: asSelection(team ?? (await read())),
+        event: (e) => events.push(e),
+        card: (c) => delivered.push(c),
+        requestId: randomUUID(),
+        evidence: async () => 'input',
+      },
+      invoke,
+      async () => 'primary',
+    );
+  };
+  const { runId, cards } = await run();
+  assert.deepEqual(calls, [1, 2, 3, 2, 3]);
+  assert.deepEqual(delivered, cards);
+  assert.deepEqual(
+    cards.map((c) => c.artifact.content),
+    ['draft 1 pass 0', 'draft 2 pass 1', 'draft 3 pass 1'],
+  );
+  assert.equal(events.filter((e) => e.state === 'revision_requested').length, 1);
+  assert.equal(events.at(-1).state, 'completed');
+  const rows = await history(db, 1, runId, 'a');
+  assert.deepEqual(
+    rows.map((r) => [r.step, r.member_position, r.revision]),
+    [
+      [1, 1, 0],
+      [2, 2, 0],
+      [3, 3, 0],
+      [4, 2, 1],
+      [5, 3, 1],
+    ],
+  );
+  assert(rows.every((r) => r.run_used === 2500 && r.has_finding));
+  assert.equal(rows[2].requested_action, 'loop_back');
+  assert.equal(rows[2].step_status, 'revision_requested');
+  loops = 99;
+  await assert.rejects(run(), /revision limit/);
+  assert.deepEqual(calls, [1, 2, 3, 2, 3, 2, 3]);
+  assert.equal(delivered.length, 0);
+  const stopped = events[0].runId;
+  assert.equal((await history(db, 1, stopped)).at(-1).failure_code, 'revision_limit');
+  assert.deepEqual(await finding(db, 1, 'a', stopped, 7), {
+    reason: 'clarify criteria',
+    finding: 'draft 3 pass 2',
+  });
+  await assert.rejects(finding(db, 2, 'a', stopped, 7));
+  await assert.rejects(finding(db, 1, 'other', stopped, 7));
+  assert.doesNotMatch(JSON.stringify(await history(db, 1)), /clarify criteria|draft 3/);
+  await configure(db, 1, { ...settings, version: 1, maxRevisions: 1, runTokens: 6000 });
+  await assert.rejects(run(initial), /changed/);
+  await assert.rejects(run(), /revision limit/);
+  assert.deepEqual(calls, [1, 2, 3, 2, 3]);
+  await configure(db, 1, { ...settings, version: 2, maxRevisions: 0 });
+  assert.equal((await read()).maxTokens, 6000);
+  await assert.rejects(run(), /revision limit/);
+  assert.deepEqual(calls, [1, 2, 3]);
+  loops = 0;
+  await run();
+  assert.deepEqual(calls, [1, 2, 3]);
+  await configure(db, 1, { ...settings, version: 3, maxRevisions: 2, runTokens: 1000 });
+  await assert.rejects(run(), /team token budget/);
+  assert.deepEqual(calls, [1, 2]);
+  const blocked = (await history(db, 1, events[0].runId)).at(-1);
+  assert.equal(blocked.run_used, 1000);
+  assert.equal(blocked.failure_code, 'run_budget');
+  reviseFirst = true;
+  await assert.rejects(run(), /team token budget/);
+  assert.deepEqual(calls, [1, 1]);
+  assert.equal((await history(db, 1, events[0].runId)).at(-1).run_used, 1000);
+  await configure(db, 1, { ...settings, version: 4, runTokens: 2000 });
+  await run();
+  assert.deepEqual(calls, [1, 1, 2, 3]);
+  assert.equal(delivered[0].artifact.content, 'draft 1 pass 1');
+  await query("UPDATE agent SET enabled=false WHERE id='tpl-critic'");
+  await assert.rejects(finding(db, 1, 'a', stopped, 7));
+  await query("UPDATE agent SET enabled=true WHERE id='tpl-critic'");
+  await query('DELETE FROM messages WHERE id=$1', [messageId]);
+  await assert.rejects(finding(db, 1, 'a', stopped, 7));
+  assert.equal(
+    (await query('SELECT count(*) FROM agent_chat_findings WHERE message_id=$1', [messageId])).rows[0].count,
+    '0',
+  );
+  console.log(
+    'Bounded revisions, approved handoffs, team budget, owner recovery and message retention passed',
+  );
+}
 
 async function proposalCases(scope) {
   const { reserveOutput, proposalMembers } = require('../src/lib/agent-registry/output.ts');
@@ -349,7 +510,7 @@ async function run() {
  INSERT INTO organization_memberships VALUES(2,7,'active');
  CREATE TABLE threads(id text PRIMARY KEY,user_id int,thread_kind text,organization_id int);
  INSERT INTO threads VALUES ('a',1,'owned',7);
- CREATE TABLE messages(thread_id text,role text,metadata_json text,created_at timestamp default now());
+ CREATE TABLE messages(id text PRIMARY KEY DEFAULT gen_random_uuid()::text,thread_id text,role text,metadata_json text,created_at timestamp default now());
  INSERT INTO messages(thread_id,role) VALUES ('a','user');
  CREATE TABLE thread_categories(thread_id text,category_id int);
  CREATE TABLE project_chats(thread text,project int);
@@ -405,6 +566,8 @@ async function run() {
   await migrateSpecialists(db);
   await migrateSpecialistOutput(db);
   await migrateSpecialistOutput(db);
+  await migrateTeamLimits(db);
+  await migrateTeamLimits(db);
   const all = await inventory(db);
   assert.equal(all.agents.length, 18);
   assert.equal(all.teams.length, 9);
@@ -537,6 +700,7 @@ async function run() {
   unavailable = false;
   await champCases();
   await proposalCases(scope);
+  await iterationCases(scope);
   await workspaceCases();
   const agent = (await inventory(db)).agents.find((a) => a.id === 'tpl-researcher');
   const settings = {

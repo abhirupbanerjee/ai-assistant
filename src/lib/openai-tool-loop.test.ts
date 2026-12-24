@@ -1,5 +1,5 @@
 import { writerEvidence } from './agent-registry/handoff';
-import { outputCeiling, reserveOutput, finishCode, type SpecialistMeter } from './agent-registry/output';
+import { outputCeiling, reserveOutput, settleOutput, finishCode, type SpecialistMeter } from './agent-registry/output';
 import { presentationSources } from './pptxgen/research-check';
 import { genericChartTrigger, technicalDiagram } from './diagram-gen/catalog';
 import { longHtmlKind, outlineGuide } from './docgen/html/long-form';
@@ -94,7 +94,7 @@ const compiled = ts.transpileModule([evictionDeclaration.getText(parsed),
 
 function harness(overrides: Record<string, unknown> = {}) {
   const dependencies = {
-    outputCeiling, reserveOutput, finishCode, longHtmlKind, outlineGuide, EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools,
+    outputCeiling, reserveOutput, settleOutput, finishCode, longHtmlKind, outlineGuide, EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools,
     reviewNotices, artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet, CitationHealth, ResearchEvidence, ResearchTurn, readEvidenceTool, runWithContextAsync,
     ...native, ...thinking, withClaudeCache, providerUsage, recordTokenUsage: noop, clientCredentialId: () => null, getModelCompatibility, copyToolCompletionState, guardFallbackAfterOutput,
     projectTrace:noop,recordProjectUsage:noop,console: { log: noop, warn: noop }, logger: { info: noop, warn: noop, debug: noop },
@@ -368,6 +368,24 @@ test('registry caps reach actual Responses payloads on initial, tool and final c
     assert.deepEqual(mock.requests.map(r => r.max_output_tokens), [expected, expected, expected]);
     if (meter) assert.equal(meter.calls, 3);
   }
+});
+
+test('team balance shrinks serialized output after a tool call and blocks the next transport', async () => {
+  const mock = responsesMock();
+  const meter: SpecialistMeter = { requested: 16384, limit: 64000, runRemaining: 18, calls: 0, used: 0,
+    tools: ['inspect'], user: 1, runId: 'fixture', step: 4 };
+  const api = harness({
+    getLlmSettings: async () => ({ model: 'gpt-6.3-astra', temperature: 0.4 }),
+    getRequestContext: () => ({ specialist: meter, agentTask: 'inspect' }),
+    estimateMessagesTokens: () => 3,
+    estimateToolSchemaTokens: () => 1,
+    recordTokenUsage: ({totalTokens}: {totalTokens:number}) => { meter.used += totalTokens; },
+    streamOpenAICompletion: mock.stream,
+    getLimitsSettings: async () => ({ maxTotalToolCalls: 2, maxPerToolCalls: 10 }),
+  });
+  await assert.rejects(api.generateResponseWithTools('system', [], '', 'inspect', true, []), /team token budget/);
+  assert.deepEqual(mock.requests.map(r => r.max_output_tokens), [14, 5]);
+  assert.equal(meter.used, 18);
 });
 
 for (const capped of [false, true]) {

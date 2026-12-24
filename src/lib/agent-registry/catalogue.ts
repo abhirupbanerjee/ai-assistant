@@ -1,3 +1,7 @@
+export const MAX_REVISIONS = 2;
+export const MAX_TEAM_TOKENS = 128_000;
+export const MIN_TEAM_TOKENS = 1_000;
+
 export const surfaces = ['chat', 'champ', 'dev', 'sites'] as const;
 export type Surface = (typeof surfaces)[number];
 export type Selection = { kind: 'agent' | 'team'; id: string; version: string };
@@ -7,15 +11,18 @@ export type Option = Selection & {
   steps: string[];
   members: string[];
   maxTokens: number;
+  maxRevisions?: number;
   models: string[];
 };
 export type Card = import('@/types/stream').AgentResponseInfo;
 export type RunEvent = {
   type: 'specialist';
   runId: string;
-  state: 'started' | 'step_started' | 'step_completed' | 'completed' | 'failed' | 'blocked';
+  state:
+    'started' | 'step_started' | 'revision_requested' | 'step_completed' | 'completed' | 'failed' | 'blocked';
   name: string;
   step?: number;
+  revision?: number;
   total: number;
 };
 export const profile = (name: string, role: string, description: string, workspaces: string, keywords = '') => ({

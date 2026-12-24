@@ -9,6 +9,30 @@ export async function migrateCapabilities(db: Kysely<DB>) {
     created_at timestamptz NOT NULL DEFAULT now())`.execute(db);
 }
 
+export async function migrateTeamLimits(db: Kysely<DB>) {
+  await sql`
+    ALTER TABLE agent_team_versions
+      ADD COLUMN IF NOT EXISTS max_revisions integer NOT NULL DEFAULT 2 CHECK(max_revisions BETWEEN 0 AND 2),
+      ADD COLUMN IF NOT EXISTS max_run_tokens integer NOT NULL DEFAULT 128000 CHECK(max_run_tokens BETWEEN 1000 AND 128000);
+    ALTER TABLE agent_runs
+      ADD COLUMN IF NOT EXISTS token_limit integer,
+      ADD COLUMN IF NOT EXISTS revision_limit integer;
+    ALTER TABLE agent_run_steps
+      ADD COLUMN IF NOT EXISTS member_position integer,
+      ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS requested_action text,
+      ADD COLUMN IF NOT EXISTS budget_used integer;
+    CREATE TABLE IF NOT EXISTS agent_chat_findings (
+      run_id uuid NOT NULL, step integer NOT NULL,
+      message_id text NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      reason text NOT NULL, finding text NOT NULL,
+      PRIMARY KEY(run_id,step),
+      FOREIGN KEY(run_id,step) REFERENCES agent_run_steps(run_id,step) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS agent_chat_findings_message ON agent_chat_findings(message_id);
+  `.execute(db);
+}
+
 export async function migrateSpecialistOutput(db: Kysely<DB>) {
   await sql`
     ALTER TABLE agent_workspace_assignments ADD COLUMN IF NOT EXISTS output_tokens integer

@@ -65,10 +65,11 @@ export function SpecialistSelect({
       )}
       {option && (
         <p>
-          {option.description} · {option.models.join(' → ')} · Up to {option.maxTokens.toLocaleString()} additional
-          tokens{' '}
+          {option.description} · {option.models.join(' → ')} · Up to {option.maxTokens.toLocaleString()}{' '}
+          additional tokens{' '}
           {surface === 'champ' &&
             'per changed report, billed separately from page checks. No analysis on baseline, partial or unchanged reports.'}
+          {option.kind === 'team' && <> Revision limit {option.maxRevisions ?? 0}.</>}
         </p>
       )}
       {error && <p>{error}</p>}

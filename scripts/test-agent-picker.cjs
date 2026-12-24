@@ -98,6 +98,8 @@ async function smoke() {
             {
               id: 'proposal',
               name: 'Proposal Development',
+              max_revisions: writes.find((w) => w.kind === 'team')?.maxRevisions ?? 2,
+              max_run_tokens: writes.find((w) => w.kind === 'team')?.runTokens ?? 128000,
               version: 1,
               members: proposal,
               surfaces: ['chat'],
@@ -105,6 +107,31 @@ async function smoke() {
           ],
           rules: {},
         });
+      if (path === '/api/agents/runs')
+        return reply({
+          rows: [
+            {
+              id: 'run',
+              name: 'Review',
+              step: 5,
+              member_position: 3,
+              status: 'failed',
+              revision: 2,
+              revision_limit: 2,
+              token_limit: 48000,
+              run_used: 3000,
+              failure_code: 'revision_limit',
+              requested_action: 'loop_back',
+              has_finding: true,
+            },
+          ],
+        });
+      if (
+        path === '/api/agents/runs/run' &&
+        new URL(req.url()).searchParams.get('threadId') === 'thread' &&
+        new URL(req.url()).searchParams.get('step') === '5'
+      )
+        return reply({ reason: 'Verify evidence', finding: 'Earlier draft retained' });
       if (path === '/api/chat/agents')
         return reply({ options: [option], rules: { 'agent:tpl-researcher': 'research' } });
       if (path === '/api/agents/assist')
@@ -127,6 +154,13 @@ async function smoke() {
       assert.equal(await page.locator('output').textContent(), option.id);
       await page.getByText('Clear selection').click();
       await page.getByRole('button', { name: 'Agents & teams', exact: true }).click();
+      await page.getByText('Run history').click();
+      await page.getByText('Revision 2 / 2').waitFor();
+      await page.getByText('The team reached its revision limit.').waitFor();
+      await page.getByText('Review findings').click();
+      await page.getByText('Verify evidence').waitFor();
+      await page.getByText('Earlier draft retained').waitFor();
+      await page.getByText('Run history').click();
       await page.getByLabel('Search agents and teams').fill('sources');
       await page.getByText('Find sources', { exact: true }).click();
       assert.equal(await page.locator('output').textContent(), option.id);
@@ -207,6 +241,26 @@ async function smoke() {
     await page.getByText('Add “consulting proposal” suggestion').click();
     assert.equal(await page.getByLabel(/Suggest for these phrases/).inputValue(), 'consulting proposal');
     assert.equal(writes.length, 4);
+    const revisions = page.getByLabel('Maximum revision rounds');
+    const budget = page.getByLabel('Token budget per team run');
+    assert.equal(await revisions.inputValue(), '2');
+    assert.deepEqual(await revisions.locator('option').evaluateAll((opts) => opts.map((o) => o.value)), [
+      '0',
+      '1',
+      '2',
+    ]);
+    assert.equal(await budget.inputValue(), '128000');
+    await revisions.selectOption('1');
+    await budget.fill('128001');
+    assert(await page.getByText('Save version').isDisabled());
+    await budget.fill('48000');
+    await page.getByText('Save version').click();
+    await page.getByText(/Saved. Existing/).waitFor();
+    assert.equal(writes[4].maxRevisions, 1);
+    assert.equal(writes[4].runTokens, 48000);
+    await page.getByText('Edit', { exact: true }).click();
+    assert.equal(await revisions.inputValue(), '1');
+    assert.equal(await budget.inputValue(), '48000');
     assert.deepEqual(errors, []);
     console.log(
       'Desktop, phone, explicit approval, admin primary and Auto fallback, Dev review handoff passed',

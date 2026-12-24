@@ -36,11 +36,13 @@ export function handoff(cards: Card[], chars: number) {
   return cards.map((c) => [c.agentName, summary(c, perCard)]);
 }
 
-export function stepContext(cards: Card[], evidence: string, chars = 68000) {
+export function stepContext(cards: Card[], evidence: string, chars = 68000, feedback = '') {
+  const review = feedback ? excerpt(feedback, Math.min(2000, Math.floor(chars / 4))) : undefined;
+  chars -= review?.length ?? 0;
   const priorChars = Math.min(12000 * cards.length, Math.floor(chars * 0.6));
   const prior = handoff(cards, priorChars);
   const proof = excerpt(evidence, Math.min(32000, chars - priorChars));
-  return JSON.stringify({ evidence: proof, prior });
+  return JSON.stringify({ evidence: proof, prior, review });
 }
 
 export function writerEvidence(cards: Card[], inputLimit: number) {

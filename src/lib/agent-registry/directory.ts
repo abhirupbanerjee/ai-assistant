@@ -8,7 +8,14 @@ import { getChatModels } from '../chat-models';
 import { projectDefaults } from '../db/compat/threads';
 import { userHasCategoryAccess } from '../db/compat/direct-share';
 import { getEffectiveKillSwitch, isRoleAllowedForceSwarm, type SwarmRole } from '../db/compat/swarm-control';
-import { agentDisplayName, type Option, type Selection, type Surface } from './catalogue';
+import {
+  MAX_TEAM_TOKENS,
+  MAX_REVISIONS,
+  agentDisplayName,
+  type Option,
+  type Selection,
+  type Surface,
+} from './catalogue';
 
 export type Store = Kysely<DB>;
 export type Scope = { user: number; surface: Surface; thread?: string; category?: number };
@@ -39,6 +46,8 @@ export type Team = {
   surfaces: Surface[];
   pilot: boolean;
   published: boolean;
+  max_revisions: number;
+  max_run_tokens: number;
 };
 export async function inventory(db: Store) {
   const [agents, teams, routing] = await Promise.all([
@@ -49,7 +58,7 @@ export async function inventory(db: Store) {
  FROM agent a LEFT JOIN agent_workspace_assignments w ON a.id=w.agent_id ORDER BY a.role_family,a.name`.execute(
       db,
     ),
-    sql<Team>`SELECT t.*,v.surfaces,v.members FROM agent_teams t JOIN agent_team_versions v ON v.team_id=t.id AND v.version=t.version ORDER BY t.name`.execute(
+    sql<Team>`SELECT t.*,v.surfaces,v.members,v.max_revisions,v.max_run_tokens FROM agent_teams t JOIN agent_team_versions v ON v.team_id=t.id AND v.version=t.version ORDER BY t.name`.execute(
       db,
     ),
     sql<{ key: string; keywords: string }>`SELECT * FROM agent_routing_rules`.execute(db),
@@ -190,7 +199,12 @@ export async function directory(db: Store, scope: Scope) {
         description: names.join(' → '),
         steps: names,
         members: t.members,
-        maxTokens: steps.reduce((n, a) => n + a.max_tokens, 0),
+        maxTokens: Math.min(
+          MAX_TEAM_TOKENS,
+          t.max_run_tokens,
+          steps.reduce((n, a) => n + a.max_tokens, 0),
+        ),
+        maxRevisions: Math.min(MAX_REVISIONS, t.max_revisions),
         models: steps.map((a) =>
           a.candidates.some((m) => m.id === a.model && tierAllowed(m.capabilityTier, a.role_family))
             ? a.model

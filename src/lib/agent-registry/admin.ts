@@ -2,8 +2,8 @@ import { sql } from 'kysely';
 import { activeOrganization } from '../active-membership';
 import { getChatModels } from '../chat-models';
 import { capabilityPairs, classify } from './capabilities';
-import { inventory, displayName, deny, enabled, type Store } from './directory';
-import { surfaces, type Surface } from './catalogue';
+import { directory, inventory, displayName, deny, enabled, type Store } from './directory';
+import { MAX_REVISIONS, MAX_TEAM_TOKENS, MIN_TEAM_TOKENS, surfaces, type Surface } from './catalogue';
 import { getModelTokenLimits } from '../db/compat/config';
 import { MAX_OUTPUT, PROPOSAL_OUTPUT, proposalMembers } from './output';
 import { endpoint } from './http';
@@ -70,6 +70,24 @@ export async function configure(db: Store, user: number, data: Input) {
       const name = label(data.name);
       const existing = teams.find((t) => t.id === id);
       const members = data.members;
+      const revisions =
+        data.maxRevisions === undefined ? (existing?.max_revisions ?? MAX_REVISIONS) : data.maxRevisions;
+      const tokens =
+        data.runTokens === undefined ? (existing?.max_run_tokens ?? MAX_TEAM_TOKENS) : data.runTokens;
+      if (
+        typeof revisions !== 'number' ||
+        !Number.isSafeInteger(revisions) ||
+        revisions < 0 ||
+        revisions > MAX_REVISIONS
+      )
+        throw deny('Choose 0, 1 or 2 revisions.');
+      if (
+        typeof tokens !== 'number' ||
+        !Number.isSafeInteger(tokens) ||
+        tokens < MIN_TEAM_TOKENS ||
+        tokens > MAX_TEAM_TOKENS
+      )
+        throw deny('Choose a team budget between 1,000 and 128,000 tokens.');
       if (
         typeof data.published !== 'boolean' ||
         (existing?.version ?? 0) !== data.version ||
@@ -93,8 +111,10 @@ export async function configure(db: Store, user: number, data: Input) {
     ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,version=EXCLUDED.version,published=EXCLUDED.published`.execute(
         tx,
       );
-      await sql`INSERT INTO agent_team_versions(team_id,version,name,members,surfaces,author)
-    VALUES(${id},${version},${name},${members}::text[],${workspaces}::text[],${user})`.execute(tx);
+      await sql`INSERT INTO agent_team_versions(team_id,version,name,members,surfaces,author,max_revisions,max_run_tokens)
+    VALUES(${id},${version},${name},${members}::text[],${workspaces}::text[],${user},${revisions},${tokens})`.execute(
+        tx,
+      );
     } else throw deny();
     await sql`INSERT INTO agent_routing_rules VALUES(${data.kind + ':' + id},${keywords})
    ON CONFLICT(key) DO UPDATE SET keywords=EXCLUDED.keywords`.execute(tx);
@@ -202,6 +222,9 @@ export async function history(db: Store, user: number, runId?: string, thread?: 
  FROM token_usage_log WHERE metadata_json LIKE '%"registryRun"%' AND organization_id IS NOT DISTINCT FROM ${org}::int
  GROUP BY 1,2)
  SELECT e.scenario,e.verdict,e.direct_ms,e.direct_tokens,r.id,r.name,r.status,r.surface,r.created_at,r.selection,r.message_id,s.step,s.agent_id,s.version,s.primary_model,s.fallback_reason,s.model,s.status step_status,
+ ${thread ? sql`EXISTS(SELECT 1 FROM agent_chat_findings f WHERE f.run_id=r.id AND f.step=s.step)` : sql`false`} has_finding,
+ r.token_limit,r.revision_limit,s.member_position,s.revision,s.requested_action,s.budget_used,
+ sum(s.budget_used) OVER(PARTITION BY r.id)::int AS run_used,
  s.requested_output,s.effective_output,s.failure_code,s.finish_reason,
  round(extract(epoch FROM s.finished_at-s.started_at)*1000)::int ms,coalesce(u.tokens,s.tokens) tokens,u.cost,u.estimated,u.cached,u.written
  FROM agent_runs r LEFT JOIN agent_evaluations e ON r.id=e.run_id LEFT JOIN agent_run_steps s ON s.run_id=r.id LEFT JOIN usage u ON u.rid=r.id::text AND u.step=s.step::text
@@ -229,10 +252,29 @@ export const usage = endpoint(
   async (db, user) => ({ rows: await history(db, user), recent: await recentChats(db, user) }),
   true,
 );
+// Only disclose content to its current chat owner, on demand, after rechecking access.
+export async function finding(db: Store, user: number, thread: string, run: string, step: number) {
+  if (!Number.isSafeInteger(step) || step < 1 || !/^[0-9a-f-]{36}$/i.test(run)) throw deny();
+  const { org, available } = await directory(db, { user, thread, surface: 'chat' });
+  const result = await sql<{ reason: string; finding: string }>`
+    SELECT f.reason,f.finding FROM agent_chat_findings f
+    JOIN agent_runs r ON r.id=f.run_id AND r.message_id=f.message_id
+    JOIN messages m ON m.id=f.message_id AND m.thread_id=r.thread_id
+    JOIN agent_run_steps s ON s.run_id=f.run_id AND s.step=f.step
+    WHERE r.user_id=${user} AND r.thread_id=${thread} AND r.surface='chat'
+      AND r.organization_id IS NOT DISTINCT FROM ${org}::int
+      AND f.run_id=${run}::uuid AND f.step=${step} AND s.agent_id=ANY(${available.map((a) => a.id)}::text[])
+  `.execute(db);
+  if (!result.rows[0]) throw deny();
+  return result.rows[0];
+}
+
 export const receipt = endpoint(async (db, user, input, req) => {
   const id = req.nextUrl.pathname.split('/').at(-1);
   const thread = typeof input.threadId === 'string' ? input.threadId : undefined;
   if (!id || (id === 'runs' && !thread)) throw deny();
+  if (thread && id !== 'runs' && input.step !== undefined)
+    return finding(db, user, thread, id, Number(input.step));
   const rows = await history(db, user, id === 'runs' ? undefined : id, thread);
   if (id !== 'runs' && !rows.length) throw deny();
   return { rows };

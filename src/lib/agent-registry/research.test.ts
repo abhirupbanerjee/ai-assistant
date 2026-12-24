@@ -25,7 +25,7 @@ test('researcher completion requires a matching URL from this invocation, includ
       await Promise.resolve();
       const url = message.includes('invented') ? source+'-unrelated' : source;
       return {content:JSON.stringify({artifact:{type:'research',content:'Findings',sources:[{title:'Portal',url}]},
-        confidence:0.86,suggestedNext:{action:'complete',reason:'done'}})};
+        confidence:0.86,suggestedNext:{action:message.includes('handoff')?'handoff':'complete',reason:'done'}})};
     }},
   };
   const runtime = {} as typeof import('./invoker');
@@ -33,10 +33,11 @@ test('researcher completion requires a matching URL from this invocation, includ
   const run = (task:string) => runtime.invokeAgent({agentId:'test',task,modelOverride:'test-model'});
   const cycle = await context.runWithContextAsync({agentPath:['test', 'another']}, () => run('retrieved'));
   assert.match(cycle.error ?? '', /Circular agent delegation stopped/);
-  const [verified, unsupported, invented] = await context.runWithContextAsync({userMessage:'avoid browser and use search tool'},
-    () => Promise.all([run('retrieved'),run('KB only'),run('retrieved but invented')]));
+  const [verified, unsupported, invented, handoff, unsupportedHandoff] = await context.runWithContextAsync({userMessage:'avoid browser and use search tool'},
+    () => Promise.all([run('retrieved'),run('KB only'),run('retrieved but invented'),run('retrieved handoff'),run('handoff')]));
   assert.equal(verified.response.suggestedNext.action,'complete');
-  for (const rejected of [unsupported,invented]) {
+  assert.equal(handoff.response.suggestedNext.action,'handoff');
+  for (const rejected of [unsupported,invented,unsupportedHandoff]) {
     assert.equal(rejected.response.confidence,0);
     assert.equal(rejected.response.suggestedNext.action,'escalate');
     assert.match(rejected.error ?? '',/Research incomplete/);

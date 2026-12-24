@@ -341,7 +341,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
 
       case 'specialist':
         setState(prev=>({...prev,processingDetails:{...prev.processingDetails,
-          statusMessage:(event.step ? event.step+'/'+event.total+' · ' : '') + event.name+' · '+event.state.replaceAll('_',' ')}}));
+          statusMessage:(event.revision ? 'Revision '+event.revision+' · ' : '')+(event.step ? event.step+'/'+event.total+' · ' : '') + event.name+' · '+event.state.replaceAll('_',' ')}}));
         break;
       case 'status':
         setState(prev => ({

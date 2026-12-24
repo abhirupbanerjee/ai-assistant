@@ -10,7 +10,7 @@ import { presentationSources } from './pptxgen/research-check';
 import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
-import { outputCeiling, reserveOutput, finishCode } from './agent-registry/output';
+import { outputCeiling, reserveOutput, settleOutput, finishCode } from './agent-registry/output';
 import { getRequestContext, runWithContextAsync } from './request-context';
 import { activeBrowserInstructions, browserFollowUp, desktopTools, preferredBrowserTool, webAccess } from './browser/routing';
 import { citationContext, priorBrowserSources, visionParts } from './browser/evidence';
@@ -2726,10 +2726,9 @@ export async function generateResponseWithTools(
     if (specialistMeter) {
       const finish = finishCode(responseMessage.finishReason);
       specialistMeter.finish = finish ?? (responseMessage.tool_calls?.length ? 'tool_calls' : 'completed');
+      settleOutput(specialistMeter);
       if (finish === 'max_tokens' || finish === 'length' || finish === 'max_output_tokens')
         throw Object.assign(new Error('Specialist output limit reached'), { finishReason: finish, recoverable: false });
-      if (specialistMeter.used > specialistMeter.limit)
-        throw Object.assign(new Error('Step budget exceeded'), { code: 'step_budget', recoverable: false });
     }
     if (research)
       logger.info('[Research] model', {

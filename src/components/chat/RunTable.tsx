@@ -13,6 +13,13 @@ export type Receipt = {
   status: string;
   step: number;
   step_status: string;
+  member_position?: number;
+  revision?: number;
+  revision_limit?: number;
+  requested_action?: string;
+  token_limit?: number;
+  run_used?: number;
+  has_finding?: boolean;
   agent_id: string;
   primary_model: string | null;
   model: string;
@@ -28,7 +35,43 @@ export type Receipt = {
   estimated: boolean;
   ms?: number;
 };
-export function RunTable({ rows }: { rows: Receipt[] }) {
+function Findings({ thread, row }: { thread: string; row: Receipt }) {
+  const [detail, set] = useState<{ reason: string; finding: string }>();
+  const [error, warn] = useState(false);
+  return (
+    <details
+      onToggle={async (e) => {
+        if (!e.currentTarget.open) return;
+        set(undefined);
+        warn(false);
+        try {
+          const query = new URLSearchParams({ threadId: thread, step: String(row.step) });
+          const response = await fetch('/api/agents/runs/' + encodeURIComponent(row.id) + '?' + query, {
+            cache: 'no-store',
+          });
+          if (!response.ok) throw Error();
+          set(await response.json());
+        } catch {
+          warn(true);
+        }
+      }}
+    >
+      <summary className="cursor-pointer underline">Review findings</summary>
+      {error ? (
+        'Unavailable'
+      ) : !detail ? (
+        'Loading…'
+      ) : (
+        <div className="max-h-60 min-w-56 max-w-md overflow-auto whitespace-pre-wrap break-words p-2">
+          <p className="font-semibold">{detail.reason}</p>
+          <p>{detail.finding}</p>
+        </div>
+      )}
+    </details>
+  );
+}
+
+export function RunTable({ rows, thread }: { rows: Receipt[]; thread?: string }) {
   return (
     <div className="max-h-80 overflow-auto text-xs">
       <table className="w-full text-left">
@@ -48,6 +91,11 @@ export function RunTable({ rows }: { rows: Receipt[] }) {
               <td>
                 {r.surface} · {r.name}
                 <p>{r.status}</p>
+                {r.token_limit != null && (
+                  <p>
+                    Budget used {r.run_used?.toLocaleString() ?? '—'} / {r.token_limit.toLocaleString()}
+                  </p>
+                )}
                 {r.scenario && (
                   <p>
                     {r.scenario} · {r.verdict || 'Awaiting rating'} · Direct {r.direct_tokens ?? '—'} tokens,{' '}
@@ -56,7 +104,14 @@ export function RunTable({ rows }: { rows: Receipt[] }) {
                 )}
               </td>
               <td>
-                {r.step} {r.agent_id}
+                {r.member_position ?? r.step} {r.agent_id}
+                {r.revision_limit != null && (
+                  <p>
+                    Revision {r.revision} / {r.revision_limit}
+                  </p>
+                )}
+                {r.requested_action && <p>{r.requested_action.replaceAll('_', ' ')}</p>}
+                {thread && r.has_finding && <Findings thread={thread} row={r} />}
                 <p>{r.step_status}</p>
                 {r.failure_code && <p className="text-amber-800">{failures[r.failure_code]}</p>}
                 {r.finish_reason && <p>{r.finish_reason}</p>}
@@ -106,7 +161,7 @@ export function RunHistory({ thread }: { thread: string }) {
       }}
     >
       <summary className="cursor-pointer p-2 font-semibold">Run history</summary>
-      {error ? 'Unavailable' : rows ? <RunTable rows={rows} /> : 'Loading…'}
+      {error ? 'Unavailable' : rows ? <RunTable rows={rows} thread={thread} /> : 'Loading…'}
     </details>
   );
 }

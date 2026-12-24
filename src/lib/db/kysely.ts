@@ -2767,6 +2767,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
 
   await runMigration(database,'2026-12-24-specialist-registry-v1',(await import('../agent-registry/migrate')).migrateSpecialists);
   await runMigration(database,'2026-12-24-specialist-output-v2',(await import('../agent-registry/migrate')).migrateSpecialistOutput);
+  await runMigration(database,'2026-12-24-specialist-iterations-v3',(await import('../agent-registry/migrate')).migrateTeamLimits);
   console.log('[Kysely] PostgreSQL migrations completed');
 
   // Fire-and-forget: fail stale active autonomous plans (crashed/restarted sessions)

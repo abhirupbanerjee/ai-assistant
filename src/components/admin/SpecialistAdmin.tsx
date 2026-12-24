@@ -11,7 +11,13 @@ import {
   outputCeiling,
   proposalMembers,
 } from '@/lib/agent-registry/output';
-import { surfaces, type Surface } from '@/lib/agent-registry/catalogue';
+import {
+  MAX_REVISIONS,
+  MAX_TEAM_TOKENS,
+  MIN_TEAM_TOKENS,
+  surfaces,
+  type Surface,
+} from '@/lib/agent-registry/catalogue';
 import type { Member, Team } from '@/lib/agent-registry/directory';
 import { RunTable, type Receipt } from '@/components/chat/RunTable';
 
@@ -34,6 +40,8 @@ type Draft = {
   keywords: string;
   published?: boolean;
   members?: string[];
+  maxRevisions?: number;
+  runTokens?: number;
   description?: string;
   maxTokens?: number;
   outputTokens?: number | null;
@@ -336,6 +344,8 @@ export default function SpecialistAdmin() {
                     name: '',
                     version: 0,
                     members: ['', ''],
+                    maxRevisions: MAX_REVISIONS,
+                    runTokens: MAX_TEAM_TOKENS,
                     surfaces: ['chat'],
                     published: false,
                     keywords: '',
@@ -410,6 +420,42 @@ export default function SpecialistAdmin() {
                         onChange={(e) => change({ name: e.target.value })}
                       />
                     </label>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label>
+                        Maximum revision rounds
+                        <select
+                          className={field}
+                          value={draft.maxRevisions ?? MAX_REVISIONS}
+                          onChange={(e) => change({ maxRevisions: Number(e.target.value) })}
+                        >
+                          <option value={0}>0 — forward only</option>
+                          <option value={1}>1 revision</option>
+                          <option value={2}>2 revisions</option>
+                        </select>
+                      </label>
+                      <label>
+                        Token budget per team run
+                        <input
+                          type="number"
+                          className={field}
+                          min={MIN_TEAM_TOKENS}
+                          max={MAX_TEAM_TOKENS}
+                          value={draft.runTokens || ''}
+                          onChange={(e) => change({ runTokens: Number(e.target.value) })}
+                        />
+                      </label>
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      One revision repeats the selected step and the steps after it. All agents share one
+                      budget of 1,000 to 128,000 tokens including input, output and tool rounds. Individual
+                      limits still apply. The final Chat answer and Test lab comparison are billed separately.
+                    </p>
+                    {draft.runTokens !== undefined &&
+                      (!Number.isInteger(draft.runTokens) ||
+                        draft.runTokens < MIN_TEAM_TOKENS ||
+                        draft.runTokens > MAX_TEAM_TOKENS) && (
+                        <p role="alert">Enter 1,000 to 128,000 whole tokens.</p>
+                      )}
                     {draft.members.map((m, i) => (
                       <div key={i} className="flex items-center gap-2">
                         {i + 1}
@@ -581,6 +627,13 @@ export default function SpecialistAdmin() {
                   )}
                 <button
                   className="mr-2 rounded-lg bg-teal-800 px-4 py-2 text-white"
+                  disabled={
+                    draft.kind === 'team' &&
+                    draft.runTokens !== undefined &&
+                    (!Number.isInteger(draft.runTokens) ||
+                      draft.runTokens < MIN_TEAM_TOKENS ||
+                      draft.runTokens > MAX_TEAM_TOKENS)
+                  }
                   onClick={() => void save()}
                 >
                   Save version
@@ -596,13 +649,23 @@ export default function SpecialistAdmin() {
                   <div>
                     <b>{t.name}</b> · v{t.version} · {t.published ? 'Published' : 'Draft'}{' '}
                     {t.pilot && '· Admin pilot'} · {t.surfaces.join(', ')}
+                    <p className="text-xs text-slate-600">
+                      Revision limit {t.max_revisions ?? MAX_REVISIONS} · Team budget{' '}
+                      {(t.max_run_tokens ?? MAX_TEAM_TOKENS).toLocaleString()} tokens
+                    </p>
                     <p>{t.members.map((m) => data.agents.find((a) => a.id === m)?.name || m).join(' → ')}</p>
                   </div>
                   <button
                     className={button}
                     onClick={() => {
                       tell('');
-                      edit({ ...t, kind: 'team', keywords: data.rules['team:' + t.id] ?? '' });
+                      edit({
+                        ...t,
+                        kind: 'team',
+                        maxRevisions: t.max_revisions ?? MAX_REVISIONS,
+                        runTokens: t.max_run_tokens ?? MAX_TEAM_TOKENS,
+                        keywords: data.rules['team:' + t.id] ?? '',
+                      });
                     }}
                   >
                     Edit
