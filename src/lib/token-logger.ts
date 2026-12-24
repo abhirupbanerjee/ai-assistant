@@ -48,10 +48,10 @@ export function recordTokenUsage(ctx: TokenUsageContext): void {
   const reconciled = counts.total === total && counts.reconciled;
   const savings = reconciled ? cacheSavingsTokens(ctx.model, counts) : null;
 
-  const requestOrgId = getRequestContext().organizationId;
+  const { organizationId: requestOrgId, specialist } = getRequestContext();
 
   logTokenUsage({
-    user_id: ctx.userId ?? null,
+    user_id: ctx.userId ?? specialist?.user ?? null,
     category: ctx.category,
     model: ctx.model,
     total_tokens: total,
@@ -60,7 +60,7 @@ export function recordTokenUsage(ctx: TokenUsageContext): void {
     cache_read_tokens: counts.cachedInput,
     cache_write_tokens: counts.writtenInput,
     cache_write_1h_tokens: counts.hour,
-    metadata_json: ctx.metadata ? JSON.stringify(ctx.metadata) : null,
+    metadata_json: specialist ? JSON.stringify({...ctx.metadata, registryRun: specialist.runId, registryStep:specialist.step}) : ctx.metadata ? JSON.stringify(ctx.metadata) : null,
     organization_id: ctx.organizationId !== undefined
       ? ctx.organizationId
       : (requestOrgId ?? null),

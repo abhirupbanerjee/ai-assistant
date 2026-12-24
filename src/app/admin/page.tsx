@@ -43,7 +43,7 @@ import SystemPromptSettings from '@/components/admin/prompts/SystemPromptSetting
 import CategoryPromptsSettings from '@/components/admin/prompts/CategoryPromptsSettings';
 import BrandingSettingsTab from '@/components/admin/BrandingSettings';
 import AgentSettingsTab from '@/components/admin/AgentSettings';
-import AgentRegistryTab from '@/components/admin/AgentRegistryTab';
+import SpecialistAdmin from '@/components/admin/SpecialistAdmin';
 import SwarmControlTab from '@/components/admin/SwarmControlTab';
 import TokenLimitsSettingsTab from '@/components/admin/tokens/TokenLimitsSettings';
 import TokenUsageDashboard from '@/components/admin/TokenUsageDashboard';
@@ -289,7 +289,7 @@ function AdminPageContent() {
 
   // Accordion expanded states for flattened menu items
   // Agent accordion state (Agents is now a flat L1 item with Agent Bots + Swarm Control accordions)
-  const [expandedAgentSections, setExpandedAgentSections] = useState<Set<'agent-bots' | 'swarm-control'>>(new Set(['agent-bots']));
+  const [expandedAgentSections, setExpandedAgentSections] = useState<Set<'agent-bots' | 'swarm-control'>>(new Set());
 
   const [expandedUsersSections, setExpandedUsersSections] = useState<Set<UsersSection>>(new Set(['management']));
   const [expandedPromptsSections, setExpandedPromptsSections] = useState<Set<PromptsSection>>(new Set(['system-prompt']));
@@ -581,15 +581,15 @@ function AdminPageContent() {
     if (tab) {
       // Handle legacy URLs:
       // - 'agent-bots' was a prior tab for Agent Bots management → now Agents L1 tab
-      // - 'agent-registry' was a prior L1 tab → now Settings → Agent Registry
+      // - 'agent-registry' was a prior L1 tab → now Agents
       // - 'agents' with toolsSection=slash-commands|mcp-servers moved into Settings/Tools
       if (tab === 'agent-bots') {
+        setExpandedAgentSections(new Set(['agent-bots']));
         setActiveTab('agents');
         router.replace('/admin?tab=agents', { scroll: false });
-      } else if (tab === 'agent-registry') {
-        setActiveTab('settings');
-        setSettingsSection('agent-registry');
-        router.replace('/admin?tab=settings&section=agent-registry', { scroll: false });
+      } else if (tab === 'agent-registry' || (tab==='settings' && section==='agent-registry')) {
+        setActiveTab('agents');
+        router.replace('/admin?tab=agents', { scroll: false });
       } else if (tab === 'agents' && toolsSectionParam === 'slash-commands') {
         setActiveTab('settings');
         setSettingsSection('slash-commands');
@@ -1254,7 +1254,7 @@ function AdminPageContent() {
 
               {/* Agent Registry Section (L2 sibling of LLM, positioned after Autonomous Mode) */}
               {settingsSection === 'agent-registry' && (
-                <AgentRegistryTab />
+                <SpecialistAdmin />
               )}
 
               {/* RAG Settings Section */}
@@ -1371,6 +1371,7 @@ function AdminPageContent() {
         {/* Agents Tab (flat L1 — accordion: Agent Bots + Swarm Control) */}
         {activeTab === 'agents' && (
           <div className="space-y-4">
+            <SpecialistAdmin />
             {/* Agent Bots Accordion */}
             <div className="bg-white rounded-lg border shadow-sm overflow-hidden">
               <button

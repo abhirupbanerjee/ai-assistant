@@ -1986,7 +1986,8 @@ export async function generateResponseWithTools(
       : undefined,
   });
   // Use the same catalog-capped output allowance that was reserved above.
-  const effectiveMaxTokens = requestBudget.maxOutputTokens;
+  const specialistMeter = getRequestContext().specialist;
+  const effectiveMaxTokens = specialistMeter ? Math.min(requestBudget.maxOutputTokens,4096,Math.floor(specialistMeter.limit/2)) : requestBudget.maxOutputTokens;
 
   const reusedEvidence = enableTools ? exportRetryEvidence(userMessage, conversationHistory) : '';
   const isDeck = enableTools && !longHtml && (directDeck || deckTask(userMessage));
@@ -2408,6 +2409,12 @@ export async function generateResponseWithTools(
     tools = [...(tools || []), REQUEST_CLARIFICATION_TOOL];
   }
 
+  if (specialistMeter) {
+    tools = tools?.filter(t=>specialistMeter.tools.includes(t.function.name));
+    if (!tools?.length) tools = undefined;
+    if (!tools?.length || (typeof effectiveToolChoice==='object' && !specialistMeter.tools.includes(effectiveToolChoice.function.name)))
+      effectiveToolChoice='auto';
+  }
   // Work on the already authorized provider-specific snapshot. Preserve specialist,
   // ambiguous follow-up and multi-step contracts, including their existing narrowing.
   let deferredTools: typeof tools;
@@ -2680,7 +2687,16 @@ export async function generateResponseWithTools(
   const recordFailedUsage = (usage: unknown) => {
     recordTokenUsage({ ...billing, usage, credentialId: openai ? clientCredentialId(openai) : null });
   };
+  const checkSpecialistBudget = () => {
+    if (!specialistMeter) return;
+    const input = estimateToolSchemaTokens(tools) + (useAnthropicDirect
+      ? estimateMessagesTokens(anthropicMessages) + estimateMessagesTokens([{content:systemPrompt}])
+      : estimateMessagesTokens(messages as Array<{content:unknown;tool_calls?:unknown}>));
+    if (++specialistMeter.calls>6 || specialistMeter.used+input+effectiveMaxTokens>specialistMeter.limit)
+      throw Error('Agent token or call limit reached.');
+  };
   const recordCall = (round: number) => {
+    if (specialistMeter) specialistMeter.used += responseMessage.totalTokens - (responseMessage.priorTokens ?? 0);
     // Claude is metered at finalMessage, before signed-state validation.
     if (!useAnthropicDirect) {
       recordTokenUsage({
@@ -2713,6 +2729,7 @@ export async function generateResponseWithTools(
     });
   };
 
+  checkSpecialistBudget();
   // Resume exactly one locally authorised export. Never restore a partial
   // provider message or repeat research, agent calls or other side effects.
   if (resumed) {
@@ -2877,6 +2894,7 @@ export async function generateResponseWithTools(
   const parallelToolCapable = await isModelParallelToolCapable(effectiveModel);
 
   const followUp = async (exportOutline = false) => {
+    checkSpecialistBudget();
     modelStarted = Date.now();
     // Phase A (A3): re-budget before EVERY subsequent provider call. Tool
     // results appended above grow the request after the initial check —
@@ -3928,6 +3946,7 @@ export async function generateResponseWithTools(
       messages.push({ role: 'user', content: maxToolsMsg });
     }
 
+    checkSpecialistBudget();
     // Phase A (A3, defect-4 fix): the tool-limit FINAL answer call is a real
     // provider request — it previously bypassed budget enforcement entirely
     // (the loop's check sat before the `break`, so the oversized final request

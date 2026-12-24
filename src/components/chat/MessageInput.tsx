@@ -13,6 +13,7 @@ import VoiceInput from './VoiceInput';
 import PlusMenu from './PlusMenu';
 import FileUpload from './FileUpload';
 import SlashCommandMenu from './SlashCommandMenu';
+import {useSpecialists,CommandChips,commandKeys} from '@/components/chat/SpecialistPicker';
 import AgentMentionMenu from './AgentMentionMenu';
 import ModelSelector from './ModelSelector';
 import InlineModeChips from './InlineModeChips';
@@ -22,10 +23,10 @@ import ArtifactContextChip from './ArtifactContextChip';
 
 import { ChatMode } from './ModeToggle';
 import { useToast } from '@/contexts/ToastContext';
-import type { ChatPreferences, PipelineMode } from '@/types/stream';
+import type { ChatPreferences } from '@/types/stream';
 import type { Verbosity } from '@/lib/response-style';
 import type { ArtifactComment, ThreadUploadItem } from '@/types';
-import { parsePipelinePrompt } from '@/lib/pipeline-parser';
+
 import { buildSubmitPayload } from '@/lib/message-input-parser';
 import { type TriggerSpan } from '@/lib/trigger-span';
 import { useIsMobile } from '@/hooks/useMediaQuery';
@@ -154,13 +155,13 @@ const MessageInput = memo(function MessageInput({
   const [slashMenuOpen, setSlashMenuOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState('');
   const MAX_SLASH_COMMANDS = 3;
-  const [activeSlashCommands, setActiveSlashCommands] = useState<string[]>([]);
   const [mentionMenuOpen, setMentionMenuOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
   // Phase 5: pipeline orchestration
-  const [knownAgentIds, setKnownAgentIds] = useState<Set<string>>(new Set());
+  const specialists=useSpecialists(message,threadId,preferences.activeCategoryId,mode!=='normal'||!!preferences.desktopGrant||preferences.sourcePolicy?.mode==='selected',setMessage);
   const [knownCommandKeys, setKnownCommandKeys] = useState<Set<string>>(new Set());
-  const [pipelineModeState, setPipelineModeState] = useState<PipelineMode>('strict');
+  const activeSlashCommands=commandKeys(message,knownCommandKeys,MAX_SLASH_COMMANDS);
+
   const triggerSpanRef = useRef<TriggerSpan | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -194,7 +195,7 @@ const MessageInput = memo(function MessageInput({
   const { addToast } = useToast();
 
   // Draft persistence
-  const { clearDraft, restoredEvent, dismissRestoredEvent, draftSaveError, clearDraftSaveError } = useDraftPersistence(threadId, message, setMessage, { scope: draftScope, creating: startingThread });
+  const { clearDraft, restoredEvent, dismissRestoredEvent, draftSaveError, clearDraftSaveError } = useDraftPersistence(threadId, message, setMessage, { scope: draftScope, creating: startingThread,specialist:specialists.chosen,restoreSpecialist:specialists.restore });
   useEffect(() => {
     if (!starter) return;
     setMessage(prev => prev ? prev + ' ' + starter.prompt : starter.prompt);
@@ -210,21 +211,13 @@ const MessageInput = memo(function MessageInput({
   useEffect(() => {
     if (initialDraft && !draftAppliedRef.current) {
       draftAppliedRef.current = true;
+      specialists.restore(undefined);
       setMessage(initialDraft);
     }
-  }, [initialDraft, setMessage]);
+  }, [initialDraft, setMessage,specialists.restore]);
 
-  // Phase 5: pre-fetch known agents and slash commands for pipeline validation
-  // and cursor-anchored trigger detection.
+  // Resolve typed commands against the enabled command list.
   useEffect(() => {
-    fetch('/api/chat/agents')
-      .then((r) => r.json())
-      // Lowercase ids: parsePipelinePrompt lowercases @tokens before lookup, so
-      // a mixed-case admin-created id would otherwise never pipeline-match.
-      .then((d) =>
-        setKnownAgentIds(new Set((d.agents as Array<{ id: string }>).map((a) => a.id.toLowerCase())))
-      )
-      .catch(() => { /* non-critical — pipeline detection degrades gracefully */ });
     fetch('/api/chat/slash-commands')
       .then((r) => r.json())
       .then((d) =>
@@ -427,23 +420,16 @@ const MessageInput = memo(function MessageInput({
     }
     resume.current=null;
 
-    // Phase 5: pipeline detection — tokens are inline in the textarea text.
-    // No chip re-insertion needed. buildSubmitPayload handles slash command
-    // extraction from chips (if any) or raw inline tokens.
-    const { finalMessage, toolHints, agentMention, pipeline, pipelineMode } =
-      buildSubmitPayload({
-        message,
-        activeAgentMentions: [],
-        activeSlashCommands,
-        knownAgentIds,
-        knownCommandKeys,
-        pipelineModeState,
-        maxSlashCommands: MAX_SLASH_COMMANDS,
-      });
-
+    if(specialists.problem)return;
+    const {finalMessage:output,toolHints}=buildSubmitPayload({
+      message,activeAgentMentions:[],activeSlashCommands:[],knownAgentIds:new Set(),knownCommandKeys,
+      pipelineModeState:'strict',maxSlashCommands:MAX_SLASH_COMMANDS,
+    });
+    const specialist=specialists.selection;
+    specialists.clear();
     // Carry any immediately typed follow-up through the new thread ID handoff.
     if (!threadId) startingThread.current = true;
-    void onSend(finalMessage, mode, { ...preferences, toolHints, agentMention, pipeline, pipelineMode }, onSendOptions)
+    void onSend(output||message.trim(), mode, { ...preferences, toolHints, specialist }, onSendOptions)
       .finally(() => { startingThread.current = false; });
     setMessage('');
     if (desktop) {
@@ -451,7 +437,6 @@ const MessageInput = memo(function MessageInput({
       setIdeasOpen(false);
     }
     setIsFocused(false);
-    setActiveSlashCommands([]);
     clearDraft();
     // Reset mode to normal after sending
     setMode('normal');
@@ -465,9 +450,8 @@ const MessageInput = memo(function MessageInput({
     preferences,
     activeSlashCommands,
     clearDraft,
-    knownAgentIds,
+    specialists,
     knownCommandKeys,
-    pipelineModeState,
     onSendOptions,
     sharing.setShare, onPreferencesChange, onStartThread, addToast, streamlined,
   ]);
@@ -690,31 +674,6 @@ const MessageInput = memo(function MessageInput({
                 </select>
               </label>
             )}
-            {/* Phase 5: pipeline mode toggle — visible only when a pipeline is detected */}
-            {knownAgentIds.size > 0 && message.includes('@') && (() => {
-              const parsed = parsePipelinePrompt(message, knownAgentIds, knownCommandKeys);
-              if (parsed.steps.length < 2) return null;
-              return (
-                <button
-                  type="button"
-                  onClick={() => setPipelineModeState((s) => (s === 'strict' ? 'auto' : 'strict'))}
-                  className={`p-2 rounded-lg text-xs font-medium transition-colors ${
-                    pipelineModeState === 'strict'
-                      ? 'bg-orange-100 text-orange-700 hover:bg-orange-200'
-                      : 'bg-purple-100 text-purple-700 hover:bg-purple-200'
-                  }`}
-                  title={
-                    pipelineModeState === 'strict'
-                      ? 'Strict pipeline — guaranteed order'
-                      : 'Auto pipeline — LLM orchestrates'
-                  }
-                  aria-label={`Pipeline mode: ${pipelineModeState}`}
-                >
-                  {pipelineModeState === 'strict' ? '🔄 Strict' : '🤖 Auto'}
-                </button>
-              );
-            })()}
-
   </>;
   const model = (
             <ModelSelector compactDisplay={desktop}
@@ -840,6 +799,8 @@ const MessageInput = memo(function MessageInput({
           {artifactCommentsSlot}
         </div>
       </>}
+      {(!(compact||phone||isStreaming)||specialists.expanded)&&specialists.picker}
+      <CommandChips commands={activeSlashCommands} message={message} edit={setMessage}/>
       <div className={desktop
         ? 'desktop-prompt relative flex flex-wrap items-center gap-1 rounded-[32px] border border-slate-200 bg-white px-3 py-2 shadow-[0_5px_22px_rgba(30,55,90,0.08)] focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-50'
         : phone
@@ -905,29 +866,17 @@ const MessageInput = memo(function MessageInput({
         )}
 
         {/* Agent mention menu */}
-        {mentionMenuOpen && (
-          <AgentMentionMenu
+        {mentionMenuOpen && preferences.sourcePolicy?.mode!=='selected' && mode==='normal' && !preferences.desktopGrant && (
+          <AgentMentionMenu {...specialists.menu}
             query={mentionQuery}
-            activeCategoryId={preferences.activeCategoryId}
-            onSelect={(agentId) => {
+            onSelect={(option) => {
               const span = triggerSpanRef.current;
-              const end = textareaRef.current?.selectionStart ?? message.length;
-              const replacement = `@${agentId} `;
-              // Replace the partial @query with the full @agentId token.
-              if (span) {
-                const newCursorPos = span.start + replacement.length;
-                setMessage((prev) =>
-                  replaceTriggerToken(prev, span.start, end, replacement)
-                );
-                // Restore cursor after the inserted token.
-                setTimeout(() => {
-                  textareaRef.current?.setSelectionRange(newCursorPos, newCursorPos);
-                }, 0);
-              } else {
-                setMessage((prev) =>
-                  prev.replace(/(?:^|\s)@\S+/, ` ${replacement}`.trimStart())
-                );
-              }
+              if (!span || span.kind!=='at') return;
+              // A selection lives in the chip. Keep the prompt and any /commands intact.
+              const end = span.start + 1 + mentionQuery.length;
+              specialists.pick(option);
+              setMessage(prev => replaceTriggerToken(prev, span.start, end, ''));
+              requestAnimationFrame(() => textareaRef.current?.setSelectionRange(span.start, span.start));
               setMentionMenuOpen(false);
               setMentionQuery('');
               triggerSpanRef.current = null;
@@ -964,7 +913,7 @@ const MessageInput = memo(function MessageInput({
                     prev.replace(/(?:^|\s)\/\S+/, ` ${replacement}`.trimStart())
                   );
                 }
-                setActiveSlashCommands(prev => [...prev, commandKey]);
+                setKnownCommandKeys(prev=>new Set([...prev,commandKey.toLowerCase()]));
               }
               setSlashMenuOpen(false);
               setSlashQuery('');
@@ -983,6 +932,7 @@ const MessageInput = memo(function MessageInput({
           className="grid size-11 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-700" onClick={()=>desktop ? setOptions(current=>!current) : setOptions(true)}>
           <Plus size={22}/>
         </button>}
+        {(compact||phone||isStreaming)&&specialists.trigger}
         {/* Textarea - responsive sizing */}
         <textarea
           ref={textareaRef}
@@ -992,15 +942,12 @@ const MessageInput = memo(function MessageInput({
             const cursorPos = e.target.selectionStart ?? val.length;
             setMessage(val);
 
-            // Phase 5: cursor-anchored trigger detection — find the @ or /
-            // token immediately before the caret. This handles both position-0
-            // single-chip and inline multi-@ pipeline tokens.
-            // Menu opens for every @ trigger (no guard — supports multi-agent pipeline).
+            // Match @ and / at the caret, including inside a longer draft.
             const textBeforeCursor = val.slice(0, cursorPos);
-            const atMatch = textBeforeCursor.match(/(?:^|\s)(@)([a-z0-9_-]*)$/);
+            const atMatch = textBeforeCursor.match(/(?:^|\s)(@)([a-z0-9_-]*)$/i);
             const slashMatch = textBeforeCursor.match(/(?:^|\s)(\/)([a-z0-9_-]*)$/);
 
-            if (atMatch) {
+            if (atMatch && preferences.sourcePolicy?.mode!=='selected' && mode==='normal' && !preferences.desktopGrant) {
               triggerSpanRef.current = { start: cursorPos - 1 - atMatch[2].length, kind: 'at' };
               setMentionQuery(atMatch[2]);
               setMentionMenuOpen(true);

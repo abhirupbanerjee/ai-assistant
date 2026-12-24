@@ -13,6 +13,7 @@ import {
   X,
   Users,
 } from 'lucide-react';
+import { agentDisplayName, specialists } from '@/lib/agent-registry/catalogue';
 import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
 import Modal from '@/components/ui/Modal';
@@ -106,7 +107,7 @@ function emptyForm(): AgentFormData {
 function formFromAgent(agent: AgentRecord): AgentFormData {
   return {
     id: agent.id,
-    name: agent.name,
+    name: agentDisplayName(agent),
     roleFamily: agent.roleFamily,
     categoryId: agent.categoryId,
     modelId: agent.modelId,
@@ -211,7 +212,7 @@ export default function AgentRegistryTab({ readOnly = false }: { readOnly?: bool
     const AGENT_ID_MAX_LENGTH = 57;
     if (!editing && (!AGENT_ID_PATTERN.test(form.id.trim()) || form.id.trim().length > AGENT_ID_MAX_LENGTH)) {
       setError(
-        `Agent ID must contain only letters, numbers, hyphens, and underscores (max ${AGENT_ID_MAX_LENGTH} chars). It is used to build the agent__<id> tool name.`
+        `Agent ID must contain only letters, numbers, hyphens, and underscores (max ${AGENT_ID_MAX_LENGTH} chars).`
       );
       return;
     }
@@ -219,7 +220,9 @@ export default function AgentRegistryTab({ readOnly = false }: { readOnly?: bool
     setError(null);
     try {
       const payload = {
-        name: form.name.trim(),
+        name: editing && agents.some((a) => a.id === form.id && agentDisplayName(a) === form.name.trim())
+          ? undefined
+          : form.name.trim(),
         roleFamily: form.roleFamily,
         categoryId: form.categoryId,
         modelId: form.modelId,
@@ -321,7 +324,7 @@ export default function AgentRegistryTab({ readOnly = false }: { readOnly?: bool
         <div>
           <h2 className="text-lg font-semibold flex items-center gap-2">
             <Users className="w-5 h-5" />
-            Agent Registry
+            Agent models and prompts
           </h2>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
             Manage registered agents, their role families, bound models, and capability tiers.
@@ -380,7 +383,7 @@ export default function AgentRegistryTab({ readOnly = false }: { readOnly?: bool
                 return (
                   <tr key={agent.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
                     <td className="px-4 py-3 text-sm">
-                      <div className="font-medium text-gray-900 dark:text-gray-100">{agent.name}</div>
+                      <div className="font-medium text-gray-900 dark:text-gray-100">{agentDisplayName(agent)}</div>
                       <div className="text-xs text-gray-500 dark:text-gray-400 font-mono">{agent.id}</div>
                     </td>
                     <td className="px-4 py-3 text-sm">
@@ -433,13 +436,13 @@ export default function AgentRegistryTab({ readOnly = false }: { readOnly?: bool
                           >
                             <Edit2 className="w-4 h-4" />
                           </button>
-                          <button
+                          {!Object.hasOwn(specialists, agent.id) && <button
                             onClick={() => setDeleteTarget(agent)}
                             title="Delete"
                             className="p-1.5 rounded hover:bg-red-50 dark:hover:bg-red-900/20 text-red-500"
                           >
                             <Trash2 className="w-4 h-4" />
-                          </button>
+                          </button>}
                         </div>
                       )}
                     </td>

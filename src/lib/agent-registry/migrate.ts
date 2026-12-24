@@ -1,0 +1,84 @@
+import { sql, type Kysely } from 'kysely';
+import type { DB } from '../db/db-types';
+import { specialists, presets } from './catalogue';
+
+export async function migrateSpecialists(db: Kysely<DB>) {
+  const apply = async (tx: Kysely<DB>) => {
+    await sql`SELECT pg_advisory_xact_lock(72824,18)`.execute(tx);
+    await sql`
+ CREATE TABLE IF NOT EXISTS agent_versions (
+  version bigserial PRIMARY KEY, agent_id text NOT NULL, snapshot jsonb NOT NULL, created_at timestamptz DEFAULT now());
+ CREATE INDEX IF NOT EXISTS agent_version_latest ON agent_versions(agent_id,version DESC);
+ CREATE TABLE IF NOT EXISTS agent_workspace_assignments (
+  agent_id text PRIMARY KEY REFERENCES agent(id) ON DELETE CASCADE, surfaces text[] NOT NULL,
+  description text NOT NULL, auto_fallback boolean NOT NULL DEFAULT true, max_tokens integer NOT NULL DEFAULT 64000 CHECK(max_tokens BETWEEN 1000 AND 500000),
+  revision int NOT NULL DEFAULT 1);
+ CREATE TABLE IF NOT EXISTS agent_assignment_versions(
+   agent_id text NOT NULL REFERENCES agent(id) ON DELETE CASCADE, revision int NOT NULL,
+   settings jsonb NOT NULL, created_at timestamptz DEFAULT now(), PRIMARY KEY(agent_id,revision));
+ CREATE TABLE IF NOT EXISTS agent_teams (
+  id text PRIMARY KEY,name text NOT NULL,version int NOT NULL DEFAULT 1,published boolean NOT NULL DEFAULT true,
+  pilot boolean NOT NULL DEFAULT false);
+ CREATE TABLE IF NOT EXISTS agent_team_versions (
+  team_id text REFERENCES agent_teams(id), version int NOT NULL, name text NOT NULL, members text[] NOT NULL,
+  surfaces text[] NOT NULL, author integer, created_at timestamptz DEFAULT now(), PRIMARY KEY(team_id,version),
+  CHECK(cardinality(members) BETWEEN 2 AND 4));
+ CREATE TABLE IF NOT EXISTS agent_routing_rules (key text PRIMARY KEY, keywords text NOT NULL);
+ CREATE TABLE IF NOT EXISTS agent_runs (
+  id uuid PRIMARY KEY, user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE, organization_id integer,
+  thread_id text REFERENCES threads(id) ON DELETE CASCADE, surface text NOT NULL, request_id uuid NOT NULL,
+  selection jsonb NOT NULL, name text NOT NULL, status text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz, message_id text, UNIQUE(user_id,request_id));
+ CREATE INDEX IF NOT EXISTS agent_history ON agent_runs(organization_id,created_at DESC);
+ CREATE INDEX IF NOT EXISTS agent_thread_history ON agent_runs(thread_id,created_at DESC);
+ CREATE TABLE IF NOT EXISTS agent_run_steps (
+  run_id uuid REFERENCES agent_runs(id) ON DELETE CASCADE, step int NOT NULL, agent_id text NOT NULL, version text NOT NULL,
+  model text NOT NULL,primary_model text,fallback_reason text,status text NOT NULL,started_at timestamptz DEFAULT now(),finished_at timestamptz,
+  tokens integer, PRIMARY KEY(run_id,step));
+ CREATE TABLE IF NOT EXISTS agent_evaluations (
+  run_id uuid PRIMARY KEY REFERENCES agent_runs ON DELETE CASCADE,
+  scenario text NOT NULL, direct_model text, direct_ms integer, direct_tokens integer,
+  verdict text CHECK(verdict IN ('direct','assisted','tie','reject')));
+ CREATE TABLE IF NOT EXISTS agent_champ_analysis (
+  run_id uuid PRIMARY KEY REFERENCES champ_reports(run_id) ON DELETE CASCADE, state text NOT NULL,
+  result text, started_at timestamptz);
+ CREATE OR REPLACE FUNCTION record_agent_change() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ IF TG_OP='INSERT' OR (to_jsonb(NEW)-'updated_at') IS DISTINCT FROM (to_jsonb(OLD)-'updated_at') THEN
+ INSERT INTO agent_versions(agent_id,snapshot) VALUES (NEW.id,to_jsonb(NEW));
+ END IF;
+ RETURN NEW;
+ END $$;
+ DROP TRIGGER IF EXISTS registry_revision ON agent;
+ CREATE TRIGGER registry_revision AFTER INSERT OR UPDATE ON agent FOR EACH ROW EXECUTE FUNCTION record_agent_change();
+ INSERT INTO agent_versions(agent_id,snapshot) SELECT a.id,to_jsonb(a) FROM agent a
+ WHERE NOT EXISTS(SELECT FROM agent_versions v WHERE v.agent_id=a.id);
+ `.execute(tx);
+    for (const [id, p] of Object.entries(specialists)) {
+      await sql`INSERT INTO agent(id,name,role_family,system_prompt,tool_allowlist,config,enabled)
+     VALUES(${id},${p.name},${p.role},${p.description},'[]','{}',true) ON CONFLICT DO NOTHING`.execute(tx);
+      await sql`INSERT INTO agent_workspace_assignments(agent_id,surfaces,description)
+   VALUES(${id},${p.workspaces}::text[],${p.description}) ON CONFLICT DO NOTHING`.execute(tx);
+      await sql`INSERT INTO agent_routing_rules VALUES(${'agent:' + id},${p.keywords}) ON CONFLICT DO NOTHING`.execute(
+        tx,
+      );
+    }
+    await sql`INSERT INTO agent_assignment_versions(agent_id,revision,settings)
+     SELECT w.agent_id,w.revision,to_jsonb(w)||jsonb_build_object('keywords',r.keywords)
+     FROM agent_workspace_assignments w LEFT JOIN agent_routing_rules r ON r.key='agent:'||w.agent_id ON CONFLICT DO NOTHING`.execute(
+      tx,
+    );
+    for (const t of presets) {
+      const created = await sql`INSERT INTO agent_teams(id,name,pilot) VALUES(${t.id},${t.name},${t.pilot})
+   ON CONFLICT DO NOTHING RETURNING id`.execute(tx);
+      if (!created.rows.length) continue;
+      await sql`INSERT INTO agent_team_versions(team_id,version,name,members,surfaces)
+    VALUES(${t.id},1,${t.name},${t.members}::text[],${t.surfaces}::text[])`.execute(tx);
+      await sql`INSERT INTO agent_routing_rules VALUES(${'team:' + t.id},${t.keywords}) ON CONFLICT DO NOTHING`.execute(
+        tx,
+      );
+    }
+  };
+  if (db.isTransaction) await apply(db);
+  else await db.transaction().execute(apply);
+}

@@ -129,6 +129,7 @@ function toMessage(parsed: ParsedMessage): Message {
     generatedDiagrams: parsed.generatedDiagrams || undefined,
     generatedPodcasts: parsed.generatedPodcasts || undefined,
     metadata: parsed.metadata || undefined,
+    agentResponses: parsed.metadata?.specialistCards,
     timestamp: parsed.createdAt,
   };
 }

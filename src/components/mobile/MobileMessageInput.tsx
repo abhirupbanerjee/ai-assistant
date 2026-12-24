@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { ArrowUp, Mic, Paperclip, Settings, AlertCircle, Loader2, X } from 'lucide-react';
 import SlashCommandMenu from '@/components/chat/SlashCommandMenu';
+import {useSpecialists,CommandChips,commandKeys} from '@/components/chat/SpecialistPicker';
 import AgentMentionMenu from '@/components/chat/AgentMentionMenu';
 import VoiceInput from '@/components/chat/VoiceInput';
 import FileUpload from '@/components/chat/FileUpload';
@@ -80,12 +81,12 @@ export default function MobileMessageInput({
   const [slashMenuOpen, setSlashMenuOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState('');
   const MAX_SLASH_COMMANDS = 3;
-  const [activeSlashCommands, setActiveSlashCommands] = useState<string[]>([]);
   const [mentionMenuOpen, setMentionMenuOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
   // Phase 5: pipeline orchestration — token cache
-  const [knownAgentIds, setKnownAgentIds] = useState<Set<string>>(new Set());
+  const specialists=useSpecialists(message,threadId,preferences.activeCategoryId,mode!=='normal'||!!preferences.desktopGrant||preferences.sourcePolicy?.mode==='selected',setMessage);
   const [knownCommandKeys, setKnownCommandKeys] = useState<Set<string>>(new Set());
+  const activeSlashCommands=commandKeys(message,knownCommandKeys,MAX_SLASH_COMMANDS);
   const triggerSpanRef = useRef<TriggerSpan | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const prefsMenuRef = useRef<HTMLDivElement>(null);
@@ -100,15 +101,8 @@ export default function MobileMessageInput({
     mobileMenu?.setInputExpanded(isExpanded);
   }, [isExpanded, mobileMenu]);
 
-  // Phase 5: pre-fetch known agents and slash commands for pipeline validation
+  // Resolve typed commands against the enabled command list.
   useEffect(() => {
-    fetch('/api/chat/agents')
-      .then((r) => r.json())
-      // Lowercase ids to match parsePipelinePrompt's lowercased @token lookup.
-      .then((d) =>
-        setKnownAgentIds(new Set((d.agents as Array<{ id: string }>).map((a) => a.id.toLowerCase())))
-      )
-      .catch(() => {});
     fetch('/api/chat/slash-commands')
       .then((r) => r.json())
       .then((d) =>
@@ -153,21 +147,15 @@ export default function MobileMessageInput({
     if (!finalMessage && activeSlashCommands.length === 0) return;
     if (isSubmitDisabled) return;
 
-    // Phase 5: pipeline detection — tokens are inline in the textarea text.
-    const { finalMessage: outMessage, toolHints, agentMention, pipeline, pipelineMode } =
-      buildSubmitPayload({
-        message,
-        activeAgentMentions: [],
-        activeSlashCommands,
-        knownAgentIds,
-        knownCommandKeys,
-        pipelineModeState: 'strict',
-        maxSlashCommands: MAX_SLASH_COMMANDS,
-      });
-
-    onSend(outMessage, mode, { ...preferences, toolHints, agentMention, pipeline, pipelineMode });
+    if(specialists.problem)return;
+    const {finalMessage:output,toolHints}=buildSubmitPayload({
+      message,activeAgentMentions:[],activeSlashCommands:[],knownAgentIds:new Set(),knownCommandKeys,
+      pipelineModeState:'strict',maxSlashCommands:MAX_SLASH_COMMANDS,
+    });
+    const specialist=specialists.selection;
+    specialists.clear();
+    onSend(output||message.trim(), mode, { ...preferences, toolHints, specialist });
     setMessage('');
-    setActiveSlashCommands([]);
     setMode('normal');
     setIsExpanded(false);
     setShowPrefsMenu(false);
@@ -373,28 +361,20 @@ export default function MobileMessageInput({
           </div>
         )}
 
+        {specialists.expanded&&specialists.picker}
+      <CommandChips commands={activeSlashCommands} message={message} edit={setMessage}/>
         {/* Agent mention menu */}
-        {mentionMenuOpen && (
-          <AgentMentionMenu
+        {mentionMenuOpen && preferences.sourcePolicy?.mode!=='selected' && mode==='normal' && !preferences.desktopGrant && (
+          <AgentMentionMenu {...specialists.menu}
             query={mentionQuery}
-            activeCategoryId={preferences.activeCategoryId}
-            onSelect={(agentId) => {
+            onSelect={(option) => {
               const span = triggerSpanRef.current;
-              const end = textareaRef.current?.selectionStart ?? message.length;
-              const replacement = `@${agentId} `;
-              if (span) {
-                const newCursorPos = span.start + replacement.length;
-                setMessage((prev) =>
-                  replaceTriggerToken(prev, span.start, end, replacement)
-                );
-                setTimeout(() => {
-                  textareaRef.current?.setSelectionRange(newCursorPos, newCursorPos);
-                }, 0);
-              } else {
-                setMessage((prev) =>
-                  prev.replace(/(?:^|\s)@\S+/, ` ${replacement}`.trimStart())
-                );
-              }
+              if (!span || span.kind!=='at') return;
+              // A selection lives in the chip. Keep the prompt and any /commands intact.
+              const end = span.start + 1 + mentionQuery.length;
+              specialists.pick(option);
+              setMessage(prev => replaceTriggerToken(prev, span.start, end, ''));
+              requestAnimationFrame(() => textareaRef.current?.setSelectionRange(span.start, span.start));
               setMentionMenuOpen(false);
               setMentionQuery('');
               triggerSpanRef.current = null;
@@ -430,7 +410,7 @@ export default function MobileMessageInput({
                     prev.replace(/(?:^|\s)\/\S+/, ` ${replacement}`.trimStart())
                   );
                 }
-                setActiveSlashCommands(prev => [...prev, commandKey]);
+                setKnownCommandKeys(prev=>new Set([...prev,commandKey.toLowerCase()]));
               }
               setSlashMenuOpen(false);
               setSlashQuery('');
@@ -457,10 +437,10 @@ export default function MobileMessageInput({
             // Phase 5: cursor-anchored trigger detection
             // Menu opens for every @ trigger (no guard — supports multi-agent pipeline).
             const textBeforeCursor = val.slice(0, cursorPos);
-            const atMatch = textBeforeCursor.match(/(?:^|\s)(@)([a-z0-9_-]*)$/);
+            const atMatch = textBeforeCursor.match(/(?:^|\s)(@)([a-z0-9_-]*)$/i);
             const slashMatch = textBeforeCursor.match(/(?:^|\s)(\/)([a-z0-9_-]*)$/);
 
-            if (atMatch) {
+            if (atMatch && preferences.sourcePolicy?.mode!=='selected' && mode==='normal' && !preferences.desktopGrant) {
               triggerSpanRef.current = { start: cursorPos - 1 - atMatch[2].length, kind: 'at' };
               setMentionQuery(atMatch[2]);
               setMentionMenuOpen(true);
@@ -506,6 +486,7 @@ export default function MobileMessageInput({
             />
           </div>
 
+          {specialists.trigger}
           {/* Center: Prefs menu */}
           <div className="relative" ref={prefsMenuRef}>
             <button

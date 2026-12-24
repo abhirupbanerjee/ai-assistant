@@ -39,6 +39,8 @@ import type { ModelRequirements } from './tools';
 // ============ Types ============
 
 export interface AutoSelectionInput {
+  /** Intersect the Auto pool with models authorized for this specialist. */
+  allowedModelIds?: readonly string[];
   /** The user's message text */
   userMessage: string;
   /** Category IDs for tool routing scope */
@@ -164,7 +166,7 @@ export async function selectBestModelDetailed(input: AutoSelectionInput): Promis
   let candidates = await filterAvailableCredentials(await getChatModels());
 
   // Filter deprecated models — still in DB but shouldn't win Auto selection
-  candidates = candidates.filter(m => !DEPRECATED_MODELS.has(m.id));
+  candidates = candidates.filter(m => !DEPRECATED_MODELS.has(m.id) && (!input.allowedModelIds || input.allowedModelIds.includes(m.id)));
 
   if (candidates.length === 0) {
     throw new Error('No models available for Auto selection. Enable at least one model on an active route.');

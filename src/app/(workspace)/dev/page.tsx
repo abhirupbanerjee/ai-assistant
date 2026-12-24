@@ -1,4 +1,5 @@
 'use client';
+import SpecialistPanel from '@/components/chat/SpecialistPanel';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, Clipboard, Download, FileCode2, FolderGit2, GitPullRequest, Globe, LockKeyhole, RefreshCw, Search } from 'lucide-react';
@@ -126,6 +127,8 @@ function ProjectReview({audits,websites,dirty,scope,target,project,open,reset,sa
       {detail?<div className="min-w-0 space-y-3">
         {sandbox && <SandboxCheck destination={sandbox} key={detail.path} query={query} detail={detail}/>}
         {changes && <Changes version={websites && "site" in target?project.version:undefined} dirty={dirty} key={project.head+detail.path} destination={sandbox} git={git} query={query} detail={detail} name={project.name} target={project.title}/>}
+        <SpecialistPanel key={JSON.stringify(query)+detail.path} surface="dev" target={{...query,path:detail.path,version:project.version}}
+         onUse={text=>{prepare(prev=>[prev,detail.path+' @ '+project.head,text].filter(Boolean).join('\n\n'));confirm(false);view('Change plan');}}/>
         <Source detail={detail}/>
       </div>:<section className={panel+' space-y-3 p-6'}>
         <FileCode2 size={28} className="text-indigo-700"/><h2 className="text-lg font-semibold">{busy?'Reading source…':'Choose a file to inspect'}</h2>

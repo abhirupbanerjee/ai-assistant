@@ -2,7 +2,10 @@
 
 import { useEffect, useLayoutEffect, useCallback, useRef, useState } from 'react';
 
+import {asSelection,type Selection} from '@/lib/agent-registry/catalogue';
 interface UseDraftPersistenceOptions {
+  specialist?:Selection;
+  restoreSpecialist?:(value?:Selection)=>void;
   debounceMs?: number;
   scope: string;
   creating: React.MutableRefObject<boolean>;
@@ -32,7 +35,8 @@ export function useDraftPersistence(
   options: UseDraftPersistenceOptions
 ) {
   const { debounceMs = 300 } = options;
-  const { scope, creating } = options;
+  const { scope, creating,restoreSpecialist } = options;
+  const specialist=options.specialist?JSON.stringify(options.specialist):'';
   const key = 'policybot:draft:' + scope + ':' + (threadId || 'new');
   const [restoredEvent, setRestoredEvent] = useState<RestoredEvent | null>(null);
   const [draftSaveError, setDraftSaveError] = useState<DraftSaveError | null>(null);
@@ -53,16 +57,20 @@ export function useDraftPersistence(
       if (old && creating.current && threadId) {
         creating.current = false;
         localStorage.removeItem(old);
+        localStorage.removeItem(old+':specialist');
         return;
       }
       const saved = localStorage.getItem(key) || '';
       setMessage(saved);
+      const choice=saved&&localStorage.getItem(key+':specialist');
+      try{restoreSpecialist?.(choice?asSelection(JSON.parse(choice)):undefined);}
+      catch{restoreSpecialist?.(undefined);}
       if (saved) setRestoredEvent({ thread: threadId, previousValue: '' });
     } catch {
       setMessage('');
       setDraftSaveError({ type: 'unknown', message: 'Draft storage unavailable' });
     }
-  }, [key, threadId, creating, setMessage]);
+  }, [key, threadId, creating, setMessage,restoreSpecialist]);
 
   useEffect(() => {
     if (restoredKey !== key) return;
@@ -70,7 +78,11 @@ export function useDraftPersistence(
       if (pending.current !== save) return;
       pending.current = undefined;
       try {
-        if (message.trim()) localStorage.setItem(key, message);
+        localStorage.removeItem(key+':specialist');
+        if (message.trim()) {
+          localStorage.setItem(key, message);
+          if(specialist)localStorage.setItem(key+':specialist',specialist);
+        }
         else localStorage.removeItem(key);
         setDraftSaveError(null);
       } catch (error) {
@@ -81,7 +93,7 @@ export function useDraftPersistence(
     pending.current = save;
     const timer = setTimeout(save, debounceMs);
     return () => clearTimeout(timer);
-  }, [message, key, debounceMs, restoredKey]);
+  }, [message, key, debounceMs, restoredKey,specialist]);
 
   useEffect(() => {
     const flush = () => pending.current?.();
@@ -94,7 +106,7 @@ export function useDraftPersistence(
 
   const clearDraft = useCallback(() => {
     pending.current = undefined;
-    try { localStorage.removeItem(key); } catch { /* Storage is unavailable. */ }
+    try { localStorage.removeItem(key); localStorage.removeItem(key+':specialist'); } catch { /* Storage is unavailable. */ }
   }, [key]);
 
   // Dismiss the restored event (called after Toast is shown)

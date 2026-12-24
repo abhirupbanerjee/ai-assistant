@@ -9,7 +9,7 @@ const field = 'min-w-0 max-w-full rounded border border-gray-300 bg-white px-2 p
 const sizes = { Desktop: [1280, 900], Tablet: [768,1024], Mobile: [390, 844] } as const;
 type Device = keyof typeof sizes;
 
-async function request(project: SiteProject, data: Record<string, unknown>, signal?: AbortSignal) {
+async function request(project: Pick<SiteProject,'id'|'version'>, data: Record<string, unknown>, signal?: AbortSignal) {
   const res = await fetch('/api/user/sites', { method: 'POST', signal, cache: 'no-store',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: project.id, version: project.version, ...data }) });
   const result = await res.json();
@@ -54,8 +54,8 @@ export function Frame({ snapshot, device, onSelect, title }: { snapshot: LayoutS
   </div></>;
 }
 
-function Layout({ project, revision, path, device, onSelect, onPages }: {
-  project: SiteProject; revision: string; path: string; device: Device;
+export function Layout({ project, revision, path, device, onSelect, onPages }: {
+  project: Pick<SiteProject,'id'|'version'>; revision: string; path: string; device: Device;
   onSelect?: (region: string) => void; onPages?: (pages: string[]) => void;
 }) {
   const [snapshot, setSnapshot] = useState<LayoutSnapshot>();

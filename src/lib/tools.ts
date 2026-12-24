@@ -38,7 +38,7 @@ import { handoffToCategoryTool } from './tools/handoff-category';
 import { isToolEnabled as isToolEnabledDb, migrateTavilySettingsIfNeeded, ensureToolConfigsExist, getDescriptionOverride, getToolConfig } from './db/compat/tool-config';
 import { getCategoryToolConfigs } from './db/compat/category-tool-config';
 import { toolsLogger as logger } from './logger';
-import { isAgentTool, executeAgentTool, getAgentToolDefinitions } from './agent-registry/agent-tools';
+import { isAgentTool } from './agent-registry/agent-tools';
 import { isMcpEnabled } from './mcp/config';
 import { isMcpTool, executeMcpTool, getMcpToolDefinitions, refreshMcpTools } from './mcp/mcp-tools';
 
@@ -500,28 +500,7 @@ export async function getToolDefinitions(
     tools.push(...functionDefinitions);
   }
 
-  // Add agent-as-tool definitions (Phase 2.1). When categoryIds are provided,
-  // scope agents to the first category (matching the swarm pool rule: global
-  // templates + category-scoped agents). When omitted, expose all enabled
-  // agents. These dispatch through executeTool via the isAgentTool branch.
-  const agentCategoryId = categoryIds && categoryIds.length > 0 ? categoryIds[0] : undefined;
-  const agentToolDefinitions = await getAgentToolDefinitions(agentCategoryId);
-  // Category-level filter for agent-as-tool definitions
-  if (disabledCategoryTools) {
-    const filteredAgentDefs = agentToolDefinitions.filter(
-      def => {
-        if (!def.function?.name) {
-          logger.debug('Agent tool definition missing function.name, bypassing category filter');
-          return true;
-        }
-        return !disabledCategoryTools.has(def.function.name);
-      }
-    );
-    tools.push(...filteredAgentDefs);
-  } else {
-    tools.push(...agentToolDefinitions);
-  }
-
+  // Specialist consent is resolved by the registry coordinator, never by model tool choice.
   // Add MCP tool definitions when MCP is enabled
   if (isMcpEnabled()) {
     try {
@@ -666,21 +645,8 @@ export async function executeTool(
   if ((name === 'browser_task_start' || name === 'browser_task_continue') && !access.browser) {
     return JSON.stringify({success:false, errorCode:'BROWSER_DISABLED', error:'Interactive browsing is unavailable for this request.'});
   }
-  // Agent-as-tool dispatch (Phase 2.1): names prefixed with `agent__` route
-  // to the registry agent invoker, not the static tool registry. This must
-  // run before the AVAILABLE_TOOLS lookup so agent tool calls never fall
-  // through to the "Unknown tool" branch.
-  if (isAgentTool(name)) {
-    try {
-      return await executeAgentTool(name, args, undefined, threadId);
-    } catch (error) {
-      logger.error(`Agent tool execution error [${name}]`, error);
-      return JSON.stringify({
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
-        errorCode: 'EXECUTION_ERROR',
-      });
-    }
+  if (isAgentTool(name) || (browser.specialist && !browser.specialist.tools.includes(name))) {
+    return JSON.stringify({success:false,error:'This tool requires an authorized selection.'});
   }
 
   // MCP tool dispatch: names prefixed with `mcp_` route to the MCP client.

@@ -42,6 +42,7 @@ function stripThinkTags(content: string): string {
 // ============ Types ============
 
 export interface InternalCompletionOptions {
+  evaluation?:{user:number;runId:string};
   messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
   model?: string;
   temperature?: number;
@@ -67,7 +68,9 @@ function emitUsage(
 ): void {
   if (!usage) return;
   const counts = providerUsage(usage);
-  if (isClaudeModel(model) || isOpenAIModel(model)) {
+  if(opts.evaluation) {
+    recordTokenUsage({category:'chat',model,usage,credentialId,userId:opts.evaluation.user,metadata:{evaluationControl:opts.evaluation.runId}});
+  } else if (isClaudeModel(model) || isOpenAIModel(model)) {
     recordTokenUsage({ category: 'autonomous', model, usage, credentialId, metadata: { stage: 'internal' } });
   }
   if (counts.total) opts.onUsage?.({

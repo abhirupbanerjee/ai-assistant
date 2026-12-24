@@ -339,6 +339,10 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         onUserMessageSaved?.(event.messageId);
         break;
 
+      case 'specialist':
+        setState(prev=>({...prev,processingDetails:{...prev.processingDetails,
+          statusMessage:(event.step ? event.step+'/'+event.total+' · ' : '') + event.name+' · '+event.state.replaceAll('_',' ')}}));
+        break;
       case 'status':
         setState(prev => ({
           ...prev,
@@ -1098,6 +1102,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
           effortMode: preferences?.effortMode,
           thinkingEnabled: preferences?.thinkingEnabled,
           toolHints: preferences?.toolHints,
+          specialist: preferences?.specialist,
           agentMention: preferences?.agentMention,
           pipeline: preferences?.pipeline,
           pipelineMode: preferences?.pipelineMode,

@@ -1,100 +1,58 @@
-# Agent Templates
+# Agent templates
 
-## Overview
-
-Agent templates are pre-seeded, category-agnostic agents in the Agent Registry that provide domain-specialized execution and review capabilities. They are exposed as OpenAI function tools via the `agent__<id>` naming convention, allowing the LLM to delegate tasks to specialized sub-agents.
+The [Agent Registry](agent-registry.md) starts with 18 agents. Thirteen retain their existing IDs and five add expertise in fact checking, business analysis, architecture, monitoring and testing. A specialist is an agent with a specific area of expertise.
 
 ## Template catalog
 
-These are seed and migration values. Check the persisted configuration, category and enabled tools before relying on a template. The [Sites migration](../../src/lib/db/site-hosting-migration.ts) adds `site_project` to the site executor. Hosting still requires separate setup and owner approval.
+These defaults come from the [catalogue](../../src/lib/agent-registry/catalogue.ts) and the [registry migration](../../src/lib/agent-registry/migrate.ts). Check **Admin → Agents → Agent Registry → Agents** for current assignments. Existing custom names, model bindings, prompts and tool settings can differ.
 
-| ID | Name | Role | Tools | Model |
-|---|---|---|---|---|
-| `tpl-planner` | Planner (template) | planner | — | default |
-| `tpl-executor` | Executor (template) | executor | html_gen, image_gen, chart_gen, diagram_gen, doc_gen, pptx_gen, site_gen | default |
-| `tpl-critic` | Critic (template) | critic | — | default |
-| `tpl-researcher` | Researcher (template) | researcher | web_search, web_extract, kb_summary, kb_search, kb_read, website_analysis, load_testing | default |
-| `tpl-presenter` | Presenter (template) | presenter | diagram_gen | default |
-| `tpl-code-executor` | Code Executor (template) | executor | code_analysis, diagram_gen | default |
-| `tpl-code-critic` | Code Critic (template) | critic | — | default |
-| `tpl-doc-executor` | Document Executor (template) | executor | doc_gen, chart_gen | default |
-| `tpl-doc-critic` | Document Critic (template) | critic | — | default |
-| `tpl-data-executor` | Data Analyst Executor (template) | executor | xlsx_gen, aggregate_data, chart_gen | default |
-| `tpl-pptx-executor` | Presentation Executor (template) | executor | pptx_gen, image_gen, chart_gen | default |
-| `tpl-site-executor` | Web Builder Executor (template) | executor | site_gen, html_gen, website_analysis, image_gen, site_project | default |
-| `tpl-html-executor` | HTML Executor (template) | executor | html_gen, diagram_gen, chart_gen | default |
+| ID | Agent | Role | Default workspaces | Seed tool allowlist |
+| --- | --- | --- | --- | --- |
+| `tpl-planner` | Lead Orchestrator | planner | Chat, Dev, Sites | — |
+| `tpl-executor` | General Executor | executor | Chat | html_gen, image_gen, chart_gen, diagram_gen, doc_gen, pptx_gen, site_gen |
+| `tpl-critic` | Independent Quality Reviewer | critic | Chat, Champ, Dev, Sites | — |
+| `tpl-researcher` | Research Analyst | researcher | Chat, Champ | web_search, web_extract, kb_summary, kb_search, kb_read, website_analysis, load_testing |
+| `tpl-presenter` | Executive Communications Specialist | presenter | Chat, Champ | diagram_gen |
+| `tpl-code-executor` | Software Engineer | executor | Chat, Dev | code_analysis, diagram_gen |
+| `tpl-code-critic` | Code Reviewer | critic | Chat, Dev, Sites | — |
+| `tpl-doc-executor` | Document Specialist | executor | Chat | doc_gen, chart_gen |
+| `tpl-doc-critic` | Editorial Reviewer | critic | Chat, Champ | — |
+| `tpl-data-executor` | Data & Insights Analyst | executor | Chat, Champ | xlsx_gen, aggregate_data, chart_gen |
+| `tpl-pptx-executor` | Presentation Specialist | executor | Chat | pptx_gen, image_gen, chart_gen |
+| `tpl-site-executor` | Website Developer | executor | Chat, Sites | site_gen, html_gen, website_analysis, image_gen, site_project |
+| `tpl-html-executor` | Interactive Report Designer | executor | Chat, Sites | html_gen, diagram_gen, chart_gen |
+| `tpl-fact-checker` | Fact Checker | critic | Chat, Champ, Sites | — |
+| `tpl-business-analyst` | Business Analyst | planner | Chat, Champ, Dev, Sites | — |
+| `tpl-solution-architect` | Solution Architect | planner | Chat, Dev, Sites | — |
+| `tpl-monitoring-analyst` | Monitoring Analyst | researcher | Champ, Chat | — |
+| `tpl-qa-engineer` | QA & Test Engineer | critic | Dev, Sites, Champ | — |
 
-## Best Practices
+## Teams
 
-### 1. Allowlist = Intersection, Not Denylist
+Each team reuses agents in a defined order. All members must be eligible for the workspace and request. Review publication status and the current order under **Teams**.
 
-An empty `toolAllowlist` (`[]`) means the agent has **zero tools**. List only the tools the agent should autonomously invoke. The invoker enforces this as an intersection: every `AVAILABLE_TOOLS` key not in the allowlist is excluded. See [`invoker.ts`](../../src/lib/agent-registry/invoker.ts).
+| Team | Default workspaces | Steps |
+| --- | --- | --- |
+| Deep Research | Chat | Research Analyst → Fact Checker → Executive Communications Specialist |
+| Consulting | Chat | Business Analyst → Research Analyst → Independent Quality Reviewer |
+| Proposal Development | Chat | Business Analyst → Research Analyst → Solution Architect → Fact Checker |
+| Executive Presentation | Chat | Research Analyst → Data & Insights Analyst → Fact Checker → Presentation Specialist |
+| Competitive Intelligence | Champ, Chat | Monitoring Analyst → Research Analyst → Data & Insights Analyst |
+| Software Development | Dev | Solution Architect → Software Engineer → Code Reviewer → QA & Test Engineer |
+| Website Studio | Sites | Business Analyst → Solution Architect → Website Developer → QA & Test Engineer |
+| Tender Evaluation | Champ, Chat | Monitoring Analyst → Business Analyst → Fact Checker → Independent Quality Reviewer |
 
-### 2. Prefer Focused Executors (2–4 Tools)
-
-More tools dilute LLM selection accuracy. Each executor should target a specific deliverable type:
-- **Code Executor:** `code_analysis` + `diagram_gen`
-- **Document Executor:** `doc_gen` + `chart_gen`
-- **Data Executor:** `xlsx_gen` + `aggregate_data` + `chart_gen`
-
-### 3. Pair Heavy Tools With a Bound Model
-
-Tools marked `subagentSafe: false` (heavy artifact generators like `doc_gen`, `pptx_gen`, `site_gen`, `html_gen`, `xlsx_gen`, `image_gen`, `podcast_gen`) need a capable model. When adding these tools to an agent's allowlist:
-
-- Bind a specific `model_id` that satisfies the tool's `modelRequirements` (large context window, instruction following, code quality).
-- The admin UI shows warnings when heavy tools are selected without a bound model.
-- Tools with `subagentSafe: null` (youtube, share_thread, send_email, compliance_checker) have no safety opinion — treat as neutral.
-
-### 4. System Prompts: Name the Deliverable, Tools, and Quality Gate
-
-The auto-generated tool description from [`buildToolDefinition()`](../../src/lib/agent-registry/agent-tools.ts) handles LLM discovery. The system prompt handles execution quality. Each prompt should:
-
-1. **Name the role and deliverable type** (e.g., "You are a Code Executor. You produce a code-quality analysis artifact.")
-2. **List tool usage** (e.g., "Use code_analysis for SonarCloud metrics, diagram_gen for architecture visuals.")
-3. **Set a quality gate** (e.g., "Confidence < 0.7 if metrics are stale.")
-4. **Reference the output contract** — the JSON envelope enforced by [`invoker.ts`](../../src/lib/agent-registry/invoker.ts).
-
-### 5. Every Executor Gets a Paired Critic
-
-Critics are domain-specific, not generic:
-- **Code Critic** reviews security hotspots, false-positive severity, architecture context.
-- **Document Critic** reviews structural completeness, unsupported claims, chart-text alignment.
-- **Generic Critic** (`tpl-critic`) serves as fallback for uncategorized executors.
-
-### 6. Global vs. Category-Scoped Templates
-
-- **Global templates** (`category_id = NULL`) are available in all categories.
-- **Category-scoped agents** (`category_id` set) only appear in their assigned category.
-- Both coexist via [`getAgentsForCategory()`](../../src/lib/db/compat/agents.ts), which returns category agents first, then global templates.
-
-### 7. MAX_AGENT_TOOLS Cap
-
-[`MAX_AGENT_TOOLS = 12`](../../src/lib/agent-registry/agent-tools.ts) caps how many agent-tools appear in a single request. The seed catalog exceeds this cap. Inspect which agents were selected for the current category and role families.
-
-### 8. Idempotent Seeds
-
-See [PostgreSQL startup migrations](../../src/lib/db/kysely.ts) for idempotent seed inserts and additive allowlist updates. Review existing customizations after an upgrade.
-
-### 9. Output JSON Envelope
-
-The invoker enforces a JSON contract envelope at [`invoker.ts`](../../src/lib/agent-registry/invoker.ts). System prompts should reference it ("Return an artifact, a confidence score (0-1), and a suggested_next action") but not redefine it.
-
-### 10. Verification
-
-- Run `npm run type-check`, `npm run lint` and `npx tsx --test src/lib/agent-registry/admin-validation.test.ts`.
-- Manual smoke tests: Admin → Settings → Agent Registry → verify templates load with correct allowlists; chat → verify `agent__tpl-*` tools appear.
+The separate **Research Verification** pilot pairs Research Analyst with Fact Checker for administrator testing.
 
 ## Tool permissions
 
-Consult the [registry](../../src/lib/tools.ts) for `subagentSafe` and model requirements. A template is a starting configuration. An allowed tool can still require approval, a credential or an enabled feature. Verify the actual invocation and denial paths with the intended account. See the [tool catalog](Tools.md#find-a-tool) for the current identifiers.
+The allowlist limits what an agent can use. An empty list gives it zero tools. The [registry execution path](../../src/lib/agent-registry/execute.ts) further limits Chat steps to permitted knowledge and web reads (`kb_search`, `kb_read`, `kb_summary`, `web_search` and `web_extract`). Champ, Dev, Sites and Test lab steps use supplied evidence without tools. The Chat coordinator handles final delivery. A [command](Tools.md) such as `/slide` requests a format and leaves the chosen agent or team in place.
 
-## Model Binding Guidance
+The [Sites migration](../../src/lib/db/site-hosting-migration.ts) adds `site_project` to the Website Developer allowlist. Hosting still requires separate setup and owner approval. The registry review itself cannot publish a site.
 
-When creating or editing an agent:
+## Configuration and verification
 
-1. **Heavy tools** (`subagentSafe: false`) — bind a specific model with sufficient context window and instruction-following capability.
-2. **32k context tools** (`code_analysis`) — bind a model with `max_input_tokens >= 32000`.
-3. **Code-quality tools** (`code_analysis`, `diagram_gen`, `xlsx_gen`, `html_gen`, `site_gen`) — bind a model with strong code generation capability.
-4. **Instruction-following tools** (`doc_gen`, `pptx_gen`) — bind a model that reliably follows complex formatting instructions.
-
-The admin UI and API both provide soft warnings when tool requirements may exceed the bound model's capabilities. These are guidance, not hard blocks.
+1. Open **Agents → Configure** to select the primary model, Auto fallback, workspaces and token allowance. Describe the expected deliverable, required evidence and how to handle missing information.
+2. Use **Model & prompt editor** for the base prompt, category, enabled state and tool permissions. Check model capabilities against [tool requirements](../../src/lib/tools.ts). The [directory](../../src/lib/agent-registry/directory.ts) also checks category, role and workspace eligibility.
+3. In **Teams**, choose two to four distinct agents. For example, combine evidence gathering, fact checking and a short executive summary. Review the total allowance and changes to any scheduled work before publishing.
+4. In **Commands**, check that the command and its underlying tool are enabled. Follow the [release checks](agent-registry.md#release-checks) to verify draft restoration, authorization, actual model selection, saved results and failure handling.

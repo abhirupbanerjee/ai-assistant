@@ -178,10 +178,10 @@ const overview: HelpTab = {
     },
     {
       id: 'platform-frameworks',
-      title: 'Chat, agents, tools, and skills',
-      summary: 'Four complementary frameworks turn a grounded answer into a complete workflow.',
+      title: 'Chat, agents, teams, commands and tools',
+      summary: 'Choose who handles the work and how you want the results delivered.',
       audiences: ['All roles'],
-      keywords: ['tools', 'skills', 'agents', 'artifacts', 'slash commands', 'mentions', 'framework'],
+      keywords: ['tools', 'skills', 'agents', 'teams', 'artifacts', 'slash commands', 'mentions', 'framework'],
       blocks: [
         {
           type: 'table',
@@ -190,14 +190,16 @@ const overview: HelpTab = {
             ['Chat and RAG', 'Answers with conversation context and permitted organizational documents', 'Ask a policy question and inspect cited sources'],
             ['Tools', 'Perform actions or create terminal outputs', 'Search the web, generate a chart, document, diagram, spreadsheet, presentation, image, or site'],
             ['Skills', 'Inject modular behavior when global, category, or keyword conditions match', 'Apply a compliance format or domain-specific methodology'],
-            ['Specialized agents', 'Route work to configured planner, researcher, executor, critic, or presenter roles', 'Type an at mention in Main Chat to choose an available agent'],
+            ['Agents', 'One agent handles a task within its area of expertise', 'Choose Research Analyst to compare sources'],
+            ['Teams', 'A published team runs two to four agents in order', 'Choose Deep Research to gather, check and summarize evidence'],
+            ['Commands', 'A slash command requests a tool or output format', 'Use /slide for an editable presentation'],
           ],
         },
         {
           type: 'callout',
           tone: 'tip',
           title: 'Fast ways to guide a request',
-          text: 'Type slash in Main Chat to suggest a tool or output format. Type at to select an available specialized agent. The exact menu depends on enabled tools, configured agents, the active category, and deployment settings.',
+          text: 'Type @ to choose an agent or team. Type / to add a command. You can combine them in one message. The menus reflect your current permissions and settings.',
         },
       ],
     },
@@ -393,18 +395,18 @@ const mainChat: HelpTab = {
     },
     {
       id: 'agent-mentions',
-      title: 'Use at mentions for specialized agents',
-      summary: 'Type at to choose a configured agent that can plan, research, execute, critique, or present work.',
+      title: 'Choose an agent or team with @',
+      summary: 'An agent performs one role. A specialist is an agent with specific expertise. A team combines agents in a published sequence.',
       audiences: ['All roles'],
-      keywords: ['@', 'at mention', 'agent mention', 'planner', 'researcher', 'executor', 'critic', 'presenter'],
+      keywords: ['@', 'at mention', 'agent mention', 'teams', 'specialists', 'Agent Registry', 'planner', 'researcher', 'executor', 'critic', 'presenter'],
       blocks: [
         {
           type: 'steps',
           items: [
-            { title: 'Type at', description: 'The agent menu opens and filters as you type an agent name or identifier.' },
-            { title: 'Choose an available agent', description: 'The menu reflects configured agents and may be narrowed by the active category.' },
-            { title: 'Describe a concrete outcome', description: 'Give the agent a goal, required inputs, constraints, and the expected deliverable.' },
-            { title: 'Review the result', description: 'Complex pipelines may show stages, request approval, or combine outputs before returning a final response.' },
+            { title: 'Open Agents & teams', description: 'Type @ and part of a name, then choose a result. Selecting the result adds a chip to the draft.' },
+            { title: 'Review the selection', description: 'Check the agent or team, step order, models and extra token allowance. Only available agents and published teams appear.' },
+            { title: 'Add a command if needed', description: 'Type / and choose a tool or format. Remove a command independently or use Clear selection to remove the agent or team.' },
+            { title: 'Send and review', description: 'Sending runs the selection once. Open Run history to check each step. A saved draft keeps the choice, and a new message starts without it.' },
           ],
         },
         {
@@ -420,8 +422,8 @@ const mainChat: HelpTab = {
         {
           type: 'code',
           language: 'text',
-          label: 'Example request',
-          code: '@researcher Compare the attached strategy with current regional digital-government practices and cite the strongest sources.',
+          label: 'Choose Executive Presentation from the @ menu, then enter this request',
+          code: '/slide Compare the attached strategies in five slides for the board. Cite each source and flag unsupported claims.',
         },
       ],
     },
@@ -439,7 +441,7 @@ const mainChat: HelpTab = {
             ['Category is missing', 'Confirm your subscription or ask the responsible Superuser or administrator for access'],
             ['Document is not used', 'Confirm processing is complete, the correct category is active, or the file is attached to this thread'],
             ['Slash command is unavailable', 'The command or underlying tool may be disabled by an administrator'],
-            ['No agents are listed', 'No matching agent may be enabled for the active category'],
+            ['An agent or team is missing', 'Check workspace and category access, source restrictions and model availability. Every team member must be eligible.'],
             ['Sources are weak or absent', 'Narrow the question, use the correct category, name the relevant file, or ask specifically for citations'],
             ['Image cannot be analyzed', 'Choose a vision-capable model or ask an administrator whether OCR or vision is enabled'],
           ],

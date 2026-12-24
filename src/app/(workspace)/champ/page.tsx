@@ -1,4 +1,5 @@
 'use client';
+import {SpecialistSelect} from '@/components/chat/SpecialistPanel';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarClock, FileText, Headphones, Plus, RefreshCw } from 'lucide-react';
@@ -19,7 +20,7 @@ const date=(value:string,zone?:string)=>new Date(value).toLocaleString(undefined
 const outputs:Record<string,string>={report:'Written brief',xlsx:'Spreadsheet',slides:'Slides',podcast:'Podcast'};
 type Item=MyDay['responsibilities'][number];
 type Activity=MyDay['activity'][number];
-type Form=ReturnType<typeof draft> & {render?:boolean;context:string;forget:boolean;threadId:string;ask:boolean;quietStart:string;quietEnd:string;flex:number;binding:string;
+type Form=ReturnType<typeof draft> & {specialist?:import('@/lib/agent-registry/catalogue').Selection;render?:boolean;context:string;forget:boolean;threadId:string;ask:boolean;quietStart:string;quietEnd:string;flex:number;binding:string;
   ceiling:string;requestId:string;id?:string;generation?:number};
 type Preview={plan:Definition;next:string|null};
 async function request<T>(body?:object,query=''):Promise<T> {
@@ -81,7 +82,7 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
     <div className="mb-4 flex items-center justify-between"><h2 className="text-xl font-semibold">{form.id?'Edit responsibility':'New responsibility'}</h2>
       <button className={button} disabled={busy} onClick={onClose}>Close</button></div>
     <fieldset disabled={busy} className="grid gap-4 font-medium sm:grid-cols-2">
-      <label>Conversation<select className={field} disabled={!!form.id} value={form.threadId} onChange={e=>change({threadId:e.target.value})}>
+      <label>Conversation<select className={field} disabled={!!form.id} value={form.threadId} onChange={e=>change({threadId:e.target.value,specialist:undefined})}>
         {!day.threads.some(t=>t.id===form.threadId) && <option value={form.threadId}>Original conversation</option>}
         {day.threads.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select></label>
       <button className={button+' self-end'} onClick={()=>void submit('draft')}>Use last chat request</button>
@@ -140,7 +141,8 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
         onChange={e=>change({flex:Number(e.target.value)})}/></label>}
       <label>Quiet from<input className={field} type="time" value={form.quietStart} onChange={e=>change({quietStart:e.target.value})}/></label>
       <label>Quiet until<input className={field} type="time" value={form.quietEnd} onChange={e=>change({quietEnd:e.target.value})}/></label>
-      <label>Estimated cost ceiling per run (cents)<input type="number" min={0} className={field} placeholder={String(cost)} value={form.ceiling}
+      <SpecialistSelect surface="champ" thread={form.threadId} selected={form.specialist} text={form.objective} onChange={specialist=>change({specialist})}/>
+      <label>Page check ceiling per run (cents)<input type="number" min={0} className={field} placeholder={String(cost)} value={form.ceiling}
         onChange={e=>change({ceiling:e.target.value})}/></label>
       <label className="self-center"><input type="checkbox" checked={form.ask} onChange={e=>change({ask:e.target.checked})}/> Ask before retrying a login or redirect</label>
       <p className="sm:col-span-2 text-slate-600">Use Test URL before scheduling. If a host is blocked, an administrator can compare the application allowlist with the browser worker policy. A successful read confirms reachability only. Metric data comes from the approved project snapshot.</p>
@@ -174,6 +176,8 @@ function Delivery({report}:{report:Report}) {
   return <article className={panel+' space-y-4'}>
     <h2 className="text-lg font-bold">{report.brief.objective}</h2>
     <p>{report.change} · {report.coverage} coverage · expires {date(report.expires)}</p>
+    {report.analysis&&<section className="rounded-lg bg-teal-50 p-3"><h3 className="font-semibold">Change analysis · {report.analysis.state}</h3>
+      <p className="whitespace-pre-wrap break-words">{report.analysis.result||'Reopen the report to check the result.'}</p></section>}
     {report.sources.map(({evidence:{metric:m}},i)=>m&&<div key={i} className="rounded-lg border bg-slate-50 p-3">
       <strong>Approved project metric · {m.alias} v{m.version}</strong>
       <p>Sector · {m.period} · {m.value} {m.unit}</p>

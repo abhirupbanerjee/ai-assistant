@@ -1,0 +1,44 @@
+# Agent Registry
+
+## Agents, teams and commands
+
+| Choice | What it does | Example |
+| --- | --- | --- |
+| Agent | Performs one role. A specialist is an agent with specific expertise. | Research Analyst compares sources. |
+| Team | Runs two to four agents in a published order. An agent can belong to several teams. | Deep Research runs Research Analyst, Fact Checker and Executive Communications Specialist. |
+| Command | Requests a tool or format, alone or alongside an agent or team. | `/slide` requests an editable presentation. |
+
+Open **Agents & teams** in a normal Chat composer or type `@` and part of a name. Choose a result to add a green **@ Agent** or **@ Team** chip. For a board presentation, select **Executive Presentation**, then type `/slide` and describe the audience and sources. Check the steps, models and maximum additional tokens before sending.
+
+**Clear selection** removes the agent or team. Removing an indigo command chip removes that command from the message. A suggestion alone starts no model call. The final response uses the original task, authorized evidence, recent conversation context and the agents’ findings.
+
+Multiple typed agent IDs require a published team with those members in that order. Old custom pipeline payloads are rejected. Selected-source conversations and desktop sharing cannot run agents or teams.
+
+A nonempty draft in the main Chat workspace remembers its selection and command text using the existing local draft scope. Reopening a saved draft requires the current selection to be valid. Clear or replace an outdated selection. Sending clears the selection. Later messages require a new choice. The separate legacy mobile component has inline controls and no additional browser storage.
+
+Expand **Agents & teams → Run history** to inspect results after reload. Saved answers retain the individual agent cards. Older conversations have no retroactive receipts. An answer linked to a run does not establish that every suggestion was accepted.
+
+## Admin setup
+
+1. Open **Admin → Agents → Overview**. Check your last ten owned chats in the active organization, ordered by the most recent user request. The summary excludes Champ analyses and test traffic. The larger usage table covers the latest 1,000 registry steps in 30 days across that organization.
+2. Select **Agents → Configure** to bind a primary model, change Auto fallback, edit instructions, set the per-step token allowance and choose workspaces. Use **Model & prompt editor** for the base prompt, category, enabled state and allowed tools. Existing agent IDs, bindings and custom prompts survive migration.
+3. Leave the primary unbound to inherit the Chat project default or the application default. If neither exists, Auto selects a model. The primary selector requires an active route and a matching legacy model row. A missing credential, route, capability or healthy primary can switch the step to Auto if permitted. A recoverable first-call failure can try one eligible alternative before any recorded output or tool execution. A refusal, access denial, cancellation or partial response stops the step. History shows the configured primary, actual model and fallback reason when applicable.
+4. Set **Teams** to draft or published and choose two to four distinct agents in order. Only administrators can publish. Eligibility depends on every step, workspace, role, category, model tier and the Swarm controls. Limited models may serve executor, researcher or presenter roles on a team. Publication does not bypass these checks. Agent Bots and automatic artifact reviews remain separate.
+5. **Commands** opens the same command settings as **Admin → Settings → Commands**. Enable the command and its underlying tool.
+6. After changing an assignment or team, refresh existing selections and review scheduled briefs. Old versions stop when their permissions or membership no longer match. Use **Usage** for status, measured latency, token counts, cache reads and writes, and recorded provider cost. Missing billing data is unknown. Prices may be partial and the coordinator is billed separately. Token estimates are admission checks, not a fixed invoice guarantee.
+
+The versioned migration adds five agents to the thirteen existing templates. They are Fact Checker, Business Analyst, Solution Architect, Monitoring Analyst and QA & Test Engineer. Eight teams cover research, consulting, proposals, presentations, competitive intelligence, software, websites and tenders. Research Verification is a separate two-step admin pilot.
+
+## Other workspaces
+
+- **Champ** lets the owner authorize analysis when previewing and saving a responsibility. Only complete, changed, nonduplicate results enqueue analysis. The app worker checks the schedule, permission, version and report expiry. It uses current findings and a prior authorized report while available. Daily reports may have no prior evidence left within the 24-hour window. Results expire with the report. Analysis has its own token allowance and charges in addition to page checks. It cannot change the schedule, alerts or approvals.
+- **Dev** uses the selected revision and file. Only standard messages, sides, line numbers and counts reach the model. Code, paths, export names and the draft objective stay local. A reviewer chooses which findings to add to the change plan. No branch, pull request or review decision is written.
+- **Sites** uses the owned draft version and revision, brief, plan, design, requested feedback, changed filenames and recorded preview status. A selected finding opens an editable Chat draft and the private index layout in the artifact panel. The layout is a static snapshot. Interactive checks, approval and publishing stay in Sites.
+
+## Release checks
+
+Compose enables the master switch `AGENT_REGISTRY_ENABLED` and the `_TEAMS`, `_CHAT`, `_DEV` and `_SITES` suffixes by default. Each suffix follows `AGENT_REGISTRY`. Suggestions and scheduled analysis are independently opt-in through `AGENT_REGISTRY_SUGGESTIONS=true` and `AGENT_REGISTRY_CHAMP=true`. To stop routing set the relevant switch to false and recreate the app. Disabling routing preserves receipts. Roll back the app and worker together if reverting the release. Leave the additive tables intact.
+
+Use a disposable local PostgreSQL instance with the usual test user and socket. Run `node -r tsx/cjs scripts/test-agent-registry.cjs` with `TASK_TEST_SOCKET` set to its directory. Run `node scripts/test-agent-picker.cjs`, `node scripts/test-champ.cjs`, `node scripts/test-chat-layout.cjs` and `node scripts/test-phone-chat.cjs` with `TEST_CHROMIUM_PATH` pointing to the test browser.
+
+For the paid pilot use **Test lab** only after authorizing provider spend. Compare all five synthetic cases against Research Analyst, Research Verification and Proposal Development, recording 15 judgments. Each comparison uses a direct control on the first step’s actual model. Findings are evaluated without tools. This measures evidence handling and proposal quality. Separately verify live retrieval, a single export, citations and saved answers using approved staging inputs. Compare first-pass acceptance, unsupported claims, duplicates, median and p95 latency and cost per accepted result. Keep suggestions off until the quality gain justifies added cost and there are no unauthorized calls, duplicate deliveries or skipped steps.

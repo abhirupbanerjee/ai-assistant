@@ -974,7 +974,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       artifactComments: options?.artifactComments?.length ? options.artifactComments : artifactComments,
     };
     retryTurn.current = !options?.resumeHtmlMessageId && mode !== 'autonomous' && !pendingUploads.length && !pendingUrlSources.length &&
-      !sendOptions.artifactComments?.length && !prefsToUse.desktopGrant ? {threadId:currentThreadId,content} : null;
+      !sendOptions.artifactComments?.length && !prefsToUse.desktopGrant && !prefsToUse.specialist ? {threadId:currentThreadId,content} : null;
     // Consume only the context for this turn. Comments added during the
     // response belong to the next draft and must survive completion.
     setPendingUploads([]);

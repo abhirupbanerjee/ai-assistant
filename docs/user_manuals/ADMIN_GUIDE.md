@@ -25,7 +25,7 @@ Organization roles (`org_admin` and `member`) are separate from application role
 3. **Prompts and Skills** — Give the category a concise purpose and a starter question. Preview [skill matching and tool routing](../features/Tools.md) with positive and negative examples before widening scope.
 4. **Models and Tools** — Enable a [route and model](../features/LLM.md). Check the active default after changing routes. Test chat, retrieval, speech and generation independently. For an external service, confirm the data it will receive and its access scope.
 5. **Browser** — Check Cloud or Desktop permissions, allowed hosts, daily limits, screenshots and worker health. [Champ](../tech/champ.md) scheduling and [Dev](../tech/dev.md) execution have independent controls. Test each enabled operation and its denial case.
-6. **Workspaces and Agents** — Open **Agents → Agent Bots** for external jobs or **Settings → Agent Registry** for delegation. Use a [workspace](../features/workspace-chatbot.md) for an interactive audience. Use an [Agent Bot](../features/agent-bot.md) for a versioned API. Internal [agent templates](../features/agent-templates.md) control delegation.
+6. **Workspaces and Agents** — Open **Agents → Agent Bots** for external jobs or **Agents → Agent Registry** to manage [agents, teams and commands](../features/agent-registry.md). Use a [workspace](../features/workspace-chatbot.md) for an interactive audience. Use an [Agent Bot](../features/agent-bot.md) for a versioned API. Internal [agent templates](../features/agent-templates.md) control delegation.
 
 ## Superuser workflow
 

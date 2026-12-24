@@ -149,6 +149,8 @@ export async function DELETE(_request: NextRequest, { params }: RouteParams) {
     }
 
     const { id } = await params;
+    if(Object.hasOwn((await import('@/lib/agent-registry/catalogue')).specialists,id))
+      return Response.json({error:'Disable a built-in agent to preserve team references.'},{status:409});
     const deleted = await deleteAgent(id);
 
     if (!deleted) {

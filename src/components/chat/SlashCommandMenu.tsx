@@ -109,6 +109,7 @@ export default function SlashCommandMenu({ query, onSelect, onDismiss }: SlashCo
 
   return (
     <div className="absolute bottom-full left-0 mb-2 bg-white rounded-xl shadow-lg border border-gray-200 z-50 min-w-[280px] max-h-[300px] overflow-y-auto">
+      <p className="px-3 pt-2 text-xs font-semibold text-indigo-800">Commands</p>
       {filtered.map((cmd, idx) => {
         const Icon = ICON_MAP[cmd.icon] || FileText;
         return (

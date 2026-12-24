@@ -1,4 +1,5 @@
 'use client';
+import {Layout as SiteLayout} from '@/app/sites/VisualReview';
 
 import { useDesktopChat } from '@/components/chat/DesktopChat';
 import { useState, useEffect, useCallback, useRef, useMemo, Suspense } from 'react';
@@ -48,6 +49,7 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
   const searchParams = useSearchParams();
   // The reviewed prompt stays in this tab. Only a disposable lookup key
   // travels in the URL. The composer still requires the user to send it.
+  const [siteReview,setSiteReview]=useState<{id:string;version:number;revision:string}>();
   const [siteDraft, setSiteDraft] = useState<string>();
   useEffect(() => {
     const key = searchParams.get('siteEdit');
@@ -56,6 +58,9 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
     if (draft) {
       sessionStorage.removeItem('site-edit:' + key);
       setSiteDraft(draft);
+      const preview=sessionStorage.getItem('site-preview:'+key);
+      sessionStorage.removeItem('site-preview:'+key);
+      if(preview)try{setSiteReview(JSON.parse(preview));}catch{/* Ignore malformed handoffs. */}
       window.history.replaceState(window.history.state, '', '/chat');
     }
   }, [searchParams]);
@@ -99,7 +104,7 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
   const [commentThread, setCommentThread] = useState<string>();
 
   // A preview has its own size. Closing it returns to the exact list or rail the user left.
-  const viewing = canvasState.mode === 'browser' || canvasState.mode === 'canvas';
+  const viewing = !!siteReview || canvasState.mode === 'browser' || canvasState.mode === 'canvas';
   const panel = viewing ? viewer : files;
   const maxRight = Math.max(MIN_ARTIFACTS, layoutWidth - MIN_CHAT - DIVIDER);
   // Base the default on the window, so dragging navigation only moves the left divider.
@@ -113,6 +118,7 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
     if (previousThread.current !== activeThread?.id && canvasState.mode === 'browser') closeBrowserSession();
     if (desktop && previousThread.current !== activeThread?.id && canvasState.mode === 'canvas'
         && ['docx','pptx'].includes(canvasState.artifact?.artifactType ?? '')) canvasState.closeCanvas();
+    if(previousThread.current && previousThread.current!==activeThread?.id)setSiteReview(undefined);
     previousThread.current = activeThread?.id;
   }, [activeThread?.id, desktop, canvasState.mode, canvasState.artifact, canvasState.closeCanvas, closeBrowserSession]);
 
@@ -461,7 +467,14 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
               className={isMobile
                 ? 'fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-white'
                 : hideArtifacts ? 'hidden' : 'min-w-0 shrink-0 overflow-hidden'}>
-              {canvasState.mode === 'canvas' && canvasState.artifact ? (
+              {siteReview&&canvasState.mode!=='canvas'&&canvasState.mode!=='browser'?(
+                <section className="h-full overflow-auto bg-white p-4 text-slate-800">
+                  <button type="button" className="float-right rounded border px-3 py-2" onClick={()=>setSiteReview(undefined)}>Close preview</button>
+                  <h2 className="font-bold">Private draft layout</h2>
+                  <p className="mb-4 break-all text-xs">{siteReview.revision}</p>
+                  <SiteLayout project={siteReview} revision={siteReview.revision} path="index.html" device={isMobile?'Mobile':'Desktop'}/>
+                </section>
+              ):canvasState.mode === 'canvas' && canvasState.artifact ? (
                 <ArtifactCanvas
                   artifact={canvasState.artifact}
                   onClose={canvasState.closeCanvas}

@@ -123,6 +123,8 @@ export async function completeReport(db:Store,run:Run) {
     last_digest=CASE WHEN ${partial} THEN last_digest ELSE ${digest} END,
     last_success=CASE WHEN ${partial} THEN last_success ELSE now() END WHERE id=${run.schedule_id}`.execute(db);
   if (repeat) return;
+  if(change==='changed'&&brief.specialist)
+    await sql`INSERT INTO agent_champ_analysis(run_id,state) VALUES(${run.id},'pending') ON CONFLICT DO NOTHING`.execute(db);
   if (partial) return 'incomplete';
   if (metric?.breach) return 'champ_changed';
   // A comparison upgrade alone shouldn't notify every existing monitor.

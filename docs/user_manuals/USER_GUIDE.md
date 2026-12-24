@@ -21,6 +21,7 @@ Sign in at `/auth/signin` with a method offered by your organization. If you see
 
 | Goal | Workflow |
 | --- | --- |
+| Assign work | Type `@` and select an [agent or team](../features/agent-registry.md). Add a command with `/` if you want a specific tool or format. |
 | Generate a file | Type `/` to see configured shortcuts, specify the format, audience and source, then inspect the result. For slides see [presentation workflows](../presentation-workflow.md). |
 | Dictate a message | If speech is enabled, grant microphone access, record and correct the transcript before sending. |
 | Run a multi-step request | Review the [autonomous plan](../features/autonomous-mode.md), cost limits and approval requests. Stop the plan if the scope changes. |

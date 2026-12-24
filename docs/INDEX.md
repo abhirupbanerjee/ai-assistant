@@ -7,6 +7,7 @@ Start with the [README](../README.md) to run the application locally. These guid
 | I want to… | Guide |
 | --- | --- |
 | Ask questions, use files or install the app | [User guide](user_manuals/USER_GUIDE.md) |
+| Assign an agent or team, configure Auto fallback or review usage | [Agent Registry](features/agent-registry.md) |
 | Continue a private project across chats | [Projects, evidence and preview tests](features/projects.md) |
 | Monitor a public page or schedule a comparison | [Champ and background tasks](tech/champ.md) |
 | Inspect a revision or prepare a change | [Dev](tech/dev.md) and [review submissions](features/dev-reviews.md) |

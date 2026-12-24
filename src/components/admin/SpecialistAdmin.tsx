@@ -1,0 +1,474 @@
+'use client';
+import { useEffect, useState } from 'react';
+import SlashCommandsTab from './SlashCommandsTab';
+import TestLab from './SpecialistTestLab';
+import AgentRegistryTab from './AgentRegistryTab';
+import { surfaces, type Surface } from '@/lib/agent-registry/catalogue';
+import type { Member, Team } from '@/lib/agent-registry/directory';
+import { RunTable, type Receipt } from '@/components/chat/RunTable';
+
+type Agent = Member & { model?: string; tier?: string; modelSource: string };
+type Data = {
+  models: { id: string; name: string; tier: string }[];
+  agents: Agent[];
+  teams: Team[];
+  rules: Record<string, string>;
+};
+type Draft = {
+  kind: 'team' | 'agent';
+  id: string;
+  name: string;
+  version: number | string;
+  surfaces: Surface[];
+  keywords: string;
+  published?: boolean;
+  members?: string[];
+  description?: string;
+  maxTokens?: number;
+  modelId?: string | null;
+  autoFallback?: boolean;
+};
+const field = 'block w-full rounded-lg border p-2 text-sm bg-white';
+const button = 'rounded-lg border px-3 py-2 font-medium hover:bg-teal-50 disabled:opacity-50';
+const sections = ['Overview', 'Agents', 'Teams', 'Commands', 'Usage', 'Model & prompt editor', 'Test lab'];
+async function api(url: string, body?: Draft) {
+  const resp = await fetch('/api/admin/' + url, {
+    cache: 'no-store',
+    ...(body
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : {}),
+  });
+  const data = await resp.json();
+  if (!resp.ok) throw Error(data.error || 'Unavailable');
+  return data;
+}
+export default function SpecialistAdmin() {
+  const [page, show] = useState(sections[0]);
+  const [data, set] = useState<Data>();
+  const [draft, edit] = useState<Draft>();
+  const [recent, setRecent] = useState<
+    {
+      last_message: string;
+      legacy: boolean;
+      runs: number;
+      completed: number;
+      delivered: number;
+      names: string[];
+    }[]
+  >([]);
+  const [rows, history] = useState<Receipt[]>([]);
+  const [message, tell] = useState('');
+  const [saving, lock] = useState(false);
+  const [query, search] = useState('');
+  async function refresh() {
+    try {
+      set(await api('agent-teams'));
+      const usage = await api('agent-usage');
+      history(usage.rows);
+      setRecent(usage.recent ?? []);
+    } catch {
+      tell('Some registry data could not be loaded.');
+    }
+  }
+  useEffect(() => {
+    void refresh();
+  }, [page]);
+  async function save() {
+    if (!draft) return;
+    lock(true);
+    tell('');
+    try {
+      await api('agent-teams', draft);
+      edit(undefined);
+      tell('Saved. Existing selections must be refreshed.');
+      await refresh();
+    } catch (e) {
+      tell((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  function change(patch: Partial<Draft>) {
+    if (draft) edit({ ...draft, ...patch });
+  }
+  function assign(a: Agent) {
+    show('Agents');
+    tell('');
+    edit({
+      id: a.id,
+      version: a.version,
+      name: a.name,
+      description: a.description,
+      surfaces: a.surfaces,
+      kind: 'agent',
+      keywords: data?.rules['agent:' + a.id] ?? '',
+      modelId: a.model_id,
+      maxTokens: a.max_tokens,
+      autoFallback: a.auto_fallback,
+    });
+  }
+  return (
+    <section className="min-w-0 space-y-4 rounded-xl border bg-white p-4 text-sm text-slate-800">
+      <header>
+        <h2 className="text-xl font-bold">Agent Registry</h2>
+        <p className="mt-1 text-slate-600">
+          Agents perform individual tasks. Teams run agents in order. Commands request a tool or output format.
+        </p>
+      </header>
+      <nav className="flex flex-wrap gap-2">
+        {sections.map((s) => (
+          <button
+            key={s}
+            aria-pressed={page === s}
+            className={page === s ? 'rounded-lg bg-teal-800 px-3 py-2 font-medium text-white' : button}
+            onClick={() => {
+              show(s);
+              edit(undefined);
+              tell('');
+              search('');
+            }}
+          >
+            {s}
+          </button>
+        ))}
+      </nav>
+      {message && <p role="status">{message}</p>}
+      {page === 'Commands' ? (
+        <SlashCommandsTab />
+      ) : page === 'Model & prompt editor' ? (
+        <AgentRegistryTab />
+      ) : page === 'Test lab' ? (
+        <TestLab />
+      ) : (
+        data && (
+          <>
+            {page === 'Overview' && recent.length > 0 && (
+              <details className="rounded-xl border p-3">
+                <summary className="cursor-pointer font-semibold">
+                  My last {recent.length} chats · {recent.filter((c) => c.runs > 0).length} with recorded agent or
+                  team runs
+                </summary>
+                <p className="my-2">
+                  Ordered by your most recent request in this organization. Older chats may predate tracking. A
+                  linked answer contains a saved run receipt.
+                </p>
+                {recent.map((c, i) => (
+                  <div className="border-t py-2" key={i}>
+                    {i + 1}. {new Date(c.last_message).toLocaleString()} ·{' '}
+                    {c.runs
+                      ? c.names.join(', ') +
+                        ' · ' +
+                        c.completed +
+                        '/' +
+                        c.runs +
+                        ' completed · ' +
+                        c.delivered +
+                        ' linked answers'
+                      : c.legacy
+                        ? 'Predates tracking'
+                        : 'No recorded run'}
+                  </div>
+                ))}
+              </details>
+            )}
+            {page === 'Overview' && (
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                {[
+                  ['Enabled agents', data.agents.filter((a) => a.enabled).length],
+                  ['Published teams', data.teams.filter((t) => t.published && !t.pilot).length],
+                  ['Runs · 30 days', new Set(rows.map((r) => r.id)).size],
+                  ['Recorded cost', '$' + rows.reduce((n, r) => n + (r.cost ?? 0), 0).toFixed(4)],
+                ].map(([label, n]) => (
+                  <div key={label} className="rounded-xl bg-slate-50 p-4">
+                    {label}
+                    <strong className="block text-xl">{n}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+            {page === 'Agents' && (
+              <p>
+                Configure each agent’s model, instructions and workspaces. A specialist is an agent with a
+                particular area of expertise. Changes apply to every team that uses this agent.
+              </p>
+            )}
+            {page === 'Teams' && (
+              <p>
+                Select two to four agents in execution order. Each step receives the original request and earlier
+                findings. Only published teams appear for eligible users.
+              </p>
+            )}
+            {page === 'Teams' && (
+              <button
+                className={button}
+                onClick={() =>
+                  edit({
+                    kind: 'team',
+                    id: '',
+                    name: '',
+                    version: 0,
+                    members: ['', ''],
+                    surfaces: ['chat'],
+                    published: false,
+                    keywords: '',
+                  })
+                }
+              >
+                Create team
+              </button>
+            )}
+            {draft && (
+              <fieldset disabled={saving} className="space-y-3 rounded-xl bg-slate-50 p-4">
+                <legend className="font-semibold">
+                  {draft.name || 'New team'} · version {draft.version}
+                </legend>
+                {draft.members ? (
+                  <>
+                    {!draft.version && (
+                      <label>
+                        Stable ID
+                        <input
+                          className={field}
+                          value={draft.id}
+                          onChange={(e) => change({ id: e.target.value })}
+                        />
+                      </label>
+                    )}
+                    <label>
+                      Team name
+                      <input
+                        className={field}
+                        value={draft.name}
+                        onChange={(e) => change({ name: e.target.value })}
+                      />
+                    </label>
+                    {draft.members.map((m, i) => (
+                      <div key={i} className="flex items-center gap-2">
+                        {i + 1}
+                        <select
+                          className={field}
+                          aria-label={'Step ' + (i + 1)}
+                          value={m}
+                          onChange={(e) =>
+                            change({ members: draft.members!.map((v, j) => (j === i ? e.target.value : v)) })
+                          }
+                        >
+                          <option value="">Choose an agent</option>
+                          {data.agents.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name} · {a.tier || 'Check model'}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          className={button}
+                          disabled={draft.members!.length === 2}
+                          onClick={() => change({ members: draft.members!.filter((_, j) => i !== j) })}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      className={button}
+                      disabled={draft.members.length === 4}
+                      onClick={() => change({ members: [...draft.members!, ''] })}
+                    >
+                      Add step
+                    </button>
+                    <label className="block">
+                      <input
+                        type="checkbox"
+                        checked={draft.published}
+                        onChange={(e) => change({ published: e.target.checked })}
+                      />{' '}
+                      Published · requires Swarm permission and eligible models for every step
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    <label>
+                      Agent instructions
+                      <textarea
+                        className={field}
+                        value={draft.description}
+                        onChange={(e) => change({ description: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Token budget per step
+                      <input
+                        className={field}
+                        type="number"
+                        min={1000}
+                        max={500000}
+                        value={draft.maxTokens}
+                        onChange={(e) => change({ maxTokens: Number(e.target.value) })}
+                      />
+                    </label>
+                    <label>
+                      Primary model
+                      <select
+                        className={field}
+                        value={draft.modelId ?? ''}
+                        onChange={(e) => change({ modelId: e.target.value || null })}
+                      >
+                        <option value="">Inherit project or default model</option>
+                        {draft.modelId && !data.models.some((m) => m.id === draft.modelId) && (
+                          <option value={draft.modelId}>{draft.modelId} · Unavailable</option>
+                        )}
+                        {data.models.map((m) => (
+                          <option value={m.id} key={m.id}>
+                            {m.name || m.id} · {m.tier}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <input
+                        type="checkbox"
+                        checked={draft.autoFallback}
+                        onChange={(e) => change({ autoFallback: e.target.checked })}
+                      />{' '}
+                      Auto fallback if the primary model is unavailable or fails before responding
+                    </label>
+                    <p>
+                      Auto considers only available models that meet the step’s tool and role requirements. Without
+                      fallback, an unavailable primary stops the step.
+                    </p>
+                  </>
+                )}
+                <div className="flex flex-wrap gap-4">
+                  {surfaces.map((s) => (
+                    <label key={s}>
+                      <input
+                        type="checkbox"
+                        checked={draft.surfaces.includes(s)}
+                        onChange={(e) =>
+                          change({
+                            surfaces: e.target.checked
+                              ? [...draft.surfaces, s]
+                              : draft.surfaces.filter((x) => x !== s),
+                          })
+                        }
+                      />{' '}
+                      {s}
+                    </label>
+                  ))}
+                </div>
+                <label>
+                  Suggest for these phrases, separated by commas
+                  <input
+                    className={field}
+                    value={draft.keywords}
+                    onChange={(e) => change({ keywords: e.target.value })}
+                  />
+                </label>
+                <button className="mr-2 rounded-lg bg-teal-800 px-4 py-2 text-white" onClick={() => void save()}>
+                  Save version
+                </button>
+                <button className={button} onClick={() => edit(undefined)}>
+                  Cancel
+                </button>
+              </fieldset>
+            )}
+            {page === 'Teams' ? (
+              data.teams.map((t) => (
+                <div key={t.id} className="flex items-center justify-between gap-2 border-t py-3">
+                  <div>
+                    <b>{t.name}</b> · v{t.version} · {t.published ? 'Published' : 'Draft'}{' '}
+                    {t.pilot && '· Admin pilot'} · {t.surfaces.join(', ')}
+                    <p>{t.members.map((m) => data.agents.find((a) => a.id === m)?.name || m).join(' → ')}</p>
+                  </div>
+                  <button
+                    className={button}
+                    onClick={() => {
+                      tell('');
+                      edit({ ...t, kind: 'team', keywords: data.rules['team:' + t.id] ?? '' });
+                    }}
+                  >
+                    Edit
+                  </button>
+                </div>
+              ))
+            ) : page === 'Usage' ? (
+              <RunTable rows={rows} />
+            ) : (
+              <>
+                <input
+                  className={field}
+                  placeholder="Search agents, roles, models or workspaces"
+                  aria-label="Search registry"
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                />
+                <div className="overflow-auto">
+                  <table className="w-full text-left">
+                    <thead>
+                      <tr>
+                        {[
+                          'Agent',
+                          'Primary model',
+                          'Auto fallback',
+                          'Workspaces',
+                          'Completed steps',
+                          'Last run',
+                          '',
+                        ].map((s) => (
+                          <th key={s} className="p-2">
+                            {s}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.agents
+                        .filter((a) =>
+                          [a.name, a.role_family, a.model_id, a.description, ...a.surfaces]
+                            .join(' ')
+                            .toLowerCase()
+                            .includes(query.toLowerCase()),
+                        )
+                        .map((a) => {
+                          const steps = rows.filter((r) => r.agent_id === a.id);
+                          return (
+                            <tr className="border-t" key={a.id}>
+                              <td className="p-2">
+                                <strong>{a.name}</strong> {!a.enabled && '· Disabled'}
+                                <p>{a.id}</p>
+                              </td>
+                              <td className="p-2">
+                                {a.model_id || a.model || 'Auto'}
+                                <p>
+                                  {a.modelSource} · {a.tier || 'Check tier'}
+                                </p>
+                              </td>
+                              <td className="p-2">{a.auto_fallback ? 'On' : 'Off'}</td>
+                              <td className="p-2">{a.surfaces.join(', ') || 'None'}</td>
+                              <td>
+                                {steps.filter((s) => s.step_status === 'completed').length} / {steps.length}
+                              </td>
+                              <td>{steps.length ? new Date(steps[0].created_at).toLocaleString() : '—'}</td>
+                              <td>
+                                <button className={button} onClick={() => assign(a)}>
+                                  Configure
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+            <p className="text-xs text-slate-500">
+              Usage covers this organization’s last 1,000 registry steps over 30 days. Missing prices are excluded.
+              Bots, ordinary tool calls and independent artifact reviews are separate.
+            </p>
+          </>
+        )
+      )}
+    </section>
+  );
+}

@@ -9,9 +9,7 @@
  * agent's artifact content (text/table/structured/file_ref/error) plus an
  * optional "suggested next" reason.
  *
- * Session-only component — agent responses are not persisted to the message
- * store; this card renders from `streamingState.agentResponses` and the
- * `Message.agentResponses` session-only field.
+ * Cards are streamed during a turn and restored from the saved answer on reload.
  */
 
 'use client';

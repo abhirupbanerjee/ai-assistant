@@ -215,6 +215,7 @@ export interface PlanApprovalEvent {
  * Server-Sent Event types for chat streaming
  */
 export type StreamEvent =
+  | import('../lib/agent-registry/catalogue').RunEvent
   // Status updates
   | { type: 'status'; phase: StreamPhase; content: string }
 
@@ -437,6 +438,7 @@ export interface ChatPreferences {
   effortMode?: import('../lib/effort').EffortMode;
   thinkingEnabled: boolean;
   toolHints?: string[]; // Transient slash command hints for this message only
+  specialist?: import('../lib/agent-registry/catalogue').Selection;
   agentMention?: string; // Transient @ agent mention for this message only (agent id)
   /** Scope memory retrieval/extraction to a single category */
   activeCategoryId?: number;
@@ -502,6 +504,7 @@ export interface StreamChatRequest {
   effortMode?: import('../lib/effort').EffortMode;
   thinkingEnabled?: boolean; // default: false unless model-specific UI default enables it
   toolHints?: string[]; // Transient slash command hints for this message only
+  specialist?: import('../lib/agent-registry/catalogue').Selection;
   agentMention?: string; // Transient @ agent mention for this message only (agent id)
   /** Inline multi-agent pipeline steps (detected from 2+ @agent tokens). */
   pipeline?: PipelineStep[];

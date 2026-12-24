@@ -91,9 +91,8 @@ const MENU_CONFIG: MenuConfigItem[] = [
       { id: 'api-keys', label: 'Platform Credentials' },
       { id: 'routes', label: 'Routes' },
       { id: 'llm', label: 'LLM' },
-      // Autonomous Mode and Agent Registry are L2 siblings of LLM, positioned right after it.
+      // Agent Registry is under Agents.
       { id: 'autonomous-mode', label: 'Autonomous Mode' },
-      { id: 'agent-registry', label: 'Agent Registry' },
       { id: 'rag', label: 'RAG' },
       { id: 'reranker', label: 'Reranker' },
       { id: 'uploads', label: 'File Uploads' },
@@ -105,7 +104,7 @@ const MENU_CONFIG: MenuConfigItem[] = [
       { id: 'backup', label: 'Backup' },
       { id: 'display', label: 'Display' },
       // Slash Commands moved in from Tools.
-      { id: 'slash-commands', label: 'Slash Commands' },
+      { id: 'slash-commands', label: 'Commands' },
     ]
   },
 ];

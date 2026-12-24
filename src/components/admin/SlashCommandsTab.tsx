@@ -152,9 +152,9 @@ export default function SlashCommandsTab() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-xl font-semibold text-gray-900">Slash Commands Registry</h2>
+          <h2 className="text-xl font-semibold text-gray-900">Commands</h2>
           <p className="text-sm text-gray-500 mt-1">
-            Configure the slash commands available in the chat input. Users type <code className="bg-gray-100 px-1 rounded">/</code> followed by a command to trigger creative tools.
+            Users type <code className="bg-gray-100 px-1 rounded">/</code> to request a tool or output format. Commands work alone or alongside an agent or team.
           </p>
         </div>
         <Button

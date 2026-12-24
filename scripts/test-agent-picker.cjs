@@ -1,0 +1,149 @@
+// Browser-only fixtures. No requests leave the local Chromium session.
+const assert = require('node:assert/strict');
+const { buildSync } = require('esbuild');
+const { chromium } = require('playwright');
+
+async function smoke() {
+  const contents = `
+ import {createRoot} from 'react-dom/client';
+ import {useState,useRef} from 'react';
+ import {useDraftPersistence} from './src/hooks/useDraftPersistence';
+ import {useSpecialists,commandKeys,CommandChips} from './src/components/chat/SpecialistPicker';
+ import Admin from './src/components/admin/SpecialistAdmin';
+ import Panel from './src/components/chat/SpecialistPanel';
+ function Draft(){
+ const [message,edit]=useState('');
+ const scope=location.search||'owner';
+ const s=useSpecialists(message,'my-thread',undefined,false,edit);
+ const creating=useRef(false);
+ const draft=useDraftPersistence('my-thread',message,edit,{scope,creating,debounceMs:5,specialist:s.chosen,restoreSpecialist:s.restore});
+ return <><textarea value={message} onChange={e=>edit(e.target.value)}/>{s.picker}
+ <CommandChips commands={commandKeys(message,new Set(['report']),3)} message={message} edit={edit}/>
+ <button onClick={()=>{s.clear();edit('');draft.clearDraft()}}>Submit fixture</button></>;
+ }
+ function Picker(){const s=useSpecialists('research','thread');return <>{s.picker}<output>{s.selection?.id}</output></>}
+ createRoot(document.body).render(location.pathname==='/draft'?<Draft/>:location.pathname==='/admin'?<Admin/>:location.pathname==='/dev'?<Panel surface="dev" target={{head:'test'}} onUse={s=>document.title=s}/>:<Picker/>);`;
+  const script = buildSync({
+    stdin: { contents, loader: 'tsx', resolveDir: process.cwd() },
+    bundle: true,
+    write: false,
+    jsx: 'automatic',
+    tsconfig: 'tsconfig.json',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  }).outputFiles[0].text;
+  const browser = await chromium.launch({ executablePath: process.env.TEST_CHROMIUM_PATH });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    const errors = [],
+      writes = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const option = {
+      kind: 'agent',
+      id: 'tpl-researcher',
+      name: 'Research Analyst',
+      version: '1.1',
+      members: ['tpl-researcher'],
+      models: ['primary'],
+      description: 'Find sources',
+      maxTokens: 64000,
+    };
+    await page.route('**/*', (route) => {
+      const req = route.request(),
+        path = new URL(req.url()).pathname;
+      const reply = (json) => route.fulfill({ json });
+      if (req.method() === 'POST') writes.push(req.postDataJSON());
+      if (path === '/api/admin/agent-teams')
+        return reply({
+          models: [
+            { id: 'primary', name: 'Primary' },
+            { id: 'other', name: 'Other' },
+          ],
+          agents: [
+            {
+              ...option,
+              members: undefined,
+              model_id: 'primary',
+              enabled: true,
+              auto_fallback: true,
+              surfaces: ['chat'],
+              max_tokens: 64000,
+            },
+          ],
+          teams: [],
+          rules: {},
+        });
+      if (path === '/api/chat/agents')
+        return reply({ options: [option], rules: { 'agent:tpl-researcher': 'research' } });
+      if (path === '/api/agents/assist')
+        return reply({
+          cards: [{ agentId: option.id, agentName: option.name, artifact: { content: 'Test approved findings' } }],
+        });
+      if (path.startsWith('/api/')) return reply({ rows: [] });
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
+    });
+    async function open(path) {
+      await page.goto('https://fixture.test/' + path);
+      await page.addScriptTag({ content: script });
+    }
+    for (const width of [390, 1366]) {
+      await page.setViewportSize({ width, height: 800 });
+      await open('chat');
+      await page.getByText('Suggested agent · Research Analyst').click();
+      assert.equal(await page.locator('output').textContent(), option.id);
+      await page.getByText('Clear selection').click();
+      await page.getByRole('button', { name: 'Agents & teams', exact: true }).click();
+      await page.getByLabel('Search agents and teams').fill('sources');
+      await page.getByText('Find sources', { exact: true }).click();
+      assert.equal(await page.locator('output').textContent(), option.id);
+    }
+    await open('draft');
+    await page.locator('textarea').fill('/report research');
+    await page.getByText('Suggested agent · Research Analyst').click();
+    await page.getByText('@ Agent · Research Analyst').waitFor();
+    await open('draft?other-user');
+    assert.equal(await page.locator('textarea').inputValue(), '');
+    await open('draft');
+    await page.getByText('@ Agent · Research Analyst').waitFor();
+    await page.getByRole('button', { name: 'Remove command /report' }).click();
+    assert.equal(await page.locator('textarea').inputValue(), 'research');
+    await page.getByText('@ Agent · Research Analyst').waitFor();
+    await page.getByText('Submit fixture').click();
+    await open('draft');
+    await page.getByRole('button', { name: 'Agents & teams', exact: true }).waitFor();
+    assert.equal(await page.locator('textarea').inputValue(), '');
+    console.log('Draft reload, per-account isolation, separate command removal and clearing after send passed');
+    assert.equal(writes.length, 0);
+    await open('admin');
+    await page.getByRole('button', { name: 'Teams', exact: true }).click();
+    await page.getByText('Create team').click();
+    await page.getByRole('combobox', { name: 'Step 1' }).waitFor();
+    await page.getByRole('button', { name: 'Commands', exact: true }).click();
+    await page.getByRole('heading', { name: 'Commands', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Agents', exact: true }).click();
+    await page.getByText('Configure', { exact: true }).click();
+    await page.getByRole('combobox', { name: 'Primary model' }).selectOption('other');
+    await page.getByLabel(/Auto fallback if/).uncheck();
+    await page.getByText('Save version').click();
+    await page.getByText(/Saved. Existing/).waitFor();
+    assert.equal(writes[0].modelId, 'other');
+    assert.equal(writes[0].autoFallback, false);
+    await page.getByText('Test lab').click();
+    await page.getByText('Run paid comparison').waitFor();
+    assert.equal(writes.length, 1);
+    await open('dev');
+    await page.getByLabel('Choose an agent or team').selectOption({ index: 1 });
+    await page.getByText('Run review').click();
+    await page.getByText('Add to change plan').click();
+    assert.match(await page.title(), /approved findings/);
+    assert.equal(writes.length, 2);
+    assert.deepEqual(errors, []);
+    console.log('Desktop, phone, explicit approval, admin primary and Auto fallback, Dev review handoff passed');
+  } finally {
+    await browser.close();
+  }
+}
+smoke().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

@@ -53,4 +53,4 @@ Type `/` at the start of a message to see commands and aliases enabled on this i
 | `/sheet Show the monthly totals and percentage changes` | A workbook |
 | `/html Build a filterable table from these rows` | An HTML artifact |
 
-Go to **Admin → Settings → Slash Commands**. Check the [command store](../../src/lib/db/compat/slash-commands.ts) and [admin registry](../../src/components/admin/SlashCommandsTab.tsx) before adding an alias. Test a direct command, an ordinary message and a request with conflicting intent.
+Go to **Admin → Agents → Commands** or **Admin → Settings → Commands**. Check the [command store](../../src/lib/db/compat/slash-commands.ts) and [admin registry](../../src/components/admin/SlashCommandsTab.tsx) before adding an alias. Test a direct command, an ordinary message and a request with conflicting intent.

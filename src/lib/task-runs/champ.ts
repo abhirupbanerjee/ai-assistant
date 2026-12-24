@@ -1,3 +1,4 @@
+import {asSelection} from '../agent-registry/catalogue';
 import { bonfirePortal } from './champ-urls';
 import {cancelHandoffs} from './handoff-worker';
 import { randomUUID } from 'node:crypto';
@@ -95,7 +96,7 @@ export function prepare(input:Record<string,unknown>,now:number) {
   const flex=cadence==='once'||cadence==='event'?0:integer(input.flex,0,120);
   const binding=cadence==='event'?short(input.binding,200):'';
   if (cadence==='event' && !binding) throw new BrowserPolicyError('Select an active connector binding.');
-  plan.champ={objective,mode,output,ask,zone,depth,pages,
+  plan.champ={...(input.specialist?{specialist:asSelection(input.specialist)}:{}),objective,mode,output,ask,zone,depth,pages,
     ...(mode==='research' && plan.urls.some(bonfirePortal)?{bonfire:true}:{}),
     ...(mode==='research' && input.render===true?{render:true}:{}),quietStart,quietEnd,flex,binding,
     bindingRevision:binding?integer(input.bindingRevision,1,2147483647):0,
@@ -144,6 +145,10 @@ export async function responsibility(db:Store,user:number,input:Record<string,un
     }
     if (action!=='preview' && action!=='save') throw invalid();
     const {plan,cadence,start,zone,next}=prepare(input,Date.now());
+    if(plan.champ?.specialist){
+      try{await (await import('../agent-registry/directory')).resolveSelection(tx,{user,thread:scope.thread_id,surface:'champ'},plan.champ.specialist);}
+      catch{throw new BrowserPolicyError('Analysis unavailable. Refresh or remove the agent or team.');}
+    }
     const {config}=await authorize(tx,scope,plan,true);
     const hash=revision(plan);
     if (action==='preview') return {plan,next,cadence};
@@ -190,7 +195,9 @@ export async function getReport(db:Store,user:number,id:string,audio=false) {
   const {rows:sources}=await sql<Source>`SELECT observed_at AS at,evidence FROM task_run_results
     WHERE run_id=${id} AND observed_at>now()-interval '24 hours' ORDER BY step`.execute(db);
   if (!sources.length || sources.length!==row.next_step) throw invalid();
-  return {id,brief:row.definition.champ,term:row.definition.term,created:row.created_at,expires:row.expires_at,
+  const analysis=row.definition.champ.specialist?(await sql<{state:string;result:string|null}>
+    `SELECT state,result FROM agent_champ_analysis WHERE run_id=${id}`.execute(db)).rows[0]:undefined;
+  return {analysis,id,brief:row.definition.champ,term:row.definition.term,created:row.created_at,expires:row.expires_at,
     change:row.change,coverage:row.coverage,audioState:row.audio_state,audio:row.audio,sources};
 }
 export type Report=Awaited<ReturnType<typeof getReport>>;

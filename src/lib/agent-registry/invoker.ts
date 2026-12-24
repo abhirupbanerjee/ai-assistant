@@ -50,6 +50,7 @@ import { logger } from '@/lib/logger';
  * conversation history, retrieved docs) the caller wants the agent to see.
  */
 export interface InvokeAgentInput {
+  instructions?: string;
   /** The agent registry id (e.g. `tpl-executor` or a custom id). */
   agentId: string;
   /** The task instruction for the agent. */
@@ -84,6 +85,7 @@ export interface InvokeAgentResult {
   /** The model that actually ran the completion. */
   modelUsed: string;
   /** Infrastructure error, if any (agent missing, provider failure). */
+  retryReason?: string;
   error?: string;
 }
 
@@ -203,11 +205,11 @@ export async function invokeAgent(
   }
 
   // --- 3. Build messages ---
-  const needsResearch = agent.roleFamily === 'researcher' &&
+  const needsResearch = (getRequestContext().specialist?.tools.includes('web_search') ?? true) && agent.roleFamily === 'researcher' &&
     (publicResearch(getRequestContext().userMessage ?? '') || publicResearch(task));
   // Isolate observations per invocation, including concurrent researchers.
   const researchUrls = needsResearch ? new Set<string>() : undefined;
-  const systemMessage = buildSystemMessage(agent) + (needsResearch
+  const systemMessage = buildSystemMessage(agent) + (input.instructions ? "\n"+input.instructions : "") + (needsResearch
     ? '\nCall web_search for this task. Cite returned URLs in artifact.sources with title and url. Escalate if no public sources are available.'
     : '');
   let annotatedTask = task;
@@ -239,7 +241,7 @@ export async function invokeAgent(
     }
   }
 
-  const userMessage = buildUserMessage(annotatedTask, context);
+  const userMessage = buildUserMessage(annotatedTask, getRequestContext().specialist ? undefined : context);
 
   // --- 4. Call the LLM via generateResponseWithTools ---
   // Phase 2.2 (d2): re-routed from createInternalCompletion to
@@ -300,7 +302,9 @@ export async function invokeAgent(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     logger.error('Agent invoker LLM call failed', { agentId, modelUsed, error: message });
-    return synthesizeError(agentId, agent.roleFamily, `LLM call failed: ${message}`, modelUsed);
+    const failure=synthesizeError(agentId, agent.roleFamily, `LLM call failed: ${message}`, modelUsed);
+    if(getRequestContext().specialist)failure.retryReason=(await import('../llm-fallback-policy')).classifyFallbackError(err)??undefined;
+    return failure;
   }
 
   // --- 5. Parse + validate ---
@@ -375,7 +379,7 @@ function buildAgentCompletionParams(input: {
     conversationHistory: [] as Message[],
     context: context ?? '',
     userMessage,
-    enableTools: true,
+    enableTools: (getRequestContext().specialist?.tools.length ?? 1) > 0,
     categoryIds,
     // Phase 6 (Fix 8): Forward parent callbacks for sub-agent tool progress visibility.
     // Tool names are prefixed with '↳' so the UI can render nested tool activity.

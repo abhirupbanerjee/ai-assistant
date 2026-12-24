@@ -102,7 +102,34 @@ async function run() {
         updatedAt: new Date(),
       };
       const models = [{ id: 'local', displayName: 'Local', enabled: true, isDefault: true }];
+      const common = { models: ['local'], maxTokens: 64000, version: '1.1' };
       const responses = {
+        '/api/chat/agents': {
+          options: [
+            {
+              ...common,
+              kind: 'agent',
+              id: 'tpl-researcher',
+              name: 'Research Analyst',
+              description: 'Compare sources',
+              members: ['tpl-researcher'],
+            },
+            {
+              ...common,
+              kind: 'team',
+              id: 'deep-research',
+              name: 'Deep Research',
+              description: 'Research Analyst → Fact Checker',
+              members: ['tpl-researcher', 'tpl-fact-checker'],
+            },
+          ],
+          rules: {},
+        },
+        '/api/chat/slash-commands': {
+          commands: [
+            { commandKey: 'slide', aliases: ['pptx'], description: 'Presentation', icon: 'Presentation' },
+          ],
+        },
         '/api/chat/languages': { languages: [{ code: 'en', name: 'English', nativeName: 'English' }] },
         '/api/auth/me': { role: 'user', membershipRole: 'org_admin' },
         '/api/branding': { botName: 'ABAI' },
@@ -222,7 +249,24 @@ async function run() {
           return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
         };
       }, filename);
-      await message.fill('Draft a short agenda for our team workshop.');
+      await message.fill('@Analyst');
+      await page
+        .getByRole('group', { name: 'Agents and teams' })
+        .getByText('Research Analyst', { exact: true })
+        .click();
+      await page.getByText('@ Agent · Research Analyst').waitFor();
+      await page.getByText('Clear selection').click();
+      const request = 'Draft a short agenda for our team workshop.';
+      await message.fill(request + ' /slide @deep');
+      await page
+        .getByRole('group', { name: 'Agents and teams' })
+        .getByText('Deep Research', { exact: true })
+        .waitFor();
+      await message.press('Enter');
+      await page.getByText('@ Team · Deep Research').waitFor();
+      await page.getByRole('button', { name: 'Remove command /slide' }).waitFor();
+      assert.equal((await message.inputValue()).trim(), request + ' /slide');
+      assert.equal(await page.evaluate(() => window.turns.length), 0);
       await page.getByText('Tools & sources', { exact: true }).click();
       const provider = page.getByRole('combobox', { name: /Interactive browser/i });
       for (const mode of ['off', 'desktop', 'auto', 'cloud']) {
@@ -237,6 +281,7 @@ async function run() {
       await click(/Enable Tavily web search/);
       await page.keyboard.press('Escape');
       await message.focus();
+      assert.equal(await page.getByText('@ Team · Deep Research').count(), 1);
       const sendButton = page.getByRole('button', { name: 'Send message', exact: true });
       await page.waitForFunction(
         () => document.querySelector('button[aria-label="Send message"]')?.disabled === false,
@@ -245,6 +290,9 @@ async function run() {
       else await sendButton.click();
       await page.locator('.streaming-live').waitFor();
       const firstTurn = await page.evaluate(() => window.turns[0]);
+      assert.deepEqual(firstTurn.specialist, { kind: 'team', id: 'deep-research', version: '1.1' });
+      assert.deepEqual(firstTurn.toolHints, ['slide']);
+      assert.equal(firstTurn.message, request);
       assert.equal(firstTurn.browserMode, 'cloud');
       assert.equal(firstTurn.webSearchEnabled, true);
       assert.equal(firstTurn.sourcePolicy.webEnabled, true);
@@ -314,6 +362,7 @@ async function run() {
       await sendButton.click();
       await page.locator('.streaming-live').waitFor();
       assert.equal(await page.evaluate(() => window.turns[1].message), draft);
+      assert.equal(await page.evaluate(() => window.turns[1].specialist), undefined);
       await message.fill('Keep this draft.');
       await click('Stop generation');
       await sendButton.waitFor();

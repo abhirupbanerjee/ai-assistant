@@ -85,7 +85,7 @@ export function assertSubmissionPolicy(saved: { policy: SourcePolicy; revision: 
         typeof body.submissionId !== 'string' || !/^[a-f\d-]{36}$/i.test(body.submissionId)) {
       throw new HostedConnectorError('SOURCE_POLICY_STALE', 409);
     }
-    if (body.webSearchEnabled === true || body.mode && body.mode !== 'normal' || body.agentMention ||
+    if (body.webSearchEnabled === true || body.mode && body.mode !== 'normal' || body.agentMention || body.specialist ||
         body.pipeline || body.toolHints && (!Array.isArray(body.toolHints) || body.toolHints.length) ||
         body.artifactComments && (!Array.isArray(body.artifactComments) || body.artifactComments.length)) {
       throw new HostedConnectorError('STRICT_CONTEXT_UNSUPPORTED', 400);
