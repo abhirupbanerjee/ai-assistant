@@ -13,7 +13,7 @@ import { AsyncLocalStorage } from 'async_hooks';
  * Context available during request processing
  */
 export interface RequestContext {
-  specialist?: {runId:string; step:number; user:number; tools:string[]; limit:number; used:number; calls:number};
+  specialist?: import('./agent-registry/output').SpecialistMeter;
   generation?: { signal: AbortSignal; check: () => Promise<void> };
   exportIndex?: number;
   htmlRecovery?: import('./docgen/html/recovery').HtmlRecovery;

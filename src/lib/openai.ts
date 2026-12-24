@@ -10,6 +10,7 @@ import { presentationSources } from './pptxgen/research-check';
 import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
+import { outputCeiling, reserveOutput, finishCode } from './agent-registry/output';
 import { getRequestContext, runWithContextAsync } from './request-context';
 import { activeBrowserInstructions, browserFollowUp, desktopTools, preferredBrowserTool, webAccess } from './browser/routing';
 import { citationContext, priorBrowserSources, visionParts } from './browser/evidence';
@@ -1126,6 +1127,8 @@ async function streamAnthropicCompletion(
       });
     }
     recordProjectUsage(message.usage);
+    if (getRequestContext().specialist && message.stop_reason === 'max_tokens')
+      throw Object.assign(new Error('Specialist output limit reached'), { finishReason: 'max_tokens', recoverable: false });
 
     if (wasAborted) {
       throw new Error(
@@ -1394,6 +1397,7 @@ async function streamOneCompletionWithThinkingRetry(
     if (billing && error instanceof Error && 'usage' in error && error.usage) {
       recordTokenUsage({ ...billing, usage: error.usage });
     }
+    if (getRequestContext().specialist?.used) throw error;
     if (retryHtmlLimit && error instanceof Error && 'retryHtml' in error && error.retryHtml === true) {
       const nextLimit = await retryHtmlLimit();
       if (nextLimit > (params.max_tokens ?? 0)) {
@@ -1973,21 +1977,22 @@ export async function generateResponseWithTools(
   const directDeck = !fileRequest.length && enableTools && !getRequestContext().agentTask && (!!retryDeck || directDeckRequest(userMessage));
   const longHtml = selectForChat && effectiveEnableTools && !fileRequest.length && !directDeck
     ? longHtmlKind(userMessage) : undefined;
-  const requestedMaxTokens = await getEffectiveMaxTokens(effectiveModel, directDeck || !!longHtml);
+  const specialistMeter = getRequestContext().specialist;
+  const requestedMaxTokens = await getEffectiveMaxTokens(effectiveModel, directDeck || !!longHtml, false,
+    specialistMeter ? outputCeiling(specialistMeter.limit, specialistMeter.requested) : undefined);
 
   // Phase A (on-demand doc access): resolve the INPUT budget from the model
   // catalog, distinct from the output allowance above. effectiveMaxTokens is
   // the requested response size; requestBudget.inputLimit is how much input
   // (system, history, context, tools, images) this request may carry.
   const requestBudget: RequestBudget = await resolveRequestBudget(effectiveModel, {
-    requestedMaxTokens, presentation: directDeck || !!longHtml,
+    requestedMaxTokens, presentation: directDeck || !!longHtml, specialist: !!specialistMeter,
     runtimeContextTokens: useOllamaDirect || useOllamaCloudDirect
       ? resolveOllamaRuntimeContextTokens()
       : undefined,
   });
   // Use the same catalog-capped output allowance that was reserved above.
-  const specialistMeter = getRequestContext().specialist;
-  const effectiveMaxTokens = specialistMeter ? Math.min(requestBudget.maxOutputTokens,4096,Math.floor(specialistMeter.limit/2)) : requestBudget.maxOutputTokens;
+  let effectiveMaxTokens = requestBudget.maxOutputTokens;
 
   const reusedEvidence = enableTools ? exportRetryEvidence(userMessage, conversationHistory) : '';
   const isDeck = enableTools && !longHtml && (directDeck || deckTask(userMessage));
@@ -2469,7 +2474,7 @@ export async function generateResponseWithTools(
   }
   // Budget the schemas actually sent, preserving room for history and retrieved sources.
   const toolSchemaTokens = estimateToolSchemaTokens(tools ?? []);
-  const truncationResult = truncateContextToBudget(
+  let truncationResult = truncateContextToBudget(
     context,
     systemPrompt,
     historyForAPI,
@@ -2478,6 +2483,19 @@ export async function generateResponseWithTools(
     effectiveModel,
     toolSchemaTokens
   );
+  // The registry sends one JSON object. Never drop the whole prior team when a smaller
+  // fallback model cannot fit it, or split it at a document separator inside a finding.
+  if (truncationResult.wasTruncated && specialistMeter?.compactContext) {
+    for (let size = Math.min(context.length, requestBudget.inputLimit * 3); size >= 1536; size = Math.floor(size / 2)) {
+      truncationResult = truncateContextToBudget(specialistMeter.compactContext(size), systemPrompt,
+        historyForAPI, userMessage, requestBudget.inputLimit, effectiveModel, toolSchemaTokens);
+      if (!truncationResult.wasTruncated) break;
+    }
+    if (truncationResult.wasTruncated) {
+      specialistMeter.error = 'input_limit';
+      throw Object.assign(new Error('Insufficient room for specialist context'), { recoverable: false });
+    }
+  }
   logger.debug('[TokenBudget] Resolved request budget', {
     model: effectiveModel,
     inputLimit: requestBudget.inputLimit,
@@ -2692,11 +2710,11 @@ export async function generateResponseWithTools(
     const input = estimateToolSchemaTokens(tools) + (useAnthropicDirect
       ? estimateMessagesTokens(anthropicMessages) + estimateMessagesTokens([{content:systemPrompt}])
       : estimateMessagesTokens(messages as Array<{content:unknown;tool_calls?:unknown}>));
-    if (++specialistMeter.calls>6 || specialistMeter.used+input+effectiveMaxTokens>specialistMeter.limit)
-      throw Error('Agent token or call limit reached.');
+    effectiveMaxTokens = reserveOutput(specialistMeter, requestBudget.maxOutputTokens, input);
+    if (completionParams.max_completion_tokens !== undefined) completionParams.max_completion_tokens = effectiveMaxTokens;
+    else completionParams.max_tokens = effectiveMaxTokens;
   };
   const recordCall = (round: number) => {
-    if (specialistMeter) specialistMeter.used += responseMessage.totalTokens - (responseMessage.priorTokens ?? 0);
     // Claude is metered at finalMessage, before signed-state validation.
     if (!useAnthropicDirect) {
       recordTokenUsage({
@@ -2704,6 +2722,14 @@ export async function generateResponseWithTools(
         totalTokens: responseMessage.totalTokens - (responseMessage.priorTokens ?? 0),
         credentialId: useOpenAIDirect && openai ? clientCredentialId(openai) : null,
       });
+    }
+    if (specialistMeter) {
+      const finish = finishCode(responseMessage.finishReason);
+      specialistMeter.finish = finish ?? (responseMessage.tool_calls?.length ? 'tool_calls' : 'completed');
+      if (finish === 'max_tokens' || finish === 'length' || finish === 'max_output_tokens')
+        throw Object.assign(new Error('Specialist output limit reached'), { finishReason: finish, recoverable: false });
+      if (specialistMeter.used > specialistMeter.limit)
+        throw Object.assign(new Error('Step budget exceeded'), { code: 'step_budget', recoverable: false });
     }
     if (research)
       logger.info('[Research] model', {
@@ -2894,7 +2920,6 @@ export async function generateResponseWithTools(
   const parallelToolCapable = await isModelParallelToolCapable(effectiveModel);
 
   const followUp = async (exportOutline = false) => {
-    checkSpecialistBudget();
     modelStarted = Date.now();
     // Phase A (A3): re-budget before EVERY subsequent provider call. Tool
     // results appended above grow the request after the initial check —
@@ -2911,6 +2936,7 @@ export async function generateResponseWithTools(
       callSite: 'tool-loop-iteration',
     });
 
+    checkSpecialistBudget();
     // Get next response with tool results — streaming so the final text answer is forwarded live
     // One bounded pre-write correction must export again on capable routes.
     // Keep signed history and the provider's compatibility policy intact.
@@ -3946,7 +3972,6 @@ export async function generateResponseWithTools(
       messages.push({ role: 'user', content: maxToolsMsg });
     }
 
-    checkSpecialistBudget();
     // Phase A (A3, defect-4 fix): the tool-limit FINAL answer call is a real
     // provider request — it previously bypassed budget enforcement entirely
     // (the loop's check sat before the `break`, so the oversized final request
@@ -3961,6 +3986,7 @@ export async function generateResponseWithTools(
       useAnthropicDirect,
       callSite: 'tool-limit-final-answer',
     });
+    checkSpecialistBudget();
 
     if (useAnthropicDirect && anthropicClient) {
       responseMessage = await streamAnthropicCompletion(

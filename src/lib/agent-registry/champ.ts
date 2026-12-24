@@ -74,8 +74,7 @@ export async function analyzeNext(db: Store, execute = executeSelection) {
     await check();
     const result = cards
       .map((c) => c.agentName + '\n' + c.artifact.content)
-      .join('\n\n')
-      .slice(0, 24000);
+      .join('\n\n');
     await sql`UPDATE agent_champ_analysis SET state='completed',result=${result} WHERE run_id=${run.id} AND state='running'`.execute(
       db,
     );

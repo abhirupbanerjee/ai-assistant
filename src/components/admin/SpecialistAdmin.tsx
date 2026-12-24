@@ -4,6 +4,13 @@ import { useEffect, useRef, useState } from 'react';
 import SlashCommandsTab from './SlashCommandsTab';
 import TestLab from './SpecialistTestLab';
 import AgentRegistryTab from './AgentRegistryTab';
+import {
+  DEFAULT_OUTPUT,
+  MAX_OUTPUT,
+  PROPOSAL_OUTPUT,
+  outputCeiling,
+  proposalMembers,
+} from '@/lib/agent-registry/output';
 import { surfaces, type Surface } from '@/lib/agent-registry/catalogue';
 import type { Member, Team } from '@/lib/agent-registry/directory';
 import { RunTable, type Receipt } from '@/components/chat/RunTable';
@@ -29,6 +36,7 @@ type Draft = {
   members?: string[];
   description?: string;
   maxTokens?: number;
+  outputTokens?: number | null;
   modelId?: string | null;
   autoFallback?: boolean;
 };
@@ -44,7 +52,47 @@ const sections = [
   'Model & prompt editor',
   'Test lab',
 ];
-async function api(url: string, body?: Draft | { kind: 'capabilities'; changes: Classification[] }) {
+type ProposalUpdate = { kind: 'proposal-output'; versions: string[] };
+function OutputPreview({
+  data,
+  agent,
+  value,
+  step,
+  model,
+}: {
+  data: Data;
+  agent: string;
+  value: number;
+  step: number;
+  model?: string | null;
+}) {
+  const bound = data.models.find((m) => (model ? m.id === model : m.isDefault));
+  const effective = Math.min(
+    outputCeiling(step, value, bound?.override),
+    bound?.maxOutput || 8192,
+    Math.max(1, Math.floor(((bound?.maxInput || 128000) - 512) / 2)),
+  );
+  const teams = data.teams.filter((t) => t.members.includes(agent)).map((t) => t.name);
+  return (
+    <div className="space-y-1 text-xs text-slate-600">
+      <p className={effective < value ? 'font-semibold text-amber-800' : ''}>
+        {bound ? (
+          <>
+            Up to {effective.toLocaleString('en-US')} output tokens per call on {bound.name}.
+            {effective < value && ' Limited by the step budget, model or administrator override.'}
+          </>
+        ) : (
+          'The effective ceiling depends on the model selected at runtime.'
+        )}
+      </p>
+      <p>Shared teams — {teams.join(', ') || 'None'}</p>
+    </div>
+  );
+}
+async function api(
+  url: string,
+  body?: Draft | ProposalUpdate | { kind: 'capabilities'; changes: Classification[] },
+) {
   const resp = await fetch('/api/admin/' + url, {
     cache: 'no-store',
     ...(body
@@ -123,6 +171,20 @@ export default function SpecialistAdmin() {
       lock(false);
     }
   }
+  const members = proposalMembers.flatMap((id) => data?.agents.filter((a) => a.id === id) ?? []);
+  async function applyProposal() {
+    lock(true);
+    tell('');
+    try {
+      await api('agent-teams', { kind: 'proposal-output', versions: members.map((a) => a.version) });
+      tell('All four output limits saved. Refresh shared team selections and scheduled briefs.');
+      await refresh();
+    } catch (e) {
+      tell((e as Error).message || 'Unable to save output limits.');
+    } finally {
+      lock(false);
+    }
+  }
   function change(patch: Partial<Draft>) {
     if (draft) edit({ ...draft, ...patch });
   }
@@ -139,6 +201,7 @@ export default function SpecialistAdmin() {
       keywords: data?.rules['agent:' + a.id] ?? '',
       modelId: a.model_id,
       maxTokens: a.max_tokens,
+      outputTokens: a.output_tokens ?? null,
       autoFallback: a.auto_fallback,
     });
   }
@@ -147,7 +210,8 @@ export default function SpecialistAdmin() {
       <header>
         <h2 className="text-xl font-bold">Agent Registry</h2>
         <p className="mt-1 text-slate-600">
-          Agents perform individual tasks. Teams run agents in order. Commands request a tool or output format.
+          Agents perform individual tasks. Teams run agents in order. Commands request a tool or output
+          format.
         </p>
       </header>
       <nav className="flex flex-wrap gap-2">
@@ -209,12 +273,12 @@ export default function SpecialistAdmin() {
             {page === 'Overview' && recent.length > 0 && (
               <details className="rounded-xl border p-3">
                 <summary className="cursor-pointer font-semibold">
-                  My last {recent.length} chats · {recent.filter((c) => c.runs > 0).length} with recorded agent or
-                  team runs
+                  My last {recent.length} chats · {recent.filter((c) => c.runs > 0).length} with recorded
+                  agent or team runs
                 </summary>
                 <p className="my-2">
-                  Ordered by your most recent request in this organization. Older chats may predate tracking. A
-                  linked answer contains a saved run receipt.
+                  Ordered by your most recent request in this organization. Older chats may predate tracking.
+                  A linked answer contains a saved run receipt.
                 </p>
                 {recent.map((c, i) => (
                   <div className="border-t py-2" key={i}>
@@ -258,8 +322,8 @@ export default function SpecialistAdmin() {
             )}
             {page === 'Teams' && (
               <p>
-                Select two to four agents in execution order. Each step receives the original request and earlier
-                findings. Only published teams appear for eligible users.
+                Select two to four agents in execution order. Each step receives the original request and
+                earlier findings. Only published teams appear for eligible users.
               </p>
             )}
             {page === 'Teams' && (
@@ -281,6 +345,46 @@ export default function SpecialistAdmin() {
                 Create team
               </button>
             )}
+            {page === 'Teams' &&
+              !draft &&
+              members.length === 4 &&
+              data.teams.some((t) => t.id === 'proposal' && t.members.join() === proposalMembers.join()) && (
+                <details className="rounded-xl border p-3">
+                  <summary className="cursor-pointer font-medium">Proposal Development output limits</summary>
+                  <p className="my-2">
+                    Set these four agents to 16,384 output tokens per call across all their workspaces. This
+                    replaces custom limits and may increase cost and latency. Step budgets stay unchanged.
+                  </p>
+                  {members.map((a) => (
+                    <div key={a.id} className="border-t py-2">
+                      <b>{a.name}</b> — {(a.output_tokens ?? DEFAULT_OUTPUT).toLocaleString('en-US')} now.
+                      Workspaces — {a.surfaces.join(', ') || 'None'}
+                      <OutputPreview
+                        data={data}
+                        agent={a.id}
+                        step={a.max_tokens}
+                        value={PROPOSAL_OUTPUT}
+                        model={a.model_id}
+                      />
+                    </div>
+                  ))}
+                  {members.some((a) => a.max_tokens < PROPOSAL_OUTPUT * 2) && (
+                    <p>Each step needs a budget of at least 32,768 tokens to use this preset.</p>
+                  )}
+                  <button
+                    className={button}
+                    onClick={() => void applyProposal()}
+                    disabled={
+                      saving ||
+                      loading ||
+                      members.every((a) => a.output_tokens === PROPOSAL_OUTPUT) ||
+                      members.some((a) => a.max_tokens < PROPOSAL_OUTPUT * 2)
+                    }
+                  >
+                    Apply 16,384 to all four agents
+                  </button>
+                </details>
+              )}
             {draft && (
               <fieldset disabled={saving} className="space-y-3 rounded-xl bg-slate-50 p-4">
                 <legend className="font-semibold">
@@ -371,6 +475,33 @@ export default function SpecialistAdmin() {
                       />
                     </label>
                     <label>
+                      Maximum output tokens per call
+                      <input
+                        className={field}
+                        type="number"
+                        min={1}
+                        max={MAX_OUTPUT}
+                        step={1}
+                        placeholder="4,096 (default)"
+                        value={draft.outputTokens ?? ''}
+                        onChange={(e) =>
+                          change({ outputTokens: e.target.value === '' ? null : Number(e.target.value) })
+                        }
+                      />
+                    </label>
+                    <p className="text-xs">
+                      Leave blank for 4,096. Each call can use up to half the step budget. Input and earlier
+                      calls reduce the remaining allowance. Auto and inherited models can have different
+                      limits.
+                    </p>
+                    <OutputPreview
+                      data={data}
+                      agent={draft.id}
+                      step={draft.maxTokens ?? 0}
+                      value={draft.outputTokens ?? DEFAULT_OUTPUT}
+                      model={draft.modelId}
+                    />
+                    <label>
                       Primary model
                       <select
                         className={field}
@@ -400,8 +531,8 @@ export default function SpecialistAdmin() {
                       Auto fallback if the primary model is unavailable or fails before responding
                     </label>
                     <p>
-                      Auto considers only available models that meet the step’s tool and role requirements. Without
-                      fallback, an unavailable primary stops the step.
+                      Auto considers only available models that meet the step’s tool and role requirements.
+                      Without fallback, an unavailable primary stops the step.
                     </p>
                   </>
                 )}
@@ -431,7 +562,27 @@ export default function SpecialistAdmin() {
                     onChange={(e) => change({ keywords: e.target.value })}
                   />
                 </label>
-                <button className="mr-2 rounded-lg bg-teal-800 px-4 py-2 text-white" onClick={() => void save()}>
+                {draft.kind === 'team' &&
+                  draft.id === 'proposal' &&
+                  !draft.keywords
+                    .toLowerCase()
+                    .split(',')
+                    .some((term) => ['proposal', 'consulting proposal'].includes(term.trim())) && (
+                    <button
+                      className={button}
+                      onClick={() =>
+                        change({
+                          keywords: [draft.keywords, 'consulting proposal'].filter(Boolean).join(', '),
+                        })
+                      }
+                    >
+                      Add “consulting proposal” suggestion
+                    </button>
+                  )}
+                <button
+                  className="mr-2 rounded-lg bg-teal-800 px-4 py-2 text-white"
+                  onClick={() => void save()}
+                >
                   Save version
                 </button>
                 <button className={button} onClick={() => edit(undefined)}>
@@ -532,8 +683,8 @@ export default function SpecialistAdmin() {
               </>
             )}
             <p className="text-xs text-slate-500">
-              Usage covers this organization’s last 1,000 registry steps over 30 days. Missing prices are excluded.
-              Bots, ordinary tool calls and independent artifact reviews are separate.
+              Usage covers this organization’s last 1,000 registry steps over 30 days. Missing prices are
+              excluded. Bots, ordinary tool calls and independent artifact reviews are separate.
             </p>
           </>
         )

@@ -38,6 +38,7 @@ async function smoke() {
     const errors = [],
       writes = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    const proposal = ['tpl-business-analyst', 'tpl-researcher', 'tpl-solution-architect', 'tpl-fact-checker'];
     const option = {
       kind: 'agent',
       id: 'tpl-researcher',
@@ -61,13 +62,14 @@ async function smoke() {
           models: [
             {
               id: 'primary',
+              maxOutput: 128000,
               name: 'Primary',
               tier: 'unclassified',
               legacy: 'unclassified',
               catalog: 'unclassified',
               tools: true,
             },
-            { id: 'other', name: 'Other' },
+            { id: 'other', name: 'Other', maxOutput: 8192 },
           ],
           agents: [
             {
@@ -78,16 +80,38 @@ async function smoke() {
               auto_fallback: true,
               surfaces: ['chat'],
               max_tokens: 64000,
+              output_tokens: writes.find((w) => w.kind === 'agent')?.outputTokens ?? null,
+            },
+            ...proposal
+              .filter((id) => id !== option.id)
+              .map((id) => ({
+                ...option,
+                id,
+                name: id,
+                surfaces: ['chat'],
+                max_tokens: 64000,
+                model_id: 'primary',
+                enabled: true,
+              })),
+          ],
+          teams: [
+            {
+              id: 'proposal',
+              name: 'Proposal Development',
+              version: 1,
+              members: proposal,
+              surfaces: ['chat'],
             },
           ],
-          teams: [],
           rules: {},
         });
       if (path === '/api/chat/agents')
         return reply({ options: [option], rules: { 'agent:tpl-researcher': 'research' } });
       if (path === '/api/agents/assist')
         return reply({
-          cards: [{ agentId: option.id, agentName: option.name, artifact: { content: 'Test approved findings' } }],
+          cards: [
+            { agentId: option.id, agentName: option.name, artifact: { content: 'Test approved findings' } },
+          ],
         });
       if (path.startsWith('/api/')) return reply({ rows: [] });
       return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
@@ -122,7 +146,9 @@ async function smoke() {
     await open('draft');
     await page.getByRole('button', { name: 'Agents & teams', exact: true }).waitFor();
     assert.equal(await page.locator('textarea').inputValue(), '');
-    console.log('Draft reload, per-account isolation, separate command removal and clearing after send passed');
+    console.log(
+      'Draft reload, per-account isolation, separate command removal and clearing after send passed',
+    );
     assert.equal(writes.length, 0);
     await open('admin');
     await page.getByRole('button', { name: 'Teams', exact: true }).click();
@@ -131,12 +157,23 @@ async function smoke() {
     await page.getByRole('button', { name: 'Commands', exact: true }).click();
     await page.getByRole('heading', { name: 'Commands', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Agents', exact: true }).click();
-    await page.getByText('Configure', { exact: true }).click();
+    await page.getByText('Configure', { exact: true }).first().click();
+    const output = page.getByLabel('Maximum output tokens per call');
+    await page.getByText(/Up to 4,096 output tokens/).waitFor();
+    await output.fill('16384');
+    await page.getByText(/Up to 16,384 output tokens/).waitFor();
     await page.getByRole('combobox', { name: 'Primary model' }).selectOption('other');
+    await page.getByText(/Up to 8,192 output tokens.*Limited by/).waitFor();
     await page.getByLabel(/Auto fallback if/).uncheck();
     await page.getByText('Save version').click();
     await page.getByText(/Saved. Existing/).waitFor();
     assert.equal(writes[0].modelId, 'other');
+    assert.equal(writes[0].outputTokens, 16384);
+    assert.equal(writes[0].maxTokens, 64000);
+    await open('admin');
+    await page.getByRole('button', { name: 'Agents', exact: true }).click();
+    await page.getByText('Configure', { exact: true }).first().click();
+    assert.equal(await output.inputValue(), '16384');
     assert.equal(writes[0].autoFallback, false);
     await page.getByText('Test lab').click();
     await page.getByText('Run paid comparison').waitFor();
@@ -159,8 +196,21 @@ async function smoke() {
     await page.getByText('Add to change plan').click();
     assert.match(await page.title(), /approved findings/);
     assert.equal(writes.length, 3);
+    await open('admin');
+    await page.getByRole('button', { name: 'Teams', exact: true }).click();
+    await page.getByText('Proposal Development output limits').click();
+    assert.equal(await page.getByText(/Shared teams .*Proposal Development/).count(), 4);
+    await page.getByText('Apply 16,384 to all four agents').click();
+    await page.getByText(/All four output limits saved/).waitFor();
+    assert.deepEqual(writes[3], { kind: 'proposal-output', versions: Array(4).fill(option.version) });
+    await page.getByText('Edit', { exact: true }).click();
+    await page.getByText('Add “consulting proposal” suggestion').click();
+    assert.equal(await page.getByLabel(/Suggest for these phrases/).inputValue(), 'consulting proposal');
+    assert.equal(writes.length, 4);
     assert.deepEqual(errors, []);
-    console.log('Desktop, phone, explicit approval, admin primary and Auto fallback, Dev review handoff passed');
+    console.log(
+      'Desktop, phone, explicit approval, admin primary and Auto fallback, Dev review handoff passed',
+    );
   } finally {
     await browser.close();
   }

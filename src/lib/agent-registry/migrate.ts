@@ -9,6 +9,17 @@ export async function migrateCapabilities(db: Kysely<DB>) {
     created_at timestamptz NOT NULL DEFAULT now())`.execute(db);
 }
 
+export async function migrateSpecialistOutput(db: Kysely<DB>) {
+  await sql`
+    ALTER TABLE agent_workspace_assignments ADD COLUMN IF NOT EXISTS output_tokens integer
+      CHECK (output_tokens BETWEEN 1 AND 250000);
+    ALTER TABLE agent_run_steps
+      ADD COLUMN IF NOT EXISTS requested_output integer,
+      ADD COLUMN IF NOT EXISTS effective_output integer,
+      ADD COLUMN IF NOT EXISTS finish_reason text,
+      ADD COLUMN IF NOT EXISTS failure_code text;`.execute(db);
+}
+
 export async function migrateSpecialists(db: Kysely<DB>) {
   const apply = async (tx: Kysely<DB>) => {
     await sql`SELECT pg_advisory_xact_lock(72824,18)`.execute(tx);

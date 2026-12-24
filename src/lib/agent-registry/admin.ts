@@ -4,6 +4,8 @@ import { getChatModels } from '../chat-models';
 import { capabilityPairs, classify } from './capabilities';
 import { inventory, displayName, deny, enabled, type Store } from './directory';
 import { surfaces, type Surface } from './catalogue';
+import { getModelTokenLimits } from '../db/compat/config';
+import { MAX_OUTPUT, PROPOSAL_OUTPUT, proposalMembers } from './output';
 import { endpoint } from './http';
 
 type Input = Record<string, unknown>;
@@ -31,6 +33,12 @@ export async function configure(db: Store, user: number, data: Input) {
     if (data.kind === 'agent') {
       const a = agents.find((x) => x.id === id);
       const maxTokens = Number(data.maxTokens);
+      const output = data.outputTokens === undefined ? (a?.output_tokens ?? null) : data.outputTokens;
+      if (
+        output !== null &&
+        (typeof output !== 'number' || !Number.isSafeInteger(output) || output < 1 || output > MAX_OUTPUT)
+      )
+        throw deny('Enter a whole number between 1 and 250,000 for output per call.');
       if (
         typeof data.autoFallback !== 'boolean' ||
         !a ||
@@ -52,10 +60,10 @@ export async function configure(db: Store, user: number, data: Input) {
           throw deny('Select an active primary model.');
         await sql`UPDATE agent SET model_id=${modelId},updated_at=now() WHERE id=${id}`.execute(tx);
       }
-      await sql`INSERT INTO agent_workspace_assignments(agent_id,surfaces,description,max_tokens,auto_fallback)
-     VALUES(${id},${workspaces}::text[],${label(data.description, 1000)},${maxTokens},${data.autoFallback})
+      await sql`INSERT INTO agent_workspace_assignments(agent_id,surfaces,description,max_tokens,output_tokens,auto_fallback)
+     VALUES(${id},${workspaces}::text[],${label(data.description, 1000)},${maxTokens},${output},${data.autoFallback})
      ON CONFLICT(agent_id) DO UPDATE SET surfaces=EXCLUDED.surfaces,description=EXCLUDED.description,
-     auto_fallback=EXCLUDED.auto_fallback,max_tokens=EXCLUDED.max_tokens,revision=agent_workspace_assignments.revision+1`.execute(
+     auto_fallback=EXCLUDED.auto_fallback,output_tokens=EXCLUDED.output_tokens,max_tokens=EXCLUDED.max_tokens,revision=agent_workspace_assignments.revision+1`.execute(
         tx,
       );
     } else if (data.kind === 'team') {
@@ -91,27 +99,61 @@ export async function configure(db: Store, user: number, data: Input) {
     await sql`INSERT INTO agent_routing_rules VALUES(${data.kind + ':' + id},${keywords})
    ON CONFLICT(key) DO UPDATE SET keywords=EXCLUDED.keywords`.execute(tx);
     if (data.kind === 'agent') {
-      await sql`INSERT INTO agent_assignment_versions(agent_id,revision,settings)
-       SELECT agent_id,revision,to_jsonb(w)||jsonb_build_object('keywords',${keywords}::text,'author',${user}::int)
-       FROM agent_workspace_assignments w WHERE agent_id=${id}`.execute(tx);
+      await recordAssignment(tx, id, user);
     }
     return { saved: true };
   });
 }
+// Opt-in after deployment. One transaction avoids partially reconfiguring a shared team.
+export async function applyProposalOutput(db: Store, user: number, versions: unknown) {
+  if (!Array.isArray(versions) || versions.length !== proposalMembers.length) throw deny();
+  return db.transaction().execute(async (tx) => {
+    await sql`SELECT pg_advisory_xact_lock(72824,18)`.execute(tx);
+    await sql`SELECT id FROM agent WHERE id=ANY(${proposalMembers}::text[]) ORDER BY id FOR UPDATE`.execute(
+      tx,
+    );
+    const { agents, teams } = await inventory(tx);
+    const proposal = teams.find((t) => t.id === 'proposal');
+    if (!proposal || proposal.members.join() !== proposalMembers.join())
+      throw deny('The team has been customized.');
+    for (const [index, id] of proposalMembers.entries()) {
+      const agent = agents.find((a) => a.id === id);
+      if (!agent || agent.version !== versions[index] || agent.max_tokens < PROPOSAL_OUTPUT * 2)
+        throw deny('Refresh the team and check each step budget.');
+      if (agent.output_tokens === PROPOSAL_OUTPUT) continue;
+      const updated = await sql`UPDATE agent_workspace_assignments SET output_tokens=${PROPOSAL_OUTPUT},
+        revision=revision+1 WHERE agent_id=${id} RETURNING revision`.execute(tx);
+      if (!updated.rows.length) throw deny();
+      await recordAssignment(tx, id, user);
+    }
+    return { saved: true };
+  });
+}
+
+async function recordAssignment(db: Store, id: string, user: number) {
+  await sql`INSERT INTO agent_assignment_versions(agent_id,revision,settings)
+    SELECT w.agent_id,w.revision,to_jsonb(w)||jsonb_build_object('keywords',r.keywords,'author',${user}::int)
+    FROM agent_workspace_assignments w LEFT JOIN agent_routing_rules r ON r.key='agent:'||w.agent_id
+    WHERE w.agent_id=${id}`.execute(db);
+}
+
 export const management = endpoint(async (db, user, data, req) => {
   if (req.method !== 'GET') {
+    if (data.kind === 'proposal-output') return applyProposalOutput(db, user, data.versions);
     if (data.kind === 'capabilities') return classify(db, user, data.changes);
     return configure(db, user, data);
   }
-  const [{ agents, teams, rules }, models, pairs, actor] = await Promise.all([
+  const [{ agents, teams, rules }, models, pairs, actor, overrides] = await Promise.all([
     inventory(db),
     getChatModels(),
     capabilityPairs(db),
     db.selectFrom('users').select('role').where('id', '=', user).executeTakeFirst(),
+    getModelTokenLimits(),
   ]);
   return {
     canClassify: actor?.role === 'super_admin',
-    teamsEnabled: process.env.AGENT_REGISTRY_ENABLED !== 'false' && process.env.AGENT_REGISTRY_TEAMS !== 'false',
+    teamsEnabled:
+      process.env.AGENT_REGISTRY_ENABLED !== 'false' && process.env.AGENT_REGISTRY_TEAMS !== 'false',
     champEnabled: enabled('champ'),
     models: models.map((m) => ({
       ...pairs.get(m.id),
@@ -120,6 +162,9 @@ export const management = endpoint(async (db, user, data, req) => {
       tier: m.capabilityTier,
       tools: m.toolCapable,
       isDefault: m.isDefault,
+      maxOutput: m.maxOutputTokens,
+      maxInput: m.maxInputTokens,
+      override: overrides[m.id],
     })),
     agents: agents.map((a) => {
       const model = a.model_id ? models.find((m) => m.id === a.model_id) : models.find((m) => m.isDefault);
@@ -157,6 +202,7 @@ export async function history(db: Store, user: number, runId?: string, thread?: 
  FROM token_usage_log WHERE metadata_json LIKE '%"registryRun"%' AND organization_id IS NOT DISTINCT FROM ${org}::int
  GROUP BY 1,2)
  SELECT e.scenario,e.verdict,e.direct_ms,e.direct_tokens,r.id,r.name,r.status,r.surface,r.created_at,r.selection,r.message_id,s.step,s.agent_id,s.version,s.primary_model,s.fallback_reason,s.model,s.status step_status,
+ s.requested_output,s.effective_output,s.failure_code,s.finish_reason,
  round(extract(epoch FROM s.finished_at-s.started_at)*1000)::int ms,coalesce(u.tokens,s.tokens) tokens,u.cost,u.estimated,u.cached,u.written
  FROM agent_runs r LEFT JOIN agent_evaluations e ON r.id=e.run_id LEFT JOIN agent_run_steps s ON s.run_id=r.id LEFT JOIN usage u ON u.rid=r.id::text AND u.step=s.step::text
  WHERE ${scope} ORDER BY r.created_at DESC,s.step LIMIT 1000`.execute(db);

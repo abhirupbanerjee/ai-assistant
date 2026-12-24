@@ -1,3 +1,5 @@
+import { writerEvidence } from './agent-registry/handoff';
+import { outputCeiling, reserveOutput, finishCode, type SpecialistMeter } from './agent-registry/output';
 import { presentationSources } from './pptxgen/research-check';
 import { genericChartTrigger, technicalDiagram } from './diagram-gen/catalog';
 import { longHtmlKind, outlineGuide } from './docgen/html/long-form';
@@ -92,7 +94,7 @@ const compiled = ts.transpileModule([evictionDeclaration.getText(parsed),
 
 function harness(overrides: Record<string, unknown> = {}) {
   const dependencies = {
-    longHtmlKind, outlineGuide, EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools,
+    outputCeiling, reserveOutput, finishCode, longHtmlKind, outlineGuide, EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools,
     reviewNotices, artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet, CitationHealth, ResearchEvidence, ResearchTurn, readEvidenceTool, runWithContextAsync,
     ...native, ...thinking, withClaudeCache, providerUsage, recordTokenUsage: noop, clientCredentialId: () => null, getModelCompatibility, copyToolCompletionState, guardFallbackAfterOutput,
     projectTrace:noop,recordProjectUsage:noop,console: { log: noop, warn: noop }, logger: { info: noop, warn: noop, debug: noop },
@@ -305,6 +307,68 @@ function responsesMock() {
   return { requests, outputs, stream: (model: string, messages: Parameters<typeof streamOpenAIResponses>[2],
     options: Parameters<typeof streamOpenAIResponses>[3]) => streamOpenAIResponses(client, model, messages, options) };
 }
+
+test('the ordinary final writer receives all four long findings once, including the last citation', async () => {
+  const services = ['extract','nationality','reports','licence','move','ID','passport','birth','child benefit','AOV'];
+  const cards = Array.from({ length:4 }, (_, i) => {
+    const url = 'https://example.test/' + i;
+    return {agentName:'Specialist ' + i, agentId:'agent'+i, confidence:1, roleFamily:'planner' as const,
+      artifact:{type:'text' as const, content: services.join(', ') + 'x'.repeat(30000) + 'Closing issue '+i+'\n'+url, sources:[url]}};
+  });
+  let calls = 0;
+  const api = harness({
+    formatUserMessage: (_ctx:unknown, evidence:string, task:string) => evidence + task,
+    streamOpenAICompletion: async (_model:string, messages:unknown) => {
+      calls++;
+      const prompt=JSON.stringify(messages);
+      for(const name of services) assert(prompt.includes(name));
+      for(let i=0;i<4;i++) {
+        assert(prompt.includes('Closing issue '+i));
+        assert(prompt.includes('https://example.test/'+i));
+      }
+      return {content:'One proposal',totalTokens:300};
+    },
+  });
+  const result = await api.generateResponseWithTools('system', [], writerEvidence(cards,32000),
+    'Prepare a consulting proposal for Suriname', false, []);
+  assert.equal(result.content,'One proposal');
+  assert.equal(calls,1);
+});
+
+test('registry caps reach actual Responses payloads on initial, tool and final calls', async () => {
+  const config = ts.createSourceFile('config.ts', readFileSync(new URL('./db/compat/config.ts', import.meta.url), 'utf8'),
+    ts.ScriptTarget.Latest, true);
+  const fn = config.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'getEffectiveMaxTokens')!;
+  const body = ts.transpileModule(fn.getText(config).replace(/^export /, ''), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  for (const [model, requested, override, catalog, expected] of [
+    ['gpt-6.3-astra', 16384, null, 128000, 16384],
+    ['gpt-6.2-sol', 16384, null, 128000, 16384],
+    ['gpt-6.2-sol', 4096, 32000, 128000, 4096],
+    ['gpt-6.3-astra', 16384, 7000, 128000, 7000],
+    ['gpt-6.2-sol', 16384, null, 6000, 6000],
+    ['gpt-6.2-sol', null, null, 128000, 16000],
+  ] as const) {
+    const mock = responsesMock();
+    const meter: SpecialistMeter | undefined = requested ? { requested, limit: 64000, calls: 0, used: 0, tools: ['inspect'],
+      user: 1, runId: 'fixture', step: 1 } : undefined;
+    const api = harness({
+      getLlmSettings: async () => ({ model, temperature: 0.4 }),
+      getEffectiveMaxTokens: new Function('getModelTokenLimits', body + '\nreturn getEffectiveMaxTokens;')(async () => ({[model]:override})),
+      getRequestContext: () => meter ? { specialist: meter, agentTask: 'inspect' } : {},
+      resolveRequestBudget: async (_model: string, opts: { requestedMaxTokens: number }) => ({
+        inputLimit: 100000, maxOutputTokens: Math.min(catalog, opts.requestedMaxTokens),
+      }),
+      streamOpenAICompletion: mock.stream,
+      getLimitsSettings: async () => ({ maxTotalToolCalls: 2, maxPerToolCalls: 10 }),
+    });
+    const result = await api.generateResponseWithTools('system', [], '', 'inspect', true, []);
+    assert.equal(result.content, 'done');
+    assert.deepEqual(mock.requests.map(r => r.max_output_tokens), [expected, expected, expected]);
+    if (meter) assert.equal(meter.calls, 3);
+  }
+});
 
 for (const capped of [false, true]) {
   test(`actual OpenAI main loop: two native tool turns and ${capped ? 'tool-limit' : 'normal'} final turn use Responses`, async () => {

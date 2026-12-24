@@ -31,6 +31,7 @@
  *   surface a contract-shaped error envelope.
  */
 
+import { diagnose, failures } from './output';
 import { publicResearch } from '../browser/routing';
 import { getRequestContext, runWithContextAsync } from '../request-context';
 import { generateResponseWithTools } from '@/lib/openai';
@@ -139,9 +140,6 @@ const DEFAULT_TEMPERATURES: Record<AgentRoleFamily, number> = {
   researcher: 0.3,
   presenter: 0.4,
 };
-
-/** Conservative max-tokens default for a single agent turn. */
-const DEFAULT_MAX_TOKENS = 4096;
 
 // ============ Main Entry Point ============
 
@@ -300,10 +298,19 @@ export async function invokeAgent(
       capturedUsage = { outputTokens: result.totalTokens };
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    logger.error('Agent invoker LLM call failed', { agentId, modelUsed, error: message });
+    const meter = getRequestContext().specialist;
+    // Some adapters attach usage to the thrown error instead of reporting through onFailedUsage.
+    if (meter && meter.usedBeforeCall === meter.used && err && typeof err === 'object' && 'usage' in err && err.usage) {
+      const { recordTokenUsage } = await import('../token-logger');
+      recordTokenUsage({category:'autonomous', model:modelUsed, usage:err.usage});
+    }
+    const message = meter ? failures[diagnose(meter, err)] : err instanceof Error ? err.message : String(err);
+    logger.error('Agent invoker LLM call failed', { agentId, modelUsed, error: message, code: meter?.error,
+      reason: meter?.finish, requested: meter?.requested, effective: meter?.effective, used: meter?.used });
     const failure=synthesizeError(agentId, agent.roleFamily, `LLM call failed: ${message}`, modelUsed);
-    if(getRequestContext().specialist)failure.retryReason=(await import('../llm-fallback-policy')).classifyFallbackError(err)??undefined;
+    if (meter && !meter.used && (meter.error === 'provider_error' || meter.error === 'timeout')) {
+      failure.retryReason = (await import('../llm-fallback-policy')).classifyFallbackError(err) ?? undefined;
+    }
     return failure;
   }
 
@@ -510,6 +517,10 @@ function parseAgentOutput(raw: string): unknown {
       // fall through
     }
   }
+
+  // Never treat a broken specialist envelope as a successful handoff.
+  if (getRequestContext().specialist && (trimmed.startsWith('{') || trimmed.startsWith('[') ||
+    trimmed.toLowerCase().startsWith('```json'))) return null;
 
   // 3. Wrap raw text as a text artifact so the validator can coerce it.
   // The model didn't follow the contract, but its prose may still be useful;

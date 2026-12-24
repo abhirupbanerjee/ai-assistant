@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import ts from 'typescript';
+import * as output from './output';
 import * as context from '../request-context';
 import * as routing from '../browser/routing';
 import { validateAgentResponse } from '../../types/agent';
@@ -15,7 +16,7 @@ test('researcher completion requires a matching URL from this invocation, includ
   const agent = {id:'test',roleFamily:'researcher',enabled:true,toolAllowlist:['web_search','kb_read']};
   const source = 'https://example.org/portal';
   const deps:Record<string,unknown> = {
-    '../request-context':context, '../browser/routing':routing,
+    './output':output, '../request-context':context, '../browser/routing':routing,
     '@/lib/db/compat/agents':{getAgentById: async()=>agent},
     '@/lib/db/compat/enabled-models':{}, '@/lib/db/compat/config':{}, '@/lib/logger':{logger:console},
     '@/types/agent':{validateAgentResponse}, '@/lib/tools':{AVAILABLE_TOOLS:{}},

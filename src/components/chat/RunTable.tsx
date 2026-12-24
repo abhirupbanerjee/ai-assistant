@@ -1,4 +1,5 @@
 'use client';
+import { failures, type Failure } from '@/lib/agent-registry/output';
 import { useState } from 'react';
 export type Receipt = {
   scenario?: string;
@@ -16,6 +17,10 @@ export type Receipt = {
   primary_model: string | null;
   model: string;
   fallback_reason?: string;
+  failure_code?: Failure;
+  finish_reason?: string;
+  requested_output?: number;
+  effective_output?: number;
   tokens?: number;
   cached?: number;
   written?: number;
@@ -53,6 +58,8 @@ export function RunTable({ rows }: { rows: Receipt[] }) {
               <td>
                 {r.step} {r.agent_id}
                 <p>{r.step_status}</p>
+                {r.failure_code && <p className="text-amber-800">{failures[r.failure_code]}</p>}
+                {r.finish_reason && <p>{r.finish_reason}</p>}
               </td>
               <td>
                 {r.model}
@@ -63,6 +70,11 @@ export function RunTable({ rows }: { rows: Receipt[] }) {
                 )}
               </td>
               <td>
+                {r.requested_output != null && (
+                  <p>
+                    Output cap {r.requested_output} requested / {r.effective_output ?? '—'} last call
+                  </p>
+                )}
                 {r.tokens ?? '—'} · {r.cached ?? '—'} / {r.written ?? '—'}
               </td>
               <td>{r.cost == null ? '—' : (r.estimated ? '≈' : '') + Number(r.cost).toFixed(5)}</td>

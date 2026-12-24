@@ -25,6 +25,7 @@ function mock(name, exports) {
   const id = require.resolve('../src/lib/' + name + '.ts');
   require.cache[id] = { id, filename: id, loaded: true, exports };
 }
+mock('db/compat/config', { getModelTokenLimits: async () => ({}) });
 mock('chat-models', { getChatModels: async () => models });
 mock('llm-fallback', {
   filterAvailableCredentials: async (list) => list.filter((m) => !unavailable || m.id !== 'primary'),
@@ -37,12 +38,165 @@ mock('db/compat/swarm-control', {
 });
 mock('agent-registry/http', { endpoint: (f) => f });
 const { classify } = require('../src/lib/agent-registry/capabilities.ts');
-const { migrateCapabilities, migrateSpecialists } = require('../src/lib/agent-registry/migrate.ts');
+const {
+  migrateCapabilities,
+  migrateSpecialists,
+  migrateSpecialistOutput,
+} = require('../src/lib/agent-registry/migrate.ts');
 const { directory, inventory } = require('../src/lib/agent-registry/directory.ts');
-const { configure, history, recentChats } = require('../src/lib/agent-registry/admin.ts');
+const {
+  applyProposalOutput,
+  configure,
+  history,
+  recentChats,
+} = require('../src/lib/agent-registry/admin.ts');
 const { executeSelection } = require('../src/lib/agent-registry/execute.ts');
 const { asSelection, assigned, matchSuggestions } = require('../src/lib/agent-registry/catalogue.ts');
 const { getRequestContext } = require('../src/lib/request-context.ts');
+
+async function proposalCases(scope) {
+  const { reserveOutput, proposalMembers } = require('../src/lib/agent-registry/output.ts');
+  const { writerEvidence } = require('../src/lib/agent-registry/handoff.ts');
+  const receipts = [];
+  mock('db/compat/token-usage', { logTokenUsage: async (row) => receipts.push(row) });
+  const { recordTokenUsage } = require('../src/lib/token-logger.ts');
+  mock('db/compat/agents', {
+    getAgentById: async (id) => ({
+      id,
+      roleFamily: 'planner',
+      enabled: true,
+      toolAllowlist: [],
+    }),
+  });
+  mock('db/compat/enabled-models', {});
+  mock('tools', { AVAILABLE_TOOLS: {} });
+  const messages = [];
+  mock('logger', { logger: { error: (_, info) => messages.push(info) } });
+  const task =
+    'Prepare a consulting proposal for the Government of Suriname for a one-stop window covering ten citizen services.';
+  let failed = true;
+  const events = [];
+  const services = [
+    'extract',
+    'nationality',
+    'reports',
+    'driving licence',
+    'move',
+    'identity',
+    'passport',
+    'birth',
+    'child benefit',
+    'AOV',
+  ];
+  mock('openai', {
+    generateResponseWithTools: async (_system, _history, context, prompt) => {
+      const meter = getRequestContext().specialist;
+      assert(prompt.includes(task));
+      const n = meter.step;
+      assert.equal(meter.limit, 64000);
+      const max = reserveOutput(meter, meter.requested, 765);
+      assert.equal(max, failed ? 4096 : 16384);
+      const usage = {
+        input_tokens: 765,
+        output_tokens: failed ? 4096 : 9000,
+        total_tokens: failed ? 4861 : 9765,
+      };
+      recordTokenUsage({ category: 'autonomous', model: 'primary', usage });
+      if (failed)
+        throw { usage, error: { code: 'max_output_tokens', message: 'sensitive fixture text' }, status: 503 };
+      for (let i = 1; i < n; i++) {
+        assert(context.includes('Conclusion ' + i));
+        assert(context.includes('Unresolved ' + i));
+        assert(context.includes('https://example.test/' + i));
+        assert(context.includes('Shortened for handoff'));
+      }
+      return {
+        content: JSON.stringify({
+          artifact: {
+            type: 'text',
+            content:
+              'Conclusion ' +
+              n +
+              ' ' +
+              services.join(', ') +
+              ' ' +
+              'detail '.repeat(4500) +
+              'Unresolved ' +
+              n,
+            sources: [{ title: 'Agency', url: 'https://example.test/' + n }],
+          },
+          confidence: 0.9,
+          suggestedNext: { action: 'complete', reason: 'done' },
+        }),
+        totalTokens: 9765,
+      };
+    },
+  });
+  const { invokeAgent } = require('../src/lib/agent-registry/invoker.ts');
+  const select = async () =>
+    asSelection((await directory(db, scope)).options.find((o) => o.id === 'proposal'));
+  const job = {
+    scope,
+    selection: await select(),
+    requestId: randomUUID(),
+    task,
+    event: (e) => events.push(e),
+    evidence: async () => 'Public test fixture',
+  };
+  const noRetry = () => assert.fail('Unexpected retry after billed output');
+  await assert.rejects(executeSelection(db, job, invokeAgent, noRetry), /output limit/);
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].total_tokens, 4861);
+  assert.equal(messages.length, 1);
+  assert(!JSON.stringify(messages).includes('sensitive fixture text'));
+  const [failure] = await history(db, 1, events[0].runId);
+  assert.equal(failure.failure_code, 'output_limit');
+  assert.equal(failure.finish_reason, 'max_output_tokens');
+  assert.equal(failure.effective_output, 4096);
+  assert.equal(failure.tokens, 4861);
+  assert.equal(events.filter((e) => e.state === 'step_started').length, 1);
+  const current = async () => (await inventory(db)).agents;
+  const originals = await current();
+  const versions = proposalMembers.map((id) => originals.find((a) => a.id === id).version);
+  await assert.rejects(applyProposalOutput(db, 1, [...versions.slice(0, 3), 'stale']));
+  assert((await current()).every((a) => a.output_tokens === null));
+  await applyProposalOutput(db, 1, versions);
+  await assert.rejects(applyProposalOutput(db, 1, versions));
+  for (const agent of await current()) {
+    assert.equal(agent.output_tokens, proposalMembers.includes(agent.id) ? 16384 : null);
+    assert.equal(agent.max_tokens, 64000);
+  }
+  await assert.rejects(
+    executeSelection(db, { ...job, requestId: randomUUID() }, invokeAgent, noRetry),
+    /changed/,
+  );
+  failed = false;
+  events.length = 0;
+  const updated = { ...job, selection: await select(), requestId: randomUUID() };
+  const result = await executeSelection(db, updated, invokeAgent, noRetry);
+  assert.equal(receipts.length, 5);
+  assert.equal(result.cards.length, 4);
+  assert.equal(events.filter((e) => e.state === 'completed').length, 1);
+  assert.equal(events.filter((e) => e.state === 'step_completed').length, 4);
+  assert(result.cards.every((c) => c.artifact.content.length > 30000));
+  const evidence = writerEvidence(result.cards, 32000);
+  assert(evidence.length <= 32000);
+  for (const service of services) assert(evidence.includes(service));
+  for (let n = 1; n <= 4; n++) {
+    assert(evidence.includes('Unresolved ' + n));
+    assert(evidence.includes('https://example.test/' + n));
+  }
+  for (const row of await history(db, 1, result.runId)) {
+    assert.equal(row.requested_output, 16384);
+    assert.equal(row.effective_output, 16384);
+    assert.equal(row.tokens, 9765);
+  }
+  await assert.rejects(executeSelection(db, updated, invokeAgent, noRetry), /already ran/);
+  assert.equal(receipts.length, 5);
+  console.log(
+    'Billed 4,096 failure, atomic 16K opt-in, four long proposal steps, conclusions and sources passed',
+  );
+}
 
 async function champCases() {
   const scope = { surface: 'champ', thread: 'a', user: 1 };
@@ -71,7 +225,10 @@ async function champCases() {
   assert.equal(
     revision(plan),
     revision({
-      champ: { ...brief, specialist: { version: specialist.version, id: specialist.id, kind: specialist.kind } },
+      champ: {
+        ...brief,
+        specialist: { version: specialist.version, id: specialist.id, kind: specialist.kind },
+      },
     }),
   );
   async function deliver(excerpt, status = 'ok') {
@@ -236,11 +393,18 @@ async function run() {
       { legacy: 'swarm_full', catalog: 'swarm_full' },
     ],
   );
-  await classify(db, 1, [{ ...tierChange, catalog: 'swarm_full', legacy: 'swarm_full', tier: 'unclassified' }]);
-  assert.equal((await query('SELECT count(*) FROM agent_capability_history WHERE author=1')).rows[0].count, '3');
+  await classify(db, 1, [
+    { ...tierChange, catalog: 'swarm_full', legacy: 'swarm_full', tier: 'unclassified' },
+  ]);
+  assert.equal(
+    (await query('SELECT count(*) FROM agent_capability_history WHERE author=1')).rows[0].count,
+    '3',
+  );
   console.log('Capability roles, stale snapshots, atomic rollback, dual writes, history and removal passed');
   await migrateSpecialists(db);
   await migrateSpecialists(db);
+  await migrateSpecialistOutput(db);
+  await migrateSpecialistOutput(db);
   const all = await inventory(db);
   assert.equal(all.agents.length, 18);
   assert.equal(all.teams.length, 9);
@@ -269,6 +433,13 @@ async function run() {
   assert(options.length > 12);
   assert.equal(options.find((o) => o.id === 'tpl-researcher').name, 'Custom research');
   assert.equal(matchSuggestions('Write a proposal', options, rules)[0].id, 'proposal');
+  const stagedRules = rules;
+  assert.equal(
+    matchSuggestions('Prepare a consulting proposal for Suriname', options, stagedRules)[0].id,
+    'proposal',
+  );
+  for (const prompt of ['Discuss consulting strategy', 'Review my proposal notes', 'Book a consultation'])
+    assert(!matchSuggestions(prompt, options, stagedRules).some((o) => o.id === 'proposal'));
   assert(!(await directory(db, { surface: 'chat', user: 2 })).options.some((o) => o.id === 'verification'));
   await assert.rejects(directory(db, { ...scope, user: 2 }));
   await query(`INSERT INTO thread_source_policies VALUES ('a','{"mode":"selected"}')`);
@@ -336,7 +507,11 @@ async function run() {
   const fallback = await executeSelection(db, job(), invoke, auto);
   assert.equal((await history(db, 1, fallback.runId))[0].fallback_reason, 'unavailable');
   unavailable = false;
-  const fail = async (input) => ({ ...(await invoke(input)), error: 'rate limit', retryReason: 'rate_limit' });
+  const fail = async (input) => ({
+    ...(await invoke(input)),
+    error: 'rate limit',
+    retryReason: 'rate_limit',
+  });
   const recovered = await executeSelection(
     db,
     job(),
@@ -361,8 +536,9 @@ async function run() {
   await assert.rejects(executeSelection(db, job(), invoke, async () => 'limited'));
   unavailable = false;
   await champCases();
+  await proposalCases(scope);
   await workspaceCases();
-  const agent = all.agents.find((a) => a.id === 'tpl-researcher');
+  const agent = (await inventory(db)).agents.find((a) => a.id === 'tpl-researcher');
   const settings = {
     kind: 'agent',
     id: agent.id,
@@ -373,7 +549,11 @@ async function run() {
     maxTokens: 20000,
     autoFallback: false,
   };
-  await configure(db, 1, { ...settings, modelId: 'backup' });
+  for (const outputTokens of [0, -1, 9.5, '16384', 250001]) {
+    await assert.rejects(configure(db, 1, { ...settings, outputTokens }), /whole number/);
+  }
+  await configure(db, 1, { ...settings, modelId: 'backup', outputTokens: 6000 });
+  assert.equal((await inventory(db)).agents.find((a) => a.id === agent.id).output_tokens, 6000);
   assert.equal((await directory(db, scope)).options.find((a) => a.id === agent.id).models[0], 'backup');
   await query("UPDATE agent SET model_id='primary' WHERE id='tpl-researcher'");
   await assert.rejects(configure(db, 1, settings));

@@ -175,7 +175,7 @@ export const presets = [
     'Proposal Development',
     'chat',
     'business-analyst researcher solution-architect fact-checker',
-    'proposal,respond to rfp',
+    'write a proposal,prepare a proposal,consulting proposal,respond to rfp',
   ],
   [
     'presentation',

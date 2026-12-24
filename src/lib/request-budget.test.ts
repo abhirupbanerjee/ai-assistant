@@ -22,6 +22,13 @@ import {
 } from './request-budget';
 
 describe('resolveRequestBudget', () => {
+  test('specialists respect unknown model metadata and small runtime windows', async () => {
+    const opts = { requestedMaxTokens: 16384, specialist: true };
+    assert.equal((await resolveRequestBudget('no-such-model-xyz', opts)).maxOutputTokens, 8192);
+    const small = await resolveRequestBudget('no-such-model-xyz', {...opts, runtimeContextTokens: 8192});
+    assert.equal(small.maxOutputTokens, 3840);
+    assert.equal(small.inputLimit, 3840);
+  });
   test('uses default window when catalog has no metadata for the model', async () => {
     const budget = await resolveRequestBudget('no-such-model-xyz', { requestedMaxTokens: 4096 });
     // Shared-window formula: window − output − margin.

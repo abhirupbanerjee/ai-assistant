@@ -50,6 +50,9 @@ export function recordTokenUsage(ctx: TokenUsageContext): void {
 
   const { organizationId: requestOrgId, specialist } = getRequestContext();
 
+  // Success and billed-but-incomplete attempts both pass through this boundary once.
+  if (specialist) specialist.used += total;
+
   logTokenUsage({
     user_id: ctx.userId ?? specialist?.user ?? null,
     category: ctx.category,

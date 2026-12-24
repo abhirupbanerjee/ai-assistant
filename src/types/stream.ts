@@ -183,6 +183,7 @@ export interface AgentResponseInfo {
   artifact: {
     type: 'text' | 'table' | 'file_ref' | 'structured' | 'error';
     content: string;
+    sources?: string[];
   };
   /** 0..1 self-assessed confidence. */
   confidence: number;

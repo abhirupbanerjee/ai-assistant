@@ -29,6 +29,16 @@ Expand **Agents & teams → Run history** to inspect results after reload. Saved
 
 The versioned migration adds five agents to the thirteen existing templates. They are Fact Checker, Business Analyst, Solution Architect, Monitoring Analyst and QA & Test Engineer. Eight teams cover research, consulting, proposals, presentations, competitive intelligence, software, websites and tenders. Research Verification is a separate two-step admin pilot.
 
+## Specialist output limits
+
+**Agents → Configure** shows the maximum output per model call alongside the total token budget per step. Blank means 4,096 output tokens. The 64,000 default step budget covers input and output over at most six calls. A model can use at most half the step budget per call. A lower model override, catalogue ceiling, context window or remaining balance reduces that allowance. A larger configured value does not reserve an additional budget. Normal Chat and the final writer keep their own settings.
+
+**Teams → Proposal Development output limits** previews the effect of switching Business Analyst, Research Analyst, Solution Architect and Fact Checker to 16,384 each. Review the listed teams and workspaces, then select **Apply 16,384 to all four agents**. The preset saves all four or none. It leaves their models, fallback policy, step budgets and other agents unchanged. Existing installations keep 4,096 until you opt in. For customized teams, configure the individual agents. To roll back, restore each previous value and refresh affected selections and scheduled briefs.
+
+Review **Usage** for the requested and last effective output ceilings, step totals, elapsed time, finish reason and any failure. A billed incomplete call stops the step. Check the receipt before starting another paid run. Long results stay in the original cards. Handoffs can include marked excerpts with the opening findings, closing issues and a selection of whole source links. Use the full cards for detailed review.
+
+Existing suggestion rules are preserved. In **Teams → Proposal Development → Edit**, use **Add “consulting proposal” suggestion** if the phrase is missing and save the team version. A suggestion still requires explicit selection.
+
 ## Model capabilities
 
 Open **Admin → Agents → Model capabilities**. The switch summary shows deployment settings. Actual eligibility also depends on the active organization, role, category, workspace, credentials, tool support and Swarm Control. A published team needs an eligible model for every step.

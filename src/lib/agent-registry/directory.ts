@@ -26,6 +26,7 @@ export type Member = {
   description: string;
   surfaces: Surface[];
   max_tokens: number;
+  output_tokens: number | null;
   enabled: boolean;
   version: string;
   tools: string[];
@@ -43,7 +44,7 @@ export async function inventory(db: Store) {
   const [agents, teams, routing] = await Promise.all([
     sql<Member>`SELECT a.id,a.name,a.role_family,a.category_id,a.model_id,a.enabled, a.tool_allowlist tools,
  coalesce(w.auto_fallback,true) auto_fallback,coalesce(w.description,'Complete the assigned task within your configured role.') description,
- coalesce(w.surfaces,ARRAY['chat']) surfaces,coalesce(w.max_tokens,64000) max_tokens,
+ coalesce(w.surfaces,ARRAY['chat']) surfaces,coalesce(w.max_tokens,64000) max_tokens,w.output_tokens,
  concat((SELECT max(version) FROM agent_versions WHERE agent_id=a.id),'.',coalesce(w.revision,0)) AS version
  FROM agent a LEFT JOIN agent_workspace_assignments w ON a.id=w.agent_id ORDER BY a.role_family,a.name`.execute(
       db,

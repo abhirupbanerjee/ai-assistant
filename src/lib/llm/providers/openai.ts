@@ -435,6 +435,7 @@ export async function streamOpenAICompletion(
   try {
     return await doStream(requestParams);
   } catch (error) {
+    if (getRequestContext().specialist?.used) throw error;
     const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
 
     // Re-route to /v1/responses when the API explicitly rejects the

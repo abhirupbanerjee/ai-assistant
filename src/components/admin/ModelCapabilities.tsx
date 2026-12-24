@@ -10,6 +10,9 @@ export type RegistryModel = {
   legacy: string | null;
   tools: boolean;
   isDefault: boolean;
+  maxOutput?: number | null;
+  maxInput?: number | null;
+  override?: number;
 };
 export type Classification = { id: string; catalog: string | null; legacy: string | null; tier: string };
 const labels: Record<string, string> = {
