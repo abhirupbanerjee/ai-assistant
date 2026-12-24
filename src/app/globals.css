@@ -477,6 +477,21 @@ input, textarea, select {
   }
 }
 
+/* A diagram can temporarily take over the preview, including in Split. */
+.html-preview-host:popover-open {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.html-preview-host:popover-open > button { display: block; }
+.html-preview-host:popover-open > .html-preview-tabs,
+.html-preview-host:popover-open .html-preview-split + div { display: none; }
+.html-preview-host:popover-open .html-preview-split { width: 100%; height: 100%; }
+
 .diagram-surface > svg {
   display: block;
   width: 100% !important;

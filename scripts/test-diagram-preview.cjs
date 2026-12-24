@@ -13,7 +13,9 @@ const html = fs.readFileSync(file('report.html'));
 const measure = (card) =>
   card.locator('.diagram-svg-container > svg').evaluate((svg) => {
     const w = svg.getBoundingClientRect().width;
+    const box = svg.parentElement;
     return {
+      fit: box.scrollWidth <= box.clientWidth + 1 && box.scrollHeight <= box.clientHeight + 1,
       w,
       scale: w / svg.viewBox.baseVal.width,
       overflow:
@@ -61,7 +63,7 @@ async function preview(browser, width) {
   for (const [i, type] of types.entries()) {
     const card = cards.nth(i);
     const before = await measure(card);
-    assert.ok(before.scale >= 0.874 && !before.overflow, type + ' ' + JSON.stringify(before));
+    assert.ok(before.fit && before.scale > 0 && !before.overflow, type + ' ' + JSON.stringify(before));
     const stats = { type, width, before };
     if (type === 'gantt') {
       const ticks = await card
@@ -71,7 +73,7 @@ async function preview(browser, width) {
         );
       assert.ok(ticks.length > 2);
       stats.gap = Math.min(...ticks.slice(1).map((r, i) => r.left - ticks[i].right));
-      assert.ok(stats.gap > 4, JSON.stringify(stats));
+      assert.ok(stats.gap > 0 && stats.gap / before.scale > 4, JSON.stringify(stats));
     }
     if (type === 'block') {
       stats.lengths = await card
@@ -91,6 +93,7 @@ async function preview(browser, width) {
       await action(card, 'Full screen');
       const dialog = frame.locator('dialog[open]');
       stats.full = await measure(dialog);
+      assert.ok(stats.full.fit);
       await action(dialog, 'Zoom in');
       stats.fullZoom = await measure(dialog);
       assert.ok(stats.fullZoom.w > stats.full.w * 1.2);

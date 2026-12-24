@@ -1,4 +1,5 @@
 'use client';
+import { upgradeDiagramPreview } from '@/lib/docgen/html/client/diagrams';
 import { interactivePreview, previewSandbox } from '@/lib/site-hosting/interactive-preview';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -57,7 +58,7 @@ const MOBILE_CONTAINMENT_CSS = `
   }
 `;
 
-const OVERFLOW_REPORT_SCRIPT = `
+const PREVIEW_SCRIPT = `
   <script>
     (() => {
       const report = () => {
@@ -68,6 +69,18 @@ const OVERFLOW_REPORT_SCRIPT = `
           viewportWidth: window.innerWidth,
         }, '*');
       };
+      // The sandbox owns the diagram dialog. The host owns the preview size.
+      addEventListener('click', e => {
+        if (e.isTrusted && e.target.closest?.('.diagram-dialog[open] button[aria-label="Close full screen"]'))
+          parent.postMessage('diagram-expanded', '*');
+      });
+      document.addEventListener('close', e => {
+        if (e.target.matches?.('.diagram-dialog')) parent.postMessage('diagram-closed', '*');
+      }, true);
+      addEventListener('message', e => {
+        if (e.source === parent && e.data === 'close-diagram')
+          document.querySelector('dialog.diagram-dialog[open]')?.close();
+      });
       addEventListener('load', report);
       if ('ResizeObserver' in window) {
         new ResizeObserver(report).observe(document.documentElement);
@@ -88,7 +101,7 @@ function injectIntoHead(html: string, content: string): string {
 
 export function prepareHtmlPreview(html: string): string {
   const viewportMeta = '<meta name="viewport" content="width=device-width, initial-scale=1">';
-  return injectIntoHead(html, `${viewportMeta}<style>${MOBILE_CONTAINMENT_CSS}</style>${OVERFLOW_REPORT_SCRIPT}`);
+  return injectIntoHead(upgradeDiagramPreview(html), `${viewportMeta}<style>${MOBILE_CONTAINMENT_CSS}</style>${PREVIEW_SCRIPT}`);
 }
 
 export default function HtmlViewer({ artifact, containerRef }: HtmlViewerProps) {
@@ -99,6 +112,7 @@ export default function HtmlViewer({ artifact, containerRef }: HtmlViewerProps) 
   const [copied, setCopied] = useState(false);
   const codeRef = useRef<HTMLElement>(null);
   const localContainerRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
   const previewFrameRef = useRef<HTMLIFrameElement>(null);
   // Prefer the parent-supplied ref (so useTextSelection in ArtifactCanvas can
   // detect selections inside this viewer), falling back to a local ref when
@@ -139,6 +153,31 @@ export default function HtmlViewer({ artifact, containerRef }: HtmlViewerProps) 
     const normalizedBase = hasStyle ? rawHtml : injectIntoHead(rawHtml, `<style>${BASE_CSS}</style>`);
     return prepareHtmlPreview(normalizedBase);
   }, [rawHtml]);
+
+  // Promote the existing preview without reparenting the iframe (which
+  // reloads the book). Keep the sandbox and a host-owned exit control.
+  useEffect(() => {
+    const host = hostRef.current;
+    const frame = previewFrameRef.current;
+    if (!host || !frame || !host.showPopover) return;
+    const restore = () => {
+      if (host.matches(':popover-open')) host.hidePopover();
+      host.removeAttribute('popover');
+    };
+    const onMessage = (event: MessageEvent<unknown>) => {
+      if (event.source !== frame.contentWindow) return;
+      if (event.data === 'diagram-closed') restore();
+      if (event.data === 'diagram-expanded' && navigator.userActivation?.isActive && !host.popover) {
+        host.popover = 'manual';
+        host.showPopover();
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      restore();
+    };
+  }, [srcDoc, viewMode]);
 
   useEffect(() => {
     if (!isMobile || process.env.NODE_ENV !== 'development') return;
@@ -192,9 +231,20 @@ export default function HtmlViewer({ artifact, containerRef }: HtmlViewerProps) 
   ];
 
   return (
-    <div className="w-full h-full flex flex-col bg-white">
+    <div ref={hostRef} className="html-preview-host w-full h-full flex flex-col bg-white">
+      <button
+        type="button"
+        className="hidden shrink-0 self-end min-h-11 px-4 text-sm font-medium text-blue-800"
+        onClick={() => {
+          hostRef.current?.hidePopover();
+          hostRef.current?.removeAttribute('popover');
+          previewFrameRef.current?.contentWindow?.postMessage('close-diagram', '*');
+        }}
+      >
+        Return to document
+      </button>
       {/* Tab bar */}
-      <div className="flex items-center justify-between px-2 py-1.5 border-b bg-gray-50 shrink-0">
+      <div className="html-preview-tabs flex items-center justify-between px-2 py-1.5 border-b bg-gray-50 shrink-0">
         <div className="flex items-center gap-0.5">
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -230,7 +280,7 @@ export default function HtmlViewer({ artifact, containerRef }: HtmlViewerProps) 
       {/* Content */}
       {viewMode === 'split' ? (
         <div ref={activeContainerRef} className="flex-1 min-h-0 flex flex-col md:flex-row">
-          <div className="w-full md:w-1/2 h-1/2 md:h-full border-b md:border-b-0 md:border-r min-h-0">
+          <div className="html-preview-split w-full md:w-1/2 h-1/2 md:h-full border-b md:border-b-0 md:border-r min-h-0">
             <iframe
               ref={previewFrameRef}
               title={`${artifact.title} — preview`}

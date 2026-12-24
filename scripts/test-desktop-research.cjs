@@ -1,47 +1,8 @@
 // Real MV3 extension, isolated profile. All requests intercepted except in the
 // explicit live smoke test, which has no credentials and never pairs.
-const {chromium} = require('playwright');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+const {setup,start,nassau}=require('./desktop-test-browser.cjs');
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const start = 'https://www.facebook.com/marketplace/';
-const nassau = start+'108293835866657/vehicles/?exact=false&radius=65';
-
-async function setup(t,live=false) {
-  const ext = fs.mkdtempSync(path.join(os.tmpdir(),'desktop-search-'));
-  t.after(() => fs.rmSync(ext,{recursive:true,force:true}));
-  fs.cpSync('extensions/browser-companion',ext,{recursive:true});
-  const file = path.join(ext,'manifest.json');
-  const manifest = JSON.parse(fs.readFileSync(file,'utf8'));
-  // Stand in for the toolbar click granting access to this origin.
-  manifest.host_permissions = ['https://www.facebook.com/*'];
-  if (!live) manifest.host_permissions.push('https://assistant.test/*');
-  fs.writeFileSync(file,JSON.stringify(manifest));
-  const ctx = await chromium.launchPersistentContext('',{
-    executablePath:process.env.TEST_CHROME_PATH,headless:true,
-    args:['--disable-extensions-except='+ext,'--load-extension='+ext,'--disable-background-networking']
-  });
-  t.after(()=>ctx.close());
-  const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
-  const page = ctx.pages()[0];
-  async function open(url) {
-    await page.goto(url,{waitUntil:'domcontentloaded'});
-    if (live) await page.locator('a[href*="/marketplace/item/"]').first().waitFor({timeout:15000});
-    const [review] = await Promise.all([ctx.waitForEvent('page'),worker.evaluate(async url=>{
-      const tab = (await chrome.tabs.query({})).find(t=>t.url===url);
-      await chrome.storage.session.set({test:{id:tab.id,windowId:tab.windowId,url:tab.url}});
-      await chrome.windows.create({type:'popup',url:chrome.runtime.getURL('review.html#test')});
-    },page.url())]);
-    review.setDefaultTimeout(7000);
-    await review.fill('#fromYear','2014');
-    await review.fill('#toYear','2018');
-    await review.fill('#limit','3');
-    return review;
-  }
-  return {ctx,page,open};
-}
 
 test('supervised Nassau collection, exclusions, review and interruption', {timeout:45000}, async t=>{
   const {ctx,open,page} = await setup(t);
@@ -57,7 +18,10 @@ test('supervised Nassau collection, exclusions, review and interruption', {timeo
     }
     visits.push(url);
     const html = body=>route.fulfill({contentType:'text/html',body});
-    if (url===start || url===nassau) return html('<input type="password"><div style="height:4000px">'+
+    if (url===start || url===nassau) return html('<input type="password">'+
+      '<iframe hidden src="about:blank#captcha"></iframe><iframe style="width:0;height:0;border:0" src="about:blank#captcha"></iframe>'+
+      '<input hidden autocomplete="one-time-code"><input style="display:none" autocomplete="cc-number">'+
+      '<div role="dialog">Notifications<input hidden type="password"></div><div style="height:4000px">'+
       card(1,'BSD3,700<br>2014 Toyota Aqua')+card(2,'2013 Nissan')+card(1,'BSD3,700<br>2014 Toyota Aqua')+card(3,'BSD 7500')+
       '<a href="https://external.test/marketplace/item/6/">2016 Other</a>'+
       '<a href="/marketplace/item/7/delete">2017 Other</a><div hidden>'+card(8,'2018 Hidden')+'</div></div>'+
@@ -104,10 +68,23 @@ test('supervised Nassau collection, exclusions, review and interruption', {timeo
   const blocked = await open(start);
   await page.evaluate(()=>document.body.insertAdjacentHTML('beforeend','<div role="dialog"><input type="password"></div>'));
   await blocked.click('#run');
-  await blocked.getByText(/Private or blocked/).waitFor();
-  await blocked.getByText(/Sign in or complete/).waitFor({timeout:12000});
+  await blocked.locator('#log').getByText(/sign-in dialog/).waitFor();
+  await blocked.locator('#status').filter({hasText:/sign-in dialog/}).waitFor({timeout:12000});
   assert.equal(await blocked.locator('#share').isVisible(),false);
   await blocked.close();
+  for (const [control,reason] of [
+    ['<form><input autocomplete="one-time-code"></form>',/verification or payment field/],
+    ['<iframe src="about:blank#captcha"></iframe>',/verification frame/],
+    ['<div role="dialog">Security check</div>',/security dialog/],
+  ]) {
+    const guarded = await open(start);
+    await page.evaluate(html=>document.body.insertAdjacentHTML('afterbegin',html),control);
+    await guarded.click('#run');
+    await guarded.locator('#status').filter({hasText:reason}).waitFor();
+    assert.equal(await guarded.locator('#share').isVisible(),false);
+    assert.equal(page.url(),start);
+    await guarded.close();
+  }
   const interrupted = await open(start);
   await interrupted.click('#run');
   await interrupted.locator('#log li').first().waitFor();

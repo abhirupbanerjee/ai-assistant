@@ -14,13 +14,31 @@ function marketResults(url) {
 // Serialized by Chrome into the isolated world. Return links or a bounded
 // listing excerpt only. Never return the entire page or login dialog.
 function readMarketplace(expected, kind) {
-  if (location.href !== expected) return {blocked:true};
+  if (location.href !== expected) return {blocked:'The Marketplace address changed. Reopen the companion on your results.'};
   const visible = node => !node.closest('form,nav,[role=navigation],[hidden],[aria-hidden=true],textarea,select,[contenteditable]') &&
     node.checkVisibility({visibilityProperty:true,opacityProperty:true}) && node.getClientRects().length > 0;
   const all = selector => Array.from(document.querySelectorAll(selector)).filter(visible);
-  if (document.querySelector('input[autocomplete=one-time-code],input[autocomplete^="cc-"],iframe[src*="captcha"]') ||
-      all('[role=dialog],dialog').some(node => node.querySelector('input[type=password]') ||
-        /log in to continue|security check|verify your identity|captcha/i.test(node.innerText))) return {blocked:true};
+  // Facebook can pre-mount hidden challenges and autofill controls. Inspect
+  // presence and layout only. Never read form values or frame contents.
+  const displayed = node => !node.closest('[hidden],[inert]') &&
+    node.checkVisibility({visibilityProperty:true,opacityProperty:true}) &&
+    node.clientWidth > 0 && node.clientHeight > 0;
+  const hasControl = (selector,root=document) => Array.from(root.querySelectorAll(selector)).some(displayed);
+  if (hasControl('input[autocomplete~="one-time-code" i],input[autocomplete^="cc-" i]')) {
+    return {blocked:'A verification or payment field is visible. Finish privately and restart.'};
+  }
+  if (hasControl('iframe[src*="captcha" i]')) {
+    return {blocked:'A verification frame is visible. Check Facebook in your tab and restart.'};
+  }
+  for (const dialog of document.querySelectorAll('[role=dialog],dialog,[role=alertdialog]')) {
+    if (!displayed(dialog) && !hasControl('input[type=password]',dialog)) continue;
+    if (/security check|verify your identity|captcha/i.test(dialog.innerText)) {
+      return {blocked:'A security dialog is visible. Complete verification privately and restart.'};
+    }
+    if (hasControl('input[type=password]',dialog) || /log in to continue/i.test(dialog.innerText)) {
+      return {blocked:'A sign-in dialog is visible. Close it yourself to continue or sign in privately and restart.',optional:true};
+    }
+  }
   if (kind === 'scroll') {
     const card = all('a[href*="/marketplace/item/"]')[0];
     let parent = card?.parentElement;
@@ -99,17 +117,19 @@ async function searchMarketplace(plan, session) {
   const inRange = year => !year || (year >= plan.from && year <= plan.to);
   const pause = ms => new Promise(resolve => setTimeout(resolve,ms));
   async function waitFor(kind) {
+    let prompted = false;
     for (let n=0; n<16; n++) {
       const result = await read(kind);
       if (result.blocked) {
-        if (!n) log('Private or blocked page. Close an optional sign-in prompt yourself to continue.');
+        if (!result.optional || n === 15) throw Error(result.blocked);
+        if (!prompted) log(result.blocked);
+        prompted = true;
         await pause(500);
         continue;
       }
       if (result.cards?.length || result.excerpt || result.expanded) return result;
       await pause(500);
     }
-    if ((await read(kind === 'results' ? 'results' : 'detail')).blocked) throw Error('Sign in or complete verification yourself and restart.');
     return {};
   }
   if (plan.nassau) await navigate(nassauVehicles);
@@ -117,7 +137,8 @@ async function searchMarketplace(plan, session) {
   for (let pass=0; pass<=3; pass++) {
     if (pass) {
       log('Scrolling results '+pass+' of 3');
-      if ((await read('scroll')).blocked) throw Error('Check the sign-in prompt and retry.');
+      const scroll = await read('scroll');
+      if (scroll.blocked) throw Error(scroll.blocked);
       await pause(1000);
     }
     const results = await waitFor('results');

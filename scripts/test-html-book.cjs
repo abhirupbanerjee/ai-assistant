@@ -46,6 +46,9 @@ async function test() {
             .evaluate((el) => el.viewBox.baseVal.width >= 600),
           true,
         );
+        assert.ok(await page.locator('.diagram-svg-container').evaluateAll(boxes =>
+          boxes.length === 4 && boxes.every(el => el.scrollWidth === el.clientWidth && el.scrollHeight === el.clientHeight)
+        ));
         const zoom = page.locator('.diagram-zoom').first();
         await zoom.click();
         assert.ok(await page.locator('.diagram-svg-container').first().evaluate(el => el.scrollWidth > el.clientWidth));

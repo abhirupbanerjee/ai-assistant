@@ -136,7 +136,8 @@ async function main() {
           info.width > 10 &&
             info.height > 10 &&
             info.labels &&
-            info.scale >= (name === 'pie' ? 0.74 : 0.87) &&
+            info.scale > 0 &&
+            info.scroll.every((n, i) => n <= info.viewport[i] + 1) &&
             info.accessible &&
             !info.wrapper &&
             !info.overflow,
@@ -189,9 +190,10 @@ async function main() {
               : ['To do', 'In progress', 'Done', 'Maya', 'Noah', 'Appoint lead'])
               assert.ok(labels.includes(name), name);
           }
-          const fit = card.getByRole('button', { name: 'Fit diagram' });
-          if (await fit.count()) {
-            await fit.click();
+          const read = card.getByRole('button', { name: 'Readable size' });
+          if (await read.count()) {
+            await read.click();
+            await card.getByRole('button', { name: 'Fit diagram' }).click();
             await wait(90);
             assert.ok(
               await card
@@ -203,7 +205,6 @@ async function main() {
             );
             await card.evaluate((el) => el.scrollIntoView({ block: 'center' }));
             await capture(item.type + '-fit');
-            await card.getByRole('button', { name: 'Readable size' }).click();
           }
         }
         assert.equal(await page.locator('main [data-diagram]').count(), items.length + 1);
@@ -293,6 +294,7 @@ async function interactions({
   await action(flow, 'View source');
   assert.equal(await flow.locator('.diagram-actions + div + pre').textContent(), wide);
   await action(flow, 'Diagram options');
+  await action(flow, 'Readable size');
   await action(flow, 'Fit diagram');
   await wait();
   assert.ok(
@@ -302,6 +304,14 @@ async function interactions({
   await action(flow, 'Expand diagram');
   const full = page.locator('dialog[open]');
   await full.waitFor();
+  const assertFit = async (scope) => {
+    const viewport = scope.locator('[data-diagram-viewport]');
+    await viewport.waitFor();
+    assert.ok(await viewport.evaluate((v) =>
+      v.clientWidth > 0 && v.clientHeight > 0 && v.scrollWidth <= v.clientWidth + 1 && v.scrollHeight <= v.clientHeight + 1
+    ));
+  };
+  await assertFit(full);
   const before = (await svg(full).boundingBox()).width;
   await action(full, 'Zoom in');
   await wait();
@@ -333,13 +343,16 @@ async function interactions({
   await capture('full');
   await action(full, 'Close full screen');
   await full.waitFor({ state: 'hidden' });
+  await assertFit(flow);
   await action(flow, 'Open in canvas');
   const canvas = page.locator('#artifacts-panel .diagram-viewer');
   await svg(canvas).waitFor();
   await wait(500);
+  await assertFit(canvas);
   await action(canvas, 'Split');
   await canvas.locator('[data-mode=source]').waitFor();
   await wait();
+  await assertFit(canvas);
   await capture('split');
   await action(canvas, 'Source');
   assert.equal(await canvas.locator('code').textContent(), wide);

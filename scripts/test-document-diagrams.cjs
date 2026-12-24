@@ -109,19 +109,19 @@ async function html() {
           });
         const stats = await inspect();
         assert.ok(
-          stats.width > 30 && stats.height > 30 && stats.labels && !stats.overflow && stats.touch,
+          stats.width > 30 && stats.height > 30 && stats.labels && stats.fit && !stats.overflow && stats.touch,
           type + ' ' + JSON.stringify(stats),
         );
         rows[i][width] = stats;
         await card.screenshot({ path: file(width + '-' + type + '.png') });
-        if (!stats.fit) await action(card.locator('.diagram-zoom'));
-        assert.ok((await inspect()).fit, 'Fit ' + type);
-        if (!stats.fit) await card.screenshot({ path: file(width + '-' + type + '-fit.png') });
         await action(card.getByRole('button', { name: 'Zoom in' }));
         await action(card.getByRole('button', { name: 'Full screen' }));
         const dialog = page.locator('dialog[open]');
         assert.ok(await dialog.locator('.diagram-svg-container > svg').isVisible());
+        assert.ok((await inspect()).fit, 'Expanded ' + type);
         await action(dialog.getByRole('button', { name: 'Close full screen' }));
+        await dialog.waitFor({state: 'detached'});
+        assert.ok((await inspect()).fit, 'Restored ' + type);
         if (type === 'kanban') {
           const editor = card.locator('.board-editor');
           await action(editor.locator('summary'));
@@ -186,7 +186,7 @@ async function html() {
     assert.equal(await offline.locator('[data-role=failure]').count(), 3);
     await offline.close();
     // Markdown reports use a flex column beside the table of contents. A
-    // wide SVG must overflow its own scroller, never expand that column.
+    // wide SVG should fit the column without a nested scroller.
     const markdown = await generateHtml(
       {
         title: 'Diagram report',
@@ -204,7 +204,7 @@ async function html() {
         .locator('.diagram-svg-container[data-ready]')
         .evaluate(
           (box) =>
-            box.scrollWidth > box.clientWidth &&
+            box.scrollWidth <= box.clientWidth && box.scrollHeight <= box.clientHeight &&
             box.getBoundingClientRect().right <= innerWidth &&
             document.documentElement.scrollWidth <= innerWidth,
         ),

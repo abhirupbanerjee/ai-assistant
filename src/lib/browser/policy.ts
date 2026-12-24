@@ -4,7 +4,7 @@ export { browserSettings } from './access';
 import { getReadyDb, sql } from '../db/kysely';
 import { resolveActiveOrganizationIdByUserId } from '../org-membership';
 import type { BrowserProvider, BrowserSessionInfo } from '../../types/browser';
-import { selectedSession, browserMode, BrowserPolicyError, coerceAllowlist, permittedOrigin } from './routing';
+import { selectedSession, browserMode, BrowserPolicyError, coerceAllowlist, permittedOrigin, privateHost, webUrl } from './routing';
 
 export interface Scope {
   userId: number;
@@ -83,4 +83,22 @@ export async function policy(userId: number, threadId: string | null, provider: 
   }
   return { ...scope, domains, config, revision, images: config.screenshotEnabled !== false && next.config.screenshotEnabled !== false,
     origin: (url: string) => permittedOrigin(url, domains, desktop && config.desktopInternal === true) };
+}
+
+// This exception is available exclusively to a reviewed Desktop snapshot.
+// Never merge it into policy().domains, a session allowlist or a worker job.
+export async function temporaryDesktopOrigin(access: Awaited<ReturnType<typeof policy>>, value: string) {
+  const url = webUrl(value);
+  const host = url.hostname;
+  const restricted = coerceAllowlist(access.config.temporaryDesktopHosts);
+  const denied = () => new BrowserPolicyError('Temporary Desktop access is unavailable for this website.');
+  if (!access.threadId || url.protocol !== 'https:' || url.origin !== value || url.port ||
+      host.length > 253 || privateHost(host) || /\.(?:lan|home|localdomain|onion|arpa|intranet)$/.test(host) ||
+      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host) ||
+      (restricted.length && !restricted.some(entry=>entry.toLowerCase()===host))) throw denied();
+  if (access.config.temporaryDesktopAccess !== true) {
+    const user = await (await getReadyDb()).selectFrom('users').select('role').where('id','=',access.userId).executeTakeFirst();
+    if (user?.role !== 'admin' && user?.role !== 'super_admin') throw denied();
+  }
+  return url.origin;
 }

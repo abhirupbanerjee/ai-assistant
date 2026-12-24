@@ -202,10 +202,24 @@ el('share').onclick = async () => {
     if (!await chrome.permissions.request({origins:[permission.protocol+'//'+permission.hostname+'/*']})) throw Error();
     await verify();
     const origin = new URL(tab.url).origin;
-    const checked = await send({action:'inspect',code:pair.code,origin});
+    const inspect = () => send({action:'inspect',code:pair.code,origin});
+    let checked = await inspect();
+    if (checked.pending) {
+      statusLine('Approve temporary website access in your AI Assistant chat. No page content sent.');
+      el('code').disabled = true;
+      const deadline = Date.now()+120000;
+      while (checked.pending && Date.now()<deadline) {
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        await verify();
+        checked = await inspect();
+      }
+      el('code').disabled = false;
+    }
     if (checked.origin !== origin || !checked.recipient) throw Error();
     if (!checked.images && selection) throw Error();
-    if (!confirm('Share the reviewed content from '+origin+' with '+checked.recipient+' on '+destination+'? Only proceed if this is your account.')) {
+    const until = checked.expires ? ' Access ends by '+new Date(checked.expires).toLocaleTimeString()+'.' : '';
+    if (!confirm('Share the reviewed content from '+origin+' with '+checked.recipient+' on '+destination+'?'+until+' Only proceed if this is your account.')) {
+      statusLine('Sharing cancelled. Nothing sent.');
       el('share').disabled=false;
       el('run').disabled=false;
       return;
@@ -217,7 +231,7 @@ el('share').onclick = async () => {
     el('research').hidden = main.hidden = true; aside.hidden = false;
     el('code').value = '';
     await chrome.action.setBadgeText({tabId:tab.id,text:'ON'});
-    statusLine('Read-only snapshot shared with '+destination);
+    statusLine('Read-only snapshot shared with '+destination+until);
     let polling = false;
     timer = setInterval(async () => {
       if (polling) return;
@@ -233,7 +247,8 @@ el('share').onclick = async () => {
       finally { polling = false; }
     },6000);
   } catch {
-    statusLine('Sharing failed. Check the website policy and pairing link. Try without an image if disabled.');
+    el('code').disabled = false;
+    if (!stopped) statusLine('Access denied or expired. Check your chat, website policy and pairing link.');
     el('share').disabled = el('run').disabled = false;
   }
 };

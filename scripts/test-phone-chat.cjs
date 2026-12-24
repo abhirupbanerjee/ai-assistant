@@ -89,7 +89,9 @@ async function run(desktopScenario, options = {}) {
     const sizes = options.sizes ?? (desktopScenario ? [[1280,850,false],[1366,768,true]] : [[390,844,true],[320,568,true],[360,740,true],[767,850,true],[430,932,true]]);
     for (const [width, height,hasTouch=false] of sizes) {
 
-      const page = await browser.newPage({ viewport:{width,height}, deviceScaleFactor:1,isMobile:width<768,hasTouch,timezoneId:"UTC",locale:"en-US",reducedMotion:"reduce",serviceWorkers:"block" });
+      // Playwright's service worker blocker injects a navigator.serviceWorker
+      // read into every frame, which throws inside an opaque sandboxed srcdoc.
+      const page = await browser.newPage({ viewport:{width,height}, deviceScaleFactor:1,isMobile:width<768,hasTouch,timezoneId:"UTC",locale:"en-US",reducedMotion:"reduce",serviceWorkers:options.sandboxedPreview ? undefined : "block" });
       const errors = [];
       page.on('pageerror', (e) => {
         errors.push(e.message);

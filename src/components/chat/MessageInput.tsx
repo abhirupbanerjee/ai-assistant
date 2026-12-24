@@ -7,7 +7,8 @@ import { usePhoneChat } from '@/components/mobile/PhoneChat';
 import MobileMenuDrawer from '@/components/ui/MobileMenuDrawer';
 import Portal from '@/components/ui/Portal';
 import { Plus, Lightbulb, ArrowUp, SlidersHorizontal, Loader2, Square, Bot, Globe, Paperclip, Brain, BookOpen, MessageSquareQuote } from 'lucide-react';
-import BrowserControls, { useDesktopShare } from './BrowserControls';
+import { requestedDesktopOrigin } from '@/lib/browser/routing';
+import BrowserControls, { DesktopApproval, requestDesktopPair, useDesktopShare } from './BrowserControls';
 import VoiceInput from './VoiceInput';
 import PlusMenu from './PlusMenu';
 import FileUpload from './FileUpload';
@@ -390,8 +391,41 @@ const MessageInput = memo(function MessageInput({
     ? 'Reasoning effort • ' + effort.tier + ' → ' + String(effort.value) + '. Minimum turns thinking off where supported.'
     : 'Reasoning effort depends on the selected model. Unknown models keep provider defaults.';
 
+  const connecting = useRef(false);
+  const currentThread = useRef(threadId);
+  const resume = useRef<{id:string; threadId:string; origin:string; message:string} | null>(null);
+  useLayoutEffect(()=>{ currentThread.current=threadId; },[threadId]);
   const handleSubmit = useCallback(() => {
     if (!message.trim() || isSubmitDisabled || startingThread.current) return;
+
+    if (connecting.current) return;
+    const target = !preferences.desktopGrant && preferences.sourcePolicy?.mode!=='selected' &&
+      preferences.sourcePolicy?.webEnabled!==false && requestedDesktopOrigin(message, preferences.browserMode);
+    if (target) {
+      connecting.current=true;
+      setCreating(true);
+      void (async()=>{
+        try {
+          if (!threadId) startingThread.current=true;
+          const owner=threadId || (await onStartThread())?.id;
+          if (!owner) throw Error('Could not start a conversation for this request.');
+          const pair=await requestDesktopPair(owner,target);
+          if (currentThread.current!==owner) return;
+          resume.current={id:pair.id,threadId:owner,message,origin:target};
+          sharing.setShare(pair);
+          onPreferencesChange({...preferences,desktopGrant:pair.id});
+          if (streamlined) setOptions(false);
+        } catch (error) {
+          addToast(error instanceof Error ? error.message : 'Desktop access unavailable.', 'error');
+        } finally {
+          startingThread.current=false;
+          connecting.current=false;
+          setCreating(false);
+        }
+      })();
+      return;
+    }
+    resume.current=null;
 
     // Phase 5: pipeline detection — tokens are inline in the textarea text.
     // No chip re-insertion needed. buildSubmitPayload handles slash command
@@ -435,7 +469,25 @@ const MessageInput = memo(function MessageInput({
     knownCommandKeys,
     pipelineModeState,
     onSendOptions,
+    sharing.setShare, onPreferencesChange, onStartThread, addToast, streamlined,
   ]);
+
+  // Only resume the exact send that requested this origin. Never send a new
+  // draft or a message from another conversation in response to a late grant.
+  useEffect(()=>{
+    const queued=resume.current;
+    if (!queued) return;
+    if (queued.threadId!==threadId || queued.message!==message || queued.id!==preferences.desktopGrant ||
+        sharing.current?.phase==='stopped' || preferences.sourcePolicy?.mode==='selected' ||
+        preferences.sourcePolicy?.webEnabled===false) {
+      resume.current=null;
+      return;
+    }
+    if (!isSubmitDisabled && sharing.current?.phase==='active' && queued.origin===sharing.current.origin) {
+      resume.current=null;
+      handleSubmit();
+    }
+  },[handleSubmit,isSubmitDisabled,message,preferences,sharing.current,threadId]);
 
   const artifactCommentsSlot = useMemo(() => {
     if (artifactComments.length === 0) return null;
@@ -731,6 +783,11 @@ const MessageInput = memo(function MessageInput({
     <div ref={composerRef} data-desktop-composer={desktop ? 'true' : undefined}
       className={streamlined ? 'bg-white pt-2' : isStreaming ? 'bg-white pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'bg-white pt-2'}
       onBlur={handleBlur} data-state={inputState}>
+      {sharing.current?.phase==='pending' && <DesktopApproval key={sharing.current.id} sharing={sharing} cancel={()=>{
+        resume.current=null;
+        sharing.setShare(undefined);
+        onPreferencesChange({...preferences,desktopGrant:undefined});
+      }}/>}
       {/* Screen reader state announcements */}
       <span role="status" aria-live="polite" className="sr-only">
         {stateAnnouncement}

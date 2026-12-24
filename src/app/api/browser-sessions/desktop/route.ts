@@ -1,7 +1,7 @@
 import { getReadyDb } from '@/lib/db/kysely';
 import { hasRuns } from '@/lib/task-runs/store';
 import { NextRequest } from 'next/server';
-import { challenge, disconnect, ownedGrant, requestDesktopStep } from '@/lib/browser/desktop';
+import { challenge, decideSite, desktopStatus, disconnect, ownedGrant, requestDesktopStep } from '@/lib/browser/desktop';
 import { getCurrentUser } from '@/lib/auth';
 import { getToolConfig } from '@/lib/db/compat/tool-config';
 import { isSameOrigin, requireDbUserId, toErrorResponse } from '../_helpers';
@@ -10,7 +10,7 @@ export async function POST(request: NextRequest) {
   try {
     if (!isSameOrigin(request)) return new Response(null,{status:403});
     const userId = await requireDbUserId();
-    const {action,threadId,id} = await request.json();
+    const {action,threadId,id,origin,choice} = await request.json();
     if (action === 'settings') {
       const cfg = await getToolConfig('browser_task_start');
       const history = typeof threadId === 'string' && !!threadId && await hasRuns(await getReadyDb(),userId,threadId);
@@ -21,7 +21,13 @@ export async function POST(request: NextRequest) {
     if (action === 'pair') {
       const user = await getCurrentUser();
       if (!user?.email) return new Response(null,{status:401});
-      return Response.json(await challenge(userId,threadId,user.email));
+      if (origin !== undefined && (typeof origin!=='string' || origin.length>300)) return new Response(null,{status:400});
+      return Response.json(await challenge(userId,threadId,user.email,origin));
+    }
+    if (action === 'decideSite') {
+      if (!request.headers.get('origin') || request.headers.has('x-agent-bot-api-key') ||
+          request.headers.has('x-workspace-slug')) return new Response(null,{status:403});
+      return Response.json(await decideSite(userId,threadId,id,origin,choice));
     }
     if (action === 'revoke') {
       await disconnect(userId,threadId,id);
@@ -33,8 +39,7 @@ export async function POST(request: NextRequest) {
       return Response.json({ok:true});
     }
     if (action === 'status') {
-      const grant = await ownedGrant(userId,threadId,id);
-      return Response.json({origin:grant.origin, expires:grant.expires});
+      return Response.json(await desktopStatus(userId,threadId,id));
     }
     return new Response(null,{status:400});
   } catch (error) {

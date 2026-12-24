@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Assistant · Share a tab",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Review a tab or run a supervised Marketplace search, then share a temporary snapshot with AI Assistant.",
   "permissions": ["activeTab", "scripting", "storage"],
   "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],

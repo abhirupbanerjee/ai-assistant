@@ -1,7 +1,95 @@
 import { workflowLayout } from './workflow';
+// Mermaid block grids give every top-level row the tallest group's height.
+// Trim only single-cell rows below the last connector. Nothing crossing a
+// removed band may move independently (including arrowheads and edge labels).
+export function compactBlockRows(root: SVGSVGElement) {
+  if (root.getAttribute('aria-roledescription') !== 'block' ||
+      !root.querySelector('rect.composite') || root.querySelector('g.node g.node, .edgeLabel')) return;
+  const view = root.viewBox.baseVal;
+  const nodes = [];
+  for (const group of root.querySelectorAll<SVGGElement>('g.node')) {
+    const rect = group.querySelector<SVGRectElement>(':scope > rect');
+    const label = group.querySelector<SVGForeignObjectElement>('.label foreignObject');
+    const pos = group.getAttribute('transform')?.match(/^translate\(([-.\d]+)[, ]+([-.\d]+)\)$/);
+    if (!rect || !label || !pos || !label.height.baseVal.value) return;
+    const height = rect.height.baseVal.value;
+    const top = +pos[2] - height / 2;
+    nodes.push({ group, rect, label, x: +pos[1], top, bottom: top + height,
+      composite: rect.classList.contains('composite') });
+  }
+  const leaves = nodes.filter(n => !n.composite);
+  if (!leaves.length) return;
+  const padding = Math.min(...leaves.map(n => n.bottom - n.top - n.label.height.baseVal.value));
+  if (padding < 0 || padding > 64) return;
+  let edgeBottom = -Infinity;
+  for (const path of root.querySelectorAll('path.flowchart-link')) {
+    const d = path.getAttribute('d') || '';
+    if (!/^[MLC, .\d-]+$/.test(d) || path.hasAttribute('transform')) return;
+    const coords = d.match(/-?[\d.]+/g);
+    if (!coords || coords.length % 2) return;
+    for (let i = 1; i < coords.length; i += 2) edgeBottom = Math.max(edgeBottom, +coords[i]);
+  }
+  const cuts: { end: number; amount: number }[] = [];
+  for (const cell of leaves) {
+    const keep = cell.label.height.baseVal.value + padding;
+    if (cell.bottom - cell.top < keep * 2 || cell.top + keep / 2 < edgeBottom) continue;
+    if (nodes.some(n => n !== cell && n.top < cell.bottom && n.bottom > cell.top &&
+        !(n.composite && n.top <= cell.top && n.bottom >= cell.bottom))) continue;
+    cuts.push({ end: cell.bottom, amount: cell.bottom - cell.top - keep });
+  }
+  if (!cuts.length) return;
+  // A two-way link into an oversized row can double back at its tip.
+  // Anchor both arrowheads outside their boxes. Bypass intervening rows
+  // through the side gutter only when both cells reach the same edge.
+  for (const path of root.querySelectorAll('path.flowchart-link[marker-start][marker-end]')) {
+    const coords = path.getAttribute('d')?.match(/-?[\d.]+/g)?.map(Number);
+    if (!coords) continue;
+    const [x, y] = coords;
+    const [x2, y2] = coords.slice(-2);
+    const from = leaves.find(n => Math.abs(n.bottom - y) <= 5 && Math.abs(n.x - x) < n.rect.width.baseVal.value / 2);
+    const to = leaves.find(n => Math.abs(n.top - y2) <= 5 && Math.abs(n.x - x2) < n.rect.width.baseVal.value / 2);
+    if (!from || !to || to.top - from.bottom < 16) continue;
+    const between = leaves.filter(n => n.top >= from.bottom && n.bottom <= to.top);
+    if (!between.length) {
+      path.setAttribute('d', 'M' + x + ',' + (from.bottom + 4) + ' L' + x2 + ',' + (to.top - 4));
+      continue;
+    }
+    const side = x2 >= from.x ? 1 : -1;
+    const edge = from.x + side * from.rect.width.baseVal.value / 2;
+    const gutter = edge + side * 24;
+    if (Math.abs(to.x + side * to.rect.width.baseVal.value / 2 - edge) > 1 ||
+        gutter < view.x || gutter > view.x + view.width ||
+        between.some(n => (n.x - edge) * side + n.rect.width.baseVal.value / 2 > 1)) continue;
+    if (cuts.some(c => c.end <= to.bottom)) continue;
+    const anchor = edge + side * 4;
+    path.setAttribute('d', 'M' + anchor + ',' + (from.top + from.bottom) / 2 +
+      ' H' + gutter + ' V' + (to.top + to.bottom) / 2 + ' H' + anchor);
+  }
+  const shift = (y: number) => cuts.reduce((pos, cut) => cut.end <= y ? pos - cut.amount : pos, y);
+  for (const node of nodes) {
+    const { group, rect, label, x, top, bottom, composite } = node;
+    const height = shift(bottom) - shift(top);
+    group.setAttribute('transform', 'translate(' + x + ',' + (shift(top) + height / 2) + ')');
+    rect.setAttribute('height', String(height));
+    rect.setAttribute('y', String(-height / 2));
+    // Mermaid centers group titles behind their children. Use the free header
+    // strip where the title fits, keeping the links clear down the middle.
+    if (composite) {
+      const children = leaves.filter(n => n.top >= top && n.bottom <= bottom);
+      const room = Math.min(...children.map(n => n.top - top));
+      if (children.length && room >= label.height.baseVal.value + 8 &&
+          label.width.baseVal.value + 12 < rect.width.baseVal.value / 3) {
+        label.parentElement?.setAttribute('transform',
+          'translate(' + (12 - rect.width.baseVal.value / 2) + ',' + (8 - height / 2) + ')');
+      }
+    }
+  }
+  view.height = shift(view.y + view.height) - view.y;
+}
+
 // This function also runs in the isolated browser and in offline HTML.
 // Keep all helpers local. No application closure or source data is serialized.
-function prepareSvg(svg: string, code: string, available: number, layout: typeof workflowLayout) {
+function prepareSvg(svg: string, code: string, available: number, layout: typeof workflowLayout, compact: typeof compactBlockRows) {
   // Mermaid places both directions of a C4 exchange at the same midpoint.
   // Center the labels on the actual connector and separate reciprocal messages.
   function positionRelationships(root: SVGSVGElement) {
@@ -187,6 +275,7 @@ function prepareSvg(svg: string, code: string, available: number, layout: typeof
 
   const root = new DOMParser().parseFromString(svg, 'text/html').querySelector('svg');
   if (!root) throw Error('Diagram has no drawing.');
+  compact(root);
   // Route long diagonal block edges through an empty row gap, clear
   // of intermediate blocks. Leave composite grids and labeled paths alone.
   if (/^block(?:-beta)?\b/i.test(code) && !root.querySelector('g.node g.node, .edgeLabel')) {
@@ -433,17 +522,19 @@ function prepareSvg(svg: string, code: string, available: number, layout: typeof
 }
 
 export function prepareDrawing(svg: string, code: string, available = 1100) {
-  return prepareSvg(svg, code, available, workflowLayout);
+  return prepareSvg(svg, code, available, workflowLayout, compactBlockRows);
 }
 
-// Include both pure functions explicitly. tsx names nested functions in development.
+// Include the layout helpers explicitly. tsx names nested functions in development.
 export function drawingScript() {
   return (
-    '((prepare, layout) => (svg, code, width = 1100) => prepare(svg, code, width, layout))(' +
+    '((prepare, layout, compact) => (svg, code, width = 1100) => prepare(svg, code, width, layout, compact))(' +
     '((__name)=>(' +
     prepareSvg.toString() +
     '))((f)=>f),((__name)=>(' +
     workflowLayout.toString() +
+    '))((f)=>f),((__name)=>(' +
+    compactBlockRows.toString() +
     '))((f)=>f))'
   );
 }

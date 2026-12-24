@@ -201,3 +201,20 @@ export function coerceAllowlist(value: unknown): string[] {
   return [];
 }
 
+
+// Derive a proposed origin from the submitted user request, never from a web
+// page, tool output or an assistant message. The server independently approves it.
+export function requestedDesktopOrigin(text:string, mode:BrowserMode='auto') {
+  if (!['auto','desktop'].includes(mode) || avoidsBrowser(text) ||
+      /\b(?:no tools|offline only|do not (?:open|visit|search)|without tools|use only (?:the )?(?:text|excerpts)|no (?:web|search))\b/i.test(text)) return;
+  if (!/\b(?:go ?to|open|visit|browse|search|check|find|look for|compare|identify|read|inspect|use)\b/i.test(text)) return;
+  const urls = text.match(/https?:\/\/[^\s<>]+/gi) ?? [];
+  if (!urls.length && /\bfacebook marketplace\b/i.test(text)) return 'https://www.facebook.com';
+  if (urls.length !== 1) return;
+  try {
+    const url=webUrl(urls[0]);
+    if (url.protocol !== 'https:' || privateHost(url.hostname) || url.port) return;
+    if (url.hostname==='www.facebook.com' && /^\/marketplace(?:\/|$)/.test(url.pathname)) return url.origin;
+    if (mode==='desktop' || /\bdesktop browser\b/i.test(text)) return url.origin;
+  } catch { return; }
+}

@@ -113,7 +113,7 @@ export async function inventory(db: Store, a: Actor, thread: string) {
   return { project, items };
 }
 
-export async function chatFiles(ctx: RequestContext) {
+export async function chatFiles(ctx: RequestContext): Promise<Scope> {
   if (!enabled() || !ctx.projectOwner || !ctx.threadId) return { items: [] as Item[] };
   const db = await (await import('../db/kysely')).getReadyDb();
   const a = await actorScope(db, ctx.projectOwner);

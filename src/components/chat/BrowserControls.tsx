@@ -9,19 +9,26 @@ import type { BrowserMode } from '@/types/browser';
 import type { ChatPreferences } from '@/types/stream';
 
 type Settings = {profiles?:boolean; history?:boolean; background?:boolean; enabled: boolean; auto: boolean; desktop: boolean; cloud: boolean};
+type Site = {origin:string; state:'pending'|'once'|'minutes'; expires?:number};
+type Pair = {id:string; code:string; site?:Site};
 type Share = { id: string; threadId: string } & (
-  | { phase: 'pending'; code: string; until: number }
-  | { phase: 'active'; origin: string; expires: number }
+  | { phase: 'pending'; code: string; until: number; site?:Site; target?:string }
+  | { phase: 'active'; origin: string; expires: number; temporary?:string }
   | { phase: 'stopped' }
 );
 
-async function desktop<T>(action: string, threadId?: string | null, id?: string): Promise<T> {
+async function desktop<T>(action: string, threadId?: string | null, id?: string, details?:{origin:string;choice?:string}): Promise<T> {
   const response = await fetch('/api/browser-sessions/desktop', {
-    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action,threadId,id}),
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action,threadId,id,...details}),
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Desktop connection unavailable.');
   return result;
+}
+
+export async function requestDesktopPair(threadId:string, target?:string) {
+  const data = await desktop<Pair>('pair',threadId,undefined,target ? {origin:target} : undefined);
+  return {...data, threadId, target, phase:'pending' as const, until:Date.now()+120000};
 }
 
 // The composer stays mounted even when the phone options drawer closes.
@@ -48,10 +55,16 @@ export function useDesktopShare(threadId: string | null, grant?: string) {
     }
     async function poll() {
       try {
-        const data = await desktop<{origin:string; expires:number}>('status', scope.threadId, scope.id);
+        const data = await desktop<{origin:string; expires:number; pending?:boolean; site?:Site; temporary?:string}>('status', scope.threadId, scope.id);
         if (cancelled) return;
+        if (data.pending && pending) {
+          if (data.site && (current.site?.state!==data.site.state || current.site.origin!==data.site.origin)) {
+            setShare({...current,site:data.site});
+          } else timer=setTimeout(poll,2000);
+          return;
+        }
         if (!data.origin || !Number.isFinite(data.expires) || data.expires <= Date.now()) return stop();
-        setShare({ ...scope, phase: 'active', origin: data.origin, expires: data.expires });
+        setShare({ ...scope, phase: 'active', origin: data.origin, expires: data.expires, temporary:data.temporary });
       } catch {
         if (cancelled) return;
         if (!pending || Date.now() >= current.until) return stop();
@@ -69,8 +82,61 @@ export function useDesktopShare(threadId: string | null, grant?: string) {
   }, [current, grant, threadId]);
 
   const label = current?.phase === 'active' ? 'Tab sharing active'
+    : current?.phase==='pending' && current.site?.state==='pending' ? 'Website approval needed'
     : current?.phase === 'stopped' ? 'Tab sharing stopped' : 'Waiting for tab approval';
   return { current, setShare, label };
+}
+
+// Keep approval available outside the collapsible tools drawer, including on mobile.
+export function DesktopApproval({sharing,cancel}: {
+  sharing:ReturnType<typeof useDesktopShare>; cancel:()=>void;
+}) {
+  const {current,setShare}=sharing;
+  const [busy,setBusy]=useState(false);
+  const [notice,setNotice]=useState('');
+  if (current?.phase!=='pending') return null;
+  const pair=current;
+  const site=pair.site;
+  const waiting=site?.state==='pending';
+  async function decide(choice:'once'|'minutes'|'deny') {
+    if (!site || busy) return;
+    setBusy(true);
+    try {
+      const data=await desktop<{site?:Site;denied?:boolean}>('decideSite',pair.threadId,pair.id,{origin:site.origin,choice});
+      if (data.denied) { cancel(); return; }
+      setShare(previous=>previous?.id===pair.id && previous.phase==='pending' ? {...previous,site:data.site} : previous);
+      setNotice('');
+    } catch { setNotice('Approval unavailable. Check the policy or start a new share.'); }
+    finally { setBusy(false); }
+  }
+  return <section aria-label="Desktop access" className="mb-2 max-h-[35dvh] space-y-2 overflow-auto rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-800 shadow-sm">
+    <div className="flex flex-wrap items-center justify-between gap-1">
+      <strong>{waiting ? 'Website access requested' : 'Connect your Desktop tab'}</strong>
+      {(site || pair.target) && <span className="break-all font-mono text-xs">{site?.origin ?? pair.target}</span>}
+    </div>
+    {waiting ? <>
+      <p>{pair.target==='https://www.facebook.com' ? 'Compare reviewed Marketplace listings' : 'Read the snapshot you review in the companion'} in this conversation only. Permitted scrolling stays in that tab. No messages or purchases.</p>
+      <p className="text-xs text-slate-600">Allow once covers one browser task for up to 5 minutes. Access ends on disconnect or expiry.</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={busy} className="rounded-lg bg-blue-700 px-3 py-2 text-white" onClick={()=>decide('once')}>Allow once</button>
+        <button type="button" disabled={busy} className="rounded-lg border px-3 py-2" onClick={()=>decide('minutes')}>Allow for 15 minutes</button>
+        <button type="button" disabled={busy} className="px-3 py-2 text-red-700" onClick={()=>decide('deny')}>Deny</button>
+      </div>
+    </> : <>
+      {site?.expires && <p>Temporary access approved until {new Date(site.expires).toLocaleTimeString()}. Confirm the reviewed snapshot in the companion.</p>}
+      {pair.target==='https://www.facebook.com' && <p>Run the Marketplace search in the companion and review the listings before sharing.</p>}
+      <p className="text-xs">Paste the private two-minute link into the companion and confirm sharing. {pair.target && 'Your request resumes automatically if the draft stays unchanged.'}</p>
+      <button type="button" className="mr-4 rounded-lg bg-blue-700 px-3 py-2 text-white" onClick={async()=>{
+        try { await navigator.clipboard.writeText(location.origin+'/chat#pair='+pair.code); setNotice('Copied'); }
+        catch { setNotice('Clipboard unavailable. Allow clipboard access and try again.'); }
+      }}>Copy pairing link</button>
+      <button type="button" className="underline" onClick={async()=>{
+        try { await desktop('revoke',pair.threadId,pair.id); } catch { setNotice('Check the companion to confirm sharing has stopped.'); }
+        cancel();
+      }}>Cancel pairing</button>
+    </>}
+    {notice && <span className="ml-2 text-xs" role="status">{notice}</span>}
+  </section>;
 }
 
 export default function BrowserControls({threadId, preferences, change, disabled, onOpen, sharing}: {
@@ -85,7 +151,7 @@ export default function BrowserControls({threadId, preferences, change, disabled
   const origin = current?.phase === 'active' ? current.origin : undefined;
   const [pairing, setPairing] = useState(false);
   const [notice,setNotice] = useState('');
-  const [copy,setCopy] = useState(false);
+
   const mode = browserMode(preferences.browserMode, settings?.auto);
   const grant = preferences.desktopGrant;
   const [failed,setFailed] = useState(false);
@@ -117,9 +183,8 @@ export default function BrowserControls({threadId, preferences, change, disabled
     if (!threadId || pairing) return;
     setPairing(true);
     try {
-      const data = await desktop<{id:string;code:string}>('pair',threadId);
-      setShare({...data, threadId, phase: 'pending', until: Date.now()+120000});
-      setCopy(false);
+      const data = await requestDesktopPair(threadId);
+      setShare(data);
       setNotice('');
       change({...preferences,desktopGrant:data.id});
     } catch (e) { setNotice(e instanceof Error ? e.message : 'Unable to pair.'); }
@@ -171,7 +236,8 @@ export default function BrowserControls({threadId, preferences, change, disabled
         {s.expired ? 'Expired' : 'Reopen'} · {s.provider} · {s.origin || 'Browser'} · {new Date(s.createdAt).toLocaleTimeString()}
       </button>)}
     </div>}
-    {origin && <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-800">Desktop · {origin} · read only</span>}
+    {origin && <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-800">Desktop · {origin} · read only
+      {current?.phase==='active' && current.temporary && ' · temporary until '+new Date(current.expires).toLocaleTimeString()}</span>}
     {origin && grant && <button type="button" className="underline" onClick={async ()=>{
       try {
         await desktop('focus',threadId,grant);
@@ -182,13 +248,6 @@ export default function BrowserControls({threadId, preferences, change, disabled
     {current?.phase === 'stopped' && <span role="status" className="text-amber-800">
       Sharing stopped. Disconnect and choose Desktop to pair again.
     </span>}
-    {pair && <div className="w-full rounded-lg border bg-white p-3">
-      Paste the link into the companion and select “Share for five minutes” to enable sending. The link expires in two minutes. Keep it private.
-      <button type="button" className="ml-2 font-semibold text-blue-700" onClick={async ()=>{
-        try { await navigator.clipboard.writeText(location.origin+'/chat#pair='+pair.code); setCopy(true); }
-        catch { setNotice('Clipboard unavailable. Allow clipboard access and try again.'); }
-      }}>{copy ? 'Copied' : 'Copy pairing link'}</button>
-    </div>}
     {notice && <span role="status" className="text-amber-800">{notice}</span>}
   </div>;
 }

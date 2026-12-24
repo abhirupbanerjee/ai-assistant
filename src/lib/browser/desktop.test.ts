@@ -1,77 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import ts from 'typescript';
-import * as accessChecks from './access';
 import * as routing from './routing';
-import * as encryption from '../encryption';
-
-// Exercise the actual server modules without touching the operator's Redis or PostgreSQL.
-function load<T>(name: string, dependencies: Record<string,unknown>): T {
-  const code = ts.transpileModule(readFileSync('src/lib/browser/'+name+'.ts','utf8'), {
-    compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
-  }).outputText;
-  const result = {};
-  new Function('exports','require',code)(result,(id:string)=> {
-    assert.ok(id in dependencies,id);
-    return dependencies[id];
-  });
-  return result as T;
-}
-
-async function fixture(cloud = false) {
-  const kv = new Map<string,string>();
-  const events: unknown[][] = [];
-  const controls = { desktopScroll:false, autoEnabled:true, version: 1, org:3, enabled:true, restricted:false, categoryDisabled:false, images:true };
-  const redis = {
-    multi(){return this;},
-    async exec(){},
-    setEx(k:string,_ttl:number,v:string){kv.set(k,v);return this;},
-    get:(k:string)=>kv.get(k),
-    getDel(k:string){const value = kv.get(k);kv.delete(k);return value;},
-    del(keys:string[]){for (const k of keys) kv.delete(k);},
-    set(k:string,v:string,opts:{NX?:boolean}){
-      if (opts.NX ? kv.has(k) : !kv.has(k)) return null;
-      kv.set(k,v);return 'OK';
-    },
-    eval(_script:string,options:{keys:string[];arguments:string[]}) {
-      const key = options.keys[0];
-      return kv.get(key) === options.arguments[0] && kv.delete(key);
-    },
-  };
-  const db = {
-    selectFrom(table:string){
-      return {select(){return this;},where(){return this;},innerJoin(){return this;},orderBy(){return this;},
-        execute(){
-          assert.equal(table,'tool_configs');
-          return ['browser_task_start','browser_task_continue'].map(tool_name => ({
-            id:tool_name,tool_name,version:String(controls.version),is_enabled:Number(controls.enabled),
-            config_json:JSON.stringify({desktopScroll:controls.desktopScroll,autoEnabled:controls.autoEnabled,desktopEnabled:true,cloudEnabled:cloud,allowlist:'example.test',screenshotEnabled:controls.images}),
-          }));
-        },
-        executeTakeFirst(){
-          if (table==='browser_sessions') return {state:'observing'};
-          if (table==='threads') return {user_id:1,organization_id:3};
-          if (table==='thread_source_policies' && controls.restricted) return {policy:'{"mode":"selected"}'};
-          if (table.startsWith('thread_categories') && controls.categoryDisabled) return {tool_name:'browser_task_start'};
-        }};
-    },
-  };
-  const access = load<typeof import('./policy')>('policy',{
-    './routing':routing,'./access':accessChecks,
-    './profiles':{liveProfile:()=>assert.fail('Desktop must never access Cloud sign-ins')},
-    '../db/kysely': {getReadyDb:async()=>db,sql:(_parts:unknown,...values:unknown[])=>({as(){return 'version';},execute(){events.push(values);}})},
-    '../org-membership':{resolveActiveOrganizationIdByUserId:()=>controls.org},
-  });
-  const desktop = load<typeof import('./desktop')>('desktop',{
-    'node:crypto':await import('node:crypto'),'../redis':{getRedisClient:async()=>redis},
-    '../encryption':encryption,'./policy':access,'./routing':routing,
-  });
-  const providers = load<typeof import('./providers')>('providers',{
-    './client':{isBrowserWorkerConfigured:()=>cloud,getBrowserWorkerClient:()=>({})},'./routing':routing,'./policy':access,'./desktop':desktop,
-  });
-  return {desktop,providers,kv,events,controls,access};
-}
+import { fixture } from './desktop-fixture';
 
 test('desktop on a cloud-disabled deployment enforces ownership, tenant, policy and a live grant',async t=>{
   const original = process.env.DATA_SOURCE_ENCRYPTION_KEY;
@@ -196,4 +126,90 @@ test('agent cannot use owner controls, raw keys or unversioned actions',async()=
     assert.equal(validAction({...action,expectedRevision}),false);
   }
   assert.equal(validAction({type:'click',selector:'button'}),false);
+});
+
+test('temporary exact Desktop access needs the owner decision and never changes Cloud',async t=>{
+  const oldKey=process.env.DATA_SOURCE_ENCRYPTION_KEY;
+  process.env.DATA_SOURCE_ENCRYPTION_KEY='ab'.repeat(32);
+  t.after(()=>{ if (oldKey===undefined) delete process.env.DATA_SOURCE_ENCRYPTION_KEY; else process.env.DATA_SOURCE_ENCRYPTION_KEY=oldKey; });
+  const {desktop,controls,events,access,kv}=await fixture(true);
+  const origin='https://www.facebook.com';
+  const share={origin,text:'Nassau 2016 car'};
+  const scope={userId:1,threadId:'thread',organizationId:3};
+  const pair=(host?:string)=>desktop.challenge(1,'thread','owner@example.test',host);
+  const decide=(id:string,choice='once')=>desktop.decideSite(1,'thread',id,origin,choice);
+  await assert.rejects(pair(origin));
+  controls.role='super_admin';
+  for (const url of ['http://www.facebook.com','https://www.facebook.com/foo',origin+':444','https://127.0.0.1',
+    'https://[::1]','https://intranet','https://foo.local','https://a@www.facebook.com','https://*.facebook.com']) {
+    await assert.rejects(pair(url),url);
+  }
+  const first=await pair(origin);
+  assert.equal(first.site?.state,'pending');
+  await assert.rejects(desktop.approve(first.code,share));
+  const denied=await pair();
+  const requested=await desktop.inspectPair(denied.code,origin);
+  assert.deepEqual(requested,{pending:true,origin});
+  await assert.rejects(desktop.desktopStatus(2,'thread',denied.id));
+  await assert.rejects(desktop.decideSite(2,'thread',denied.id,origin,'once'));
+  await assert.rejects(desktop.decideSite(1,'other',denied.id,origin,'once'));
+  await assert.rejects(desktop.decideSite(1,'thread',denied.id,'https://other.com','once'));
+  await assert.rejects(decide(denied.id,'permanent'));
+  await decide(denied.id,'deny');
+  await assert.rejects(desktop.inspectPair(denied.code,origin));
+  await assert.rejects(desktop.approve(denied.code,share));
+  const approved=await pair(origin);
+  await decide(approved.id);
+  await assert.rejects(decide(approved.id,'minutes'));
+  await assert.rejects(desktop.inspectPair(approved.code,'https://m.facebook.com'));
+  await assert.rejects(desktop.approve(approved.code,{origin:'https://example.test'}));
+  const once=await pair(origin);
+  await decide(once.id);
+  const {id,secret,expires}=await desktop.approve(once.code,share);
+  assert.ok(expires<=Date.now()+300000);
+  assert.equal((await desktop.readDesktop(scope,id,false,'task-a')).observation.text,share.text);
+  await assert.rejects(desktop.readDesktop(scope,id,false,'task-b'));
+  await desktop.readDesktop(scope,id,false,'task-a');
+  await assert.rejects(desktop.ownedGrant(1,'other',id));
+  const cloud=await access.policy(1,'thread','cloud');
+  assert.deepEqual(cloud.domains,['example.test']);
+  assert.throws(()=>cloud.origin(origin));
+  await desktop.disconnect(1,'thread',id);
+  await assert.rejects(desktop.pulse(id,secret,false));
+  controls.role='user';
+  controls.temporaryDesktopAccess=true;
+  controls.temporaryDesktopHosts='amazon.com';
+  await assert.rejects(pair(origin));
+  controls.temporaryDesktopHosts='www.facebook.com';
+  const changed=await pair(origin);
+  controls.version++;
+  await assert.rejects(decide(changed.id));
+  await desktop.disconnect(1,'thread',changed.id);
+  const longer=await pair();
+  await desktop.inspectPair(longer.code,origin);
+  await decide(longer.id,'minutes');
+  const live=await desktop.approve(longer.code,share);
+  assert.ok(live.expires>Date.now()+890000 && live.expires<=Date.now()+900000);
+  assert.equal((await desktop.desktopStatus(1,'thread',live.id)).temporary,'minutes');
+  const now=Date.now;
+  try {
+    Date.now=()=>live.expires;
+    await assert.rejects(desktop.readDesktop(scope,live.id,false,'task'));
+  } finally { Date.now=now; }
+  controls.org=4;
+  await assert.rejects(desktop.ownedGrant(1,'thread',live.id));
+  assert.equal(kv.size,0);
+  for (const event of ['requested','allowed_once','allowed_15min','denied']) {
+    assert.ok(events.some(row=>row.includes('site') && row.includes(event) && row.includes(origin)));
+  }
+  assert.doesNotMatch(JSON.stringify(events),/owner@example|Nassau|marketplace\/item/);
+});
+
+test('explicit Desktop requests propose an origin and exclude unrelated searches',()=>{
+  const target=routing.requestedDesktopOrigin;
+  assert.equal(target('goto facebook marketplace and identify good quality cars in Nassau'),'https://www.facebook.com');
+  assert.equal(target('Visit https://www.amazon.com/dp/SAMPLE?ref=private','desktop'),'https://www.amazon.com');
+  for (const text of ['What is Facebook Marketplace?', 'Do not search Facebook Marketplace','No tools. Compare Facebook Marketplace ads',
+    'Search online for https://example.com', 'Use desktop browser to visit https://127.0.0.1']) assert.equal(target(text),undefined);
+  for (const mode of ['off','cloud'] as const) assert.equal(target('Search Facebook Marketplace',mode),undefined);
 });

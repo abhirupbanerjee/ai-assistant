@@ -92,7 +92,7 @@ export const diagramHeaders = diagramTypes.map((t) => diagrams[t][0]);
 export const diagramGuide = diagramTypes.map((t) => '- ' + t + ': ' + diagrams[t][1]).join('\n');
 export const sourceGuide = diagramTypes.map((t) => diagrams[t][0] + ' — ' + diagrams[t][1]).join('\n');
 export const flowGuide =
-  'For simple workflows use one edge per line, stable IDs, [actions], {questions} and labeled Yes/No branches. Add a separate Mermaid comment line such as "%% role A checkpoint" ONLY for an explicitly confirmed checkpoint, success or failure. Use one line per marked node with its exact ID. Mark the whole failure path when specified. Ordinary completion is neutral. Use "%% layout original" for authored placement or conventional shapes. Use "%% layout fixed" for a requested direction.';
+  'Prefer concise labels and compact layouts. When multiple diagrams are allowed, split dense processes into an overview and focused subflows with consistent names. For simple workflows use one edge per line, stable IDs, [actions], {questions} and labeled Yes/No branches. Add a separate Mermaid comment line such as "%% role A checkpoint" ONLY for an explicitly confirmed checkpoint, success or failure. Use one line per marked node with its exact ID. Mark the whole failure path when specified. Ordinary completion is neutral. Use "%% layout original" for authored placement or conventional shapes. Use "%% layout fixed" for a requested direction.';
 const headers = new Map<string, MermaidDiagramType>(
   diagramTypes.map((t) => [diagrams[t][0].toLowerCase(), t]),
 );

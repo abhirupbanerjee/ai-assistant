@@ -22,7 +22,7 @@ export function adapter(p: Access, session: BrowserSessionInfo): BrowserAdapter 
             message:'Scroll queued for the companion. Local settings control execution. The approved snapshot stays unchanged until shared again.'};
         }
         if (action.type !== 'observe') throw new BrowserPolicyError('Desktop only supports approved snapshots.');
-        return { success: true, state: 'observing', checkpoint: null, ...await readDesktop(p, grant, images && p.images) };
+        return { success: true, state: 'observing', checkpoint: null, ...await readDesktop(p, grant, images && p.images, id) };
       },
       async terminate() { await ownedGrant(p.userId, p.threadId, grant, true); },
       async stream() {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 
 export interface Drawing {
@@ -37,32 +37,38 @@ export default function DiagramSurface({
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const moved = useRef(false);
   const viewer = canvas || expanded;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (expanded) dialog.current?.showModal();
     const el = viewport.current;
     if (!el) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      setSize({ width, height });
-    });
+    setZoom(null);
+    const feed = viewer ? null : el.closest('.scroll-container');
+    const measure = () => {
+      // Inline cards grow with the drawing. Use the CSS ceiling, never the
+      // previous SVG height, so the card can grow again after a resize.
+      const width = el.clientWidth;
+      const height = viewer ? el.clientHeight : Math.min(
+        parseFloat(getComputedStyle(el).maxHeight) || window.innerHeight * 0.65,
+        feed?.clientHeight || Infinity,
+      );
+      setSize((last) => last.width === width && last.height === height ? last : { width, height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [expanded]);
-  const available = size.width || drawing.width;
-  const fit = Math.min(
-    1,
-    available / drawing.width,
-    viewer && size.height
-      ? size.height / drawing.height
-      : Math.min(560, typeof window === 'undefined' ? 560 : window.innerHeight * 0.65) / drawing.height,
-  );
-  // Default to readable text. An explicit Fit action may display a smaller overview.
-  const minimum = drawing.svg.includes('pieOuterCircle') ? 0.75 : 0.875;
-  const scale = zoom === 0 ? fit : (zoom ?? Math.max(minimum, Math.min(1, available / drawing.width)));
-  const pannable = drawing.width * scale > available + 1 || drawing.height * scale > (size.height || 560) + 1;
-  const zoomBy = (delta: number) => setZoom(Math.max(0.25, Math.min(4, scale + delta)));
+    if (feed) observer.observe(feed);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [viewer, expanded]);
+  const fit = Math.min(1, size.width / drawing.width, size.height / drawing.height);
+  const scale = zoom ?? fit;
+  const pannable = scale > fit && (drawing.width * scale > size.width || drawing.height * scale > size.height);
+  const zoomBy = (delta: number) => setZoom(Math.max(Math.min(fit, 0.25), Math.min(4, scale + delta)));
   const reset = () => {
-    setZoom(0);
+    setZoom(null);
     viewport.current?.scrollTo(0, 0);
   };
   const controls = (
@@ -71,7 +77,7 @@ export default function DiagramSurface({
         type="button"
         aria-label="Zoom out"
         title="Zoom out"
-        disabled={scale <= 0.25}
+        disabled={scale <= Math.min(0.25, fit)}
         className="grid size-11 place-items-center rounded-lg hover:bg-slate-100 disabled:opacity-40"
         onClick={() => zoomBy(-0.25)}
       >
@@ -84,7 +90,7 @@ export default function DiagramSurface({
         aria-label="Fit diagram"
         onClick={reset}
       >
-        {zoom === null || zoom === 0 ? 'Fit' : Math.round(scale * 100) + '%'}
+        {zoom === null ? 'Fit' : Math.round(scale * 100) + '%'}
       </button>
       <button
         type="button"
@@ -192,15 +198,15 @@ export default function DiagramSurface({
     <>
       {canvas && controls}
       {view}
-      {!canvas && (pannable || zoom === 0) && (
+      {!canvas && (fit < 1 || zoom !== null) && (
         <div className="flex items-center justify-center gap-3 text-xs text-slate-600">
           <span>{pannable ? 'Scroll to explore' : 'Overview'}</span>
           <button
             type="button"
             className="min-h-11 px-2 font-medium text-blue-700"
-            onClick={() => (zoom === 0 ? setZoom(null) : reset())}
+            onClick={() => (zoom === null ? setZoom(1) : reset())}
           >
-            {zoom === 0 ? 'Readable size' : 'Fit diagram'}
+            {zoom === null ? 'Readable size' : 'Fit diagram'}
           </button>
         </div>
       )}

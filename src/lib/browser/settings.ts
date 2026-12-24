@@ -3,6 +3,7 @@ import { coerceAllowlist } from './routing';
 export const switches = {
   autoEnabled: 'Auto routing', cloudEnabled: 'Cloud sessions', desktopEnabled: 'Desktop sharing',
   readOnly: 'Read-only cloud sessions', screenshotEnabled: 'Screenshots', desktopInternal: 'Allow listed internal desktop sites',
+  temporaryDesktopAccess: 'Let members approve temporary Desktop sites (admins can already approve)',
   desktopScroll: 'Supervised desktop scrolling', fileTransfers: 'Reviewed cloud file transfers',
   profilesEnabled: 'Remember cloud sign-in with owner consent',
   backgroundEnabled: 'Read-only cloud comparisons in the background',
@@ -30,6 +31,7 @@ export const pilotSettings = {
 } as const;
 export const fields = {
   allowlist: 'Allowed hosts (example.org, *.example.org)', desktopOrganizations: 'Desktop organization IDs (empty allows all)',
+  temporaryDesktopHosts: 'Restrict temporary Desktop approvals to exact hosts (empty allows public HTTPS names)',
   profileHosts: 'Remembered sign-in hosts (exact names only)',
   browserModels: 'Allowed chat model IDs (empty allows all)',
 };
@@ -81,6 +83,7 @@ export function settings(config: Record<string, unknown>, strict = false): Setti
     if (strict && (typeof value !== 'string' || value.length > 8192)) invalid(key);
     const list = key === 'allowlist' ? browserHosts(value, strict) : coerceAllowlist(value);
     if (strict && key !== 'allowlist' && list.some(item => !({
+      temporaryDesktopHosts: /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i,
       profileHosts: /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i,
       desktopOrganizations: /^[1-9]\d*$/, browserModels: /^[\w.:/@+-]+$/,
     }[key]).test(item))) invalid(key);
