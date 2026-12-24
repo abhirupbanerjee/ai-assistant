@@ -7,15 +7,15 @@
 <p id="status" role="status">Reading visible content…</p>
 <section id="research" hidden>
 <h2>Supervised Marketplace search</h2>
-<p>Use this tab to read up to 10 listings on www.facebook.com. The run scrolls results up to three times, opens individual listings here and can expand descriptions. It leaves the tab on the last listing. No messages or purchases.</p>
+<p>Use this tab to read up to 50 listings on www.facebook.com. The run scrolls results up to 25 times, opens individual listings here and can expand descriptions. It leaves the tab on the last listing. No messages or purchases.</p>
 <fieldset id="plan">
 <label>Search area<select id="area"><option value="current">Current results and filters</option><option value="nassau">Nassau, Bahamas · vehicles within 65 km</option></select></label>
 <div class="limits">
 <label>Year from<input type="number" id="fromYear" min="1886" max="2100" placeholder="Any"></label>
 <label>Through<input type="number" id="toYear" min="1886" max="2100" placeholder="Any"></label>
-<label>Visit limit<input type="number" id="limit" min="1" max="10" value="6" required></label>
+<label>Visit limit<input type="number" id="limit" min="1" max="50" value="50" required></label>
 </div>
-<p>Listings without a clear year may be opened to check. Verify location and condition in the evidence. Starting replaces the current preview.</p>
+<p>A full search can take several minutes. The limit counts visits, including listings skipped after checking the year. Verify location and condition in the evidence. Starting replaces the current preview.</p>
 <button id="run">Start read-only search</button>
 </fieldset>
 <button id="cancel" hidden>Stop search</button>
@@ -35,10 +35,14 @@
 <button id="discard">Remove image</button>
 </div>
 </div>
-<label>Pairing link from this conversation<input type="password" autocomplete="off" id="code" placeholder="Paste the link from Browser → Share tab"></label>
+<h2>Connect to AI Assistant</h2>
+<p>Keep <a id="chat" href="https://ai.abhirup.app/chat" target="_blank" rel="noreferrer">AI Assistant chat</a> open and signed in here. When you share, check the pairing number against your latest request.</p>
+<details id="manual"><summary>Use a private pairing link instead</summary>
+<label>Pairing link from this conversation<input type="password" autocomplete="off" id="code" placeholder="Paste the 15-minute link from chat"></label>
+</details>
 <p id="destination"></p>
 <p>Sharing lasts five minutes unless you approve a different duration in chat. During sharing, permitted scroll requests run automatically. You can turn this off while sharing. Focus still requires approval.</p>
-<button id="share" disabled>Share reviewed snapshot</button>
+<button id="share">Share reviewed snapshot</button>
 </main>
 <aside hidden>
 <p>Keep this window open. Changing pages ends sharing. Updates require a new snapshot.</p>

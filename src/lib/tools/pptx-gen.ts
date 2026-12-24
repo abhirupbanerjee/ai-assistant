@@ -994,6 +994,7 @@ For image slides, provide an imagePrompt describing the visual.`,
           reviewer: final?.model,
         };
         recordSummary({at:new Date().toISOString(),format:'pptx',disposition:r.receipt?.disposition,
+          renderer:r.production?.renderer,verificationFailure:final?.verificationFailure,
           reviewedPages:final?.reviewedPages,pages:r.pages,hints:r.receipt?.exceptions.length,
           rejected:r.events?.filter(v=>v.state==='rejected'||v.state==='rolled-back').length,
           ...r.models,passed:r.passed,calls:final?.calls??0,tokens:final?.tokens??0,durationMs:Date.now()-started,

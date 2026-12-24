@@ -7,7 +7,7 @@ let tab, page, doc, grant, destination, timer, stopped = false;
 const canvas = el('preview');
 const ctx = canvas.getContext('2d');
 const masked = document.createElement('canvas');
-let selection, start, research, controller;
+let selection, start, research, controller, marketplace = false;
 
 // Runs in the extension's isolated world. No form values, cookies or page scripts.
 function collect() {
@@ -46,16 +46,49 @@ function pairing() {
       url.pathname !== '/chat' || !/^#pair=[a-f0-9]{48}$/.test(url.hash) || url.username || url.password) throw Error();
   return {origin:url.origin,code:url.hash.slice(6)};
 }
+// Only the server origin is remembered. Never put a pairing secret in
+// extension storage, the page DOM, a navigation URL or the clipboard.
+let assistantOrigin = 'https://ai.abhirup.app';
+function showDestination() {
+  el('chat').href = assistantOrigin+'/chat';
+  el('destination').textContent = 'Find my latest request on '+assistantOrigin;
+  el('share').disabled = false;
+}
 el('code').oninput = () => {
+  if (!el('code').value.trim()) return showDestination();
   try {
-    const pair = pairing();
-    el('destination').textContent = 'Confirm this is your assistant server — ' + pair.origin;
+    el('destination').textContent = 'Use private link for '+pairing().origin;
     el('share').disabled = false;
   } catch {
-    el('destination').textContent = 'Use a fresh pairing link from your own conversation.';
+    el('destination').textContent = 'Use a fresh pairing link or clear it for automatic pairing.';
     el('share').disabled = true;
   }
 };
+
+// Run only on the app's own top-level /chat page in Chrome's isolated world.
+// The server authenticates the account. Do not send the reviewed site or
+// any content in this lookup, or read the chat DOM or cookies.
+async function findRequest(server) {
+  const url = new URL(server);
+  const chats = await chrome.tabs.query({url:url.protocol+'//'+url.hostname+'/chat*'});
+  const chat = chats.find(t=>!t.incognito && t.url && t.url.split(/[?#]/)[0]===server+'/chat');
+  if (!chat) return;
+  const [result] = await chrome.scripting.executeScript({
+    target:{tabId:chat.id},args:[server],
+    func:async expected=>{
+      if (location.origin!==expected || location.pathname!=='/chat') return null;
+      const response = await fetch(expected+'/api/browser-sessions/desktop',{
+        method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'findPair'}),
+        signal:AbortSignal.timeout(8000)
+      });
+      return response.ok ? await response.json() : null;
+    }
+  });
+  const pair = result?.result;
+  if (!pair || !Number.isFinite(pair.until) || !/^[a-f0-9]{48}$/.test(pair.code) || !/^[a-f0-9]{8}$/.test(pair.reference)) return;
+  return pair;
+}
 
 async function send(body) {
   const response = await fetch(destination + '/api/browser-sessions/companion', {
@@ -196,42 +229,48 @@ function crop() {
 el('share').onclick = async () => {
   el('share').disabled = el('run').disabled = true;
   try {
-    const pair = pairing();
-    destination = pair.origin;
+    const manual = el('code').value.trim() ? pairing() : null;
+    el('code').disabled = true;
+    destination = manual?.origin || assistantOrigin;
     const permission = new URL(destination);
     if (!await chrome.permissions.request({origins:[permission.protocol+'//'+permission.hostname+'/*']})) throw Error();
     await verify();
     const origin = new URL(tab.url).origin;
+    const pair = manual || await findRequest(destination).catch(()=>null);
+    if (!pair || (!manual && pair.origin && pair.origin!==origin)) {
+      statusLine(pair ? 'The latest chat request is for another website. Use the link from the intended chat.' :
+        'No matching request found. Open AI Assistant chat in this browser and sign in, then retry or use a private link.');
+      return;
+    }
+    await verify();
     const inspect = () => send({action:'inspect',code:pair.code,origin});
     let checked = await inspect();
     if (checked.pending) {
       statusLine('Approve temporary website access in your AI Assistant chat. No page content sent.');
-      el('code').disabled = true;
-      const deadline = Date.now()+120000;
+      const deadline = Math.min(pair.until || checked.until || Infinity, Date.now()+15*60_000);
       while (checked.pending && Date.now()<deadline) {
         await new Promise(resolve=>setTimeout(resolve,2000));
         await verify();
         checked = await inspect();
       }
-      el('code').disabled = false;
     }
     if (checked.origin !== origin || !checked.recipient) throw Error();
     if (!checked.images && selection) throw Error();
-    const until = checked.expires ? ' Access ends by '+new Date(checked.expires).toLocaleTimeString()+'.' : '';
-    if (!confirm('Share the reviewed content from '+origin+' with '+checked.recipient+' on '+destination+'?'+until+' Only proceed if this is your account.')) {
+    const until = checked.temporary==='once' ? ' One task, up to five minutes.' : checked.expires ? ' Access ends by '+new Date(checked.expires).toLocaleTimeString()+'.' : '';
+    const reference = manual ? '' : 'Match pairing '+pair.reference+' in your chat. ';
+    if (!confirm(reference+'Share the reviewed content from '+origin+' with '+checked.recipient+' on '+destination+'?'+until+' Only proceed if this is your account.')) {
       statusLine('Sharing cancelled. Nothing sent.');
-      el('share').disabled=false;
-      el('run').disabled=false;
       return;
     }
     await verify();
-    grant = await send({action:'approve',code:pair.code,origin,
+    grant = await send({action:'approve',code:pair.code,origin,marketplace,
       tab:crypto.randomUUID(), title:el('pageTitle').value.trim(), text:el('text').value,tables:el('includeTables').checked?page.tables:[],image:crop()});
     if (stopped) { await send({...grant,action:'stop'}); return; }
     el('research').hidden = main.hidden = true; aside.hidden = false;
     el('code').value = '';
+    await chrome.storage.local.set({assistantOrigin:destination}).catch(()=>{});
     await chrome.action.setBadgeText({tabId:tab.id,text:'ON'});
-    statusLine('Read-only snapshot shared with '+destination+until);
+    statusLine('Read-only snapshot shared with '+destination+'. Access ends by '+new Date(grant.expires).toLocaleTimeString()+'.');
     let polling = false;
     timer = setInterval(async () => {
       if (polling) return;
@@ -247,9 +286,9 @@ el('share').onclick = async () => {
       finally { polling = false; }
     },6000);
   } catch {
-    el('code').disabled = false;
     if (!stopped) statusLine('Access denied or expired. Check your chat, website policy and pairing link.');
-    el('share').disabled = el('run').disabled = false;
+  } finally {
+    if (!grant && !stopped) el('code').disabled = el('share').disabled = el('run').disabled = false;
   }
 };
 
@@ -276,7 +315,7 @@ el('run').onclick = async () => {
   discardImage();
   el('extras').hidden = true;
   el('includeTables').checked = false;
-  el('code').value = el('destination').textContent = el('text').value = '';
+  el('text').value = '';
   el('share').disabled = true;
   statusLine('Searching in this tab. Nothing has been shared.');
   try {
@@ -290,13 +329,16 @@ el('run').onclick = async () => {
     research = undefined;
     await verify();
     if (controller.signal.aborted) return;
-    if (text.length > 12000) throw Error('Too much evidence. Retry with fewer listings.');
+    marketplace = true;
+    el('text').maxLength = 64000;
+    if (text.length > el('text').maxLength) throw Error('Too much evidence. Retry with fewer listings.');
+    el('code').oninput();
     page = {tables:[]};
     el('pageTitle').value = 'Marketplace listing comparison';
     el('text').rows = 16;
     el('text').value = text;
     main.hidden = false;
-    statusLine('Review the listing text and links below, then get a fresh pairing link. Nothing has been shared.');
+    statusLine('Review the listings below, then choose Share reviewed snapshot. Nothing has been shared.');
   } catch (error) {
     if (!stopped && !controller.signal.aborted) statusLine('Search ended. Nothing shared. '+error.message);
   } finally {
@@ -306,6 +348,13 @@ el('run').onclick = async () => {
 };
 
 async function init() {
+  const saved = (await chrome.storage.local.get('assistantOrigin')).assistantOrigin;
+  if (saved) {
+    const url = new URL(saved);
+    if (url.origin===saved && (url.protocol==='https:' ||
+        (url.protocol==='http:' && ['localhost','127.0.0.1'].includes(url.hostname)))) assistantOrigin = saved;
+  }
+  showDestination();
   const nonce = location.hash.slice(1);
   tab = (await chrome.storage.session.get(nonce))[nonce];
   await chrome.storage.session.remove(nonce);

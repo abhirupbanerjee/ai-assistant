@@ -114,9 +114,13 @@ export async function positions(g: Graph, b: Box, signal: AbortSignal, cache = g
 // width. Fold the authored order into rows, alternating direction so the
 // last node of one row is above the first node of the next. The normal
 // router still checks every original edge, label and endpoint.
-export function foldedPositions(g: Graph, area: Box, scale: number) {
+export function foldedPositions(g: Graph, area: Box, scale: number, wideNodes = false) {
   const count = g.nodes.length;
-  const columns = Math.min(Math.ceil(count / 2), Math.max(2, Math.floor(area.w / (2.35 * scale))));
+  // A dense, labelled run can fit in three rows but fail in two because
+  // its longest word is wider than a column. Keep the same height/width
+  // floors and let the normal text fitter verify every label and detail.
+  const limit = Math.max(2, Math.floor(area.w / (2.35 * scale)));
+  const columns = Math.min(Math.ceil(count / 2), wideNodes ? Math.max(2, limit - 1) : limit);
   const rows = Math.ceil(count / columns);
   const labelled = g.edges.some(edge => edge.label);
   const dx = (labelled ? 1.12 : 0.45) * scale;

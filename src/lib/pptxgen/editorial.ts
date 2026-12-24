@@ -1,3 +1,4 @@
+import { hasReturn, workflowGuide } from './workflow-consistency';
 import { diagramBrief } from '../diagram-gen/brief';
 import { diagramReviewGuide, suppliedExample } from './diagram-guidance';
 import { sourceGuide, flowGuide } from '../diagram-gen/catalog';
@@ -18,6 +19,7 @@ export const teamSlideGuide =
 
 export const diagramInstructions = [
   teamSlideGuide,
+  workflowGuide,
   'For a new handoff diagram or task board, especially if editable or requested without Mermaid, author native slide data directly. Omit mermaid and mermaidMode. Never generate a picture or call diagram_gen for these native slides. For example, intake by Sales then review by Legal uses lanes Sales and Legal with one assigned step each and an explicit edge. To do, Doing and Done with task cards uses status columns. Preserve the supplied owners and priorities in card text.',
 
   'Choose the best visual per slide and follow the user’s explicit format. Use native process, swimlane, timeline, graph or chart for editable objects and data.',
@@ -103,13 +105,9 @@ export function diagramConcerns(slides: PptxGenToolArgs['slides'], request = '')
 
   if (
     /\b(?:return (?:loop|path|arrow)|loop back|send back|return for revision|rework loop)\b/i.test(request) &&
-    !flows.some((d) =>
-      d.edges?.some(
-        (e) => d.steps.findIndex((s) => s.number === e.to) < d.steps.findIndex((s) => s.number === e.from),
-      ),
-    )
+    !flows.some(hasReturn)
   )
-    issues.push('Check the requested return path. No backward edge was supplied.');
+    issues.push('Check the requested return path. No directed return loop was supplied.');
   const parallel = /\bparallel (?:paths?|branches|steps|checks)\b/i.test(request);
   if (
     (parallel || /\b(?:branching|decision branches|approve or (?:return|reject))\b/i.test(request)) &&

@@ -47,6 +47,7 @@ export interface DiagramGenToolArgs {
 // ===== Configuration =====
 
 export interface DiagramGenConfig {
+  promptTemplates?: Partial<Record<MermaidDiagramType, string>>;
   /** Temperature for generation (lower = more deterministic) */
   temperature: number;
   /** Maximum tokens for generated diagram */

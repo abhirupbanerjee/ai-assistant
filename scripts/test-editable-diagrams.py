@@ -145,9 +145,13 @@ def check_mermaid(desktop, root, name):
         check_routes(doc.DrawPages[19])
         control = name + '-resave.pptx'
         doc.storeToURL((root / control).as_uri(), props(FilterName='Impress MS PowerPoint 2007 XML', Overwrite=True))
+        # Let pending shape proxies drain before closing the no-edit copy,
+        # just as for the edited copy below. Immediate reload can crash Impress.
+        time.sleep(.35)
         doc.close(True)
         doc = load(control)
         check_routes(doc.DrawPages[19])
+        time.sleep(.35)
         doc.close(True)
         doc = load(name + '.pptx')
         for index in range(doc.DrawPages.Count):

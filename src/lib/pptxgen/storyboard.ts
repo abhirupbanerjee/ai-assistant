@@ -1,3 +1,4 @@
+import { workflowFindings } from './workflow-consistency';
 import { suppliedExample } from './diagram-guidance';
 import { checkMermaid, nativeEquivalent } from './mermaid';
 import { MAX_SLIDES } from './budget';
@@ -565,6 +566,8 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
   const review = reviewDecision(story, pages);
   review.issues.push(...pageIssues);
   dataChecks.push(...review.dataChecks);
+  for (const finding of workflowFindings(pages))
+    review.issues.push('Page ' + finding.page + ' · consistency · ' + finding.message);
   review.issues.push(...architectureIssues(story.request || '', pages));
   review.issues.push(...missingReleases(story.request ?? '', pages));
   warnings.push(...review.warnings);

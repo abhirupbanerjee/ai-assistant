@@ -46,47 +46,49 @@ export function runState(s: Scope, policy: unknown) {
       clearTimeout(timer);
     }
   }
-  const diagramKey = 'pptx:architecture:' + fingerprint(identity(s));
+  const diagramKey = 'pptx:architecture:v2:' + fingerprint(identity(s));
   return {
     checkpoint: (key: string, value?: string) =>
       s.messageId ? bounded(prefix + ':batch:' + key, value) : Promise.resolve(undefined),
     async diagram(request: string, slides: Frame[], save?: { digest: string; verified: Set<number> }) {
       if (!enabled || !/architecture/i.test(request)) return;
-      const ix = slides.findIndex(
-        (p) => /architecture/i.test(p.title) && p.exhibit?.blocks.some((b) => b.kind === 'graph'),
-      );
-      if (ix < 0) return;
-      const frame = slides[ix],
-        graph = frame.exhibit?.blocks.find((b) => b.kind === 'graph');
-      if (!graph || graph.kind !== 'graph' || graph.refs?.length || frame.exhibit?.required?.length) return;
-      const key = fingerprint([
-        graph.nodes.map((n) => [n.id, n.label, n.role, n.detail]).sort(),
-        graph.edges.map((e) => [e.from, e.to, e.label]).sort(),
-        frame.evidence,
-        frame.claims,
-        frame.speakerNotes,
-      ]);
-      if (save) {
-        if (save.verified.has(ix))
-          await bounded(diagramKey, JSON.stringify({ key, graph, digest: save.digest }), 3600);
-        return;
+      if (!save && !/\b(?:revise|revised|update|keep|retain|same)\b/i.test(request)) return;
+      let reused: string | undefined;
+      const tasks: Promise<void>[] = [];
+      for (const [ix, frame] of slides.entries()) {
+        if (!/architecture/i.test(frame.title) || !frame.exhibit || frame.exhibit.required?.length ||
+            (save && !save.verified.has(ix))) continue;
+        for (const [index, graph] of frame.exhibit.blocks.entries()) {
+          if (graph.kind !== 'graph' || graph.refs?.length || tasks.length >= 8) continue;
+          const signature = (block: typeof graph) => fingerprint([
+            frame.exhibit?.section, block.id, block.title, block.direction,
+            block.nodes.map(n => [n.id,n.label,n.role,n.detail,n.icon]).sort(),
+            block.edges.map(e => [e.from,e.to,e.label]).sort(),
+            frame.evidence, frame.claims, frame.speakerNotes,
+          ]);
+          const key = diagramKey + ':' + signature(graph);
+          tasks.push((async () => {
+            if (save) {
+              await bounded(key, JSON.stringify({ graph, digest: save.digest }), 3600);
+              return;
+            }
+            const cached = await bounded(key);
+            if (!cached) return;
+            try {
+              const data = JSON.parse(cached);
+              if (!/^[a-f0-9]{64}$/.test(data.digest)) return;
+              const block = exhibitSchema.parse({version:1,blocks:[data.graph]}).blocks[0];
+              if (block.kind !== 'graph' || block.refs?.length || signature(block) !== signature(graph)) return;
+              const blocks = frame.exhibit!.blocks.slice();
+              blocks[index] = block;
+              frame.exhibit = {...frame.exhibit!, blocks};
+              reused = data.digest;
+            } catch { /* Invalid checkpoint. Rebuild from the current authored graph. */ }
+          })());
+        }
       }
-      if (!/\b(?:revise|revised|update|keep|retain|same)\b/i.test(request)) return;
-      const cached = await bounded(diagramKey);
-      if (!cached) return;
-      try {
-        const data = JSON.parse(cached);
-        if (data.key !== key || !data.digest) return;
-        const parsed = exhibitSchema.parse({ version: 1, blocks: [data.graph] });
-        if (parsed.blocks[0].kind !== 'graph') return;
-        frame.exhibit = {
-          ...frame.exhibit!,
-          blocks: frame.exhibit!.blocks.map((b) => (b === graph ? parsed.blocks[0] : b)),
-        };
-        return data.digest as string;
-      } catch {
-        return;
-      }
+      await Promise.all(tasks);
+      return reused;
     },
   };
 }

@@ -41,6 +41,8 @@ export interface Summary {
   pages?:number;
   hints?:number;
   rejected?:number;
+  renderer?: {queueMs:number; submissions:number; failure?:string};
+  verificationFailure?:string;
   at: string;
   format: Format;
   author?: string;

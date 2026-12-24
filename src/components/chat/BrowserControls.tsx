@@ -10,7 +10,7 @@ import type { ChatPreferences } from '@/types/stream';
 
 type Settings = {profiles?:boolean; history?:boolean; background?:boolean; enabled: boolean; auto: boolean; desktop: boolean; cloud: boolean};
 type Site = {origin:string; state:'pending'|'once'|'minutes'; expires?:number};
-type Pair = {id:string; code:string; site?:Site};
+type Pair = {id:string; code:string; until?:number; site?:Site};
 type Share = { id: string; threadId: string } & (
   | { phase: 'pending'; code: string; until: number; site?:Site; target?:string }
   | { phase: 'active'; origin: string; expires: number; temporary?:string }
@@ -28,7 +28,7 @@ async function desktop<T>(action: string, threadId?: string | null, id?: string,
 
 export async function requestDesktopPair(threadId:string, target?:string) {
   const data = await desktop<Pair>('pair',threadId,undefined,target ? {origin:target} : undefined);
-  return {...data, threadId, target, phase:'pending' as const, until:Date.now()+120000};
+  return {...data, threadId, target, phase:'pending' as const, until:data.until ?? Date.now()+15*60_000};
 }
 
 // The composer stays mounted even when the phone options drawer closes.
@@ -114,19 +114,21 @@ export function DesktopApproval({sharing,cancel}: {
       <strong>{waiting ? 'Website access requested' : 'Connect your Desktop tab'}</strong>
       {(site || pair.target) && <span className="break-all font-mono text-xs">{site?.origin ?? pair.target}</span>}
     </div>
+    <p className="text-xs">Pairing {pair.id.slice(0,8)} · 15-minute link expires at {new Date(pair.until).toLocaleTimeString()}.</p>
     {waiting ? <>
       <p>{pair.target==='https://www.facebook.com' ? 'Compare reviewed Marketplace listings' : 'Read the snapshot you review in the companion'} in this conversation only. Permitted scrolling stays in that tab. No messages or purchases.</p>
-      <p className="text-xs text-slate-600">Allow once covers one browser task for up to 5 minutes. Access ends on disconnect or expiry.</p>
+      <p className="text-xs text-slate-600">Allow once covers one task for up to 5 minutes after you share. Access ends on disconnect or expiry.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={busy} className="rounded-lg bg-blue-700 px-3 py-2 text-white" onClick={()=>decide('once')}>Allow once</button>
         <button type="button" disabled={busy} className="rounded-lg border px-3 py-2" onClick={()=>decide('minutes')}>Allow for 15 minutes</button>
         <button type="button" disabled={busy} className="px-3 py-2 text-red-700" onClick={()=>decide('deny')}>Deny</button>
       </div>
     </> : <>
-      {site?.expires && <p>Temporary access approved until {new Date(site.expires).toLocaleTimeString()}. Confirm the reviewed snapshot in the companion.</p>}
+      {site?.state==='once' && <p>Approved for one task. The five-minute timer starts when you confirm sharing.</p>}
+      {site?.state==='minutes' && site.expires && <p>Temporary access approved until {new Date(site.expires).toLocaleTimeString()}. Confirm the reviewed snapshot in the companion.</p>}
       {pair.target==='https://www.facebook.com' && <p>Run the Marketplace search in the companion and review the listings before sharing.</p>}
-      <p className="text-xs">Paste the private two-minute link into the companion and confirm sharing. {pair.target && 'Your request resumes automatically if the draft stays unchanged.'}</p>
-      <button type="button" className="mr-4 rounded-lg bg-blue-700 px-3 py-2 text-white" onClick={async()=>{
+      <p className="text-xs">Keep AI Assistant chat open and signed in to this account in Chrome or Edge. Choose “Share reviewed snapshot” in the companion and check the pairing number. Use the private link below if needed. {pair.target && 'Your request resumes automatically if the draft stays unchanged.'}</p>
+      <button type="button" className="mr-4 rounded-lg border px-3 py-2" onClick={async()=>{
         try { await navigator.clipboard.writeText(location.origin+'/chat#pair='+pair.code); setNotice('Copied'); }
         catch { setNotice('Clipboard unavailable. Allow clipboard access and try again.'); }
       }}>Copy pairing link</button>

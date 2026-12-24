@@ -40,7 +40,7 @@ export function presentationSources(history: Message[]) {
 }
 
 export function urls(s: Frame) {
-  const text = [s.evidence,s.speakerNotes,s.content,s.description,s.takeaway,JSON.stringify([s.tableData,s.exhibit?.blocks]).replace(/["\\]/g,' '),...(s.claims ?? []).map(c => c.source)].join('\n');
+  const text = [s.evidence,s.speakerNotes,s.content,s.description,s.takeaway,JSON.stringify([s.tableData,s.exhibit?.blocks,s.processData,s.swimlaneData,s.chartData,s.stats]).replace(/["\\]/g,' '),...(s.claims ?? []).map(c => c.source)].join('\n');
   return [...new Set((text.match(/https?:\/\/[^\s<>"']+/gi) ?? []).map(u => u.replace(/[.,;:)\]]+$/, '')))];
 }
 
@@ -140,7 +140,7 @@ export function reviewerEvidence(pages: Frame[], sources: Sources) {
   const citations = new Map<string, Set<string>>();
   for (const page of pages) {
     const visible = JSON.stringify([page.title,page.content,page.description,page.takeaway,
-      page.tableData,page.stats,page.exhibit?.blocks,page.speakerNotes,page.claims]);
+      page.tableData,page.stats,page.exhibit?.blocks,page.processData,page.swimlaneData,page.speakerNotes,page.claims]);
     for (const raw of urls(page)) {
       const key = publicKey(raw);
       if (!key || !sources.has(key)) continue;
@@ -188,10 +188,13 @@ export async function checkResearch(pages: Frame[], sources: Sources, probe = ch
   }));
   matches.forEach((keys,i)=>{
     const p = pages[i];
-    const visible = JSON.stringify([p.title,p.content,p.description,p.takeaway,p.tableData,p.stats,p.exhibit?.blocks,p.speakerNotes]).replace(/https?:\/\/[^"\\\s]+/g,'');
-    const rows=[...(p.tableData?[p.tableData]:[]),...(p.exhibit?.blocks??[]).filter(b=>b.kind==='table')].filter(t=>/\b(country|countries|jurisdiction|country example)\b/i.test(t.headers.join(' '))).flatMap(t=>t.rows);
-    if (sources.size && rows.length && keys.length && rows.some(row=>{
-      const country=String(row[0]??'').trim().toLowerCase().split(/\s*[·:–(]/)[0];
+    const visible = JSON.stringify([p.title,p.content,p.description,p.takeaway,p.tableData,p.stats,p.exhibit?.blocks,p.processData,p.swimlaneData,p.speakerNotes,p.claims]).replace(/https?:\/\/[^"\\\s]+/g,'');
+    const countries = [...(p.tableData ? [p.tableData] : []), ...(p.exhibit?.blocks ?? []).filter(b => b.kind === 'table')]
+      .flatMap(table => {
+        const column = table.headers.findIndex(v => /\b(country|countries|jurisdiction)\b/i.test(v));
+        return column < 0 ? [] : table.rows.map(row => String(row[column] ?? '').trim().toLowerCase().split(/\s*[·:–(]/)[0]);
+      });
+    if (sources.size && countries.length && keys.length && countries.some(country=>{
       return country.length>2 && !keys.some(k=>[sources.get(k),k].join(' ').toLowerCase().includes(country)) &&
         !(p.speakerNotes??'').split('\n').some(s=>s.toLowerCase().includes(country)&&keys.some(u=>s.includes(u)));
     })) problems.set(i,'Match every country comparison to a retrieved source or a labelled document reference.');

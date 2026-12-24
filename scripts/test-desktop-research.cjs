@@ -47,6 +47,7 @@ test('supervised Nassau collection, exclusions, review and interruption', {timeo
   assert.doesNotMatch(text,/2019|2013|private|555-1234|5552678|ref=|external|message/i);
   assert.equal(await review.locator('#extras').isVisible(),false);
   await review.fill('#text',text.replaceAll('Honda','Edited'));
+  await review.click('#manual summary');
   await review.fill('#code','https://assistant.test/chat#pair='+'a'.repeat(48));
   review.on('dialog',d=>d.accept());
   await review.click('#share');

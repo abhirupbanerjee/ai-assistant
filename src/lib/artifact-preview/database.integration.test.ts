@@ -64,6 +64,22 @@ test('artifact preview PostgreSQL integration (isolated schema, two independent 
       await reset();const [a,b]=await Promise.all([retry(()=>repo.reserveArtifactPreview(ref(),fields())),retry(()=>other.reserveArtifactPreview(ref(),fields()))]);
       assert.equal(Number(a.owned)+Number(b.owned),1);assert.equal(a.row.token,b.row.token);
     });
+    await t.test('review jobs share the Office slot and respect queued previews across independent pools',async()=>{
+      await reset();
+      const token = randomUUID();
+      assert.ok((await repo.acquireReviewConverter(token))! > Date.now());
+      const preview = await other.reserveArtifactPreview(ref(),fields());
+      assert.equal(await other.activateArtifactPreview(fields().key,preview.row.token),false);
+      await other.releaseReviewConverter(randomUUID());
+      assert.equal(await other.activateArtifactPreview(fields().key,preview.row.token),false);
+      await repo.releaseReviewConverter(token);
+      assert.equal(await repo.acquireReviewConverter(randomUUID()),undefined);
+      assert.equal(await other.activateArtifactPreview(fields().key,preview.row.token),true);
+      assert.equal(await repo.acquireReviewConverter(randomUUID()),undefined);
+      await other.releaseArtifactPreview(fields().key,preview.row.token,true);
+      assert.ok((await repo.acquireReviewConverter(token))! > Date.now());
+      await repo.releaseReviewConverter(token);
+    });
     await t.test('one Office active, two queued, separate PDF lane',async()=>{
       await reset();const a=await repo.reserveArtifactPreview(ref(),fields());assert.equal(await repo.activateArtifactPreview(fields().key,a.row.token),true);
       const b=await other.reserveArtifactPreview(ref(2),fields(2));await repo.reserveArtifactPreview(ref(3),fields(3));

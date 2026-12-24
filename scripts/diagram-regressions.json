@@ -1,4 +1,5 @@
 {
+  "erDiagram": "erDiagram\n CUSTOMER ||--o{ ORDER : places\n CUSTOMER {\n int id PK\n }\n ORDER {\n int id PK\n }",
   "pie": "pie title Allocation\n \"Design\" : 45\n \"Build\" : 35\n \"Test\" : 20",
   "journey": "journey\n title Store visit\n section Buy\n   Search: 4: Alex\n   Pay: 3: Alex\n   Receive: 5: Alex",
   "architecture": "architecture-beta\n service api(server)[API]\n service db(database)[Orders]\n api:R --> L:db",

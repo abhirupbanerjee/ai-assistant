@@ -117,7 +117,7 @@ export function buildReportFromConfig(
         <div class="cover-meta-grid">
           ${meta.preparedFor ? `<div class="meta-row"><span class="meta-label">Prepared For</span><span class="meta-value">${escapeHtml(meta.preparedFor)}</span></div>` : ''}
           ${meta.preparedBy ? `<div class="meta-row"><span class="meta-label">Prepared By</span><span class="meta-value">${escapeHtml(meta.preparedBy)}</span></div>` : ''}
-          ${reportDate ? `<div class="meta-row"><span class="meta-label">Date</span><span class="meta-value">${escapeHtml(reportDate)}</span></div>` : ''}
+          ${reportDate ? `<div class="meta-row"${meta.date ? '' : ' data-template-meta="date"'}><span class="meta-label">Date</span><span class="meta-value">${escapeHtml(reportDate)}</span></div>` : ''}
           ${meta.version ? `<div class="meta-row"><span class="meta-label">Version</span><span class="meta-value">${escapeHtml(meta.version)}</span></div>` : ''}
         </div>
       </div>
@@ -521,7 +521,7 @@ export function buildReportFromConfig(
     </main>
   </div>
 
-  <footer class="report-footer">
+  <footer class="report-footer"${meta.date || meta.preparedBy ? '' : ' data-template-meta="footer"'}>
     ${escapeHtml(pageTitle)}${meta.preparedBy ? ` · ${escapeHtml(meta.preparedBy)}` : ''} · ${escapeHtml(reportDate)}
   </footer>
 

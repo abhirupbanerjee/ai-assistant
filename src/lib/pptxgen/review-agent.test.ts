@@ -9,6 +9,7 @@ import { applyReviewEdits, reviewResponse } from './review-edits';
 import type { Candidate } from './produce';
 import { storyboard, type Story } from './storyboard';
 import { exportFailure } from './delivery';
+import { sealReview } from './disposition';
 import { designPending, releasable } from './policy';
 
 test('presentation overrides stay fixed, fallback follows admin preference then priced order', () => {
@@ -761,4 +762,24 @@ test('withholding a disputed multi-page table keeps all page locations and remov
   const failure=exportFailure(Error('Unsafe hold mapping.'),'render','test',false);
   assert.equal(failure.errorCode,'EVIDENCE_HOLD_FAILED');
   assert.equal(failure.retryable,false);
+});
+
+test('a saturated renderer records missing coverage without invoking or blaming the reviewer',async()=>{
+  const original = await candidate();
+  delete original.pdf;
+  original.review.checks!.render = 'unavailable';
+  original.review.checks!.layout = 'unavailable';
+  original.review.issues.push('Renderer queue busy. The exported draft still needs visual review.');
+  original.review.production = {version:1, mode:'reading', pages:1, components:1, elapsedMs:300,
+    renderer:{queueMs:10,submissions:4,failure:'RENDERER_BUSY'}};
+  let selected = false;
+  const out = await reviewCandidate(story,original,{...options(unexpected),resolve:async()=>{selected=true;return undefined;}},unexpected,signal);
+  assert.equal(selected,false);
+  sealReview(out.review, out.buffer);
+  assert.equal(out.review.receipt?.disposition,'Verification incomplete');
+  assert.deepEqual(out.review.receipt?.unchecked,[1]);
+  assert.equal(out.review.finalReview?.verificationFailure,'RENDERER_BUSY');
+  assert.equal(out.review.finalReview?.calls,0);
+  assert.equal(out.review.finalReview?.reviewedPages,0);
+  assert.equal(out.review.passed,false);
 });

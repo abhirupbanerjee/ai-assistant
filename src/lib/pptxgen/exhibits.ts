@@ -131,10 +131,15 @@ export async function compose(
   let crowdedField = '';
   const twoWay = e.blocks.some(block => block.kind === 'graph' &&
     block.edges.some(edge => block.edges.some(other => edge.from === other.to && edge.to === other.from)));
-  const attempts = plans.flatMap(plan => twoWay
+  const variants = plans.map(plan => ({...plan, wideNodes: false}));
+  if (e.blocks.some(b => b.kind === 'graph' && b.nodes.length >= 7)) {
+    variants.push(...plans.filter(p => p.folded && p.boxes.some(b => b.w >= 7.05 * u))
+      .map(p => ({ ...p, wideNodes: true })));
+  }
+  const attempts = variants.flatMap(plan => twoWay
     ? [{ ...plan, insetPair: true }, { ...plan, insetPair: false }]
     : [{ ...plan, insetPair: false }]);
-  for (const { layout, boxes, folded, rotate, insetPair } of attempts) {
+  for (const { layout, boxes, folded, rotate, insetPair, wideNodes } of attempts) {
     signal.throwIfAborted();
     const draws: Draw[] = [];
     const d: Diagram = { font, groups: new Map(), wires: [], parts: [] };
@@ -396,7 +401,7 @@ export async function compose(
         graphField = root + '.nodes';
         const nodeBoxes =
           (folded || frame.reviewStyle?.foldGraph?.includes(index)) && block.nodes.length >= 4
-            ? foldedPositions(block, b, u)
+            ? foldedPositions(block, b, u, wideNodes)
             : await positions((rotate && rotated.get(block)) || block, b, signal, cache);
         // A native U-turn between co-linear ports collapses on import.
         // Inset one endpoint of a two-way pair symmetrically. The main

@@ -62,7 +62,7 @@ async function sharing({page, message, click, hasTouch}) {
   await page.keyboard.press('Escape');
   assert.equal(await message.inputValue(),'Draft after disconnect.');
   assert.equal(await button('Send message').isEnabled(),true);
-  // Expire an unapproved link without waiting two minutes in real time.
+  // Expire an unapproved link without waiting 15 minutes in real time.
   const tools = page.getByText('Tools & sources',{exact:true});
   if (!await tools.isVisible()) await click('Chat options');
   await tools.waitFor();
@@ -71,7 +71,12 @@ async function sharing({page, message, click, hasTouch}) {
   await mode.selectOption('desktop');
   await click('Share tab');
   await button('Copy pairing link').waitFor();
-  await page.clock.setFixedTime(new Date('2026-12-22T14:02:01Z'));
+  await page.clock.setFixedTime(new Date('2026-12-22T14:14:59Z'));
+  const before = requests;
+  await page.waitForTimeout(2800);
+  assert.ok(requests > before);
+  assert.ok(await button('Copy pairing link').isVisible());
+  await page.clock.setFixedTime(new Date('2026-12-22T14:15:01Z'));
   await page.getByText(/Sharing stopped[.] Disconnect/).waitFor();
   assert.equal(await button('Copy pairing link').count(),0);
   assert.equal(await button('Focus tab').count(),0);

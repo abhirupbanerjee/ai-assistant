@@ -63,7 +63,13 @@ export async function preparePreview(src: ResolvedSource, signal: AbortSignal, d
       await reauthorize(src);
       const leaseUntil = await authorizeArtifactSubmission(src.key, row.token);
       providerSettled = false;
-      pdf = await convert(src.bytes, src.format, signal, fetch, leaseUntil);
+      pdf = await convert(src.bytes, src.format, signal, fetch, leaseUntil, {
+        settled: value => { providerSettled = value; },
+        reauthorize: async () => {
+          await reauthorize(src);
+          return authorizeArtifactSubmission(src.key, row.token);
+        },
+      });
       providerSettled = true;
     }
     const pages = converted ? await inspect(pdf, 'pdf', signal) : originalPages;

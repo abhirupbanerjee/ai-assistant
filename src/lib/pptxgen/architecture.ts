@@ -1,3 +1,4 @@
+import { connected } from './workflow-consistency';
 import { diagramBrief, diagramGallery } from '../diagram-gen/brief';
 import type { Frame } from './storyboard';
 
@@ -61,7 +62,7 @@ export function architectureIssues(request: string, pages: Frame[]) {
             (!/\b(?:editable|native|attached connectors)\b/i.test(request) && b.kind === 'layers' && b.rows.length >= 3) ||
             (b.kind === 'graph' &&
               (/architecture/i.test(p.title) || b.nodes.every((n) => n.detail || n.role)) &&
-              b.edges.length >= b.nodes.length - 1),
+              connected(b)),
         ) ||
           (/architecture/i.test(p.title) &&
             !!p.diagram?.wires.length)),

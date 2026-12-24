@@ -112,6 +112,10 @@ async function html() {
           stats.width > 30 && stats.height > 30 && stats.labels && stats.fit && !stats.overflow && stats.touch,
           type + ' ' + JSON.stringify(stats),
         );
+        if (type === 'erDiagram') {
+          const mask = box.locator('.edgeLabels rect:has(+ foreignObject)');
+          assert.equal(await mask.evaluate(el => getComputedStyle(el).fill), 'rgb(255, 255, 255)');
+        }
         rows[i][width] = stats;
         await card.screenshot({ path: file(width + '-' + type + '.png') });
         await action(card.getByRole('button', { name: 'Zoom in' }));

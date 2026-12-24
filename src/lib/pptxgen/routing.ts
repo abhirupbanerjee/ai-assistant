@@ -58,24 +58,35 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
         if (result.every(w => w.points.length <= 4))
           return edges.map(edge => result[ordered.indexOf(edge)]);
       } catch (error) {
+        if (error instanceof BranchLabelError) throw new BranchLabelError(edges.indexOf(ordered[error.index]));
         if (!(error instanceof Error && error.message.startsWith('No clear route'))) throw error;
       }
     }
   }
-  let best=routeOrdered(edges,nodes,area,font,false);
-  // Try scarce ports first on a second pass, then reverse the order.
-  // Preserve the exact authored edges and directions on output.
-  if(edges.length>2 && edges.length<=16 && crossingCount(best)){
-    const degree=(n:number)=>edges.filter(v=>v.from===n||v.to===n).length;
-    const priority=[...edges].sort((a,b)=>degree(b.from)+degree(b.to)-degree(a.from)-degree(a.to));
-    for(const order of [priority,[...edges].reverse()]){
-      try{
-        const candidate=routeOrdered(order,nodes,area,font,false);
-        if(crossingCount(candidate)<crossingCount(best))best=edges.map(e=>candidate[order.indexOf(e)]);
-        if(!crossingCount(best))break;
-      }catch{/* Only the optional alternative failed. */}
+  // A greedy first pass can consume the only port available for a return.
+  // Keep the authored error and edge order even when an alternate order wins.
+  let best: Wire[] | undefined;
+  let failure: unknown;
+  const orders = [edges];
+  if (edges.length >= 2 && edges.length <= 16) {
+    const degree = (n: number) => edges.filter(v => v.from === n || v.to === n).length;
+    const weight = (e: ProcessEdge) => degree(e.from) + degree(e.to) +
+      (edges.some(r => r.from === e.to && r.to === e.from) ? 10 : 0) + (e.label ? 1 : 0);
+    orders.push([...edges].sort((a,b) => weight(b) - weight(a)), [...edges].reverse());
+  }
+  for (const order of orders) {
+    try {
+      const candidate = routeOrdered(order, nodes, area, font, false);
+      if (!best || crossingCount(candidate) < crossingCount(best))
+        best = edges.map(e => candidate[order.indexOf(e)]);
+      if (!crossingCount(best)) break;
+    } catch (error) {
+      if (error instanceof BranchLabelError) throw new BranchLabelError(edges.indexOf(order[error.index]));
+      if (!(error instanceof Error && error.message.startsWith('No clear route'))) throw error;
+      failure ??= error;
     }
   }
+  if (!best) throw failure;
   return best;
 }
 
@@ -83,6 +94,9 @@ function routeOrdered(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
   const wires: Wire[] = [],
     boxes = [...nodes.values()],
     occupied: Box[] = [],
+    // On a rectangular group there are exactly four native connection sites.
+    // A busy hub may fan out or converge on a single port, never mix directions.
+    terminals = new Map<Box, { from?: number; to?: number }>(),
     labels: Box[] = [];
   const inside = (b: Box) =>
     b.x >= area.x - 0.001 &&
@@ -91,12 +105,13 @@ function routeOrdered(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
     b.y + b.h <= area.y + area.h + 0.001;
   const tracks = (axis: 'x' | 'y') => {
     const dim = axis === 'x' ? 'w' : 'h';
-    return [
+    return [...new Set([
       area[axis] + 0.05,
       area[axis] + area[dim] - 0.05,
       ...boxes.flatMap((b) => [b[axis] - 0.14, b[axis] + b[dim] + 0.14]),
-    ];
+    ])];
   };
+  const hubs = new Set([...nodes.keys()].filter(id => edges.filter(e => e.from === id || e.to === id).length > 4));
   const xs = tracks('x'),
     ys = tracks('y');
   for (const [index, edge] of edges.entries()) {
@@ -145,7 +160,14 @@ function routeOrdered(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
       for (const p of path)
         for (const q of occupied) {
           if (!overlap(p, q, 0.04)) continue;
-          if (p.w < 0.001 ? q.w < 0.001 : q.w >= 0.001) return;
+          if (p.w < 0.001 ? q.w < 0.001 : q.w >= 0.001) {
+            const port = terminals.get(q);
+            const shared = (p === path[0] && hubs.has(edge.from) && port?.from === edge.from) ||
+              (p === path.at(-1) && hubs.has(edge.to) && port?.to === edge.to);
+            if (!shared) return;
+            score += 12;
+            continue;
+          }
           score += 6;
         }
       if (best && score >= best.score) return;
@@ -154,10 +176,11 @@ function routeOrdered(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
         // Keep labels adjacent to their own segment, clear of all wires and text.
         placement: for (const {w: lw, h: lh} of sizes) {
           for (const p of [...path].sort((a, b) => b.w - a.w)) {
-            for (const side of [-1, 1]) {
+            // A nearby elbow or another label may obstruct just the midpoint.
+            for (const offset of [0.5, 0.25, 0.75]) for (const side of [-1, 1]) {
               const b = {
-                x: p.w > 0.001 ? p.x + (p.w - lw) / 2 : p.x + (side === 1 ? 0.055 : -lw - 0.055),
-                y: p.w > 0.001 ? p.y + (side === 1 ? 0.035 : -lh - 0.035) : p.y + (p.h - lh) / 2,
+                x: p.w > 0.001 ? p.x + p.w * offset - lw / 2 : p.x + (side === 1 ? 0.055 : -lw - 0.055),
+                y: p.w > 0.001 ? p.y + (side === 1 ? 0.035 : -lh - 0.035) : p.y + p.h * offset - lh / 2,
                 w: lw,
                 h: lh,
               };
@@ -208,7 +231,10 @@ function routeOrdered(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
       );
     const wire = best.wire;
     wires.push(wire);
-    occupied.push(...segments(wire.points));
+    const path = segments(wire.points);
+    terminals.set(path[0], {from: edge.from});
+    terminals.set(path.at(-1)!, {...terminals.get(path.at(-1)!), to: edge.to});
+    occupied.push(...path);
     if (wire.labelBox) labels.push(wire.labelBox);
   }
   return wires;

@@ -10,7 +10,7 @@ import { createInternalCompletion } from '@/lib/llm-client';
 import { getTemperatureForModel } from '@/lib/llm-thinking';
 import { getToolConfig } from '@/lib/db/compat/tool-config';
 import { logger } from '@/lib/logger';
-import { buildGenerationPrompt, getDiagramSystemPrompt, DIAGRAM_TEMPLATES } from './templates';
+import { buildGenerationPrompt, DIAGRAM_TEMPLATES } from './templates';
 import { validateMermaidSyntax, sanitizeMermaidCode } from './validator';
 import { MERMAID_PARSE_CONFIG } from './mermaid-config';
 import type {
@@ -165,12 +165,8 @@ export async function generateMermaidDiagram(
   const llmSettings = await getLlmSettings();
   const model = llmSettings.model;
 
-  // Get effective system prompt (from config override or hardcoded default)
-  const effectiveSystemPrompt = await getDiagramSystemPrompt(diagramType);
-
-  // Build prompt using effective system prompt (direction is handled by admin override or {DIRECTION} placeholder)
   const { system, user } = buildGenerationPrompt(
-    diagramType, description, direction, title, effectiveSystemPrompt
+    diagramType, description, direction, title, config.promptTemplates
   );
 
   if (config.debugMode) {

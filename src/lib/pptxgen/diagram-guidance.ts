@@ -1,12 +1,14 @@
+import { workflowGuide } from './workflow-consistency';
 import { diagramBrief, diagramGallery } from '../diagram-gen/brief';
 import type { SlideDefinition } from '@/types/pptx-gen';
 
 // Both the outline critic and the rendered reviewer need the same contract.
 // These are fixed instructions. The user's source stays in the data payload.
 export function diagramReviewGuide(request: string, slides: SlideDefinition[]) {
-  if (!slides.some((s) => s.mermaid || s.swimlaneData || s.kanbanData)) return '';
+  if (!slides.some((s) => s.mermaid || s.processData || s.swimlaneData || s.kanbanData || s.exhibit?.blocks.some(b => b.kind === 'graph'))) return '';
   const brief = diagramBrief(request);
   const guide = [
+    workflowGuide,
     'This renderer supports swimlane-beta, kanban and architecture-beta. Check owners, card states, port directions, labels and return paths against the source. A supported header alone is never an error.',
     'Auto mode may turn Mermaid into editable native objects. Respect explicit vector or native requests. Check actual semantics, clipping and connectivity. Generated Git commit IDs are normal unless specifically forbidden.',
     'Infer no dependencies from Kanban column order. Flag conflicts with explicit dependencies or supplied task states.',

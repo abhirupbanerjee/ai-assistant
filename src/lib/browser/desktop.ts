@@ -6,14 +6,16 @@ import { BrowserPolicyError } from './routing';
 import type { BrowserObservation } from '../../types/browser';
 
 const lifetime = 300;
+const pairingSeconds = 15 * 60;
 const token = () => randomBytes(24).toString('hex');
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const key = (id: string) => 'browser:desktop:' + id;
+const latest = (userId: number) => key('latest:' + userId);
 const invalid = () => new BrowserPolicyError('Desktop share unavailable. Pair and review the tab again.');
 interface PairScope extends Scope { revision: string; }
 type Duration = 'once' | 'minutes';
 interface Site { origin:string; state:'pending' | Duration; expires?:number }
-interface Pending extends PairScope { id:string; recipient:string; site?:Site; target?:string }
+interface Pending extends PairScope { id:string; recipient:string; encryptedCode:string; until:number; site?:Site; target?:string }
 interface Grant extends PairScope { temporary?:Duration; id: string; expires: number; device: string; tab: string; origin: string; }
 
 export async function challenge(userId: number, threadId: string, recipient: string, target?:string) {
@@ -23,7 +25,8 @@ export async function challenge(userId: number, threadId: string, recipient: str
   const code = token();
   const id = randomUUID();
   const redis = await getRedisClient();
-  const pending: Pending = { userId, organizationId, threadId, id, recipient, revision };
+  const until = Date.now() + pairingSeconds * 1000;
+  const pending: Pending = { userId, organizationId, threadId, id, recipient, revision, until, encryptedCode:encrypt(code) };
   if (target !== undefined) {
     try { pending.target = access.origin(target); }
     catch (error) {
@@ -32,10 +35,11 @@ export async function challenge(userId: number, threadId: string, recipient: str
       await audit(pending,'desktop','site','requested',undefined,target);
     }
   }
-  await redis.multi().setEx(key(hash(code)), 120, JSON.stringify(pending))
-    .setEx(key(id)+':pending',120,hash(code)).exec();
+  await redis.multi().setEx(key(hash(code)), pairingSeconds, JSON.stringify(pending))
+    .setEx(key(id)+':pending',pairingSeconds,hash(code))
+    .setEx(latest(userId),pairingSeconds,id).exec();
   await audit({userId, organizationId, threadId}, 'desktop', 'pair', 'requested');
-  return { code, id, site:pending.site };
+  return { code, id, until, site:pending.site };
 }
 
 function clean(value: unknown, max: number) {
@@ -43,13 +47,14 @@ function clean(value: unknown, max: number) {
 }
 
 async function pendingAccess(pending:Pending) {
+  if (pending.until !== undefined && pending.until <= Date.now()) throw invalid();
   const access = await policy(pending.userId,pending.threadId,'desktop',true);
   if (pending.organizationId !== access.organizationId || pending.revision !== access.revision) throw invalid();
   return access;
 }
 
 // A later inspect, revoke or consuming the pairing link wins over stale writes.
-// Preserve the original two-minute pairing deadline even on repeated polls.
+// Preserve the original 15-minute pairing deadline even on repeated polls.
 async function updatePending(digest:string, raw:string, pending:Pending) {
   const result = await (await getRedisClient()).eval(
     "if redis.call('get',KEYS[1]) == ARGV[1] then redis.call('set',KEYS[1],ARGV[2],'KEEPTTL'); return 1 end return 0",
@@ -67,6 +72,30 @@ async function ownedPending(userId:number,threadId:string,id:string) {
   const pending:Pending = JSON.parse(raw);
   if (pending.id!==id || pending.userId!==userId || pending.threadId!==threadId) throw invalid();
   return {pending,digest,raw};
+}
+
+// Discovery only runs in the signed-in app. A newer request supersedes
+// discovery of older links, which remain usable manually in their own chats.
+export async function findDesktopPair(userId:number) {
+  const redis = await getRedisClient();
+  const id = await redis.get(latest(userId));
+  if (!id) throw invalid();
+  const digest = await redis.get(key(id)+':pending');
+  const raw = digest && await redis.get(key(digest));
+  if (!raw) throw invalid();
+  const pending:Pending = JSON.parse(raw);
+  if (pending.userId!==userId || pending.id!==id || !pending.encryptedCode ||
+      (pending.site?.expires && pending.site.expires<=Date.now())) throw invalid();
+  await pendingAccess(pending);
+  const code = decrypt(pending.encryptedCode);
+  if (hash(code)!==digest || await redis.get(latest(userId))!==id) throw invalid();
+  return {code, reference:id.slice(0,8), origin:pending.site?.origin ?? pending.target, until:pending.until};
+}
+
+async function forgetPair(pending:Pending) {
+  await (await getRedisClient()).eval(
+    "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end",
+    {keys:[latest(pending.userId)],arguments:[pending.id]});
 }
 
 export async function desktopStatus(userId:number,threadId:string,id:string) {
@@ -91,11 +120,14 @@ export async function decideSite(userId:number,threadId:string,id:string,origin:
     if (!await (await getRedisClient()).eval(
       "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1],KEYS[2]) else return 0 end",
       {keys:[key(digest),key(id)+':pending'],arguments:[raw]})) throw invalid();
+    await forgetPair(pending);
     await audit(pending,'desktop','site','denied',undefined,origin);
     return {denied:true};
   }
   await temporaryDesktopOrigin(access,origin);
-  pending.site = {origin,state:choice,expires:Date.now()+(choice==='once'?lifetime:900)*1000};
+  // A one-task read starts only when the companion confirms its snapshot.
+  // A timed exception still ends 15 minutes after the chat decision.
+  pending.site = {origin,state:choice,expires:choice==='once' ? (pending.until ?? Date.now()+lifetime*1000) : Date.now()+900_000};
   await updatePending(digest,raw,pending);
   await audit(pending,'desktop','site',choice==='once'?'allowed_once':'allowed_15min',undefined,origin);
   return {site:pending.site};
@@ -120,7 +152,7 @@ export async function inspectPair(code: string, url: string) {
     }
   }
   if (pending.site.origin!==url) throw invalid();
-  if (pending.site.state==='pending') return {pending:true,origin:url};
+  if (pending.site.state==='pending') return {pending:true,origin:url,until:pending.until};
   if (!pending.site.expires || pending.site.expires<=Date.now()) throw invalid();
   return {recipient:pending.recipient,origin:await temporaryDesktopOrigin(p,url),images:p.images,
     temporary:pending.site.state,expires:pending.site.expires};
@@ -132,15 +164,20 @@ export async function approve(code: string, data: Record<string, unknown>) {
   if (!raw) throw invalid();
   const pending: Pending = JSON.parse(raw);
   if (await redis.getDel(key(pending.id)+':pending') !== hash(code)) throw invalid();
+  await forgetPair(pending);
   const p = await pendingAccess(pending);
   const site = pending.site;
   if (pending.target && pending.target!==data.origin) throw invalid();
   if (site?.state==='pending') throw invalid();
   if (site && (site.origin!==data.origin || !site.expires || site.expires<=Date.now())) throw invalid();
   const origin = site ? await temporaryDesktopOrigin(p,site.origin) : p.origin(String(data.origin));
-  const expires = site?.expires ?? Date.now()+lifetime*1000;
+  const expires = site?.state==='minutes' ? site.expires! : Date.now()+lifetime*1000;
   const ttl = Math.ceil((expires-Date.now())/1000);
   if (ttl<=0) throw invalid();
+  // Only supervised Marketplace reviews need room for 50 bounded excerpts.
+  const marketplace = data.marketplace === true && origin === 'https://www.facebook.com';
+  const textLimit = marketplace ? 64000 : 12000;
+  if (typeof data.text === 'string' && data.text.length > textLimit) throw invalid();
   const screenshot = clean(data.image, 1500001);
   if (screenshot && (!p.images || screenshot.length > 1500000 || !/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/=]+$/.test(screenshot))) throw invalid();
   const tables = Array.isArray(data.tables) ? data.tables.slice(0,5).map(rows =>
@@ -149,7 +186,7 @@ export async function approve(code: string, data: Record<string, unknown>) {
   const secret = token();
   const grant: Grant = { id:pending.id, userId:pending.userId, threadId:pending.threadId,
     organizationId:pending.organizationId, revision:p.revision, origin, device: hash(secret), tab: clean(data.tab,64), expires, temporary:site?.state };
-  const observation: BrowserObservation = { url: origin, title: clean(data.title,160), text: clean(data.text,12000),
+  const observation: BrowserObservation = { url: origin, title: clean(data.title,160), text: clean(data.text,textLimit),
     observedAt: new Date().toISOString(), revision: grant.id, tables, aria: [], screenshotDataUrl: screenshot || undefined,
     state: 'observing', checkpoint: null, message: 'Read-only snapshot approved by the user. Cite the origin and capture time.' };
   await redis.multi().setEx(key(grant.id), ttl, JSON.stringify(grant))
@@ -262,6 +299,7 @@ export async function disconnect(userId: number, threadId: string, id: string) {
     const scope: Pending = JSON.parse(value);
     if (scope.userId !== userId || scope.threadId !== threadId || scope.id!==id) throw invalid();
     await redis.del([key(id)+':pending',key(digest)]);
+    await forgetPair(scope);
     if (scope.site) await audit(scope,'desktop','site','cancelled',undefined,scope.site.origin);
     return;
   }

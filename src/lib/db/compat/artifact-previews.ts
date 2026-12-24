@@ -94,6 +94,28 @@ export function createArtifactPreviewRepository(database: () => Promise<Kysely<D
       return { row, owned: true };
     });
   }
+  // Reviews have no user-preview record before publication. Acquire the same
+  // singleton as interactive conversions without creating a synthetic source.
+  // Existing interactive reservations keep their FIFO precedence.
+  async function acquireReviewConverter(token: string) {
+    return previewTransaction(async db => {
+      await serialize(db);
+      const waiting = await db.selectFrom('artifact_previews').select('token')
+        .where('converted', '=', true).where('state', '=', 'queued')
+        .where('lease_until', '>', sql<string>`clock_timestamp()`).executeTakeFirst();
+      if (waiting) return;
+      const slot = await db.updateTable('artifact_preview_converter')
+        .set({ token, lease_until: sql<string>`clock_timestamp() + ${LEASE_MS} * interval '1 millisecond'` })
+        .where('id', '=', 1).where('lease_until', '<=', sql<string>`clock_timestamp()`)
+        .returning('lease_until').executeTakeFirst();
+      return slot ? Date.parse(slot.lease_until) : undefined;
+    });
+  }
+  async function releaseReviewConverter(token: string) {
+    await previewTransaction(db => db.updateTable('artifact_preview_converter')
+      .set({ token: null, lease_until: sql<string>`clock_timestamp()` })
+      .where('id', '=', 1).where('token', '=', token).execute());
+  }
   async function activateArtifactPreview(key: string, token: string) {
     return await previewTransaction(async db => {
       await serialize(db);
@@ -225,7 +247,7 @@ export function createArtifactPreviewRepository(database: () => Promise<Kysely<D
     });
   }
 
-  return { getArtifactSource, getArtifactPreview, invalidateArtifactPreview, reserveArtifactPreview, activateArtifactPreview, authorizeArtifactSubmission, finishArtifactPreview, releaseArtifactPreview, listArtifactComments, getArtifactComment, createArtifactComment, deleteArtifactComment, getArtifactImageOutput, sweepArtifactPreviewRecords };
+  return { acquireReviewConverter, releaseReviewConverter, getArtifactSource, getArtifactPreview, invalidateArtifactPreview, reserveArtifactPreview, activateArtifactPreview, authorizeArtifactSubmission, finishArtifactPreview, releaseArtifactPreview, listArtifactComments, getArtifactComment, createArtifactComment, deleteArtifactComment, getArtifactImageOutput, sweepArtifactPreviewRecords };
 }
 
-export const { getArtifactSource, getArtifactPreview, invalidateArtifactPreview, reserveArtifactPreview, activateArtifactPreview, authorizeArtifactSubmission, finishArtifactPreview, releaseArtifactPreview, listArtifactComments, getArtifactComment, createArtifactComment, deleteArtifactComment, getArtifactImageOutput, sweepArtifactPreviewRecords } = createArtifactPreviewRepository();
+export const { acquireReviewConverter, releaseReviewConverter, getArtifactSource, getArtifactPreview, invalidateArtifactPreview, reserveArtifactPreview, activateArtifactPreview, authorizeArtifactSubmission, finishArtifactPreview, releaseArtifactPreview, listArtifactComments, getArtifactComment, createArtifactComment, deleteArtifactComment, getArtifactImageOutput, sweepArtifactPreviewRecords } = createArtifactPreviewRepository();

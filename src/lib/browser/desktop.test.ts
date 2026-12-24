@@ -149,7 +149,7 @@ test('temporary exact Desktop access needs the owner decision and never changes 
   await assert.rejects(desktop.approve(first.code,share));
   const denied=await pair();
   const requested=await desktop.inspectPair(denied.code,origin);
-  assert.deepEqual(requested,{pending:true,origin});
+  assert.deepEqual(requested,{pending:true,origin,until:denied.until});
   await assert.rejects(desktop.desktopStatus(2,'thread',denied.id));
   await assert.rejects(desktop.decideSite(2,'thread',denied.id,origin,'once'));
   await assert.rejects(desktop.decideSite(1,'other',denied.id,origin,'once'));
@@ -212,4 +212,81 @@ test('explicit Desktop requests propose an origin and exclude unrelated searches
   for (const text of ['What is Facebook Marketplace?', 'Do not search Facebook Marketplace','No tools. Compare Facebook Marketplace ads',
     'Search online for https://example.com', 'Use desktop browser to visit https://127.0.0.1']) assert.equal(target(text),undefined);
   for (const mode of ['off','cloud'] as const) assert.equal(target('Search Facebook Marketplace',mode),undefined);
+});
+
+test('automatic pairing follows only the signed-in owner’s latest pending request and fixed deadline',async t=>{
+  const original=process.env.DATA_SOURCE_ENCRYPTION_KEY;
+  process.env.DATA_SOURCE_ENCRYPTION_KEY='ab'.repeat(32);
+  const now=Date.now;
+  t.after(()=>{
+    Date.now=now;
+    if (original===undefined) delete process.env.DATA_SOURCE_ENCRYPTION_KEY;
+    else process.env.DATA_SOURCE_ENCRYPTION_KEY=original;
+  });
+  const {desktop,controls,kv}=await fixture();
+  controls.role='super_admin';
+  const origin='https://www.facebook.com';
+  const start=now();
+  Date.now=()=>start;
+  const pair=()=>desktop.challenge(1,'thread','owner@example.test',origin);
+  const find=()=>desktop.findDesktopPair(1);
+  await assert.rejects(find());
+  const older=await pair(), current=await pair();
+  assert.equal(current.until,start+900000);
+  assert.ok(![...kv.values()].join('').includes(current.code));
+  await desktop.disconnect(1,'thread',older.id);
+  await assert.rejects(desktop.findDesktopPair(2));
+  controls.org=4;
+  await assert.rejects(find());
+  controls.org=3;
+  controls.restricted=true;
+  await assert.rejects(find());
+  controls.restricted=false;
+  Date.now=()=>current.until-1000;
+  assert.deepEqual(await find(),{code:current.code,reference:current.id.slice(0,8),origin,until:current.until});
+  await desktop.decideSite(1,'thread',current.id,origin,'minutes');
+  assert.equal((await find()).until,current.until);
+  Date.now=()=>current.until;
+  await assert.rejects(find());
+  await assert.rejects(desktop.inspectPair(current.code,origin));
+  await assert.rejects(desktop.approve(current.code,{origin}));
+  const denied=await pair();
+  await desktop.decideSite(1,'thread',denied.id,origin,'deny');
+  await assert.rejects(find());
+  const changed=await pair();
+  controls.version++;
+  await assert.rejects(find());
+  await desktop.disconnect(1,'thread',changed.id);
+  const once=await pair();
+  await desktop.decideSite(1,'thread',once.id,origin,'once');
+  Date.now=()=>once.until-1000;
+  const grant=await desktop.approve((await find()).code,{origin});
+  assert.equal(grant.expires,Date.now()+300000);
+  await assert.rejects(find());
+  await desktop.disconnect(1,'thread',once.id);
+  assert.equal(kv.size,0);
+});
+
+test('large Marketplace previews survive a read, reject overflow and keep ordinary pages bounded',async t=>{
+  const original=process.env.DATA_SOURCE_ENCRYPTION_KEY;
+  process.env.DATA_SOURCE_ENCRYPTION_KEY='ab'.repeat(32);
+  t.after(()=>{if (original===undefined) delete process.env.DATA_SOURCE_ENCRYPTION_KEY; else process.env.DATA_SOURCE_ENCRYPTION_KEY=original;});
+  const {desktop,controls,kv}=await fixture();
+  controls.role='admin';
+  const origin='https://www.facebook.com';
+  async function share(text:string,marketplace:boolean,site=origin) {
+    const pair=await desktop.challenge(1,'thread','owner@example.test',site);
+    if (pair.site) await desktop.decideSite(1,'thread',pair.id,site,'minutes');
+    return desktop.approve((await desktop.findDesktopPair(1)).code,{origin:site,text,marketplace});
+  }
+  await assert.rejects(share('x'.repeat(12001),true,'https://example.test'));
+  await assert.rejects(share('x'.repeat(12001),false));
+  await assert.rejects(share('x'.repeat(64001),true));
+  const text='x'.repeat(63990)+'last entry';
+  const grant=await share(text,true);
+  await assert.rejects(desktop.findDesktopPair(1));
+  const read=await desktop.readDesktop({threadId:'thread',organizationId:3,userId:1},grant.id,false);
+  assert.equal(read.observation.text,text);
+  await desktop.disconnect(1,'thread',grant.id);
+  assert.equal(kv.size,0);
 });

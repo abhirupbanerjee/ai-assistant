@@ -38,7 +38,7 @@ export function buildDocumentLayout(
   const badgeHtml = flags.showMetadataBadge
     ? `<section style="margin-bottom:24px;padding:16px 18px;${flags.badgeStyle === 'border-left' ? 'border-left:4px solid #2563eb;border-radius:8px;background:#eff6ff;' : 'border:1px solid #e5e7eb;border-radius:10px;background:#fff;'}">
         <h1 style="margin-bottom:8px;">${escapeHtml(title)}</h1>
-        <p style="font-size:0.9rem;color:${flags.badgeStyle === 'border-left' ? '#374151' : '#6b7280'};margin:0;">${flags.badgeLabel}${orgName ? ' · ' + escapeHtml(orgName) : ''}${flags.badgeStyle === 'border-left' ? ' · ' + date : ' · Generated ' + date}</p>
+        <p data-template-meta="badge" style="font-size:0.9rem;color:${flags.badgeStyle === 'border-left' ? '#374151' : '#6b7280'};margin:0;">${flags.badgeLabel}${orgName ? ' · ' + escapeHtml(orgName) : ''}${flags.badgeStyle === 'border-left' ? ' · ' + date : ' · Generated ' + date}</p>
       </section>`
     : '';
 
@@ -74,15 +74,15 @@ export function buildDocumentLayout(
         <main class="${mainContentClass}" style="${mainContentStyle}" role="main">
           ${isDashboard ? disclaimerHtml + '<div class="dashboard-grid">' + contentHtml + '</div>' : ''}
           ${!isDashboard ? (badgeHtml || `<h1>${escapeHtml(title)}</h1>`) + disclaimerHtml + contentHtml : ''}
-          ${!isDashboard ? `<p style="margin-top:32px;font-size:0.8rem;color:#9ca3af">Generated ${date}${orgName ? ' · ' + escapeHtml(orgName) : ''}</p>` : ''}
-          ${isDashboard ? `<p style="margin-top:24px;font-size:0.8rem;color:#9ca3af;text-align:right">Generated ${date}${orgName ? ' · ' + escapeHtml(orgName) : ''}</p>` : ''}
+          ${!isDashboard ? `<p data-template-meta="date" style="margin-top:32px;font-size:0.8rem;color:#9ca3af">Generated ${date}${orgName ? ' · ' + escapeHtml(orgName) : ''}</p>` : ''}
+          ${isDashboard ? `<p data-template-meta="date" style="margin-top:24px;font-size:0.8rem;color:#9ca3af;text-align:right">Generated ${date}${orgName ? ' · ' + escapeHtml(orgName) : ''}</p>` : ''}
         </main>
       </div>`;
   }
 
   const footerSuffix = flags.footerSuffix ? ` · ${flags.footerSuffix}` : '';
   const footerHtml = flags.footerSuffix || flags.showHero
-    ? `<footer class="site-footer">${orgName ? escapeHtml(orgName) + ' · ' : ''}${escapeHtml(title)}${footerSuffix} · Generated ${date}</footer>`
+    ? `<footer class="site-footer" data-template-meta="footer">${orgName ? escapeHtml(orgName) + ' · ' : ''}${escapeHtml(title)}${footerSuffix} · Generated ${date}</footer>`
     : '';
 
   return `<!DOCTYPE html>

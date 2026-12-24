@@ -1,7 +1,9 @@
 import { inspect, extractPdfPages, reviewPageImages } from '../artifact-preview/validation';
-import { convert } from '../artifact-preview/provider';
+import { convertForReview as convert } from '../artifact-preview/provider';
 import { reviewFile } from '../projects/file-review';
 import type { Inspection } from './agent';
+import { diagramTheme } from '../diagram-gen/mermaid-config';
+import { drawingScript } from '../diagram-gen/drawing';
 
 export async function pages(
   buffer: Buffer,
@@ -107,18 +109,25 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
     const images: string[] = [],
       issues = new Set<string>();
     let text = '';
+    let templateMetadata: string[] | undefined;
     const diagramViews: NonNullable<Inspection['diagramViews']> = [];
     for (const width of diagram ? [1280] : [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
       if (diagram) {
         const code = bytes.toString();
         await loadDiagram(page, code);
-        await page.evaluate(async (code) => {
-          const m = (window as unknown as { mermaid: typeof import('mermaid').default }).mermaid;
-          m.initialize({ startOnLoad: false, securityLevel: 'strict', flowchart: { htmlLabels: false } });
-          const { svg } = await m.render('reviewgraph', code);
-          document.querySelector('main')!.innerHTML = svg;
-        }, code);
+        // Match chat's theme and layout. Only application code is injected.
+        // Diagram source remains data in the isolated, offline browser.
+        await page.addScriptTag({ content: 'window.prepareDrawing = ' + drawingScript() });
+        await page.evaluate(async ({ code, theme }) => {
+          const engine = window as unknown as {
+            mermaid: typeof import('mermaid').default;
+            prepareDrawing(svg: string, code: string): { svg: string };
+          };
+          engine.mermaid.initialize(theme);
+          const { svg } = await engine.mermaid.render('reviewgraph', code);
+          document.querySelector('main')!.innerHTML = engine.prepareDrawing(svg, code).svg;
+        }, { code, theme: diagramTheme });
         if (!(await page.locator('main svg').count())) throw Error();
       } else {
         // Block refresh navigations in addition to disabling scripts and network.
@@ -177,6 +186,12 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
           figures,
           structured: !!document.querySelector('main.book-main, main.report-main'),
           text: body.innerText,
+          metadata: Array.from(document.querySelectorAll<HTMLElement>(
+            'main.main-content > section:first-child > p[data-template-meta="badge"], ' +
+            'main.main-content > p:last-child[data-template-meta="date"], ' +
+            '.cover-meta-grid > .meta-row[data-template-meta="date"], ' +
+            'body > footer[data-template-meta="footer"]',
+          ), el => el.innerText.trim().slice(0, 350)).filter(Boolean).slice(0, 4),
           height: Math.max(body.scrollHeight, document.documentElement.scrollHeight),
           overflow: document.documentElement.scrollWidth > innerWidth + 3,
           broken,
@@ -186,6 +201,7 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
         };
       });
       if (!text) text = info.text;
+      if (!diagram && info.metadata.length) templateMetadata = info.metadata;
       if (info.broken) issues.add('Missing or invalid link destination.');
       if (info.overflow) issues.add('Horizontal overflow at ' + width + 'px.');
       if (info.missing || info.canvas)
@@ -235,6 +251,6 @@ export async function browserView(bytes: Buffer, diagram: boolean, signal: Abort
       }
     }
     if (!text.trim() && !diagram) issues.add('No visible page text.');
-    return { text, images, issues: [...issues], ...(diagramViews.length ? { diagramViews } : {}) };
+    return { text, images, issues: [...issues], templateMetadata, ...(diagramViews.length ? { diagramViews } : {}) };
   });
 }

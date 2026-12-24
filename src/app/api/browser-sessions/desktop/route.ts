@@ -1,7 +1,7 @@
 import { getReadyDb } from '@/lib/db/kysely';
 import { hasRuns } from '@/lib/task-runs/store';
 import { NextRequest } from 'next/server';
-import { challenge, decideSite, desktopStatus, disconnect, ownedGrant, requestDesktopStep } from '@/lib/browser/desktop';
+import { findDesktopPair, challenge, decideSite, desktopStatus, disconnect, ownedGrant, requestDesktopStep } from '@/lib/browser/desktop';
 import { getCurrentUser } from '@/lib/auth';
 import { getToolConfig } from '@/lib/db/compat/tool-config';
 import { isSameOrigin, requireDbUserId, toErrorResponse } from '../_helpers';
@@ -17,6 +17,13 @@ export async function POST(request: NextRequest) {
       return Response.json({ history, profiles:cfg?.config.profilesEnabled===true, enabled: !!cfg?.isEnabled, background: cfg?.config.backgroundEnabled === true && cfg.config.comparisonsEnabled !== false, desktop: cfg?.config.desktopEnabled === true,
         auto: cfg?.config.autoEnabled !== false, cloud: cfg?.config.cloudEnabled !== false });
     }
+    if (action === 'findPair' || action === 'decideSite') {
+      if (!request.headers.get('origin') || request.headers.has('x-agent-bot-api-key') ||
+          request.headers.has('x-workspace-slug')) return new Response(null,{status:403});
+      if (action === 'findPair') {
+        return Response.json(await findDesktopPair(userId),{headers:{'Cache-Control':'no-store'}});
+      }
+    }
     if (!threadId || typeof threadId !== 'string') return new Response(null,{status:400});
     if (action === 'pair') {
       const user = await getCurrentUser();
@@ -25,8 +32,6 @@ export async function POST(request: NextRequest) {
       return Response.json(await challenge(userId,threadId,user.email,origin));
     }
     if (action === 'decideSite') {
-      if (!request.headers.get('origin') || request.headers.has('x-agent-bot-api-key') ||
-          request.headers.has('x-workspace-slug')) return new Response(null,{status:403});
       return Response.json(await decideSite(userId,threadId,id,origin,choice));
     }
     if (action === 'revoke') {

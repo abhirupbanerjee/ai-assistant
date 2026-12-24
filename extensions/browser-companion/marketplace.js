@@ -45,8 +45,10 @@ function readMarketplace(expected, kind) {
     while (parent && !(parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(getComputedStyle(parent).overflowY))) {
       parent = parent.parentElement;
     }
+    const scroller = parent || document.scrollingElement;
+    const before = scroller?.scrollTop;
     (parent || window).scrollBy({top:Math.min(1500, parent?.clientHeight || innerHeight),behavior:'instant'});
-    return {};
+    return {moved:scroller?.scrollTop!==before};
   }
   if (kind === 'results') {
     const cards = [];
@@ -56,7 +58,7 @@ function readMarketplace(expected, kind) {
       const id = url.pathname.match(/^\/marketplace\/item\/(\d{1,24})\/?$/)?.[1];
       if (!id || url.origin !== location.origin || url.username || url.password) continue;
       cards.push({url:location.origin+'/marketplace/item/'+id+'/',card:(link.innerText || link.ariaLabel || '').slice(0,260)});
-      if (cards.length >= 120) break;
+      if (cards.length >= 500) break;
     }
     return {cards};
   }
@@ -113,6 +115,7 @@ function listingEvidence(item, page) {
 }
 
 async function searchMarketplace(plan, session) {
+  if (!Number.isInteger(plan.limit) || plan.limit<1 || plan.limit>50) throw Error('Choose 1 to 50 visits.');
   const {read, navigate, log, check} = session;
   const inRange = year => !year || (year >= plan.from && year <= plan.to);
   const pause = ms => new Promise(resolve => setTimeout(resolve,ms));
@@ -134,19 +137,29 @@ async function searchMarketplace(plan, session) {
   }
   if (plan.nassau) await navigate(nassauVehicles);
   const cards = new Map();
-  for (let pass=0; pass<=3; pass++) {
+  const scrollLimit = Math.max(3, Math.ceil(plan.limit/2));
+  let unchanged = 0;
+  const seen = new Set();
+  for (let pass=0; pass<=scrollLimit; pass++) {
+    check();
+    let moved = false;
     if (pass) {
-      log('Scrolling results '+pass+' of 3');
+      log('Scrolling results '+pass+' of '+scrollLimit);
       const scroll = await read('scroll');
       if (scroll.blocked) throw Error(scroll.blocked);
+      moved = scroll.moved;
       await pause(1000);
     }
     const results = await waitFor('results');
+    const before = seen.size;
     for (const item of results.cards || []) {
+      seen.add(item.url);
       const year = listingYear(item.card);
-      if (inRange(year)) cards.set(item.url,{...item,year});
+      if (inRange(year) && (year || !cards.has(item.url))) cards.set(item.url,{...item,year});
     }
-    if (!results.cards || [...cards.values()].filter(item => item.year).length >= plan.limit) break;
+    unchanged = !moved && seen.size===before ? unchanged+1 : 0;
+    const known = [...cards.values()].filter(item => item.year).length;
+    if (!results.cards || unchanged>=3 || (plan.filtered ? known : cards.size)>=plan.limit) break;
   }
   const queue = [...cards.values()].sort((a,b) => Number(!!b.year)-Number(!!a.year)).slice(0,plan.limit);
   if (!queue.length) throw Error('No eligible visible links. Check the location, sign-in and filters before retrying.');

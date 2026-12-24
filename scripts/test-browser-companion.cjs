@@ -81,6 +81,7 @@ test('companion shares only reviewed titles and tables and can revoke the snapsh
         assert.deepEqual(pixel,[32,45,60,255]);
         await review.click('#discard');
       }
+      await review.click('#manual summary');
       await review.fill('#code',url+'/chat#pair='+'a'.repeat(48));
       review.on('dialog',dialog => dialog.accept());
       await review.click('#share');

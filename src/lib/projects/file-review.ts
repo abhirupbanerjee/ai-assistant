@@ -116,7 +116,7 @@ export async function reviewCandidate(
     try {
       const { inspect, extractPdfPages } = await import('../artifact-preview/validation');
       if (format !== 'docx') await inspect(file.data, format, signal);
-      const pdf = await (await import('../artifact-preview/provider')).convert(file.data, format, signal);
+      const pdf = await (await import('../artifact-preview/provider')).convertForReview(file.data, format, signal);
       const rendered = await extractPdfPages(pdf, true);
       const missing = rendered.filter((p) => !p.text.trim()).map((p) => p.pageNumber);
       const failed =

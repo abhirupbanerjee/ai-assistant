@@ -276,6 +276,23 @@ function prepareSvg(svg: string, code: string, available: number, layout: typeof
   const root = new DOMParser().parseFromString(svg, 'text/html').querySelector('svg');
   if (!root) throw Error('Diagram has no drawing.');
   compact(root);
+  // Mermaid paints ER relationship labels on a translucent background.
+  // Mask the line before the artwork is printed or exported to a bitmap.
+  if (root.getAttribute('aria-roledescription') === 'er') {
+    for (const label of root.querySelectorAll<SVGForeignObjectElement>('.edgeLabels foreignObject')) {
+      const width = label.width.baseVal.value;
+      const height = label.height.baseVal.value;
+      if (!width || !height || !label.textContent?.trim()) continue;
+      // Add breathing room without moving the label or changing the edge path.
+      const mask = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      mask.setAttribute('x', String(label.x.baseVal.value - 3));
+      mask.setAttribute('y', String(label.y.baseVal.value - 2));
+      mask.setAttribute('width', String(width + 6));
+      mask.setAttribute('height', String(height + 4));
+      mask.style.cssText = 'fill:white;stroke:none;opacity:1';
+      label.before(mask);
+    }
+  }
   // Route long diagonal block edges through an empty row gap, clear
   // of intermediate blocks. Leave composite grids and labeled paths alone.
   if (/^block(?:-beta)?\b/i.test(code) && !root.querySelector('g.node g.node, .edgeLabel')) {

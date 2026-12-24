@@ -56,7 +56,7 @@ export interface PresentationReview {
   };
   checks?:Record<'content'|'editability'|'layout'|'render'|'design','passed'|'failed'|'not_requested'|'unavailable'>;
   manifest?:{page:number;id:string;source:number;layout:string;regions:import('../lib/pptxgen/regions').Placement['regions'];rejected:string[];objects:{id:number;name:string;kind:string;region?:string}[]}[];
-  production?:{version:1;mode:string;pages:number;components:number;elapsedMs:number;pdfDigest?:string};
+  production?:{version:1;mode:string;pages:number;components:number;elapsedMs:number;renderer?:{queueMs:number;submissions:number;failure?:string};pdfDigest?:string};
   attempts?:{digest:string;passed:boolean;issues:string[];verified:string}[];
   digest?: string;
   brief?: PresentationBrief;

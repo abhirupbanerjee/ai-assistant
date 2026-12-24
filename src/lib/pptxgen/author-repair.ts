@@ -2,6 +2,7 @@ import { z } from 'zod/v4';
 import type { Frame, Story } from './storyboard';
 import type { Candidate } from './produce';
 import type { Assessment } from './review-edits';
+import { workflowGuide, gateContext } from './workflow-consistency';
 import { exhibitSchema } from './planning';
 import { fingerprint } from './disposition';
 import { checkResearch, publicKey, relevantPassage, urls } from './research-check';
@@ -32,6 +33,17 @@ const change = z.strictObject({
   speakerNotes: safe.optional(),
   takeaway: safe.optional(),
   exhibit: exhibitSchema.optional(),
+  // Edit links without reproducing all the wording, source references and
+  // step ownership. The ordinary planner still validates the entire graph.
+  workflowEdges: z.array(z.strictObject({
+    from: z.number().int().positive(), to: z.number().int().positive(), label: safe.max(300).optional(),
+  })).min(1).max(24).optional(),
+  graphEdges: z.strictObject({
+    block: z.number().int().nonnegative(),
+    edges: z.array(z.strictObject({
+      from: safe.max(100), to: safe.max(100), label: safe.max(900).optional(),
+    })).min(1).max(36),
+  }).optional(),
   cells: z
     .array(
       z.strictObject({
@@ -48,8 +60,11 @@ const list = (v: unknown) =>
   JSON.stringify(v)
     .match(/https?:\/\/[^"\\\s<>]+/g)
     ?.map((v) => v.replace(/[.,;:)\]]+$/, '')) ?? [];
+// Schema IDs, endpoints and geometry are not numeric claims. Keep labels,
+// notes, displayed figures and evidence in the value-preservation check.
 const numbers = (v: unknown): string[] =>
-  JSON.stringify(v)
+  JSON.stringify(v, (key, value) =>
+    ['id','from','to','columnWidths','weights','version','number'].includes(key) ? undefined : value)
     .replace(/https?:\/\/[^"\\\s<>]+/g, '')
     .match(/(?<![a-z0-9])\d+(?:[,.]\d+)*%?/gi) ?? [];
 const project = (s: Frame) => ({
@@ -62,7 +77,8 @@ const project = (s: Frame) => ({
   tableData: s.tableData,
   claims: s.claims,
   evidence: s.evidence,
-  process: s.processData,
+  processData: s.processData,
+  swimlaneData: s.swimlaneData,
 });
 function protectedSlide(s: Frame) {
   return (
@@ -98,9 +114,9 @@ export function authorGroups(
     if (new Set(slides).size !== slides.length || slides.some((n) => !allowed.has(n) || used.has(n)))
       continue;
     const frames: Frame[] = [];
-    for (const { slide, cells, sources: refs, ...fields } of result.data) {
+    for (const { slide, cells, sources: refs, workflowEdges, graphEdges, ...fields } of result.data) {
       const before = story.slides[slide - 1];
-      if (!before || protectedSlide(before) || (!Object.keys(fields).length && !cells?.length)) break;
+      if (!before || protectedSlide(before) || (!Object.keys(fields).length && !cells?.length && !workflowEdges && !graphEdges)) break;
       if (
         fields.exhibit &&
         (!before.exhibit ||
@@ -112,13 +128,35 @@ export function authorGroups(
           ))
       )
         break;
-      if (
-        before.exhibit?.blocks.some((b) => b.kind === 'graph') &&
-        fields.exhibit &&
-        !fields.exhibit.blocks.some((b) => b.kind === 'graph')
-      )
-        break;
+      if (fields.exhibit && before.exhibit?.blocks.some((b, i) => {
+        if (b.kind !== 'graph') return false;
+        const other = fields.exhibit!.blocks[i];
+        return other?.kind !== 'graph' || other.id !== b.id ||
+          b.nodes.some(n => !other.nodes.some(m => m.id === n.id && (!n.role || m.role === n.role))) ||
+          b.edges.some(e => !other.edges.some(w => w.from === e.from && w.to === e.to));
+      })) break;
       const next: Frame = { ...before, ...fields };
+      if (workflowEdges) {
+        const key = before.swimlaneData ? 'swimlaneData' : 'processData';
+        const flow = before[key];
+        if (!flow || fields.exhibit || graphEdges) break;
+        const ids = new Set(flow.steps.map(step => step.number));
+        const original = flow.edges ?? flow.steps.slice(1).map((s,i) => ({from:flow.steps[i].number, to:s.number}));
+        if (workflowEdges.some(e => e.from === e.to || !ids.has(e.from) || !ids.has(e.to)) ||
+            original.some(e => !workflowEdges.some(w => e.from === w.from && e.to === w.to))) break;
+        if (before.swimlaneData) next.swimlaneData = {...before.swimlaneData, edges:workflowEdges};
+        else next.processData = {...flow, edges:workflowEdges};
+      }
+      if (graphEdges) {
+        if (!before.exhibit || fields.exhibit) break;
+        next.exhibit = structuredClone(before.exhibit);
+        const b = next.exhibit.blocks[graphEdges.block];
+        if (b?.kind !== 'graph') break;
+        const ids = new Set(b.nodes.map(n => n.id));
+        if (graphEdges.edges.some(e => e.from === e.to || !ids.has(e.from) || !ids.has(e.to)) ||
+            b.edges.some(e => !graphEdges.edges.some(w => e.from === w.from && e.to === w.to))) break;
+        b.edges = graphEdges.edges;
+      }
       if (cells) {
         if (
           !before.tableData ||
@@ -191,7 +229,7 @@ export function presentationEditor(model: string, sources: Map<string, string>):
       .map(([url, text], i) => ({ id: i + 1, url, text: relevantPassage(text, local), local: local.includes(url) }))
       .sort((a, b) => Number(b.local) - Number(a.local))
       .slice(0, 16);
-    const prompt = JSON.stringify({
+    const input = {
       revision,
       brief: story.brief,
       decision: story.decisionData,
@@ -201,8 +239,18 @@ export function presentationEditor(model: string, sources: Map<string, string>):
         slide: (base.plan.pages[v.page - 1]?.sourceIndex ?? v.page - 1) + 1,
       })),
       targets: subset,
+      gateContext: gateContext(story.slides),
       evidence,
-    });
+    };
+    // Prioritize target slides and their own sources. Never slice a JSON
+    // document, an individual slide, or an evidence URL in mid-string.
+    const encode = () => JSON.stringify(input);
+    while (encode().length > 48000 && evidence.length && !evidence.at(-1)!.local) evidence.pop();
+    while (encode().length > 48000 && subset.length > 1) {
+      targets.pop();
+      subset.pop();
+    }
+    const prompt = encode();
     if (prompt.length > 48000) return { groups: [], tokens: 0 };
     const { presentationReviewer } = await import('./reviewer-model');
     const writer = presentationReviewer({}, model, false, 'presentation-author-repair')!;
@@ -217,6 +265,8 @@ export function presentationEditor(model: string, sources: Map<string, string>):
           'Return JSON {"revision":"copy revision","groups":[[{"slide":1,"speakerNotes":"full revised notes","sources":[1]}]]}. Each group is atomic. Group dependent changes together. Return empty groups if uncertain.',
           'Include only changed fields. Allowed: title, content, description, takeaway, speakerNotes, sources (ids of supplied evidence), cells (standalone table only, array of {row,column,text}, indices from zero), exhibit (complete replacement of an existing exhibit of the same schema with version 1). Preserve all unaffected fields, source URLs, figures, qualifiers and IDs.',
           'For external facts or corrections use only evidence that directly establishes the revised claim. Narrow claims if necessary. Never invent or assume a number, agency, status, URL or date. Distinguish a proposed role from existing authority. Reconcile text, graph, phase gates and notes. Preserve all requirements.',
+          workflowGuide,
+          'For processData and swimlaneData use workflowEdges as the complete list of {from,to,label} with numeric step numbers. For an exhibit graph prefer graphEdges with block (zero-based) and edges (complete list, string IDs). Preserve existing endpoints, outcomes, node IDs and owners. Add only links directly supported by the brief or existing text. Do not erase an obligation to pass a check.',
           'For a layout hint simplify the original exhibit, retain detail in verified notes and keep editable diagrams. Use short labels and a graph with nodes [{id,label}] and edges [{from,to,label}]. Restore missing branches. Do not replace editable diagrams with text.',
         ].join('\n'),
       },
@@ -240,9 +290,14 @@ export async function validateRevision(
 ) {
   signal.throwIfAborted();
   const target = deck.plan.pages.filter((p, i) => changed.has((p.sourceIndex ?? i) + 1));
-  if (sources.size && target.some(page => urls(page).some(raw => !sources.has(publicKey(raw) ?? ''))))
-    throw Error('Correction cites an unavailable source');
+  const reject = (page: Frame) => {
+    throw Object.assign(Error('Correction evidence check failed'), {
+      slide: (page.sourceIndex ?? deck.plan.pages.indexOf(page)) + 1, code: 'revision_evidence',
+    });
+  };
+  if (sources.size) for (const page of target)
+    if (urls(page).some(raw => !sources.has(publicKey(raw) ?? ''))) reject(page);
   const checks = await checkResearch(target, sources, async () => 'unknown' as const);
-  if (checks.problems.size) throw Error('A correction requires stronger evidence');
+  for (const index of checks.problems.keys()) reject(target[index]);
   signal.throwIfAborted();
 }

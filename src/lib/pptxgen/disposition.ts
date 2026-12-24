@@ -15,7 +15,7 @@ const location = (text: string) =>
   );
 const hint = /^Page \d+ uses a text hint/i;
 const incomplete =
-  /^(?:Final presentation review unavailable|Some pages could not be verified|Independent design review requested|Slide data inspection unavailable|Independent review (?:unavailable|disabled))/i;
+  /^(?:Renderer queue busy\.|Render service (?:disabled|could not verify this draft)\.|Final presentation review unavailable|Some pages could not be verified|Independent design review requested|Slide data inspection unavailable|Independent review (?:unavailable|disabled))/i;
 const requirement =
   /requested|mandatory|include (?:a dedicated|an editable)|required (?:architecture|flow|diagram|content|slide)|missing (?:architecture|diagram|workflow)/i;
 

@@ -13,7 +13,7 @@ import {
 import { workflowLayout } from './workflow';
 import { selectChatTools } from '../chat-tool-selection';
 import { parseAndValidateJSON, PLANNER_RESPONSE_SCHEMA } from '../agent/json-parser';
-import { DIAGRAM_TEMPLATES, buildGenerationPrompt } from './templates';
+import { DIAGRAM_TEMPLATES, buildGenerationPrompt, diagramPrompt } from './templates';
 import { validateMermaidSyntax, sanitizeMermaidCode } from './validator';
 import { diagramInstructions } from '../pptxgen/editorial';
 import { outlineGuide } from '../docgen/html/long-form';
@@ -42,6 +42,10 @@ test('the planner, document guides, templates and detector share exactly 21 choi
     assert.equal(sourceType(source), id);
     assert.equal(validateMermaidSyntax(source, id).valid, true);
     assert.ok(buildGenerationPrompt(id, 'test').user.includes(template.example));
+    assert.equal(diagramPrompt(id), template.systemPrompt);
+    const custom = { [id]: 'Use supplied labels verbatim.' };
+    assert.ok(buildGenerationPrompt(id, 'test', undefined, undefined, custom).system.includes(diagramPrompt(id, custom)));
+    assert.equal(diagramPrompt(id, { [id]: '  ' }), template.systemPrompt);
   }
 });
 for (const id of diagramTypes) {
@@ -66,6 +70,14 @@ for (const id of diagramTypes) {
     assert.equal(legacy.askedModel, true);
   });
 }
+test('admin defaults allow directed architecture ports and Git graph instructions', () => {
+  assert.match(diagramPrompt('architecture'), /db:R --> L:server/);
+  assert.match(diagramPrompt('gitGraph'), /Start with: gitGraph/);
+  assert.match(buildGenerationPrompt('swimlane', 'test', 'LR', undefined, {
+    swimlane: 'Use swimlane-beta {DIRECTION}',
+  }).system, /Use swimlane-beta LR/);
+});
+
 test('unknown choices fail visibly, direction survives, substrings do not select a type', async () => {
   assert.equal(namedDiagram('consequences'), undefined);
   assert.equal(namedDiagram('A sequence diagram and a class diagram'), undefined);

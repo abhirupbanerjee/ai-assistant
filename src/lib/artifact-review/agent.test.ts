@@ -592,3 +592,29 @@ test('the report retains every valid discrepancy even if the response also conta
     for (const issue of issues) assert.ok(out.review.issues.includes(issue));
   }
 });
+
+test('HTML review sends template context but keeps explicit exclusions enforceable', async () => {
+  const metadata = ['Formal report · December 24, 2026', 'Generated December 24, 2026'];
+  let recorded = false;
+  const result = await runWithContextAsync({ userMessage: 'No dates or footer' }, () =>
+    review({
+      ...job('Example'), format: 'html',
+      inspect: async () => ({
+        text: metadata.join('\n'), source: 'Example', templateMetadata: metadata, images: ['image'], issues: [],
+      }),
+    }, {
+      policy,
+      reviewer: reviewer(async (_, input) => {
+        const data = JSON.parse(input.data.slice(input.data.indexOf('{')));
+        assert.deepEqual(data.templateMetadata, metadata);
+        assert.match(input.system, /enforcing explicit restrictions on dates/);
+        assert.equal(data.request, 'No dates or footer');
+        recorded = true;
+        return reply({ ...clean, issues: ['The footer includes a prohibited date.'] });
+      }),
+    }),
+  );
+  assert.ok(recorded);
+  assert.equal(result.review.passed, false);
+  assert.match(result.review.issues.join(' '), /prohibited date/);
+});

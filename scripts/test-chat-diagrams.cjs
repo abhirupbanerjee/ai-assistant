@@ -192,6 +192,28 @@ async function main() {
               : ['To do', 'In progress', 'Done', 'Maya', 'Noah', 'Appoint lead'])
               assert.ok(labels.includes(name), name);
           }
+          if (item.type === 'erDiagram') {
+            const mask = card.locator('.edgeLabels rect:has(+ foreignObject)');
+            assert.equal(await mask.evaluate(el => getComputedStyle(el).fill), 'rgb(255, 255, 255)');
+          }
+          if (item.type === 'kanban') {
+            const press = (name) => {
+              const button = card.getByRole('button', { name, exact: true });
+              return hasTouch ? button.tap() : button.click();
+            };
+            await press('Diagram options');
+            for (const extension of ['svg', 'png']) {
+              const [dl] = await Promise.all([
+                page.waitForEvent('download', { timeout: 7000 }),
+                press('Download ' + extension.toUpperCase()),
+              ]);
+              const bytes = fs.readFileSync(await dl.path());
+              if (extension === 'svg') assert.match(bytes.toString(), /Draft brief/);
+              else assert.ok((await require('sharp')(bytes).metadata()).width > 150);
+              if (dir) fs.writeFileSync(path.join(dir, width + '-export-kanban.' + extension), bytes);
+            }
+            await press('Diagram options');
+          }
           const read = card.getByRole('button', { name: 'Readable size' });
           if (await read.count()) {
             await read.click();

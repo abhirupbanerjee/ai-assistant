@@ -1,3 +1,5 @@
+import { checkRevision, isolateRepairs } from './repair-validation';
+import { workflowFindings, gateContext } from './workflow-consistency';
 import { diagramReviewGuide, suppliedExample } from './diagram-guidance';
 import { checkExcerpts, physicalReferences } from './review-excerpts';
 import { ReviewHistory } from '../artifact-review/integrity';
@@ -145,9 +147,12 @@ export async function reviewCandidate(
   rebuild: (story: Story, signal?: AbortSignal) => Promise<Candidate>,
   parent: AbortSignal,
 ): Promise<Candidate> {
-  const window = reviewDeadline(parent, options.timeoutMs ?? 120_000);
+  // Budget the complete original pass plus one verification pass for larger
+  // decks. Explicit deadlines and parent cancellation always take precedence.
+  const timeoutMs = options.timeoutMs ?? Math.min(240_000, 120_000 + 15_000 * Math.max(0, Math.ceil(original.review.pages / 5) - 2));
+  const window = reviewDeadline(parent, timeoutMs);
   try {
-    return await reviewWithinBudget(story, original, options, rebuild, parent, window.signal);
+    return await reviewWithinBudget(story, original, {...options, timeoutMs}, rebuild, parent, window.signal);
   } finally {
     window.close();
   }
@@ -236,6 +241,7 @@ async function reviewWithinBudget(
       model: model?.id,
       status,
       stage,
+      renderer: r.production?.renderer,
       pages: covered,
       calls,
       tokens,
@@ -315,6 +321,7 @@ async function reviewWithinBudget(
           if (Math.ceil(Buffer.byteLength(data) / 2) + 1600 * count > capacity || data.length > 160000) {
             const scoped = JSON.parse(data);
             const slides = scoped.slides;
+            scoped.gateContext = gateContext(deck.plan.pages);
             scoped.slides = slides.map((s: Record<string, unknown>, j: number) =>
               j >= i && j < i + count
                 ? s
@@ -465,6 +472,9 @@ async function reviewWithinBudget(
       failure = signal.aborted ? 'deadline' : stage;
     }
     for (const item of findings) if (item.kind !== 'format') ledger.require(describeIssue(item), item.page);
+    // Recompute on every physical revision, even if the model missed a path.
+    // These findings close only when the new graph itself passes.
+    findings.push(...workflowFindings(deck.plan.pages));
     const issues = [...new Set([...findings.map(describeIssue), ...observed, ...ledger.outstanding])];
     for (const page of hinted)
       if (!findings.some((v) => v.page === page))
@@ -482,8 +492,11 @@ async function reviewWithinBudget(
   const limit = options.autoCorrect ? Math.max(0, Math.min(2, options.cycles ?? 1)) : 0;
   try {
     parent.throwIfAborted();
+    if (!original.pdf) {
+      stage = original.review.production?.renderer?.failure ?? 'render';
+      throw Error();
+    }
     stage = 'selection';
-    if (!original.pdf) throw Error();
     model = await bounded(options.resolve(), signal);
     if (!model && !(await switchReviewer('unavailable'))) throw Error();
     accepted = await inspect(story, original, limit > 0, history);
@@ -529,7 +542,7 @@ async function reviewWithinBudget(
         options.author &&
         needs.length &&
         !signal.aborted &&
-        calls < (options.maxCalls ?? 18) - 1 &&
+        calls + Math.ceil(base.review.pages / Math.max(5, Math.ceil(base.review.pages / 5))) < (options.maxCalls ?? 18) &&
         deadline - Date.now() > 7000
       ) {
         const pages = [...new Set(needs.map((v) => v.page))];
@@ -537,7 +550,7 @@ async function reviewWithinBudget(
         stage = 'author';
         calls++;
         const remaining = deadline - Date.now();
-        const reserve = Math.max(5000, Math.min(30000, Math.floor(remaining / 2)));
+        const reserve = Math.min(Math.floor(remaining * 0.7), Math.max(5000, Date.now() - start + 3000));
         const authorClock = reviewDeadline(signal, Math.min(45000, remaining - reserve));
         const authorSignal = authorClock.signal;
         event(base, { actor: 'author', pages, state: 'attempted', model: options.editorId });
@@ -554,8 +567,28 @@ async function reviewWithinBudget(
             state: result.groups.length ? 'proposed' : 'rejected',
             reason: result.groups.length ? undefined : 'no_supported_patch',
           });
-          for (const group of result.groups)
-            if (!proposals.some((p) => p.slides.some((s) => group.slides.includes(s)))) proposals.push(group);
+          for (const group of result.groups) {
+            // An unrelated typography suggestion must not suppress a substantive
+            // correction on the same page. Apply safe presentation-only edits
+            // to the editor's version and keep the entire dependency group atomic.
+            const overlaps = proposals.filter(p => p.slides.some(s => group.slides.includes(s)));
+            if (overlaps.some(p => p.actor !== 'renderer')) continue;
+            const edits = accepted.edits.filter(e => overlaps.some(p => p.slides.includes(e.slide)));
+            if (edits.some(e => e.op === 'recalculate')) continue;
+            const slides = input.slides.slice();
+            group.slides.forEach((n,i) => (slides[n-1] = group.frames[i]));
+            if (edits.length) {
+              try {
+                const change = applyReviewEdits({...input,slides}, edits);
+                group.frames = group.slides.map(n => change.story.slides[n-1]);
+                group.repairs.push(...change.repairs);
+              } catch {
+                event(base, {actor:'renderer', pages:physical(base,group.slides), state:'rejected', reason:'edit_conflict'});
+              }
+            }
+            for (const p of overlaps) proposals.splice(proposals.indexOf(p), 1);
+            proposals.push(group);
+          }
         } catch {
           event(base, {
             actor: 'author',
@@ -580,65 +613,44 @@ async function reviewWithinBudget(
           reason,
         });
       for (const g of pending) trace(g, 'proposed');
-      // Validate disjoint groups together. Bisect failed builds without regenerating unaffected pages.
-      let attempt = 0,
-        committed = false;
-      while (pending.length && attempt++ < 5 && !signal.aborted) {
-        const slides = input.slides.slice();
-        for (const group of pending) group.slides.forEach((n, i) => (slides[n - 1] = group.frames[i]));
-        const draft = { ...input, slides },
-          authorized = new Set(pending.flatMap((p) => p.slides));
+      let attempt = 0, committed = false;
+      while (pending.length && attempt < 7 && !signal.aborted) {
         stage = 'correction';
-        let next: Candidate;
-        try {
-          next = await bounded(rebuild(draft, signal), signal);
-          const r = next.review,
-            c = r.checks;
-          const added = r.issues.filter((i) => i !== designPending && !base.review.issues.includes(i));
-          if (
-            !c ||
-            c.render !== 'passed' ||
-            c.layout !== 'passed' ||
-            c.editability !== 'passed' ||
-            !next.pdf ||
-            !r.digest ||
-            fingerprint(next.buffer) !== r.digest ||
-            seen.has(r.digest) ||
-            r.pages !== base.review.pages ||
-            added.length ||
-            next.plan.pages.some(
-              (p, i) =>
-                p.sourceIndex !== base.plan.pages[i].sourceIndex ||
-                (!authorized.has((p.sourceIndex ?? i) + 1) &&
-                  fingerprint(p) !== fingerprint(base.plan.pages[i])),
-            )
-          )
-            throw Error('revision_invalid');
-          seen.add(r.digest);
-          await options.validate?.(next, authorized, signal);
-        } catch (e) {
-          parent.throwIfAborted();
-          const n = (e as { slide?: number })?.slide;
-          const bad = n ? pending.filter((p) => p.slides.includes(n)) : [];
-          for (const g of bad.length ? bad : pending.slice(Math.floor(pending.length / 2)))
-            trace(g, 'rolled-back', 'build_validation');
-          pending = bad.length
-            ? pending.filter((p) => !bad.includes(p))
-            : pending.slice(0, Math.floor(pending.length / 2));
-          continue;
-        }
+        const draftFor = (groups: RepairGroup[]) => {
+          const slides = input.slides.slice();
+          for (const g of groups) g.slides.forEach((n,i) => (slides[n-1] = g.frames[i]));
+          return { ...input, slides };
+        };
+        const result = await isolateRepairs(pending, async groups => {
+          attempt++;
+          const ids = new Set(groups.flatMap(g => g.slides));
+          const next = await bounded(rebuild(draftFor(groups), signal), signal);
+          checkRevision(base, next, ids, seen);
+          if (options.validate) await bounded(options.validate(next, ids, signal), signal);
+          return next;
+        }, (group, reason) => trace(group, 'rolled-back', signal.aborted ? 'deadline' : reason),
+        () => attempt < 7 && !signal.aborted && deadline - Date.now() > 1000);
+        parent.throwIfAborted();
+        pending = result.groups;
+        const next = result.candidate;
+        if (!next) break;
+        const draft = draftFor(pending);
+        const authorized = new Set(pending.flatMap(g => g.slides));
+        seen.add(next.review.digest);
         const nextLedger = ledger.fork();
         const revised = { ...draft, slides: next.revisedSlides ?? draft.slides };
         const check = await inspect(revised, next, round + 1 < limit, nextLedger);
         const failed = pending.filter((g) => {
           const pages = physical(base, g.slides);
-          if (pages.some((n) => !check.covered.includes(n))) return true;
+          if (check.failure || check.covered.length !== next.review.pages ||
+              pages.some((n) => !check.covered.includes(n))) return true;
           const active = check.issues.filter((i) => pages.some((n) => i.startsWith('Page ' + n + ' ·')));
           if (active.length) return true;
           return check.issues.some((i) => !/^Page \d+ ·/.test(i) && !accepted.issues.includes(i));
         });
         if (failed.length) {
-          for (const g of failed) trace(g, 'rolled-back', 'unresolved_or_unverified', next);
+          for (const g of failed) trace(g, 'rolled-back', check.failure ?? 'unresolved_or_unverified', next);
+          if (check.failure) break;
           // A subsequent permitted edit on the same group may finish a multi-step repair.
           if (failed.length === pending.length && round + 1 < limit && check.edits.length && !check.failure) {
             const more = check.edits.filter((e) => authorized.has(e.slide));

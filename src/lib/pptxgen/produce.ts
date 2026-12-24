@@ -42,7 +42,7 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
     const prepared = preflight(input, options.reviewer?.autoCorrect, options.allowTextHints);
     const { hints } = prepared;
     let result: Candidate;
-    let reflowed = false;
+    const reflowed = new Set<number>();
     const rerouted = new Set<number>();
     let plan: Candidate['plan'] | undefined = prepared.plan;
     for (;;) {
@@ -56,6 +56,7 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
         break;
       } catch (error) {
         options.signal?.throwIfAborted();
+        revisionSignal?.throwIfAborted();
         const targets = layoutTargets(error);
         if (!capabilities.repair || !targets.length) throw error;
         if (error instanceof SlideProblem && error.field === 'geometry') {
@@ -80,10 +81,11 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
             continue;
           }
         }
-        const recovered = !reflowed && recoverLayout(prepared.story, targets, prepared.repairs);
+        const fresh = targets.filter(n => !reflowed.has(n));
+        fresh.forEach(n => reflowed.add(n));
+        const recovered = fresh.length && recoverLayout(prepared.story, fresh, prepared.repairs);
         if (recovered) {
           prepared.story = recovered;
-          reflowed = true;
         } else if (!options.allowTextHints || !addHints(prepared.story, hints, targets)) throw error;
         plan = undefined;
       }
@@ -194,7 +196,7 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
       plan.pages,
     );
     const digest = createHash('sha256').update(buffer).digest('hex');
-    const { review, pdf, structure } = await reviewExport(buffer, plan.pages, signal, options.convert);
+    const { review, pdf, structure, renderer } = await reviewExport(buffer, plan.pages, signal, options.convert);
     signal.throwIfAborted();
     review.digest = digest;
     review.manifest = manifest(buffer, plan.pages);
@@ -204,6 +206,7 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
       pages: plan.pages.length,
       components: review.manifest!.reduce((a, v) => a + v.regions.length, 0),
       elapsedMs: Date.now() - started,
+      renderer,
       pdfDigest: pdf ? createHash('sha256').update(pdf).digest('hex') : undefined,
     };
     for (const [i, f] of plan.pages.entries())

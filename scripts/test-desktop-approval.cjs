@@ -57,7 +57,7 @@ test('Nassau request → authenticated decision → reviewed share → resume on
   controls.desktopScroll=true;
   const companion=endpoint('companion',desktop), chat=endpoint('desktop',desktop);
   const server=require('node:http').createServer(async(req,res)=>{
-    if (req.method==='GET' && req.url==='/') {
+    if (req.method==='GET' && req.url==='/chat') {
       res.writeHead(200,{'Content-Type':'text/html'});
       return res.end('<!doctype html><body><div id="root"></div></body>');
     }
@@ -78,15 +78,27 @@ test('Nassau request → authenticated decision → reviewed share → resume on
   if(!live) await ctx.route('https://www.facebook.com/**',route=>{
     const url=route.request().url();
     const html=body=>route.fulfill({contentType:'text/html',body});
-    if(url===nassau) return html('<a href="/marketplace/item/123/">2016 Honda Fit</a>');
-    if(url===start+'item/123/') return html('<main style="height:2200px"><h1>2016 Honda Fit</h1>Listed in Nassau, NP<div>Details</div>BSD 8700</main>');
+    if(url===nassau) return html(`<div style="height:15000px" id="cars"></div><script>
+      let id=0;
+      function appendCars(){
+        for (let i=0;i<10;i++) cars.insertAdjacentHTML('beforeend',
+          '<a href="/marketplace/item/'+(++id)+'/">2016 Honda Fit '+id+'</a><br>');
+      }
+      appendCars();
+      window.onscroll=appendCars;
+    </script>`);
+    const id=url.match(/item\/(\d+)\/$/)?.[1];
+    if(id) return html('<main style="height:2200px"><h1>2016 Honda Fit '+id+'</h1>Listed in Nassau, NP<div>Details</div>BSD 8700 '+
+      'Seller description '.repeat(45)+'</main>');
     return route.abort();
   });
   const ui=await ctx.newPage();
   ui.setDefaultTimeout(8500);
   ui.on('pageerror',e=>console.log('React error',e.message));
   await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin:app});
-  await ui.goto(app);
+  await ui.goto(app+'/chat');
+  // The installed extension defaults to the deployment. Use the local app instead.
+  await ctx.serviceWorkers()[0].evaluate(origin=>chrome.storage.local.set({assistantOrigin:origin}),app);
   await ui.addScriptTag({content:appScript});
   const message=ui.getByRole('textbox',{name:'Message',exact:true});
   const click=name=>ui.getByRole('button',{name,exact:true}).click();
@@ -109,22 +121,51 @@ test('Nassau request → authenticated decision → reviewed share → resume on
     const timer=setInterval(()=>closePrompt().catch(()=>{}),350);
     t.after(()=>clearInterval(timer));
   }
-  await review.fill('#limit',live?'6':'1');
+  assert.equal(await review.locator('#limit').getAttribute('value'),'50');
+  if (!live) {
+    await review.fill('#limit','51');
+    assert.equal(await review.locator('#limit').evaluate(el=>el.checkValidity()),false);
+  }
+  await review.fill('#limit',live?'6':'50');
   await review.click('#run');
   await review.waitForFunction(()=>document.getElementById('cancel').hidden,null,{timeout:110000});
   const text=await review.inputValue('#text');
-  console.log(await review.locator('#log').innerText());
+  if (!live) {
+    assert.match(text,/50 of 50 visited listings/);
+    assert.equal(new Set(text.match(/https:\/\/www.facebook.com\/marketplace\/item\/\d+\//g)).size,50);
+    assert.ok(text.length>12000 && text.length<=64000);
+    assert.ok(text.includes(start+'item/50/'));
+    console.log('50 unique listings, reviewed characters',text.length);
+  }
   assert.ok(text.includes(start+'item/'));
   assert.ok(text.includes('Nassau'));
+  if (!live) {
+    await review.click('#share');
+    await review.getByText(/No matching request found/).waitFor();
+    assert.equal(await review.inputValue('#text'),text);
+  }
   await ui.bringToFront();
   await click('Send message');
   await click('Allow once');
-  await click('Copy pairing link');
-  const link=await ui.evaluate(()=>navigator.clipboard.readText());
-  assert.ok(link.startsWith(app+'/chat#pair='));
+  for (const extra of [{},{origin:'https://other.test'},{origin:app,'x-agent-bot-api-key':'test'},{origin:app,'x-workspace-slug':'test'}]) {
+    const response=await chat(new Request(app+'/api/browser-sessions/desktop',{
+      method:'POST',headers:{host:new URL(app).host,...extra},body:JSON.stringify({action:'findPair'})
+    }));
+    assert.equal(response.status,403);
+  }
   assert.equal(await ui.evaluate(()=>window.sent.length),0);
-  await review.fill('#code',link);
-  review.on('dialog',dialog=>dialog.accept());
+  const pairing=await ui.getByText(/Pairing .*15-minute link/).innerText();
+  const ref=pairing.match(/Pairing ([a-f0-9]{8})/)[1];
+  assert.equal(await review.inputValue('#code'),'');
+  review.once('dialog',async dialog=>{
+    assert.ok(dialog.message().includes(ref));
+    assert.ok(dialog.message().includes('operator@example.test'));
+    await dialog.dismiss();
+  });
+  await review.click('#share');
+  await review.getByText(/Sharing cancelled/).waitFor();
+  assert.ok(![...kv.keys()].some(k=>k.endsWith(':data')));
+  review.once('dialog',dialog=>dialog.accept());
   await review.click('#share');
   await review.locator('aside').waitFor();
   await ui.waitForFunction(()=>window.sent.length===1);
@@ -135,7 +176,7 @@ test('Nassau request → authenticated decision → reviewed share → resume on
   const read=()=>providers.command(1,session,{type:'observe'},true);
   const snapshot=(await read()).observation;
   assert.equal(snapshot.text,text);
-  console.log(text.split('\n').filter(line=>line.startsWith('Card:') || line.startsWith('Mileage mentioned:')));
+  assert.equal(await review.inputValue('#code'),'');
   assert.equal(snapshot.url,'https://www.facebook.com');
   assert.ok(![...kv.values()].join('').includes('Marketplace listing comparison'));
   const scroll=await providers.command(1,session,{type:'scroll',expectedRevision:id,deltaY:300});
@@ -162,6 +203,7 @@ test('Nassau request → authenticated decision → reviewed share → resume on
   const edited=await ui.evaluate(()=>navigator.clipboard.readText());
   const next=await open(nassau);
   next.on('dialog',dialog=>dialog.accept());
+  await next.click('#manual summary');
   await next.fill('#code',edited);
   await next.click('#share');
   await next.locator('aside').waitFor();
@@ -179,10 +221,9 @@ test('Nassau request → authenticated decision → reviewed share → resume on
   if (!await ui.locator('details').filter({hasText:'Tools & sources'}).evaluate(el=>el.open)) await ui.getByText('Tools & sources',{exact:true}).press('Enter');
   await ui.getByLabel('Interactive browser').selectOption('desktop');
   await ui.getByRole('button',{name:'Share tab'}).press('Enter');
-  await click('Copy pairing link');
-  const manual=await ui.evaluate(()=>navigator.clipboard.readText());
+  // Repeat automatic pairing on a new request, before the origin is known.
   const unknown=await open(nassau);
-  await unknown.fill('#code',manual);
+  assert.equal(await unknown.inputValue('#code'),'');
   unknown.on('dialog',dialog=>dialog.accept());
   await unknown.click('#share');
   await unknown.getByText(/Approve temporary website access/).waitFor();

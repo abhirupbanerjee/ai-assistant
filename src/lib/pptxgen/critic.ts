@@ -183,7 +183,7 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
             if (
               !g ||
               !compact(content(g)).includes(compact(node.label)) ||
-              (node.icon && !all(g, 'a:custGeom').length)
+              (node.icon && !frame.reviewStyle?.hideIcons?.includes(index) && !all(g, 'a:custGeom').length)
             )
               issues.push(prefix + 'Missing graph node or icon ' + node.id);
           }
@@ -402,6 +402,7 @@ export async function reviewExport(
 ) {
   const review = await critique(bytes, frames);
   const structure = [...review.issues];
+  const renderer: import('../artifact-preview/provider').RenderReceipt = { queueMs: 0, submissions: 0 };
   if (!review.passed) return { review, structure };
   if (!capabilities.render || (!converter && process.env.ARTIFACT_PREVIEW_ENABLED !== 'true')) {
     review.passed = false;
@@ -413,14 +414,17 @@ export async function reviewExport(
     await inspect(bytes, 'pptx', signal);
     const pdf = converter
       ? await converter(Buffer.from(bytes))
-      : await (await import('../artifact-preview/provider')).convert(Buffer.from(bytes), 'pptx', signal);
-    return { review: await critique(bytes, frames, pdf), pdf, structure };
+      : await (await import('../artifact-preview/provider')).convertForReview(Buffer.from(bytes), 'pptx', signal, renderer);
+    return { review: await critique(bytes, frames, pdf), pdf, structure, renderer: converter ? undefined : renderer };
   } catch (error) {
     signal.throwIfAborted();
     if (converter) throw error;
     review.passed = false;
     review.verified = 'draft';
-    review.issues.push('Render service could not verify this draft.');
-    return { review, structure };
+    renderer.failure ??= 'RENDER_VALIDATION';
+    review.issues.push(['QUEUE_TIMEOUT', 'RENDERER_BUSY', 'PREVIEW_BUSY'].includes(renderer.failure)
+      ? 'Renderer queue busy. The exported draft still needs visual review.'
+      : 'Render service could not verify this draft.');
+    return { review, structure, renderer };
   }
 }
