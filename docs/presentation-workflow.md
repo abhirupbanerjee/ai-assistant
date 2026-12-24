@@ -115,6 +115,17 @@ node -r tsx/cjs --test src/lib/pptxgen/diagram.test.ts
 node -r tsx/cjs scripts/test-editable-diagrams.cjs
 ```
 
+For the complete diagram regression, run these commands from the project root with Chromium, LibreOffice and the PDF tools installed. The viewer test opens the converted slide PDFs in the chat workspace. It checks the 21 examples and the two direct native slides at four browser widths. The editor test checks connector clearance after a save without edits and again after moving a step.
+
+```sh
+out=$(mktemp -d)
+DIAGRAM_PREVIEWS="$out/chat" node scripts/test-chat-diagrams.cjs
+DIAGRAM_PREVIEWS="$out/docs" node -r tsx/cjs scripts/test-document-diagrams.cjs
+node -r tsx/cjs scripts/test-diagram-preview.cjs "$out/docs"
+node scripts/test-diagram-slides.cjs "$out/docs"
+/usr/bin/python3 scripts/test-editable-diagrams.py "$out/docs" --mermaid
+```
+
 ## Effort mapping
 
 The [resolver](../src/lib/effort.ts) maps each request by endpoint, model, stage, task and available output allowance. Auto chooses Quick for simple transformations and utilities, Standard for regular drafting, and Deep for planning, presentations and critique. Manual modes take precedence. The former enabled and disabled settings migrate to Standard and Minimum. Minimum selects off where supported and the least available reasoning otherwise. Unknown IDs use provider defaults. Routing and fallback policy remain separate.

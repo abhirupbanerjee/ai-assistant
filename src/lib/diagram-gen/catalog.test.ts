@@ -181,3 +181,22 @@ test('the model sees native PowerPoint choices and both new Mermaid types', () =
   assert.match(diagram.description!, /Who does each step/);
   assert.match(diagram.description!, /status of each task/);
 });
+
+test('valid architecture port arrows survive repeated cleanup', () => {
+  const example =
+    'architecture-beta\n service api(server)[API]\n service db(database)[Orders]\n api:R --> L:db';
+  for (const edge of ['-->', '<--', '<-->', '--']) {
+    const source = example.replace('-->', edge);
+    assert.equal(sanitizeMermaidCode(source), source);
+    assert.equal(validateMermaidSyntax(source, 'architecture').valid, true);
+  }
+  assert.equal(sanitizeMermaidCode(example.replace('-->', '->')), example);
+  assert.equal(validateMermaidSyntax(example.replace('-->', '---'), 'architecture').valid, false);
+  assert.equal(
+    validateMermaidSyntax(
+      sanitizeMermaidCode(example.replace('api:R --> L:db', 'api --> db')),
+      'architecture',
+    ).valid,
+    false,
+  );
+});

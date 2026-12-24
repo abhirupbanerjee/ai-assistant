@@ -186,16 +186,13 @@ export function validateMermaidSyntax(
     if (badLabels) {
       errors.push(`Architecture labels contain invalid characters: ${badLabels.slice(0, 3).join(', ')} — only letters, numbers, underscores, and spaces allowed`);
     }
-    // Edges: `--` (undirected) is always valid for ungrouped nodes.
-    // `-->` (arrow) is valid ONLY with ports (e.g. `db:R --> L:server`).
-    // A bare `-->` without ports is invalid in architecture-beta.
-    const bareArrowEdges = cleanCode.match(/^\s*\w+:\w+\s+-->\s+\w+:\w+\s*$/gm);
+    if (/:[TBLR]\s*---+\s*[TBLR]:/i.test(cleanCode))
+      errors.push('Architecture edges between ports use -- or -->.');
     // Match `-->` lines that do NOT contain a port (`:`) on both sides
     const noPortArrow = cleanCode.match(/^\s*\w+\s+-->\s+\w+\s*$/gm);
     if (noPortArrow && noPortArrow.length > 0) {
-      errors.push(`Architecture bare --> edges without ports are invalid: ${noPortArrow.slice(0, 2).join(', ')} — use "--" (undirected) for ungrouped nodes, or "id:Dir --> Dir:id" with ports for grouped edges`);
+      errors.push(`Architecture bare --> edges without ports are invalid: ${noPortArrow.slice(0, 2).join(', ')} — use "id:Dir -- Dir:id" or "id:Dir --> Dir:id"`);
     }
-    void bareArrowEdges; // ported --> edges are valid; retained for future lint
     // Icon names: mermaid.js only accepts these five
     const VALID_ARCH_ICONS = ['cloud', 'database', 'disk', 'internet', 'server'];
     const iconMatches = [...cleanCode.matchAll(/\bservice\b[^\n]*\(([^)]+)\)/g)];

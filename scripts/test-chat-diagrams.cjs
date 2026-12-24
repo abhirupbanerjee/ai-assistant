@@ -42,7 +42,9 @@ async function examples() {
     diagramMessage,
   } = api.exports;
   const items = Object.entries(DIAGRAM_TEMPLATES).map(([type, { example }]) => {
-    const code = clean(example);
+    const source = require('./diagram-regressions.json')[type] ?? example;
+    const code = clean(source);
+    if (type === 'architecture') assert.equal(code, source);
     assert.equal(clean(code), code, type);
     assert.deepEqual(validate(code, type).errors, [], type);
     return { type, code, title: type };

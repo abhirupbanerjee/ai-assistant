@@ -286,13 +286,14 @@ export function upgradeStateDiagram(code: string): string {
  * architecture-beta has strict syntax rules (mermaid 11.16.0):
  * - Labels inside [...] may only contain [\w ] (letters, digits, underscores, spaces)
  * - IDs may only contain [\w-] (letters, digits, underscores, hyphens — no dots)
- * - Edges use -- (double dash) for ungrouped nodes and --> with ports for grouped nodes
+ * - Both -- and --> connect ports, with or without groups
  */
 export function sanitizeArchitectureCode(code: string): string {
   let sanitized = code.replace(/^architecture\b(?!-beta)/m, 'architecture-beta');
 
-  // Convert common arrow types to architecture-beta compatible edges (-- only)
-  sanitized = sanitized.replace(/->+/g, '--');
+  // Only repair a single-dash shorthand between ports. Replacing the
+  // suffix of a valid --> previously turned directed edges into ---.
+  sanitized = sanitized.replace(/(:[TBLR]\s*)->(?=\s*[TBLR]:)/gi, '$1-->');
 
   // Clean labels: strip any chars that aren't [\w ] from inside [...]
   sanitized = sanitized.replace(/\[([^\]]+)\]/g, (_, label) => {

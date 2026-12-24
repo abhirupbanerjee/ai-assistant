@@ -90,6 +90,10 @@ async function preview(browser, width) {
     stats.after = await measure(card);
     assert.ok(stats.after.w > before.w * 1.2 && !stats.after.overflow, JSON.stringify(stats));
     if (type === 'journey') {
+      const legend = await card.locator('svg').getByText('Alex', {exact:true}).first().boundingBox();
+      const section = await card.locator('svg rect.journey-section').first().boundingBox();
+      stats.legendGap = (section.x - legend.x - legend.width) / stats.after.scale;
+      assert.ok(stats.legendGap > 8, JSON.stringify(stats));
       await action(card, 'Full screen');
       const dialog = frame.locator('dialog[open]');
       stats.full = await measure(dialog);
@@ -97,6 +101,11 @@ async function preview(browser, width) {
       await action(dialog, 'Zoom in');
       stats.fullZoom = await measure(dialog);
       assert.ok(stats.fullZoom.w > stats.full.w * 1.2);
+      // Shorter journeys can still fit after one zoom on desktop. Enlarge
+      // until there is content to pan, then measure the actual scroll.
+      const box = dialog.locator('.diagram-svg-container');
+      for (let i = 0; i < 6 && await box.evaluate(el => el.scrollWidth <= el.clientWidth + 1); i++)
+        await action(dialog, 'Zoom in');
       stats.pan = await dialog.locator('.diagram-svg-container').evaluate((box) => {
         box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2;
         return box.scrollLeft;

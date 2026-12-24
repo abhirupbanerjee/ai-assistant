@@ -864,7 +864,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       if (guard.held.size) prepared = guard.build();
       slidesToProcess = prepared.story.slides;
       const diagramIssues = diagramConcerns(prepared.plan.pages, request);
-      const editorial = await editorialReview({...args,slides:slidesToProcess},context);
+      const editorial = await editorialReview({...args,slides:slidesToProcess},context,request);
       const logo=config.branding?.enabled && config.branding.logoUrl;
       const localLogo=logo && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo) && logo.length<1400000
         ? Buffer.from(logo.split(',')[1],'base64') : undefined;

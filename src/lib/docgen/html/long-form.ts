@@ -1,16 +1,23 @@
+import { diagramBrief, diagramGallery } from '../../diagram-gen/brief';
 import { teamPrompts } from '../../diagram-gen/team-prompts';
 import { diagramHeaders, sourceGuide, flowGuide } from '../../diagram-gen/catalog';
 import { z } from 'zod';
 import { parseContent } from './parsing/content-parser';
 import type { BookChapter, BookSection } from './types';
 
-export function longHtmlKind(request: string) {
+export function longHtmlKind(raw: string) {
+  const request = diagramBrief(raw);
+  const supplied = request !== raw;
   if (
     !/\b(create|prepare|generate|build|produce|write|make|export|deliver|design|draft)\b/i.test(request) ||
     /\b(?:outline only|do not (?:create|generate)|no html|pdf|docx|pptx|xlsx)\b/i.test(request)
   )
     return;
   if (/\be-?books?\b/i.test(request) || /\bhtml\b[\s\S]*\bbook\b/i.test(request)) return 'book';
+  // The chapter planner accepts at most 12 chapters and one diagram per
+  // chapter. A gallery of supplied examples belongs in one normal report.
+  if (diagramGallery(request) && (supplied || /\bgallery\b/i.test(request)) && !/\bchapters?\b/i.test(request))
+    return;
   if (
     /\bhtml\b/i.test(request) &&
     /\breport\b/i.test(request) &&

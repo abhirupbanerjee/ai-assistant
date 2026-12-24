@@ -127,7 +127,42 @@ def check_mermaid(desktop, root, name):
     if name == 'native':
         changes = [(0, 'Submit form', 'Send form', 4), (1, 'VPN access', 'VPN review', 0)]
     doc = load(name + '.pptx')
+    def check_routes(page):
+        floor = next(o for o in items(page) if o.Name == 'Lane 1 header')
+        y = floor.Position.Y + floor.Size.Height
+        for wire in items(page):
+            if wire.ShapeType.endswith('.ConnectorShape'):
+                assert wire.BoundRect.Y >= y - 10, (wire.Name, wire.BoundRect.Y, y)
+
+    def picture(page):
+        return next((o for o in items(page) if o.ShapeType.endswith('GraphicObjectShape')), None)
+
     before = {}
+    moves = {}
+    if name == 'diagrams':
+        # Connector endpoints alone missed an elbow crossing the heading
+        # after a save with no user edits. Exercise that round trip first.
+        check_routes(doc.DrawPages[19])
+        control = name + '-resave.pptx'
+        doc.storeToURL((root / control).as_uri(), props(FilterName='Impress MS PowerPoint 2007 XML', Overwrite=True))
+        doc.close(True)
+        doc = load(control)
+        check_routes(doc.DrawPages[19])
+        doc.close(True)
+        doc = load(name + '.pptx')
+        for index in range(doc.DrawPages.Count):
+            image = picture(doc.DrawPages[index])
+            if image is not None:
+                moves[index] = image.Position.Y + 35
+                image.Position = Point(image.Position.X, moves[index])
+                image = None
+        assert len(moves) == 16
+    if name == 'native':
+        card = label(doc.DrawPages[1], 'Project folder')
+        dest_x = label(doc.DrawPages[1], 'Help desk login').Position.X
+        assert card.Position.X < dest_x
+        card.Position = Point(dest_x, card.Position.Y)
+        card = None
     for i, old, new, count in changes:
         page = doc.DrawPages[i]
         attached = connections(page)
@@ -150,6 +185,14 @@ def check_mermaid(desktop, root, name):
     time.sleep(.35)
     doc.close(True)
     doc = load(dest)
+    if name == 'diagrams':
+        check_routes(doc.DrawPages[19])
+        for index, y in moves.items():
+            assert abs(picture(doc.DrawPages[index]).Position.Y - y) < 5
+        print('Verified 16 graphic moves and swimlane clearance after both saves', flush=True)
+    if name == 'native':
+        assert abs(label(doc.DrawPages[1], 'Project folder').Position.X - dest_x) < 5
+        print('Project folder moved from Queued to Complete', flush=True)
     for i, old, new, count in changes:
         page = doc.DrawPages[i]
         assert label(page, new) is not None

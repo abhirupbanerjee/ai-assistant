@@ -56,6 +56,9 @@ export const MERMAID_PARSE_CONFIG = {
 
 export const diagramTheme = {
   ...MERMAID_INIT_CONFIG,
+  // Mermaid starts actor names at x=40 and only adds their measured
+  // width when it exceeds half the margin. Reserve a gap in both cases.
+  journey: { leftMargin: 124 },
   theme: 'base' as const,
   themeVariables: {
     primaryColor: '#f1f5f9',
@@ -116,7 +119,7 @@ export const slideTheme = {
   ...diagramTheme,
   themeVariables: { ...diagramTheme.themeVariables, fontSize: '19px' },
   mindmap: { ...diagramTheme.mindmap, padding: 10 },
-  journey: { width: 126, taskMargin: 26, taskFontSize: 18, leftMargin: 46 },
+  journey: { ...diagramTheme.journey, width: 126, taskMargin: 26, taskFontSize: 18 },
   er: { nodeSpacing: 52, rankSpacing: 92, fontSize: 18 },
   c4: {
     ...diagramTheme.c4,

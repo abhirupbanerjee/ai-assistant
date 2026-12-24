@@ -165,9 +165,12 @@ export function nativeEquivalent(s: Frame): Frame | undefined {
     const processData = workflow(lines, header.endsWith('LR') ? 'horizontal' : 'vertical');
     if (processData) return { ...s, type: 'process', processData };
   }
-  const title = lines[0]?.match(/^title\s+(.+)$/)?.[1];
-  if (title) lines.shift();
-  if (/^pie(?:\s+showData)?$/.test(header) && lines.length && lines.length <= 6) {
+  const pie = /^pie(?:\s+showData)?(?:\s+title\s+(.+))?$/i.exec(header);
+  const separateTitle = lines[0]?.match(/^title\s+(.+)$/)?.[1];
+  if (pie?.[1] && separateTitle) return;
+  if (separateTitle) lines.shift();
+  const title = pie?.[1] ?? separateTitle;
+  if (pie && lines.length && lines.length <= 6) {
     const categories: string[] = [],
       values: number[] = [];
     for (const line of lines) {

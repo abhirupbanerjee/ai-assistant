@@ -1,3 +1,4 @@
+import { diagramReviewGuide, suppliedExample } from './diagram-guidance';
 import { checkExcerpts, physicalReferences } from './review-excerpts';
 import { ReviewHistory } from '../artifact-review/integrity';
 import {
@@ -79,7 +80,10 @@ function reviewData(story: Story, deck: Candidate, options: ReviewOptions, histo
     publicEvidence: options.publicEvidence,
     related: options.related,
     batch: options.batch,
-    pageMap: deck.plan.pages.map((page, i) => ({ physical: i + 1, authored: (page.sourceIndex ?? i) + 1 })),
+    pageMap: deck.plan.pages.map((page, i) => ({
+      physical: i + 1, authored: (page.sourceIndex ?? i) + 1,
+      suppliedExample: page.mermaid ? suppliedExample(story.request ?? '', page.mermaid) : undefined,
+    })),
     title: story.title,
     brief: story.brief,
     request: story.request,
@@ -242,6 +246,7 @@ export async function reviewCandidate(
             options.complete(model, {
               system: [
                 instructions,
+                diagramReviewGuide(input.request ?? '', deck.plan.pages),
                 allowEdits ? editInstructions : 'Verification only. Return edits as an empty array.',
                 pageContract(pages),
               ].join('\n'),

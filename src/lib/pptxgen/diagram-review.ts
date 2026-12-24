@@ -95,7 +95,7 @@ export function inspectDiagram(doc: Document, frame: Frame) {
       issues.push('Editable icon missing ' + p.name);
     if (!frame.exhibit && (p.x < 0.49 || p.y < 1.55 || p.x + p.w > 9.51 || p.y + p.h > 5.01))
       issues.push('Diagram spillover at ' + p.name + '.');
-    if (p.kind === 'ellipse' || p.kind === 'rect') {
+    if (p.kind === 'ellipse' || p.kind === 'rect' || p.kind === 'diamond') {
       if (attr(all(el, 'a:prstGeom')[0], 'prst') !== (p.flowStyle?'roundRect':p.kind))
         issues.push('Changed diagram shape ' + p.name + '.');
     }

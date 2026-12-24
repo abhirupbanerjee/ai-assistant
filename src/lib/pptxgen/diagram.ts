@@ -54,7 +54,7 @@ const flow = z
 export type Part = Box & {
   name: string;
   group?: string;
-  kind: 'text' | 'rect' | 'ellipse' | 'icon';
+  kind: 'text' | 'rect' | 'ellipse' | 'diamond' | 'icon';
   text?: string;
   size?: number;
   bold?: boolean;
@@ -437,6 +437,15 @@ function measureDiagram(s: SlideDefinition, font: string, expand: boolean): Diag
       const decision =
         step.kind === 'decision' ||
         (step.kind !== 'fork' && edges.filter((e) => e.from === step.number).length > 1);
+      // Preserve a Mermaid decision diamond when its entire label fits
+      // in the safe central rectangle. Keep the four group ports unchanged.
+      if (s.mermaid && step.kind === 'decision' && !step.icon && !step.description &&
+          d.showNumbers === false && fit(step.title, font, w * 0.54, h * 0.42, 14, 10, true)) {
+        add(name + ' body', b, 'diamond', 'accent', name, true);
+        text(name + ' title', step.title, box(x + w * 0.23, y + h * 0.29, w * 0.54, h * 0.42),
+          14, 10, 'background', true, name, true);
+        continue;
+      }
       add(name + ' body', b, 'rect', decision ? 'accent' : 'background', name, true);
       const color = decision ? 'background' : 'ink';
       const num = d.showNumbers !== false,
@@ -491,7 +500,7 @@ function measureDiagram(s: SlideDefinition, font: string, expand: boolean): Diag
       );
     }
   }
-  diagram.wires = d.showArrows === false ? [] : route(edges, nodes, area, font);
+  diagram.wires = d.showArrows === false ? [] : route(edges, nodes, area, font, !!lanes && vertical);
   for (const e of diagram.wires)
     if (e.labelBox) text(e.name + ' label', e.label, e.labelBox, 11, 10, 'accent', true, undefined, true);
   return diagram;

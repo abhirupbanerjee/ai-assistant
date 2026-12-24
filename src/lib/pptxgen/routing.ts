@@ -46,7 +46,26 @@ function exits(port: number, a: Point, b: Point) {
 
 // Only generate paths representable by one native connector. Each bend
 // alternates axes, so moving an endpoint in an editor keeps the edge attached.
-export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, font: string) {
+export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, font: string, verticalLanes = false): Wire[] {
+  // Route a two-way handoff as a pair before other branches consume its
+  // ports. Return the wires in their authored order, even when Yes came first.
+  if (verticalLanes) {
+    const paired = edges.filter(e => edges.some(r => r.from === e.to && r.to === e.from));
+    if (paired.length) {
+      const ordered = [...paired, ...edges.filter(e => !paired.includes(e))];
+      try {
+        const result = routeOrdered(ordered, nodes, area, font, true);
+        if (result.every(w => w.points.length <= 4))
+          return edges.map(edge => result[ordered.indexOf(edge)]);
+      } catch (error) {
+        if (!(error instanceof Error && error.message.startsWith('No clear route'))) throw error;
+      }
+    }
+  }
+  return routeOrdered(edges, nodes, area, font, false);
+}
+
+function routeOrdered(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, font: string, verticalLanes: boolean) {
   const wires: Wire[] = [],
     boxes = [...nodes.values()],
     occupied: Box[] = [],
@@ -97,6 +116,10 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
       )
         return;
       let score = path.length * 0.41 + path.reduce((n, b) => n + b.w + b.h, 0);
+      // A vertical return forced around the outside of both endpoints can lose
+      // its bend offsets on an Impress save. Prefer one elbow on each handoff
+      // so the side ports remain available for the return.
+      if (verticalLanes && path.length > 2) score += (path.length - 2) * 2;
       // Importers can simplify multi-bend connectors to a single elbow.
       // Prefer paths that are clear even after that simplification.
       if (points.length === 5) {

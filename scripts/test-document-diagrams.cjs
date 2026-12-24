@@ -47,7 +47,7 @@ const titles = {
 };
 const items = Object.entries(DIAGRAM_TEMPLATES).map(([type, t]) => ({
   type,
-  code: t.example,
+  code: require('./diagram-regressions.json')[type] ?? t.example,
   title: titles[type],
 }));
 assert.equal(items.length, 21);
@@ -254,6 +254,8 @@ const all = (doc, tag) => Array.from(doc.getElementsByTagName(tag));
 async function slides() {
   const story = {
     title: 'Diagram examples',
+    request: 'Create an editable PowerPoint gallery of independent Mermaid examples.\n\n' +
+      items.map(({ code }) => code).join('\n\n'),
     slides: items.map(({ title, code }) => ({
       title,
       type: 'mermaid',
@@ -278,6 +280,7 @@ async function slides() {
   console.log('Slide review', review.verified, review.issues);
   assert.ok(pdf);
   assert.equal(result.pages.length, items.length);
+  assert.ok(!review.issues.some(issue => /dedicated solution architecture/i.test(issue)));
   const zip = openPackage(buffer);
   const parse = (key) => new DOMParser().parseFromString(zip.readAsText(key), 'application/xml');
   execFileSync('pdftoppm', ['-png', '-scale-to', '1350', file('diagrams.pdf'), file('page')]);
@@ -304,6 +307,7 @@ async function slides() {
         for (const tag of ['p:cxnSp', 'a:stCxn', 'a:endCxn']) assert.equal(all(doc, tag).length, 5);
       }
       if (mode === 'swimlane') {
+        assert.ok(all(doc, 'a:prstGeom').some(el => el.getAttribute('prst') === 'diamond'));
         for (const tag of ['p:cxnSp', 'a:stCxn', 'a:endCxn', 'p:grpSp'])
           assert.equal(all(doc, tag).length, 4);
         for (const owner of ['Requester', 'Reviewer', 'Finance'])

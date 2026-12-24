@@ -208,3 +208,14 @@ test('long HTML writer and repair see the lane and board syntax', async () => {
     assert.ok(output.includes(diagram));
   }
 });
+
+test('a supplied diagram gallery is not a book or chapter plan', () => {
+  const example = 'kanban\n  todo[To do]\n    task[Book room]\n    plan[Write detailed report]';
+  const report = 'Create a downloadable HTML report with 21 independent diagram examples.';
+  assert.equal(longHtmlKind(report + '\n\nExample 21\n' + example), undefined);
+  assert.equal(longHtmlKind('Create an HTML report.\n' + example), undefined);
+  assert.equal(longHtmlKind(report + '\n\x60\x60\x60mermaid' + '\n' + example + '\n\x60\x60\x60'), undefined);
+  assert.equal(longHtmlKind('Create a detailed HTML diagram gallery of examples.'), undefined);
+  assert.equal(longHtmlKind('Write a detailed HTML report with chapters and diagram examples.'), 'report');
+  assert.equal(longHtmlKind('Prepare a complete HTML book about diagram examples.'), 'book');
+});

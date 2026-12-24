@@ -1,0 +1,6 @@
+{
+  "pie": "pie title Allocation\n \"Design\" : 45\n \"Build\" : 35\n \"Test\" : 20",
+  "journey": "journey\n title Store visit\n section Buy\n   Search: 4: Alex\n   Pay: 3: Alex\n   Receive: 5: Alex",
+  "architecture": "architecture-beta\n service api(server)[API]\n service db(database)[Orders]\n api:R --> L:db",
+  "swimlane": "swimlane-beta TD\n subgraph req[Requester]\n A[Submit request]\n D[Update details]\n end\n subgraph rev[Reviewer]\n B{Complete?}\n end\n subgraph fin[Finance]\n C[Release funds]\n end\n A --> B\n B -->|Yes| C\n B -->|No| D\n D --> B"
+}

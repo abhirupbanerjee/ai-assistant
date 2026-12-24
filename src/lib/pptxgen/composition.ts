@@ -347,7 +347,7 @@ export function renderFrame(
               paraSpaceBefore: 0,
             });
           } else
-            page.addShape(p.flowStyle ? deck.ShapeType.roundRect : p.kind === 'ellipse' ? deck.ShapeType.ellipse : deck.ShapeType.rect, {
+            page.addShape(p.flowStyle ? deck.ShapeType.roundRect : deck.ShapeType[p.kind], {
               x,
               y,
               w,

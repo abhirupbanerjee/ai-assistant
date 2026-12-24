@@ -1,3 +1,4 @@
+import { suppliedExample } from './diagram-guidance';
 import { checkMermaid, nativeEquivalent } from './mermaid';
 import { MAX_SLIDES } from './budget';
 import { textHint } from './text-hint';
@@ -538,6 +539,7 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
       (['stats', 'table', 'chart', 'comparison-matrix'].includes(p.type) ||
         (p.type === 'mermaid' && /^pie\b/i.test(p.mermaid?.trim() ?? ''))) &&
       !hasSources(p) &&
+      !(p.mermaid && suppliedExample(story.request ?? '', p.mermaid)) &&
       !(illustrativeOnly(story.request ?? '') && /\b(illustrative|fictional|synthetic|hypothetical|simulated)\b/i.test(
         [p.title, p.description, p.speakerNotes, p.chartData?.series.map(v => v.name).join(' ')].join(' '))) &&
       !p.claims?.length

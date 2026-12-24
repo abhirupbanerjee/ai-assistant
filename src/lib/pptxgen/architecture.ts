@@ -1,10 +1,12 @@
+import { diagramBrief, diagramGallery } from '../diagram-gen/brief';
 import type { Frame } from './storyboard';
 
 // A format attached to a different deliverable (e.g. Excel catalogue) must
 // not change the architecture brief.
 export function architectureIntent(request: string) {
-  const clauses = request
-    .replace(/^\s*\x60{3,}mermaid\b[\s\S]*?^\s*\x60{3,}\s*$/gim, '')
+  const brief = diagramBrief(request);
+  const gallery = diagramGallery(brief);
+  const clauses = brief
     .replace(/^\s*#{1,6}\s+(?:\d+[.)]?\s+)?architecture(?:-beta)?\s*$/gim, '')
     .toLowerCase()
     .split(
@@ -28,6 +30,8 @@ export function architectureIntent(request: string) {
     )
       continue;
     const performance = /\b(?:performance|kpi)s?\b/.test(clause);
+    if (gallery && !performance && !/\b(?:solution (?:design|architecture)|dedicated (?:editable )?architecture|architecture (?:deliverable|design|slide))\b/.test(clause))
+      continue;
     if (performance) views.add('performance');
     if (!performance || /\bsolution (?:design|architecture)/.test(clause)) views.add('solution');
   }

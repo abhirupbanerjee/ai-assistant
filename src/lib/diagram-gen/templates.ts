@@ -516,7 +516,7 @@ export const DIAGRAM_TEMPLATES: Record<MermaidDiagramType, DiagramTemplate> = {
 - Nest a service/group inside a group: add "in parentGroupId" after the definition
 - Junctions (for multi-way connections): junction id
 - Edges (ungrouped nodes): id:Direction -- Direction:id  (double dash, undirected)
-- Edges (across group boundaries with ports): id:Direction --> Direction:id  (arrow form is valid when ports are specified, e.g. db:R --> L:server)
+- Directed edges between ports, grouped or ungrouped: id:Direction --> Direction:id (e.g. db:R --> L:server). Keep the requested direction.
   Directions: T (top), B (bottom), L (left), R (right)
   Labeled edge: id:Direction -[Label]- Direction:id
 - align directive (NEW in mermaid v11.16.1): align row|column {idA} {idB} ...
