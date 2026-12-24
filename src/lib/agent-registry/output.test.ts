@@ -25,7 +25,7 @@ test('per-call ceiling never inflates small steps or explicit model limits', () 
 test('seventh call fails before transport and no diagnostic contains raw provider text', () => {
   const meter = step();
   for (let i = 0; i < 6; i++) assert.equal(reserveOutput(meter, 16384, 1000), 16384);
-  assert.throws(() => reserveOutput(meter, 16384, 1000), /six-call/);
+  assert.throws(() => reserveOutput(meter, 16384, 1000), /model call limit/);
   assert.equal(meter.calls, 6);
   for (const [error, code] of [
     [{ cause: { finishReason: 'length' } }, 'output_limit'],

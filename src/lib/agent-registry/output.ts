@@ -1,3 +1,5 @@
+import { DEFAULT_INITIAL_CALLS } from './catalogue';
+
 // Shared by the registry editor and server. The step budget includes input and every tool round.
 export const DEFAULT_OUTPUT = 4096;
 export const PROPOSAL_OUTPUT = 16384;
@@ -27,6 +29,7 @@ export type SpecialistMeter = {
   // Balance at the start of this visit. A repeat never resets the run or member allowance.
   runRemaining?: number;
   previousCalls?: number;
+  callLimit?: number;
   reserved?: number;
   unreported?: number;
   compactContext?: (chars: number) => string;
@@ -35,13 +38,17 @@ export type SpecialistMeter = {
   error?: Failure;
 };
 
+export function callsRemaining(meter: SpecialistMeter) {
+  return Math.max(0, (meter.callLimit ?? DEFAULT_INITIAL_CALLS) - (meter.previousCalls ?? 0) - meter.calls);
+}
+
 export function reserveOutput(meter: SpecialistMeter, ceiling: number, input: number) {
-  const calls = (meter.previousCalls ?? 0) + meter.calls;
+  const exhausted = callsRemaining(meter) === 0;
   const step = meter.limit - charged(meter) - input;
   const run = (meter.runRemaining ?? Infinity) - charged(meter) - input;
   const available = Math.min(ceiling, step, run);
-  if (calls >= 6 || !Number.isSafeInteger(available) || available < 1) {
-    meter.error = calls >= 6 ? 'call_limit' : run <= step ? 'run_budget' : 'step_budget';
+  if (exhausted || !Number.isSafeInteger(available) || available < 1) {
+    meter.error = exhausted ? 'call_limit' : run <= step ? 'run_budget' : 'step_budget';
     throw Object.assign(new Error(failures[meter.error]), { code: meter.error, recoverable: false });
   }
   meter.reserved = input + available;
@@ -77,7 +84,7 @@ export const failures = {
   escalated: 'The specialist requested human review.',
   output_limit: 'The model reached its output limit.',
   step_budget: 'The step has insufficient tokens for another request.',
-  call_limit: 'The step reached its six-call limit.',
+  call_limit: 'The specialist reached its model call limit.',
   input_limit: 'The input exceeds the model context limit.',
   invalid_response: 'The specialist returned an incomplete or invalid result.',
   timeout: 'The provider timed out.',

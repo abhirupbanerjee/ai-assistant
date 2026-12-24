@@ -1,5 +1,5 @@
 import { writerEvidence } from './agent-registry/handoff';
-import { outputCeiling, reserveOutput, settleOutput, finishCode, type SpecialistMeter } from './agent-registry/output';
+import { callsRemaining, outputCeiling, reserveOutput, settleOutput, finishCode, type SpecialistMeter } from './agent-registry/output';
 import { presentationSources } from './pptxgen/research-check';
 import { genericChartTrigger, technicalDiagram } from './diagram-gen/catalog';
 import { longHtmlKind, outlineGuide } from './docgen/html/long-form';
@@ -94,7 +94,7 @@ const compiled = ts.transpileModule([evictionDeclaration.getText(parsed),
 
 function harness(overrides: Record<string, unknown> = {}) {
   const dependencies = {
-    outputCeiling, reserveOutput, settleOutput, finishCode, longHtmlKind, outlineGuide, EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools,
+    callsRemaining, outputCeiling, reserveOutput, settleOutput, finishCode, longHtmlKind, outlineGuide, EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools,
     reviewNotices, artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet, CitationHealth, ResearchEvidence, ResearchTurn, readEvidenceTool, runWithContextAsync,
     ...native, ...thinking, withClaudeCache, providerUsage, recordTokenUsage: noop, clientCredentialId: () => null, getModelCompatibility, copyToolCompletionState, guardFallbackAfterOutput,
     projectTrace:noop,recordProjectUsage:noop,console: { log: noop, warn: noop }, logger: { info: noop, warn: noop, debug: noop },
@@ -285,10 +285,10 @@ test('actual completion and fallback wrappers retain Claude state; refusal does 
   assert.deepEqual(mock.requests[0].tool_choice, { type: 'auto' });
 });
 
-function responsesMock() {
+function responsesMock(toolRounds = 2) {
   const requests: Array<Record<string, unknown>> = [];
   let turn = 0;
-  const outputs = [1, 2].map(n => [
+  const outputs = Array.from({ length: toolRounds }, (_, i) => i + 1).map(n => [
     { type: 'reasoning', id: `rs_${n}`, encrypted_content: `cipher-${n}`, summary: [] },
     { type: 'message', id: `msg_${n}`, role: 'assistant', status: 'completed', phase: 'commentary',
       content: [{ type: 'output_text', text: 'checking', annotations: [] }] },
@@ -368,6 +368,70 @@ test('registry caps reach actual Responses payloads on initial, tool and final c
     assert.deepEqual(mock.requests.map(r => r.max_output_tokens), [expected, expected, expected]);
     if (meter) assert.equal(meter.calls, 3);
   }
+});
+
+function specialistTrial(previousCalls: number, callLimit: number): SpecialistMeter {
+  return { requested: 4096, limit: 64000, previousCalls, callLimit, calls: 0, used: 0, tools: ['inspect'],
+    user: 1, runId: 'trial', step: 4 };
+}
+
+test('each specialist visit keeps its last model request for a tool-free answer', async () => {
+  for (const [previous, limit] of [[0, 6], [6, 9], [9, 12], [5, 9], [0, 2]]) {
+    const available = limit - previous;
+    const mock = responsesMock(available - 1);
+    const meter = specialistTrial(previous, limit);
+    const api = harness({
+      getRequestContext: () => ({ specialist: meter, agentTask: 'inspect' }),
+      streamOpenAICompletion: mock.stream,
+    });
+    const result = await api.generateResponseWithTools('system', [], '', 'inspect', true, []);
+    assert.equal(result.content, 'done');
+    assert.equal(meter.calls, available);
+    assert.equal(mock.requests.length, available);
+    assert(mock.requests.slice(0, -1).every(r => r.tool_choice !== 'none'));
+    const final = mock.requests.at(-1)!;
+    assert.equal(final.tool_choice, 'none');
+    assert.match(JSON.stringify(final.input), /final model call/);
+    assert.equal((final.input as Array<{type:string}>).filter(i => i.type === 'function_call_output').length, available - 1);
+  }
+});
+
+test('one remaining model call starts without tools and cannot run an unexpected tool', async () => {
+  for (const unexpected of [false, true]) {
+    const mock = responsesMock(unexpected ? 1 : 0);
+    const meter = specialistTrial(8, 9);
+    let toolsRun = 0;
+    const api = harness({
+      getRequestContext: () => ({ specialist: meter, agentTask: 'inspect' }),
+      streamOpenAICompletion: mock.stream,
+      executeTool: async () => { toolsRun++; return '{}'; },
+    });
+    const task = api.generateResponseWithTools('system', [], '', 'inspect', true, []);
+    if (unexpected) {
+      await assert.rejects(task);
+      assert.equal(meter.error, 'call_limit');
+    } else assert.equal((await task).content, 'done');
+    assert.equal(mock.requests.length, 1);
+    assert.equal((mock.requests[0].tools as unknown[] | undefined)?.length ?? 0, 0);
+    assert.equal(mock.requests[0].tool_choice, undefined);
+    assert.equal(toolsRun, 0);
+  }
+});
+
+test('reserved Claude answer retains signed tool history and disables further tool choice', async () => {
+  const mock = claudeMock([claudeMessage(1), claudeMessage(2,'end_turn')]);
+  const meter = specialistTrial(7, 9);
+  const api = harness({
+    getRequestContext: () => ({ specialist: meter, agentTask: 'inspect' }),
+    getAnthropicClient: async () => mock.client,
+    getLlmSettings: async () => ({model: 'claude-fable-5-1', temperature: 0.3}),
+  });
+  const result = await api.generateResponseWithTools('system', [], '', 'inspect', true, []);
+  assert.equal(result.content, 'done');
+  assert.equal(mock.requests.length, 2);
+  assert.deepEqual(mock.requests[1].tool_choice, {type:'none'});
+  assert.deepEqual(mock.requests[1].tools, mock.requests[0].tools);
+  assert.deepEqual(mock.requests[1].messages[1].content, claudeMessage(1).content);
 });
 
 test('team balance shrinks serialized output after a tool call and blocks the next transport', async () => {

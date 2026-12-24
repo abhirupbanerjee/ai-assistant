@@ -10,7 +10,7 @@ import { presentationSources } from './pptxgen/research-check';
 import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
-import { outputCeiling, reserveOutput, settleOutput, finishCode } from './agent-registry/output';
+import { callsRemaining, outputCeiling, reserveOutput, settleOutput, finishCode } from './agent-registry/output';
 import { getRequestContext, runWithContextAsync } from './request-context';
 import { activeBrowserInstructions, browserFollowUp, desktopTools, preferredBrowserTool, webAccess } from './browser/routing';
 import { citationContext, priorBrowserSources, visionParts } from './browser/evidence';
@@ -2414,7 +2414,15 @@ export async function generateResponseWithTools(
     tools = [...(tools || []), REQUEST_CLARIFICATION_TOOL];
   }
 
+  // A short revision or Auto retry can start with just the answer call left.
+  let specialistClosing = !!specialistMeter && callsRemaining(specialistMeter) === 1;
+  const specialistFinalPrompt = 'This is your final model call for this step. Return the assigned specialist response now using available evidence. No more tools are available. Disclose missing evidence and unresolved issues.';
   if (specialistMeter) {
+    if (specialistClosing) {
+      tools = undefined;
+      systemPrompt += '\n' + specialistFinalPrompt;
+      messages[0] = { role: 'system', content: systemPrompt };
+    }
     tools = tools?.filter(t=>specialistMeter.tools.includes(t.function.name));
     if (!tools?.length) tools = undefined;
     if (!tools?.length || (typeof effectiveToolChoice==='object' && !specialistMeter.tools.includes(effectiveToolChoice.function.name)))
@@ -2727,6 +2735,11 @@ export async function generateResponseWithTools(
       const finish = finishCode(responseMessage.finishReason);
       specialistMeter.finish = finish ?? (responseMessage.tool_calls?.length ? 'tool_calls' : 'completed');
       settleOutput(specialistMeter);
+      // Never execute a tool returned against a no-tools directive, or schedule another call.
+      if (specialistClosing && responseMessage.tool_calls?.length) {
+        specialistMeter.error = 'call_limit';
+        throw Object.assign(new Error('Unexpected tool request on the final specialist call'), { recoverable: false });
+      }
       if (finish === 'max_tokens' || finish === 'length' || finish === 'max_output_tokens')
         throw Object.assign(new Error('Specialist output limit reached'), { finishReason: finish, recoverable: false });
     }
@@ -2814,7 +2827,7 @@ export async function generateResponseWithTools(
         temperature: effectiveTemperature,
         maxTokens: effectiveMaxTokens,
         tools: tools as any,
-        toolChoice: effectiveToolChoice as any,
+        toolChoice: specialistClosing ? undefined : effectiveToolChoice as any,
         onChunk: callbacks?.onChunk,
         onThinkingChunk: callbacks?.onThinkingChunk,
       },
@@ -2835,7 +2848,7 @@ export async function generateResponseWithTools(
         temperature: effectiveTemperature,
         maxTokens: effectiveMaxTokens,
         tools: tools as any,
-        toolChoice: effectiveToolChoice as any,
+        toolChoice: specialistClosing ? undefined : effectiveToolChoice as any,
         systemPrompt,
         thinkingConfig: (thinkingProfile.requestParams.thinkingConfig as {thinkingBudget?:number; thinkingLevel?:string} | undefined)
             ?? (thinkingProfile.enabled ? { thinkingBudget: -1 } : undefined),
@@ -2857,11 +2870,11 @@ export async function generateResponseWithTools(
       effectiveModel,
       openaiMessages,
       {
-        preserveToolEndpoint: textOnly,
+        preserveToolEndpoint: textOnly || specialistClosing,
         temperature: effectiveTemperature,
         maxTokens: effectiveMaxTokens,
         tools: tools as any,
-        toolChoice: effectiveToolChoice as any,
+        toolChoice: specialistClosing ? undefined : effectiveToolChoice as any,
         systemPrompt,
         reasoningEffort: thinkingProfile.requestParams.reasoning_effort as string | undefined,
         onFailedUsage: recordFailedUsage,
@@ -3927,6 +3940,13 @@ export async function generateResponseWithTools(
       if (useAnthropicDirect) anthropicMessages.push({ role:'user',content });
     }
 
+    // Reuse the existing final-answer path, including provider-native tool history.
+    // One model request may have executed multiple tools, so count requests here.
+    if (specialistMeter && callsRemaining(specialistMeter) === 1) {
+      webEvidence?.compact(false);
+      specialistClosing = true;
+      break;
+    }
     if (totalToolCalls >= maxTotalToolCalls) break;
 
     if (expanding && deferredTools) {
@@ -3955,15 +3975,17 @@ export async function generateResponseWithTools(
   }
 
   if(finishFiles && terminalToolResults.length) terminalToolSucceeded=true;
-  const toolLimitReached = totalToolCalls >= maxTotalToolCalls || (deckTurn && iterations >= maxTotalToolCalls);
+  const toolLimitReached = (specialistClosing && !!responseMessage.tool_calls?.length) ||
+    totalToolCalls >= maxTotalToolCalls || (deckTurn && iterations >= maxTotalToolCalls);
   if (!terminalToolSucceeded && toolLimitReached && responseMessage.tool_calls && useAnthropicDirect && deckTurn) {
     // Let the delivery handler report the failure. A final tools-free request
     // would change the tool list bound to the signed Claude response.
     responseMessage = { content: null, thinkingContent: null, tool_calls: undefined, totalTokens: 0 };
   } else if (!terminalToolSucceeded && toolLimitReached && responseMessage.tool_calls) {
-    logger.warn('[Tools] Max tool call iterations reached');
+    if (specialistMeter) specialistClosing = true;
+    else logger.warn('[Tools] Max tool call iterations reached');
 
-    const maxToolsMsg = 'You have reached the maximum number of tool calls. Based on all the information gathered so far, please provide a complete and helpful response to the original question.';
+    const maxToolsMsg = specialistMeter ? specialistFinalPrompt : 'You have reached the maximum number of tool calls. Based on all the information gathered so far, please provide a complete and helpful response to the original question.';
     // Assemble the final instruction BEFORE enforcing the actual request.
     if (useAnthropicDirect) {
       anthropicMessages.push({ role: 'user', content: maxToolsMsg });
@@ -3997,7 +4019,10 @@ export async function generateResponseWithTools(
           system: systemPrompt, stableSystem: accounting.stableSystem,
           max_tokens: effectiveMaxTokens,
           temperature: effectiveTemperature,
-          // No tools — force text-only response
+          // Retain signed Claude tool history but prohibit new calls.
+          ...(specialistMeter && tools?.length ? {
+            tools: convertToolsToAnthropic(tools), tool_choice: convertToolChoiceToAnthropic('none'),
+          } : {}),
           thinking: thinkingProfile.requestParams.thinking as Anthropic.ThinkingConfigParam | undefined,
           output_config: thinkingProfile.requestParams.output_config as Anthropic.OutputConfig | undefined,
         },
@@ -4021,7 +4046,7 @@ export async function generateResponseWithTools(
         );
         responseMessage = {
           content: mistralResult.content,
-          tool_calls: undefined,
+          tool_calls: specialistMeter ? mistralResult.tool_calls as any : undefined,
           thinkingContent: mistralResult.thinkingContent,
           usage: mistralResult.usage, totalTokens: mistralResult.totalTokens,
         };
@@ -4042,7 +4067,7 @@ export async function generateResponseWithTools(
         );
         responseMessage = {
           content: geminiResult.content,
-          tool_calls: undefined,
+          tool_calls: specialistMeter ? geminiResult.tool_calls as any : undefined,
           thinkingContent: geminiResult.thinkingContent,
           finishReason: geminiResult.finishReason, usage: geminiResult.usage, totalTokens: geminiResult.totalTokens,
         };

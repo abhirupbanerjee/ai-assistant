@@ -1,6 +1,6 @@
 import { nextMember, teamInstructions } from './iterations';
-import { MAX_REVISIONS } from './catalogue';
-import { charged, DEFAULT_OUTPUT, diagnose, failures, type SpecialistMeter } from './output';
+import { DEFAULT_INITIAL_CALLS, DEFAULT_REVISION_CALLS, MAX_REVISIONS, memberCallLimit } from './catalogue';
+import { callsRemaining, charged, DEFAULT_OUTPUT, diagnose, failures, type SpecialistMeter } from './output';
 import { stepContext } from './handoff';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
@@ -38,6 +38,7 @@ export async function executeSelection(
   const maxRevisions = Math.min(MAX_REVISIONS, option.maxRevisions ?? 0);
   const memberSpent = members.map(() => 0);
   const memberCalls = members.map(() => 0);
+  const visits = members.map(() => 0);
   let spent = 0;
   let revision = 0;
   let feedback = '';
@@ -102,8 +103,13 @@ export async function executeSelection(
       const fallback = model === 'auto' && a.primary && a.primary !== 'auto' ? 'unavailable' : null;
       if (model === 'auto') model = await pickAuto();
       if (!allowed(await validate()).includes(model)) throw deny();
-      await sql`INSERT INTO agent_run_steps(run_id,step,agent_id,version,model,primary_model,fallback_reason,status,member_position,revision)
-   VALUES(${runId},${step},${a.id},${a.version},${model},${a.primary ?? null},${fallback},'running',${position},${revision})`.execute(
+      const callLimit = memberCallLimit(
+        option.initialCalls ?? DEFAULT_INITIAL_CALLS,
+        option.revisionCalls ?? DEFAULT_REVISION_CALLS,
+        visits[index],
+      );
+      await sql`INSERT INTO agent_run_steps(run_id,step,agent_id,version,model,primary_model,fallback_reason,status,member_position,revision,call_limit,prior_calls)
+   VALUES(${runId},${step},${a.id},${a.version},${model},${a.primary ?? null},${fallback},'running',${position},${revision},${callLimit},${memberCalls[index]})`.execute(
         db,
       );
       event('step_started', a.name, position);
@@ -114,6 +120,7 @@ export async function executeSelection(
         limit: a.max_tokens - memberSpent[index],
         runRemaining: option.maxTokens - spent,
         previousCalls: memberCalls[index],
+        callLimit,
         used: 0,
         calls: 0,
         user: scope.user,
@@ -137,7 +144,7 @@ export async function executeSelection(
       };
       if (spent >= option.maxTokens) stop('run_budget');
       if (meter.limit <= 0) stop('step_budget');
-      if (memberCalls[index] >= 6) stop('call_limit');
+      if (!callsRemaining(meter)) stop('call_limit');
       const prior = feedback ? cards : cards.slice(0, index);
       meter.compactContext = (chars) => stepContext(prior, evidence, chars, feedback);
       const context = stepContext(prior, evidence, undefined, feedback);
@@ -174,6 +181,7 @@ export async function executeSelection(
         a.auto_fallback &&
         model === a.primary &&
         meter.calls <= 1 &&
+        callsRemaining(meter) > 0 &&
         charged(meter) === 0
       ) {
         model = await pickAuto();
@@ -238,13 +246,14 @@ export async function executeSelection(
       const state = 'stop' in move ? 'failed' : revising ? 'revision_requested' : 'completed';
       await sql`UPDATE agent_run_steps SET requested_action=${r.suggestedNext.action},
         status=${state}, failure_code=${'stop' in move ? move.stop : null}, finished_at=now(),
-        budget_used=${charged(meter)},requested_output=${meter.requested},effective_output=${meter.effective ?? null},
+        model_calls=${meter.calls},budget_used=${charged(meter)},requested_output=${meter.requested},effective_output=${meter.effective ?? null},
         finish_reason=${meter.finish ?? null},tokens=${meter.used || null}
         WHERE run_id=${runId} AND step=${step}`.execute(db);
       if ('stop' in move) return stop(move.stop);
       spent += charged(meter);
       memberSpent[index] += charged(meter);
       memberCalls[index] += meter.calls;
+      visits[index]++;
       cards[index] = card;
       // The target sees the review and its earlier draft. Later agents only see updated predecessors.
       feedback = revising ? reason.trim() || 'Recheck the preceding findings.' : '';
@@ -261,7 +270,7 @@ export async function executeSelection(
     const status = launched ? 'failed' : 'blocked';
     await sql`UPDATE agent_run_steps SET status=${status},finished_at=now(),
       requested_output=${active?.requested ?? null},effective_output=${active?.effective ?? null},
-      budget_used=${active ? charged(active) : null},tokens=${active?.used || null},failure_code=${active ? (active.error ?? diagnose(active, error)) : 'access_changed'},
+      model_calls=${active?.calls ?? null},budget_used=${active ? charged(active) : null},tokens=${active?.used || null},failure_code=${active ? (active.error ?? diagnose(active, error)) : 'access_changed'},
       finish_reason=${active?.finish ?? null} WHERE run_id=${runId} AND status='running'`.execute(db);
     await finish(status);
     event(status);

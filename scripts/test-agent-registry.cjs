@@ -48,6 +48,7 @@ const {
   migrateSpecialistOutput,
   migrateTeamLimits,
   migrateTeamBudget,
+  migrateTeamCalls,
 } = require('../src/lib/agent-registry/migrate.ts');
 const { directory, inventory } = require('../src/lib/agent-registry/directory.ts');
 const {
@@ -191,6 +192,146 @@ async function largeBudgetCases(scope) {
   );
 }
 
+async function callLimitCases(scope) {
+  const { reserveOutput, settleOutput, callsRemaining } = require('../src/lib/agent-registry/output.ts');
+  const members = ['tpl-business-analyst', 'tpl-researcher', 'tpl-critic'];
+  const settings = {
+    kind: 'team',
+    id: 'suriname',
+    name: 'Consulting calls',
+    published: true,
+    surfaces: ['chat'],
+    keywords: '',
+    members,
+  };
+  const read = async () => (await directory(db, scope)).options.find((o) => o.id === settings.id);
+  await configure(db, 1, { ...settings, version: 0 });
+  const first = await read();
+  const events = [];
+  let visits;
+  const run = async (team) => {
+    visits = [0, 0, 0];
+    events.length = 0;
+    return executeSelection(
+      db,
+      {
+        scope,
+        selection: asSelection(team),
+        task: 'Review Suriname proposal',
+        requestId: randomUUID(),
+        evidence: async () => 'Service details',
+        event: (e) => events.push(e),
+      },
+      async (input) => {
+        const meter = getRequestContext().specialist;
+        const index = members.indexOf(input.agentId);
+        const visit = visits[index]++;
+        // Reproduce the previous failure. Research uses its entire first allowance before review.
+        const count = index === 1 ? callsRemaining(meter) : 1;
+        for (let i = 0; i < count; i++) {
+          reserveOutput(meter, 1000, 100);
+          meter.used += 200;
+          settleOutput(meter);
+        }
+        const suggestedNext =
+          index === 2 && visit < 2
+            ? { action: 'loop_back', target_subtask: members[1], reason: 'Verify evidence' }
+            : { action: 'complete', reason: 'Ready' };
+        return {
+          modelUsed: input.modelOverride,
+          response: {
+            roleFamily: 'researcher',
+            confidence: 1,
+            artifact: { type: 'text', content: 'Findings visit ' + visit },
+            suggestedNext,
+          },
+        };
+      },
+      async () => 'primary',
+    );
+  };
+  const result = await run(first);
+  assert.deepEqual(visits, [1, 3, 3]);
+  const research = async (runId) => (await history(db, 1, runId)).filter((r) => r.agent_id === members[1]);
+  const record = async (id) => (await research(id)).map((r) => [r.prior_calls, r.model_calls, r.call_limit]);
+  assert.deepEqual(await record(result.runId), [
+    [0, 6, 6],
+    [6, 3, 9],
+    [9, 3, 12],
+  ]);
+  assert.equal(result.cards[1].artifact.content, 'Findings visit 2');
+  await configure(db, 1, { ...settings, version: 1, initialCalls: 4, revisionCalls: 2 });
+  await assert.rejects(run(first), /changed/);
+  await configure(db, 1, { ...settings, version: 2 }); // older editor omits the new fields
+  const custom = await run(await read());
+  assert.deepEqual(await record(custom.runId), [
+    [0, 4, 4],
+    [4, 2, 6],
+    [6, 2, 8],
+  ]);
+  await configure(db, 1, { ...settings, version: 3, initialCalls: 1, revisionCalls: 0 });
+  await assert.rejects(run(await read()), /model call limit/);
+  assert.deepEqual(visits, [1, 1, 1]);
+  const stopped = (await research(events[0].runId)).at(-1);
+  assert.equal(stopped.failure_code, 'call_limit');
+  assert.equal(stopped.model_calls, 0);
+  assert.equal(stopped.prior_calls, 1);
+  assert.deepEqual(await record(result.runId), [
+    [0, 6, 6],
+    [6, 3, 9],
+    [9, 3, 12],
+  ]);
+  const modelsTried = [];
+  const tryFallback = async () =>
+    executeSelection(
+      db,
+      {
+        scope,
+        selection: asSelection(await read()),
+        task: 'Test fallback',
+        requestId: randomUUID(),
+        evidence: async () => '',
+      },
+      async (input) => {
+        const meter = getRequestContext().specialist;
+        reserveOutput(meter, 1000, 100);
+        modelsTried.push(input.modelOverride);
+        if (input.modelOverride === 'primary')
+          return {
+            modelUsed: 'primary',
+            error: 'timeout',
+            retryReason: 'timeout',
+            response: {
+              artifact: { type: 'error', content: '' },
+              suggestedNext: { action: 'escalate', reason: 'timeout' },
+            },
+          };
+        meter.used += 200;
+        settleOutput(meter);
+        return {
+          modelUsed: input.modelOverride,
+          response: {
+            roleFamily: 'researcher',
+            confidence: 1,
+            artifact: { type: 'text', content: 'Fallback findings' },
+            suggestedNext: { action: 'complete', reason: 'Ready' },
+          },
+        };
+      },
+      async () => 'backup',
+    );
+  await assert.rejects(tryFallback());
+  assert.deepEqual(modelsTried, ['primary']);
+  await configure(db, 1, { ...settings, version: 4, initialCalls: 2, revisionCalls: 0 });
+  modelsTried.length = 0;
+  const fallback = await tryFallback();
+  assert.deepEqual(modelsTried, ['primary', 'backup', 'primary', 'backup', 'primary', 'backup']);
+  assert((await history(db, 1, fallback.runId)).every((r) => r.call_limit === 2 && r.model_calls === 2));
+  console.log(
+    'Research revisits, 6/9/12 limits, saved overrides, disabled top-ups and immutable receipts passed',
+  );
+}
+
 async function iterationCases(scope) {
   const { finding } = require('../src/lib/agent-registry/admin.ts');
   const { reserveOutput, settleOutput } = require('../src/lib/agent-registry/output.ts');
@@ -206,6 +347,15 @@ async function iterationCases(scope) {
     keywords: '',
   };
   const read = async () => (await directory(db, scope)).options.find((o) => o.id === settings.id);
+  for (const initialCalls of [0, 13, 2.5, '6', null]) {
+    await assert.rejects(configure(db, 1, { ...settings, initialCalls }), /initial calls/);
+  }
+  for (const revisionCalls of [-1, 7, 2.5, '3', null]) {
+    await assert.rejects(configure(db, 1, { ...settings, revisionCalls }), /additional calls/);
+  }
+  for (const bad of ['initial_calls=0', 'initial_calls=13', 'revision_calls=-1', 'revision_calls=7']) {
+    await assert.rejects(query('UPDATE agent_team_versions SET ' + bad), { code: '23514' });
+  }
   for (const maxRevisions of [-1, 1.2, 3, '1', null])
     await assert.rejects(configure(db, 1, { ...settings, maxRevisions }), /revisions/);
   for (const runTokens of [999, 1000.1, 2000001, '1000', null])
@@ -213,6 +363,8 @@ async function iterationCases(scope) {
   await configure(db, 1, settings);
   const initial = await read();
   assert.equal(initial.maxRevisions, 2);
+  assert.equal(initial.initialCalls, 6);
+  assert.equal(initial.revisionCalls, 3);
   assert.equal((await inventory(db)).teams.find((t) => t.id === settings.id).max_run_tokens, 500000);
   assert.equal(initial.maxTokens, 192000); // three agents at 64K each
   const messageId = randomUUID();
@@ -298,6 +450,16 @@ async function iterationCases(scope) {
     ],
   );
   assert(rows.every((r) => r.run_used === 2500 && r.has_finding));
+  assert.deepEqual(
+    rows.map((r) => [r.prior_calls, r.model_calls, r.call_limit]),
+    [
+      [0, 1, 6],
+      [0, 1, 6],
+      [0, 1, 6],
+      [1, 1, 9],
+      [1, 1, 9],
+    ],
+  );
   assert.equal(rows[2].requested_action, 'loop_back');
   assert.equal(rows[2].step_status, 'revision_requested');
   loops = 99;
@@ -337,6 +499,11 @@ async function iterationCases(scope) {
   await configure(db, 1, { ...settings, version: 4, runTokens: 2000 });
   await run();
   assert.deepEqual(calls, [1, 1, 2, 3]);
+  // The team is on revision one, but research and review are making their first visits.
+  assert.deepEqual(
+    (await history(db, 1, events[0].runId)).map((r) => r.call_limit),
+    [6, 9, 6, 6],
+  );
   assert.equal(delivered[0].artifact.content, 'draft 1 pass 1');
   await query("UPDATE agent SET enabled=false WHERE id='tpl-critic'");
   await assert.rejects(finding(db, 1, 'a', stopped, 7));
@@ -707,6 +874,9 @@ async function run() {
   await migrateTeamLimits(db);
   await migrateTeamLimits(db);
   await migrationCases();
+  await migrateTeamCalls(db);
+  await migrateTeamCalls(db);
+  assert((await inventory(db)).teams.every((t) => t.initial_calls === 6 && t.revision_calls === 3));
   const all = await inventory(db);
   assert.equal(all.agents.length, 18);
   assert.equal(all.teams.length, 9);
@@ -840,6 +1010,7 @@ async function run() {
   await champCases();
   await proposalCases(scope);
   await iterationCases(scope);
+  await callLimitCases(scope);
   await largeBudgetCases(scope);
   for (const [surface, id] of [
     ['dev', 'software'],

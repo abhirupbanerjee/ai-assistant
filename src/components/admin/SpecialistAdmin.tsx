@@ -13,6 +13,13 @@ import {
 } from '@/lib/agent-registry/output';
 import {
   DEFAULT_TEAM_TOKENS,
+  DEFAULT_INITIAL_CALLS,
+  DEFAULT_REVISION_CALLS,
+  MAX_INITIAL_CALLS,
+  MAX_REVISION_CALLS,
+  validInitialCalls,
+  validRevisionCalls,
+  memberCallLimit,
   effectiveTeamBudget,
   validTeamBudget,
   TEAM_TOKEN_RANGE,
@@ -46,6 +53,8 @@ type Draft = {
   members?: string[];
   maxRevisions?: number;
   runTokens?: number;
+  initialCalls?: number;
+  revisionCalls?: number;
   description?: string;
   maxTokens?: number;
   outputTokens?: number | null;
@@ -388,6 +397,8 @@ export default function SpecialistAdmin() {
                     members: ['', ''],
                     maxRevisions: MAX_REVISIONS,
                     runTokens: DEFAULT_TEAM_TOKENS,
+                    initialCalls: DEFAULT_INITIAL_CALLS,
+                    revisionCalls: DEFAULT_REVISION_CALLS,
                     surfaces: ['chat'],
                     published: false,
                     keywords: '',
@@ -525,6 +536,69 @@ export default function SpecialistAdmin() {
                         after saving.
                       </p>
                     )}
+                    <fieldset className="space-y-2 rounded-lg border bg-white p-3">
+                      <legend className="px-1 font-medium">Model calls per specialist</legend>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label>
+                          Initial calls
+                          <input
+                            type="number"
+                            min={1}
+                            max={MAX_INITIAL_CALLS}
+                            step={1}
+                            className={field}
+                            value={draft.initialCalls ?? ''}
+                            onChange={(e) =>
+                              change({
+                                initialCalls: e.target.value === '' ? undefined : e.target.valueAsNumber,
+                              })
+                            }
+                          />
+                        </label>
+                        <label>
+                          Additional calls per revision
+                          <input
+                            type="number"
+                            min={0}
+                            max={MAX_REVISION_CALLS}
+                            step={1}
+                            className={field}
+                            value={draft.revisionCalls ?? ''}
+                            onChange={(e) =>
+                              change({
+                                revisionCalls: e.target.value === '' ? undefined : e.target.valueAsNumber,
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                      {validInitialCalls(draft.initialCalls) && validRevisionCalls(draft.revisionCalls) ? (
+                        <p aria-live="polite" className="font-medium text-teal-800">
+                          {Array.from(
+                            { length: (draft.maxRevisions ?? MAX_REVISIONS) + 1 },
+                            (_, i) =>
+                              (i === 0 ? 'Initial' : 'Revision ' + i) +
+                              ' · ' +
+                              memberCallLimit(draft.initialCalls!, draft.revisionCalls!, i),
+                          ).join('  →  ')}
+                        </p>
+                      ) : (
+                        <p role="alert" className="text-red-700">
+                          Enter whole numbers from 1 to {MAX_INITIAL_CALLS} initially and 0 to{' '}
+                          {MAX_REVISION_CALLS} per revision.
+                        </p>
+                      )}
+                      <p className="text-xs text-slate-600">
+                        Choose 1–{MAX_INITIAL_CALLS} initial calls and 0–{MAX_REVISION_CALLS} per revision.
+                        Only a specialist repeating a step gains extra calls. Unused calls carry forward. The
+                        last available call is reserved for an answer. Token budgets still apply.
+                      </p>
+                      {draft.initialCalls === 1 && (
+                        <p className="text-xs text-amber-800">
+                          One initial call leaves no room for tool use.
+                        </p>
+                      )}
+                    </fieldset>
                     {draft.members.map((m, i) => (
                       <div key={i} className="flex items-center gap-2">
                         {i + 1}
@@ -696,7 +770,12 @@ export default function SpecialistAdmin() {
                   )}
                 <button
                   className="mr-2 rounded-lg bg-teal-800 px-4 py-2 text-white"
-                  disabled={draft.kind === 'team' && !validTeamBudget(draft.runTokens)}
+                  disabled={
+                    draft.kind === 'team' &&
+                    (!validTeamBudget(draft.runTokens) ||
+                      !validInitialCalls(draft.initialCalls) ||
+                      !validRevisionCalls(draft.revisionCalls))
+                  }
                   onClick={() => void save()}
                 >
                   Save version
@@ -713,7 +792,9 @@ export default function SpecialistAdmin() {
                     <b>{t.name}</b> · v{t.version} · {t.published ? 'Published' : 'Draft'}{' '}
                     {t.pilot && '· Admin pilot'} · {t.surfaces.join(', ')}
                     <p className="text-xs text-slate-600">
-                      Revision limit {t.max_revisions ?? MAX_REVISIONS}
+                      Revision limit {t.max_revisions ?? MAX_REVISIONS} · Calls per specialist{' '}
+                      {t.initial_calls ?? DEFAULT_INITIAL_CALLS} initially, +
+                      {t.revision_calls ?? DEFAULT_REVISION_CALLS} per revision
                     </p>
                     <TeamBudgetPreview
                       compact
@@ -732,6 +813,8 @@ export default function SpecialistAdmin() {
                         kind: 'team',
                         maxRevisions: t.max_revisions ?? MAX_REVISIONS,
                         runTokens: t.max_run_tokens ?? DEFAULT_TEAM_TOKENS,
+                        initialCalls: t.initial_calls ?? DEFAULT_INITIAL_CALLS,
+                        revisionCalls: t.revision_calls ?? DEFAULT_REVISION_CALLS,
                         keywords: data.rules['team:' + t.id] ?? '',
                       });
                     }}

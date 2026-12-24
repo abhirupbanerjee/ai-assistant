@@ -9,6 +9,18 @@ export async function migrateCapabilities(db: Kysely<DB>) {
     created_at timestamptz NOT NULL DEFAULT now())`.execute(db);
 }
 
+export async function migrateTeamCalls(db: Kysely<DB>) {
+  await sql`
+    ALTER TABLE agent_team_versions
+      ADD COLUMN IF NOT EXISTS initial_calls integer NOT NULL DEFAULT 6 CHECK(initial_calls BETWEEN 1 AND 12),
+      ADD COLUMN IF NOT EXISTS revision_calls integer NOT NULL DEFAULT 3 CHECK(revision_calls BETWEEN 0 AND 6);
+    ALTER TABLE agent_run_steps
+      ADD COLUMN IF NOT EXISTS call_limit integer,
+      ADD COLUMN IF NOT EXISTS prior_calls integer,
+      ADD COLUMN IF NOT EXISTS model_calls integer;
+  `.execute(db);
+}
+
 // Fresh installs seed teams with the new default in CREATE TABLE below.
 // Upgrade the v3 column in place without rewriting any saved budget or version.
 export async function migrateTeamBudget(db: Kysely<DB>) {

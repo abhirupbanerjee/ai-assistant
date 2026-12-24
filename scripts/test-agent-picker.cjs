@@ -98,6 +98,8 @@ async function smoke() {
             {
               id: 'proposal',
               name: 'Proposal Development',
+              initial_calls: writes.findLast((w) => w.kind === 'team')?.initialCalls ?? 6,
+              revision_calls: writes.findLast((w) => w.kind === 'team')?.revisionCalls ?? 3,
               max_revisions: writes.findLast((w) => w.kind === 'team')?.maxRevisions ?? 2,
               max_run_tokens: writes.findLast((w) => w.kind === 'team')?.runTokens ?? 128000,
               version: 1,
@@ -118,6 +120,9 @@ async function smoke() {
               status: 'failed',
               revision: 2,
               revision_limit: 2,
+              prior_calls: 8,
+              model_calls: 3,
+              call_limit: 12,
               token_limit: 48000,
               run_used: 3000,
               failure_code: 'revision_limit',
@@ -156,6 +161,7 @@ async function smoke() {
       await page.getByRole('button', { name: 'Agents & teams', exact: true }).click();
       await page.getByText('Run history').click();
       await page.getByText('Revision 2 / 2').waitFor();
+      await page.getByText('Calls 11 / 12 · 1 left (3 this step)').waitFor();
       await page.getByText('The team reached its revision limit.').waitFor();
       await page.getByText('Review findings').click();
       await page.getByText('Verify evidence').waitFor();
@@ -190,6 +196,11 @@ async function smoke() {
     const firstStep = page.getByRole('combobox', { name: 'Step 1' });
     await firstStep.waitFor();
     const budget = page.getByLabel('Token budget per team run');
+    const initial = page.getByLabel('Initial calls', { exact: true });
+    const extra = page.getByLabel('Additional calls per revision', { exact: true });
+    assert.equal(await initial.inputValue(), '6');
+    assert.equal(await extra.inputValue(), '3');
+    await page.getByText('Initial · 6 → Revision 1 · 9 → Revision 2 · 12').waitFor();
     assert.equal(await budget.inputValue(), '500000');
     assert.equal(await budget.getAttribute('max'), '2000000');
     assert.equal(await budget.getAttribute('min'), '1000');
@@ -272,7 +283,20 @@ async function smoke() {
       '2',
     ]);
     assert.equal(await budget.inputValue(), '128000');
+    for (const invalid of ['', '0', '1.5', '13']) {
+      await initial.fill(invalid);
+      assert(await page.getByText('Save version').isDisabled());
+    }
+    await initial.fill('8');
+    for (const invalid of ['', '-1', '0.5', '7']) {
+      await extra.fill(invalid);
+      assert(await page.getByText('Save version').isDisabled());
+    }
+    await extra.fill('0');
+    assert(await page.getByText('Save version').isEnabled());
+    await extra.fill('4');
     await revisions.selectOption('1');
+    await page.getByText('Initial · 8 → Revision 1 · 12', { exact: true }).waitFor();
     for (const invalid of ['', '999', '1000.5', '2000001']) {
       await budget.fill(invalid);
       assert(await page.getByText('Save version').isDisabled());
@@ -284,6 +308,8 @@ async function smoke() {
     await page.getByText('Save version').click();
     await page.getByText(/Saved. Existing/).waitFor();
     assert.equal(writes[4].maxRevisions, 1);
+    assert.equal(writes[4].initialCalls, 8);
+    assert.equal(writes[4].revisionCalls, 4);
     assert.equal(writes[4].runTokens, 48000);
     await page.getByText('Edit', { exact: true }).click();
     assert.equal(await revisions.inputValue(), '1');
@@ -298,6 +324,9 @@ async function smoke() {
     await page.getByText(/Configured 2,000,000 · Effective 256,000/).waitFor();
     await page.getByText('Edit', { exact: true }).click();
     assert.equal(await budget.inputValue(), '2000000');
+    assert.equal(await initial.inputValue(), '8');
+    assert.equal(await extra.inputValue(), '4');
+    console.log('Call-limit preview, validation, save, reload and receipt display passed');
     assert.equal(await revisions.inputValue(), '1');
     console.log('500K default, live member limits, presets, manual validation and 2M save/reload passed');
     assert.deepEqual(errors, []);

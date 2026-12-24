@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULT_TEAM_TOKENS, effectiveTeamBudget, validTeamBudget } from './catalogue';
+import { DEFAULT_TEAM_TOKENS, effectiveTeamBudget, validTeamBudget, memberCallLimit } from './catalogue';
 import { nextMember } from './iterations';
 import { charged, reserveOutput, settleOutput, type SpecialistMeter } from './output';
+
+test('additional calls are bounded by actual repeats and the revision maximum', () => {
+  assert.deepEqual(
+    [0, 1, 2, 3].map((n) => memberCallLimit(6, 3, n)),
+    [6, 9, 12, 12],
+  );
+  assert.equal(memberCallLimit(12, 6, 2), 24);
+  assert.equal(memberCallLimit(4, 0, 2), 4);
+  assert.equal(memberCallLimit(50, 50, 5), 24);
+});
 
 const members = [
   { id: 'planner', name: 'Business Analyst', role_family: 'planner' },
@@ -80,7 +90,7 @@ test('missing receipts consume the unreported reservation without inflating know
   assert.equal(charged(m), 650);
   assert.throws(() => reserveOutput(m, 4096, 350), { code: 'run_budget' });
 });
-test('unexpected provider overruns stop execution and revisions cannot reset the six-call allowance', () => {
+test('unexpected provider overruns stop execution and revisions cannot reset previously spent calls', () => {
   const m = meter();
   reserveOutput(m, 600, 200);
   m.used = 1100;

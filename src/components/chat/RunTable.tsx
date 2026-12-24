@@ -16,6 +16,9 @@ export type Receipt = {
   member_position?: number;
   revision?: number;
   revision_limit?: number;
+  call_limit?: number;
+  model_calls?: number;
+  prior_calls?: number;
   requested_action?: string;
   token_limit?: number;
   run_used?: number;
@@ -108,6 +111,13 @@ export function RunTable({ rows, thread }: { rows: Receipt[]; thread?: string })
                 {r.revision_limit != null && (
                   <p>
                     Revision {r.revision} / {r.revision_limit}
+                  </p>
+                )}
+                {r.call_limit != null && r.model_calls != null && (
+                  <p>
+                    Calls {r.model_calls + (r.prior_calls ?? 0)} / {r.call_limit} ·{' '}
+                    {Math.max(0, r.call_limit - (r.prior_calls ?? 0) - r.model_calls)} left
+                    {r.prior_calls ? ` (${r.model_calls} this step)` : ''}
                   </p>
                 )}
                 {r.requested_action && <p>{r.requested_action.replaceAll('_', ' ')}</p>}

@@ -1,4 +1,23 @@
 export const MAX_REVISIONS = 2;
+export const DEFAULT_INITIAL_CALLS = 6;
+export const DEFAULT_REVISION_CALLS = 3;
+export const MAX_INITIAL_CALLS = 12;
+export const MAX_REVISION_CALLS = 6;
+
+export function validInitialCalls(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= MAX_INITIAL_CALLS;
+}
+
+export function validRevisionCalls(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_REVISION_CALLS;
+}
+
+// Only revisiting this member unlocks more calls. A team revision elsewhere grants nothing.
+export function memberCallLimit(initial: number, additional: number, repeats: number) {
+  return Math.min(initial, MAX_INITIAL_CALLS) +
+    Math.min(additional, MAX_REVISION_CALLS) * Math.min(repeats, MAX_REVISIONS);
+}
+
 export const MIN_TEAM_TOKENS = 1_000;
 export const DEFAULT_TEAM_TOKENS = 500_000;
 export const MAX_TEAM_TOKENS = 2_000_000;
@@ -28,6 +47,8 @@ export type Option = Selection & {
   members: string[];
   maxTokens: number;
   maxRevisions?: number;
+  initialCalls?: number;
+  revisionCalls?: number;
   models: string[];
 };
 export type Card = import('@/types/stream').AgentResponseInfo;

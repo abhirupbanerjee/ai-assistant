@@ -48,6 +48,8 @@ export type Team = {
   published: boolean;
   max_revisions: number;
   max_run_tokens: number;
+  initial_calls: number;
+  revision_calls: number;
 };
 export async function inventory(db: Store) {
   const [agents, teams, routing] = await Promise.all([
@@ -58,7 +60,7 @@ export async function inventory(db: Store) {
  FROM agent a LEFT JOIN agent_workspace_assignments w ON a.id=w.agent_id ORDER BY a.role_family,a.name`.execute(
       db,
     ),
-    sql<Team>`SELECT t.*,v.surfaces,v.members,v.max_revisions,v.max_run_tokens FROM agent_teams t JOIN agent_team_versions v ON v.team_id=t.id AND v.version=t.version ORDER BY t.name`.execute(
+    sql<Team>`SELECT t.*,v.surfaces,v.members,v.max_revisions,v.max_run_tokens,v.initial_calls,v.revision_calls FROM agent_teams t JOIN agent_team_versions v ON v.team_id=t.id AND v.version=t.version ORDER BY t.name`.execute(
       db,
     ),
     sql<{ key: string; keywords: string }>`SELECT * FROM agent_routing_rules`.execute(db),
@@ -201,6 +203,8 @@ export async function directory(db: Store, scope: Scope) {
         members: t.members,
         maxTokens: effectiveTeamBudget(t.max_run_tokens, steps),
         maxRevisions: Math.min(MAX_REVISIONS, t.max_revisions),
+        initialCalls: t.initial_calls,
+        revisionCalls: t.revision_calls,
         models: steps.map((a) =>
           a.candidates.some((m) => m.id === a.model && tierAllowed(m.capabilityTier, a.role_family))
             ? a.model

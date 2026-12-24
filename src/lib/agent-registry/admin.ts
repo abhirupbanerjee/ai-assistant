@@ -5,6 +5,12 @@ import { capabilityPairs, classify } from './capabilities';
 import { directory, inventory, displayName, deny, enabled, type Store } from './directory';
 import {
   DEFAULT_TEAM_TOKENS,
+  DEFAULT_INITIAL_CALLS,
+  DEFAULT_REVISION_CALLS,
+  MAX_INITIAL_CALLS,
+  MAX_REVISION_CALLS,
+  validInitialCalls,
+  validRevisionCalls,
   MAX_REVISIONS,
   TEAM_TOKEN_RANGE,
   validTeamBudget,
@@ -77,6 +83,17 @@ export async function configure(db: Store, user: number, data: Input) {
       const name = label(data.name);
       const existing = teams.find((t) => t.id === id);
       const members = data.members;
+      const initialCalls =
+        data.initialCalls === undefined
+          ? (existing?.initial_calls ?? DEFAULT_INITIAL_CALLS)
+          : data.initialCalls;
+      const revisionCalls =
+        data.revisionCalls === undefined
+          ? (existing?.revision_calls ?? DEFAULT_REVISION_CALLS)
+          : data.revisionCalls;
+      if (!validInitialCalls(initialCalls)) throw deny(`Choose 1 to ${MAX_INITIAL_CALLS} initial calls.`);
+      if (!validRevisionCalls(revisionCalls))
+        throw deny(`Choose 0 to ${MAX_REVISION_CALLS} additional calls per revision.`);
       const revisions =
         data.maxRevisions === undefined ? (existing?.max_revisions ?? MAX_REVISIONS) : data.maxRevisions;
       const tokens =
@@ -112,8 +129,8 @@ export async function configure(db: Store, user: number, data: Input) {
     ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,version=EXCLUDED.version,published=EXCLUDED.published`.execute(
         tx,
       );
-      await sql`INSERT INTO agent_team_versions(team_id,version,name,members,surfaces,author,max_revisions,max_run_tokens)
-    VALUES(${id},${version},${name},${members}::text[],${workspaces}::text[],${user},${revisions},${tokens})`.execute(
+      await sql`INSERT INTO agent_team_versions(team_id,version,name,members,surfaces,author,max_revisions,max_run_tokens,initial_calls,revision_calls)
+    VALUES(${id},${version},${name},${members}::text[],${workspaces}::text[],${user},${revisions},${tokens},${initialCalls},${revisionCalls})`.execute(
         tx,
       );
     } else throw deny();
@@ -224,7 +241,7 @@ export async function history(db: Store, user: number, runId?: string, thread?: 
  GROUP BY 1,2)
  SELECT e.scenario,e.verdict,e.direct_ms,e.direct_tokens,r.id,r.name,r.status,r.surface,r.created_at,r.selection,r.message_id,s.step,s.agent_id,s.version,s.primary_model,s.fallback_reason,s.model,s.status step_status,
  ${thread ? sql`EXISTS(SELECT 1 FROM agent_chat_findings f WHERE f.run_id=r.id AND f.step=s.step)` : sql`false`} has_finding,
- r.token_limit,r.revision_limit,s.member_position,s.revision,s.requested_action,s.budget_used,
+ r.token_limit,r.revision_limit,s.member_position,s.revision,s.requested_action,s.budget_used,s.call_limit,s.prior_calls,s.model_calls,
  sum(s.budget_used) OVER(PARTITION BY r.id)::int AS run_used,
  s.requested_output,s.effective_output,s.failure_code,s.finish_reason,
  round(extract(epoch FROM s.finished_at-s.started_at)*1000)::int ms,coalesce(u.tokens,s.tokens) tokens,u.cost,u.estimated,u.cached,u.written
