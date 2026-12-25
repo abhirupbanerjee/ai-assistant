@@ -31,12 +31,60 @@ export function presentationSources(history: Message[]) {
   }
   function collect(raw: string) {
     try {
-      const hits = JSON.parse(raw)?.results;
+      const result = JSON.parse(raw);
+      if (result?.error || result?.success === false) return;
+      const hits = Array.isArray(result) ? result : result?.results;
       if (Array.isArray(hits)) for (const hit of hits)
         if (hit && !hit.error && hit.success !== false) add(hit.url, hit.content || hit.raw_content || hit.passage);
     } catch { /* Failed tools have no evidence. */ }
   }
   return { sources, collect };
+}
+
+// A country label can tell the writer which evidence to cite, but cannot add
+// an unobserved URL to the evidence set. Keep these bindings in this turn only.
+export function specialistSources() {
+  const observed = presentationSources([]);
+  const references = new Map<string, Set<string>>();
+  function record(rows: Array<{title: string; url?: string}>) {
+    for (const row of rows) {
+      const label = typeof row?.title === 'string' && row.title.match(/^([\p{L} .’'-]{2,60})\s*\|/u)?.[1].trim();
+      const key = typeof row?.url === 'string' && publicKey(row.url);
+      if (!label || !key || !observed.sources.has(key) || key.length > 500) continue;
+      const links = references.get(label) ?? new Set<string>();
+      if (links.size < 3 && (references.size < 50 || references.has(label))) {
+        links.add(key);
+        references.set(label, links);
+      }
+    }
+  }
+  function bindings() {
+    return [...references].flatMap(([country, links]) => [...links].map(url => [country, url]));
+  }
+  return { ...observed, record, bindings };
+}
+
+export function bindCountryNotes(slide: import('@/types/pptx-gen').SlideDefinition,
+  sources: Sources, bindings: string[][]) {
+  if (!bindings.length) return slide;
+  const notes = slide.speakerNotes ?? '';
+  const extra = new Set<string>();
+  const tables = [slide.tableData, ...(slide.exhibit?.blocks ?? []).filter(b => b.kind === 'table')];
+  for (const table of tables) {
+    if (!table) continue;
+    const column = table.headers.findIndex(h => /^(country|jurisdiction|country example)$/i.test(h.trim()));
+    if (column < 0) continue;
+    for (const row of table.rows) {
+      const country = String(row[column] ?? '').split(/\s*[·:–(]/)[0].trim();
+      const label = country.toLowerCase();
+      if (!label || notes.split('\n').some(line => line.toLowerCase().includes(label) && /https?:\/\//i.test(line))) continue;
+      for (const [name, url] of bindings) {
+        if (label === name.toLowerCase() && sources.has(url)) extra.add(country + ' — ' + url);
+      }
+    }
+  }
+  if (!extra.size) return slide;
+  return { ...slide, speakerNotes: [notes, ...extra].filter(Boolean).join('\n') };
 }
 
 export function urls(s: Frame) {
@@ -221,7 +269,10 @@ export function prepareExport(input: Story, auto: boolean) {
     if (!capabilities.repair || !p || held.has(index) || p.capture || p.imagePrompt || p.type==='image' || p.exhibit?.required?.length ||
         p.agendaData || p.chartLinks?.length || p.exhibit?.blocks.some(b => 'items' in b && b.items.some(x=>x.slide!=null)) ||
         held.size>=8 || held.size+1>=slides.length) return false;
-    slides[index] = {type:'content',title:'Verification required',content:advice,jump:p.jump};
+    const explanation = /country comparison|for each country/i.test(advice)
+      ? 'The country comparison is pending confirmation of primary sources for each jurisdiction.'
+      : advice;
+    slides[index] = {type:'content',title:'Verification required',content:explanation,jump:p.jump};
     held.set(index,advice);
     return true;
   }

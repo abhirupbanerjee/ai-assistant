@@ -7,6 +7,7 @@ import { MAX_SLIDES } from '../pptxgen/budget';
  */
 
 import { randomBytes } from 'crypto';
+import { searchDefaults } from '../tools/search-limits';
 import { extractionDefaults } from '../tools/extraction-limits';
 import crypto from 'crypto';
 import { getDefaultPresetId, getDefaultLLMModel, getModelPresetsFromConfig } from '../config-loader';
@@ -91,6 +92,7 @@ export const TOOL_DEFAULTS: Record<string, { enabled: boolean; config: Record<st
       defaultTopic: 'general',
       defaultSearchDepth: 'advanced',
       maxResults: 10,
+      ...searchDefaults,
       ...extractionDefaults,
       includeDomains: [],
       excludeDomains: [],

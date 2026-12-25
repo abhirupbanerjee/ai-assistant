@@ -55,6 +55,7 @@ export type Card = import('@/types/stream').AgentResponseInfo;
 export type RunEvent = {
   type: 'specialist';
   runId: string;
+  handover?: { from: string; to: string; summary: string; revision: number; revising: boolean };
   state:
     'started' | 'step_started' | 'revision_requested' | 'step_completed' | 'completed' | 'failed' | 'blocked';
   name: string;

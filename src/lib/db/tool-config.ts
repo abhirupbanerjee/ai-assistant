@@ -5,6 +5,7 @@
  * Supports the unified Tools system with audit trail.
  */
 
+import { searchLimits, searchDefaults } from '../tools/search-limits';
 import { extractionLimits, extractionDefaults } from '../tools/extraction-limits';
 import { v4 as uuidv4 } from 'uuid';
 import { execute, queryOne, queryAll, transaction } from './index';
@@ -266,7 +267,7 @@ export function migrateTavilySettingsIfNeeded(): void {
       defaultSearchDepth: tavilySettings.defaultSearchDepth,
       maxResults: tavilySettings.maxResults,
       resultCeiling: tavilySettings.resultCeiling ?? 6,
-      searchTurnLimit: tavilySettings.searchTurnLimit ?? 12,
+      ...searchLimits(tavilySettings),
       ...extractionLimits(tavilySettings),
       includeDomains: tavilySettings.includeDomains,
       excludeDomains: tavilySettings.excludeDomains,
@@ -306,7 +307,7 @@ export function getWebSearchConfig(): {
         defaultSearchDepth: (config.defaultSearchDepth as 'basic' | 'advanced') || 'advanced',
         maxResults: (config.maxResults as number) || 3,
         resultCeiling: (config.resultCeiling as number) ?? 6,
-        searchTurnLimit: (config.searchTurnLimit as number) ?? 12,
+        ...searchLimits(config),
         ...extractionLimits(config),
         includeDomains: (config.includeDomains as string[]) || [],
         excludeDomains: (config.excludeDomains as string[]) || [],
@@ -413,7 +414,7 @@ export const TOOL_DEFAULTS: Record<string, { enabled: boolean; config: Record<st
       defaultSearchDepth: 'advanced',
       maxResults: 3,
       resultCeiling: 6,
-      searchTurnLimit: 12,
+      ...searchDefaults,
       ...extractionDefaults,
       includeDomains: [],
       excludeDomains: [],

@@ -49,6 +49,7 @@ export function teamInstructions(members: Member[], index: number, revision: num
   const next = members[index + 1];
   return [
     'You are step ' + (index + 1) + ' of ' + members.length + '. Revision ' + revision + ' of ' + max + '.',
+    'Begin artifact.content with a brief plain-language sentence stating your main finding or remaining gap. For loop_back, start the reason with the specific change needed. These summaries appear in live Chat.',
     'Use complete when your assigned work is ready. The host automatically advances to the next step.',
     next
       ? 'For a handoff, target only ' + next.id + '.'

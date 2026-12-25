@@ -257,6 +257,21 @@ export default function ProcessingIndicator({
         </div>
       )}
 
+      {details.handover && details.phase !== 'complete' && details.phase !== 'error' && (
+        <div role="status" aria-atomic="true" className="border-b border-slate-200 bg-white px-3 py-2 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center gap-x-1.5 text-xs font-medium text-slate-700">
+            <span>{details.handover.from}</span>
+            <span aria-hidden="true">→</span>
+            <span className="sr-only">handed over to</span>
+            <span className="text-blue-700">{details.handover.to}</span>
+            {details.handover.revising && (
+              <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-900">Revision {details.handover.revision} requested</span>
+            )}
+          </div>
+          <p className="mt-1 text-sm leading-5 text-slate-700">{details.handover.summary}</p>
+        </div>
+      )}
+
       {/* Collapsed Bar */}
       <div className="flex items-center">
         <button

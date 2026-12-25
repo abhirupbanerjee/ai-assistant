@@ -42,6 +42,22 @@ The [registry](../../src/lib/tools.ts) holds the built-in definitions, safety me
 
 For a new tool, define the schema and executor, register metadata and defaults, enforce authorization at execution, and specify whether the result ends the turn. Test malformed input, missing credentials, denial, retries and output retrieval. For delegation also check the [agent allowlist](agent-templates.md) and [autonomous approvals](autonomous-mode.md).
 
+## Searches per chat turn
+
+Under **Admin → Tools → Web & Search → Web Search**, set each search allowance to an integer from 1 to 50. Each user message starts one shared allowance. Retries and specialist revisions draw from the same balance. Tool Call Limits, provider restrictions, model call limits and token budgets still apply.
+
+| Profile | Default searches | Review after | Default with two team revisions, by stage |
+| --- | ---: | ---: | --- |
+| Quick | 3 | 2 | 1 → 1 → 2 → 3 |
+| Standard | 10 | 5 | 7 → 8 → 9 → 10 |
+| Comparative / Deep | 24 | 8 | 12 → 16 → 20 → 24 |
+
+The stage numbers are cumulative ceilings for the initial pass, each revision and the writer. Each remaining revision and final verification get one sixth of the allowance rounded down, with a minimum of one when possible. The first lookup always remains available. Unused searches carry forward. The writer can use the entire remaining balance even if the team skips a revision. For a request that only switches retrieval methods, the maximum is two.
+
+OECD and multi-nation research prompts use Comparative. After the review threshold, each batch allows up to two targeted searches for missing coverage, conflicting sources or weak evidence. Web Extract batches and results per query have their own controls. If a Chat website map fails or exceeds 15 seconds, the tool reports the failure and can return earlier search links for the same site and path. It does not start a new search automatically.
+
+The previous default of 12 searches migrates to the new profile defaults. A lower legacy limit continues to restrict each profile until an administrator sets that profile explicitly. No database migration is required.
+
 ## Slash commands
 
 Type `/` at the start of a message to see commands and aliases enabled on this installation. Select a suggestion and describe the content. A shortcut suggests an approach. It cannot grant access to a disabled tool.

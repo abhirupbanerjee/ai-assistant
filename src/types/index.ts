@@ -162,8 +162,8 @@ export interface Message {
 
 // Generated document info returned by doc_gen tool
 export interface GeneratedDocumentInfo {
-  artifactCheck?: {verified:boolean;issue?:string;reviewer?:string;corrections?:number};
-  presentationCheck?: {verified:boolean;disposition?:string;coverage?:string;unchecked?:number[];exceptions?:number[];backup?:string;issue?:string;design?:string;reviewer?:string;corrections?:number};
+  artifactCheck?: {verified:boolean;details?:string;issue?:string;reviewer?:string;corrections?:number};
+  presentationCheck?: {verified:boolean;details?:string;disposition?:string;coverage?:string;unchecked?:number[];exceptions?:number[];backup?:string;issue?:string;design?:string;reviewer?:string;corrections?:number};
   id: string;
   filename: string;
   fileType: 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'md' | 'html' | 'zip';

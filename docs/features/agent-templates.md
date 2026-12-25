@@ -44,6 +44,14 @@ Each team reuses agents in a defined order. All members must be eligible for the
 
 The separate **Research Verification** pilot pairs Research Analyst with Fact Checker for administrator testing.
 
+## Following a Chat team run
+
+The activity panel shows the current specialist, step and revision. Each handover replaces the previous one with a short finding and the next specialist. A return to an earlier step shows the requested correction. When the team finishes, the writer consolidates the findings. The activity panel clears when the response completes.
+
+Open **Agents & teams → Run history** in the original conversation to inspect individual findings and revision reasons. Admin usage reports call and token counts separately. With the default settings, a specialist can make six initial model calls and gains three calls per repeat, up to twelve calls after two revisions. [Search allowances](Tools.md#searches-per-chat-turn) are shared across specialists.
+
+For a presentation, the final note summarizes what was delivered and any material review needs. Check the visible draft status before sharing. Open **Review details** on the attachment to inspect page-level findings. The presentation checker can reuse retrieved public references labelled by country during this turn. Missing evidence still blocks approval.
+
 ## Tool permissions
 
 The allowlist limits what an agent can use. An empty list gives it zero tools. The [registry execution path](../../src/lib/agent-registry/execute.ts) further limits Chat steps to permitted knowledge and web reads (`kb_search`, `kb_read`, `kb_summary`, `web_search` and `web_extract`). Champ, Dev, Sites and Test lab steps use supplied evidence without tools. The Chat coordinator handles final delivery. A [command](Tools.md) such as `/slide` requests a format and leaves the chosen agent or team in place.

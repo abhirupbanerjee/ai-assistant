@@ -549,6 +549,8 @@ export interface PptxGenResponse {
     filename: string;
     fileSize: number;
     slideCount: number;
+    title?: string;
+    sections?: string[];
     downloadUrl: string;
   };
   imageGeneration?: {

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Ellipsis, Presentation, FileText, FileSpreadsheet, FileCode, Globe, FileArchive, Download, ExternalLink, Eye, Clock, AlertTriangle } from 'lucide-react';
 import type { ArtifactCanvasItem, GeneratedDocumentInfo } from '@/types';
+import { FileReview } from './FileReview';
 import { buildDocCanvasItem } from '@/lib/artifact-builders';
 
 const SaveToCloudButtons = dynamic(() => import('./SaveToDriveButton').then((m) => m.SaveToCloudButtons), {
@@ -120,8 +121,6 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
 
   if (compact) {
     const deck = buildDocCanvasItem(document).artifactType === 'pptx';
-    const check = document.presentationCheck;
-    const review = document.artifactCheck;
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-2 text-sm">
         <div className="flex items-center gap-1">
@@ -140,22 +139,8 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
             onClick={()=>setDetails(value=>!value)}><Ellipsis size={18}/></button>}
         </div>
         {(isExpired || isWarning) && <p className="px-1 text-xs text-amber-800">{expirationText}</p>}
-        {review && <p className="px-1 text-xs text-slate-700 [overflow-wrap:anywhere]">
-          {review.verified ? 'Review passed' : 'Draft · review before sharing'} {review.issue}
-        </p>}
-        {check && <p className="px-1 text-xs text-slate-700 [overflow-wrap:anywhere]">
-          {check.disposition ?? (check.verified ? 'Rendering checked' : 'Draft · review before sharing')}
-          {check.coverage && ' · '+check.coverage+' pages reviewed'}
-          {!!check.exceptions?.length && ' · Text hints on '+check.exceptions.join(', ')}
-          {check.design === 'unavailable' && ' · design review pending'} {check.issue}
-        </p>}
+        <FileReview document={document} />
         {details && !isExpired && <div className="mt-2 space-y-2 border-t p-2 text-xs text-slate-700 [overflow-wrap:anywhere]">
-          {review?.reviewer && <p>Review · {review.reviewer}</p>}
-          {!!review?.corrections && <p>Corrections applied · {review.corrections}</p>}
-          {!!check?.unchecked?.length&&<p>Unchecked pages · {check.unchecked.join(', ')}</p>}
-          {check?.backup && <p>Backup reviewer · {check.backup}</p>}
-          {check?.reviewer && <p>Final review · {check.reviewer} · {check.design}</p>}
-          {!!check?.corrections && <p>Corrections rechecked ({check.corrections})</p>}
           {!isWarning && expirationText && <p>{expirationText}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <a href={document.downloadUrl} download className="flex items-center gap-2 rounded-lg bg-blue-50 px-3 py-2 text-blue-800">
@@ -187,25 +172,7 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
               <span className={isExpired ? 'text-gray-300' : 'text-green-400'}>•</span>
               <span>{document.fileSizeFormatted}</span>
             </div>
-            {document.artifactCheck&&<div className="mt-1 break-words text-xs text-gray-700">
-              <p>{document.artifactCheck.verified?'Review passed':'Draft · review before sharing'} {document.artifactCheck.reviewer}</p>
-              {!!document.artifactCheck.corrections&&<p>Corrections applied · {document.artifactCheck.corrections}</p>}
-              {document.artifactCheck.issue&&<p>{document.artifactCheck.issue}</p>}
-            </div>}
-            {document.fileType==='pptx'&&document.presentationCheck&&(
-              <div className="mt-1 text-xs text-gray-700">
-                <p>{document.presentationCheck.disposition ?? (document.presentationCheck.verified?'Rendering checked':'Draft · review before sharing')}
-                  {document.presentationCheck.coverage && ' · '+document.presentationCheck.coverage+' pages reviewed'}
-                  {!!document.presentationCheck.exceptions?.length && ' · Text hints on '+document.presentationCheck.exceptions.join(', ')}{document.presentationCheck.design==='unavailable'?' · design review pending':''}</p>
-                {!!document.presentationCheck.unchecked?.length&&<p>Unchecked pages · {document.presentationCheck.unchecked.join(', ')}</p>}
-                {document.presentationCheck.backup&&<p>Backup reviewer · {document.presentationCheck.backup}</p>}
-                {document.presentationCheck.reviewer && <p className="break-words">
-                  Final review · {document.presentationCheck.reviewer} · {document.presentationCheck.design}
-                  {!!document.presentationCheck.corrections && ' · Corrections rechecked ('+document.presentationCheck.corrections+')'}
-                </p>}
-                {document.presentationCheck.issue&&<p>{document.presentationCheck.issue}</p>}
-              </div>
-            )}
+            <FileReview document={document} />
             {expirationText && (
               <div className={`flex items-center gap-1 text-xs mt-1 ${
                 isExpired ? 'text-red-500' : isWarning ? 'text-amber-600' : 'text-green-600'

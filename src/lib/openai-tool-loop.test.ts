@@ -13,7 +13,7 @@ import { ResearchEvidence, ResearchTurn, readEvidenceTool } from './tools/resear
 import { runWithContextAsync } from './request-context';
 import { releasable } from './pptxgen/policy';
 import { architectureGuidance, architectureIntent } from './pptxgen/architecture';
-import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
+import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckSummary,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
 /**
  * Offline front-door contract tests. Compile the actual function declarations
  * from openai.ts into an injected scope, avoiding its DB/native import graph.
@@ -133,7 +133,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     formatUserMessage: (_ctx: unknown, _context: unknown, user: string) => user,
     countTokens: (text: string) => text.length,
     architectureGuidance, architectureIntent, releasable,
-    exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckStatus,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
+    exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckSummary,deckStatus,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
     getToolDefinitions: async () => tools,
     resolveSkills: async () => ({}), resolveToolRouting: async () => ({ matches: [] }),
     presentationSources, genericChartTrigger, technicalDiagram,
@@ -707,7 +707,7 @@ test('direct PDF reports success only with a new matching receipt and emits one 
     });
     assert.equal(result.content, visible);
     assert.equal(artifacts.length,scenario === 'success' ? 1 : 0);
-    if (scenario === 'success') assert.match(visible,/1 artifact generated/);
+    if (scenario === 'success') assert.match(visible,/I prepared the requested file/);
     else assert.match(visible,/could not verify|No PDF was attached/);
   }
 });
@@ -796,14 +796,18 @@ test('PowerPoint corrects pre-write failures once and never repeats uncertain wr
       assert.deepEqual(mock.requests[1].tool_choice, {type:'function',name:'pptx_gen'});
     assert.equal(calls, ['plan','fix', 'twice'].includes(scenario) ? 2 : 1, scenario);
     assert.equal(artifacts.length, ['plan','fix', 'draft', 'duplicate'].includes(scenario) ? 1 : 0, scenario);
+    if (scenario === 'draft') {
+      assert.doesNotMatch(result.content, /Slide 5/);
+      assert.match(JSON.stringify(artifacts), /Slide 5 overlaps/);
+    }
     assert.match(
       result.content,
       scenario === 'twice'
         ? /Slide 5/
         : scenario === 'draft'
-          ? /Draft PowerPoint[\s\S]*Slide 5/
+          ? /draft presentation.*before sharing/i
           : ['plan','fix', 'duplicate'].includes(scenario)
-            ? /rendering checked/
+            ? /rendering checked|passed final review/i
             : /existing attachments/,
       scenario,
     );
@@ -861,7 +865,7 @@ test('parallel web requests reserve export and repair slots and retain the first
   assert.match(JSON.stringify(mock.requests[1].input), /1200 orders/);
   assert.doesNotMatch(JSON.stringify(mock.requests[1].tools), /web_search/);
   assert.equal(result.totalTokens, 18);
-  assert.match(result.content, /rendering checked/);
+  assert.match(result.content, /rendering checked|passed final review/i);
 });
 
 for (const model of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
@@ -915,7 +919,7 @@ for (const model of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
         assert.deepEqual(second.tools, first.tools);
         assert.deepEqual(second.messages[1].content, original);
         assert.equal(second.system, first.system);
-        assert.match(result.content, /rendering checked/);
+        assert.match(result.content, /rendering checked|passed final review/i);
       }
     }
   });
@@ -1198,7 +1202,7 @@ test('requested file sets run workbook first and recover only missing exports on
   }
   assert.deepEqual(executed,mode==='still missing'?['xlsx']:['xlsx','md']);
   assert.equal(mock.requests.length,mode==='batch'?1:2);
-  assert.match(result.content,mode==='still missing'?/Missing requested formats · md/:/2 artifacts generated/);
+  assert.match(result.content,mode==='still missing'?/Missing requested formats · md/:/I prepared 2 files/);
  }
 });
 
@@ -1646,7 +1650,7 @@ test('a research-first presentation revision that returns a slide outline gets o
     const result = await api.generateResponseWithTools('system', [], '', prompt, true, []);
     assert.equal(round,3);
     assert.deepEqual(executed,deliver ? ['web_search','pptx_gen'] : ['web_search']);
-    assert.match(result.content,deliver ? /rendering checked/ : /No PowerPoint attachment/);
+    assert.match(result.content,deliver ? /rendering checked|passed final review/i : /No PowerPoint attachment/);
     assert.doesNotMatch(result.content,/Slide 1/);
   }
 });
@@ -1671,7 +1675,7 @@ test('a singular update or an unclassified tool invocation merges a one-page rep
     });
     const result=await api.generateResponseWithTools('system',[], '',prompt,true,[]);
     assert.equal(calls,2);
-    assert.match(result.content,/rendering checked/);
+    assert.match(result.content,/rendering checked|passed final review/i);
   }
 });
 
@@ -1722,4 +1726,16 @@ test('resume accepts only authorized exports and never executes unrelated saved 
   await assert.rejects(run('chart_gen',false),/original export tool/);
   assert.deepEqual(calls,['chart_gen']);
   assert.equal(mock.requests.length,0);
+});
+
+test('a draft reply summarizes scope and material gaps without publishing reviewer instructions', () => {
+  const data = {
+    document: {title:'Suriname citizen services',slideCount:33,sections:['Service design','Deployment','Onboarding']},
+    review: { issues:['Page 9 · format · Match every country comparison to a retrieved source.',
+      'Page 13 · Overlapping arrows in diagram.'], pages:33, passed:false },
+  };
+  const summary = deckSummary(data);
+  assert.equal(summary, 'I prepared a 33-slide draft presentation for “Suriname citizen services”. It covers Service design, Deployment, and Onboarding. Before sharing, verify the sources for the country comparison and check the diagrams.');
+  assert.doesNotMatch(summary, /Page 9|format ·|reviewer|Match every/);
+  assert.match(deckStatus(data), /Page 9/);
 });

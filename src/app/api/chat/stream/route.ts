@@ -1,5 +1,6 @@
 import { presentationAuthorForTurn } from '@/lib/pptxgen/author-model';
 import { watchStop, validAttempt } from '@/lib/chat-stop';
+import { publicResearch } from '@/lib/browser/routing';
 import { webRows, ResearchTurn } from '@/lib/tools/research-turn';
 import {deckTask, directDeckRequest} from '@/lib/pptxgen/turn';
 import { readEffort } from '@/lib/effort';
@@ -50,6 +51,7 @@ import { complianceCheckerTool, type ComplianceCheckerResult } from '@/lib/tools
 import { isToolEnabled, TAVILY_TOOL_NAMES } from '@/lib/tools';
 import { asSelection, assigned, mentionIds, type Selection } from '@/lib/agent-registry/catalogue';
 import { directory, RegistryError, type Scope } from '@/lib/agent-registry/directory';
+import { specialistSources } from '@/lib/pptxgen/research-check';
 import { writerEvidence } from '@/lib/agent-registry/handoff';
 import { resolveRequestBudget } from '@/lib/request-budget';
 import { getEffectiveMaxTokens } from '@/lib/db/compat/config';
@@ -397,10 +399,13 @@ export async function POST(request: NextRequest) {
         const projectModel = inherited?.model && !isAutoSentinel(effectiveModel) ? effectiveModel : undefined;
         const effort = { mode: requested==='auto' ? inherited?.effort ?? requested : requested, task: message };
         const researchTurn = new ResearchTurn(message);
+        if (webSearchEnabled && (specialist || publicResearch(message))) {
+          const { getWebSearchConfig } = await import('@/lib/db/compat/tool-config');
+          researchTurn.configure((await getWebSearchConfig()).config);
+        }
         const referencesFor = async (query: string) =>
           (await import('@/lib/projects/context')).projectPrompt(dbUser?.id, organizationId, threadId, query, getRequestContext());
         let specialistRunId:string|undefined;
-        const specialistCards:AgentResponseInfo[]=[];
 
         // ============ AUTONOMOUS MODE BRANCH ============
         if (mode === 'autonomous') {
@@ -690,6 +695,7 @@ export async function POST(request: NextRequest) {
             projectModel,
             browserMode: selectedBrowser,
             researchTurn, webSearchEnabled,
+            specialistSources: specialist && webSearchEnabled ? specialistSources() : undefined,
             browserSessionId,
             projectOwner: dbUser?.id,
             browserUserId: dbUser?.id,
@@ -794,7 +800,7 @@ export async function POST(request: NextRequest) {
                 ' Check existing attachments before retrying. Reference ' + assistantMessageId;
               await addMessage(user.id, threadId, {
                 id: assistantMessageId, role: 'assistant', content, timestamp: new Date(),
-                metadata: { ...(specialistRunId?{specialistRunId,specialistCards}:{}), model, requestedModel: effectiveModel ?? undefined, modelSwitches },
+                metadata: { ...(specialistRunId?{specialistRunId}:{}), model, requestedModel: effectiveModel ?? undefined, modelSwitches },
               });
             };
 
@@ -834,13 +840,14 @@ export async function POST(request: NextRequest) {
                   scope:specialistScope,selection:specialist,requestId:body.submissionId!,messageId:userMessageId,task:message,
                   evidence:async()=>[await referencesFor(message),ragResult.context,thread.messages.slice(-4).map(m=>m.content.slice(0,2500)).join('\n')].filter(Boolean).join('\n'),
                   check:async()=>{if(request.signal.aborted) throw Error('Cancelled'); await generation?.check();},
-                  event:send,card:data=>{specialistCards.push(data);send({type:'artifact',subtype:'agent',data});}
+                  // Send progress only. The owner can open full findings in Run history.
+                  event:send,
                 });
                 specialistRunId=result.runId;
                 const writer = effectiveModel || '';
                 const budget = await resolveRequestBudget(writer, { requestedMaxTokens: await getEffectiveMaxTokens(writer) });
                 specialistEvidence = writerEvidence(result.cards, budget.inputLimit);
-                effectiveSystemPrompt+='\nUse the supplied specialist findings, disclose unresolved conflicts and cite verified evidence. Produce each requested deliverable once using the normal generation tools.';
+                effectiveSystemPrompt+='\nUse the supplied specialist findings. Give one consolidated answer. Start with the main conclusion, the recommended next step and any material gap. Do not include agent logs, handovers or internal review instructions. Preserve the requested detail for in-chat deliverables. Cite verified evidence and produce each requested file once. For country tables put the exact country label and the matching retrieved primary URL together on one line per country in speakerNotes.';
               }catch(error){
                 send({type:'error',code:'VALIDATION_ERROR',message:error instanceof RegistryError?error.message:'The run stopped. Check run history before retrying.',recoverable:false});
                 return;
@@ -1304,6 +1311,8 @@ export async function POST(request: NextRequest) {
             const completionTokens = toolResult.totalTokens || countTokens(fullContent);
             const acknowledge = () => send({
               type: 'done',
+              // Replace any streamed progress or preamble with the saved delivery note.
+              ...(documents.length && fullContent.trim() ? { finalContent: fullContent } : {}),
               requestedModel: effectiveModel ?? undefined, modelSwitches,
               messageId: assistantMessageId,
               threadId,
@@ -1344,7 +1353,7 @@ export async function POST(request: NextRequest) {
                 visualizations: visualizations.length > 0 ? visualizations : undefined,
                 timestamp: new Date(),
                 metadata: {
-                  ...(specialistRunId?{specialistRunId,specialistCards}:{}),
+                  ...(specialistRunId?{specialistRunId}:{}),
                   model: usedModel, requestedModel: effectiveModel ?? undefined, modelSwitches,
                   totalMs: Date.now() - requestStart,
                   llmMs,

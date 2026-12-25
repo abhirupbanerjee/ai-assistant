@@ -1,6 +1,7 @@
 import { nextMember, teamInstructions } from './iterations';
 import { DEFAULT_INITIAL_CALLS, DEFAULT_REVISION_CALLS, MAX_REVISIONS, memberCallLimit } from './catalogue';
 import { callsRemaining, charged, DEFAULT_OUTPUT, diagnose, failures, type SpecialistMeter } from './output';
+import { findingSummary } from './progress';
 import { stepContext } from './handoff';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
@@ -49,8 +50,8 @@ export async function executeSelection(
  ON CONFLICT(user_id,request_id) DO NOTHING RETURNING id`.execute(db);
   if (!claim.rows.length) throw deny('This request already ran or is in progress. Check its history.');
   const cards: Card[] = [];
-  const event = (state: RunEvent['state'], name = option.name, step?: number) =>
-    job.event?.({ type: 'specialist', state, name, step, revision, total: option.members.length, runId });
+  const event = (state: RunEvent['state'], name = option.name, step?: number, handover?: RunEvent['handover']) =>
+    job.event?.({ type: 'specialist', state, name, step, revision, total: option.members.length, runId, ...(handover && { handover }) });
   const finish = async (status: string) =>
     sql`UPDATE agent_runs SET status=${status},finished_at=now() WHERE id=${runId}`.execute(db);
   let launched = false;
@@ -119,6 +120,7 @@ export async function executeSelection(
         tools,
         limit: a.max_tokens - memberSpent[index],
         runRemaining: option.maxTokens - spent,
+        searchStage: scope.surface === 'chat' ? { revision, maxRevisions } : undefined,
         previousCalls: memberCalls[index],
         callLimit,
         used: 0,
@@ -214,6 +216,8 @@ export async function executeSelection(
         meter.error = 'access_changed';
         throw error;
       });
+      if (a.role_family === 'researcher' && scope.surface === 'chat' && !job.test)
+        getRequestContext().specialistSources?.record(r.artifact.sources ?? []);
       const citations = (r.artifact.sources ?? [])
         .map((s) => s?.url)
         .filter((url): url is string => typeof url === 'string' && /^https?:\/\/\S+$/i.test(url));
@@ -258,7 +262,17 @@ export async function executeSelection(
       // The target sees the review and its earlier draft. Later agents only see updated predecessors.
       feedback = revising ? reason.trim() || 'Recheck the preceding findings.' : '';
       if (!revising) cards.length = position;
-      event(revising ? 'revision_requested' : 'step_completed', a.name, position);
+      // Only the requesting user's live chat gets the summary. The destination
+      // comes from the validated transition, never a model-proposed display name.
+      const handover = scope.surface === 'chat' && !job.test ? {
+        from: a.name,
+        to: members[move.index]?.name ?? 'Final response',
+        revision: move.revision,
+        revising,
+        summary: findingSummary(revising ? reason : r.artifact.content,
+          revising ? 'The reviewer requested another pass.' : 'Findings are ready for the next step.'),
+      } : undefined;
+      event(revising ? 'revision_requested' : 'step_completed', a.name, position, handover);
       revision = move.revision;
       index = move.index;
     }

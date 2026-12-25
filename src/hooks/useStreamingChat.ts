@@ -10,6 +10,7 @@
 
 'use client';
 
+import { specialistStatus } from '@/lib/agent-registry/progress';
 import { updateToolExecutions } from './tool-executions';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type {
@@ -340,8 +341,13 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         break;
 
       case 'specialist':
-        setState(prev=>({...prev,processingDetails:{...prev.processingDetails,
-          statusMessage:(event.revision ? 'Revision '+event.revision+' · ' : '')+(event.step ? event.step+'/'+event.total+' · ' : '') + event.name+' · '+event.state.replaceAll('_',' ')}}));
+        setState(prev => ({ ...prev, processingDetails: {
+          ...prev.processingDetails,
+          // Keep the latest handover visible when the next step starts in the same SSE batch.
+          handover: ['started', 'blocked', 'failed'].includes(event.state)
+            ? undefined : event.handover ?? prev.processingDetails.handover,
+          statusMessage: specialistStatus(event),
+        }}));
         break;
       case 'status':
         setState(prev => ({
@@ -977,7 +983,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         // Read accumulated artifacts from refs, NOT from stateRef, because React may
         // have batched the artifact setState calls and stateRef still holds the old state.
         const doneState = stateRef.current;
-        const finalContent = contentBufferRef.current || doneState.currentContent;
+        const finalContent = event.finalContent ?? (contentBufferRef.current || doneState.currentContent);
         const finalThinking = thinkingBufferRef.current || doneState.currentThinkingContent;
         const finalSources = sourcesRef.current;
         const finalVisualizations = visualizationsRef.current;
@@ -1008,6 +1014,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
           processingDetails: {
             ...prev.processingDetails,
             phase: 'complete',
+            handover: undefined,
           },
         }));
         completedRef.current = true;

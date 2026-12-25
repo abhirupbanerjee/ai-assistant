@@ -17,6 +17,7 @@ export function outputCeiling(step: number, configured?: number | null, override
 }
 
 export type SpecialistMeter = {
+  searchStage?: import('../tools/search-limits').SearchStage;
   runId: string;
   step: number;
   user: number;

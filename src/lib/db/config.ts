@@ -5,6 +5,7 @@
  * Priority: SQLite > JSON config > Hardcoded defaults
  */
 
+import type { SearchSettings } from '../tools/search-limits';
 import type { ExtractionSettings } from '../tools/extraction-limits';
 import { execute, queryOne } from './index';
 import {
@@ -56,14 +57,13 @@ export interface LlmSettings {
   promptOptimizationMaxTokens: number;  // Max tokens for prompt optimization LLM call (default: 2000)
 }
 
-export interface TavilySettings extends ExtractionSettings {
+export interface TavilySettings extends ExtractionSettings, SearchSettings {
   apiKey?: string;  // Stored encrypted, falls back to TAVILY_API_KEY env var
   enabled: boolean;
   defaultTopic: 'general' | 'news' | 'finance';
   defaultSearchDepth: 'basic' | 'advanced' | 'fast' | 'ultra-fast';
   maxResults: number;  // Admin default (1-20)
   resultCeiling?: number;
-  searchTurnLimit?: number;
   includeDomains: string[];
   excludeDomains: string[];
   cacheTTLSeconds: number;

@@ -41,6 +41,7 @@ import {
   X,
 } from 'lucide-react';
 import Button from '@/components/ui/Button';
+import { searchDefaults, searchLimits, maxSearchLimit } from '@/lib/tools/search-limits';
 import { extractionDefaults, maxExtractionLimit } from '@/lib/tools/extraction-limits';
 import Spinner from '@/components/ui/Spinner';
 import Modal from '@/components/ui/Modal';
@@ -561,7 +562,6 @@ function WebSearchConfig({
       {([
         ['maxResults', 'Default results per query', 3, 20, 'Used when the model omits a result count.'],
         ['resultCeiling', 'Maximum results per query', 6, 20, 'Hard ceiling including skill overrides. Quick, standard and comparative searches also limit results to 4, 5 and 6.'],
-        ['searchTurnLimit', 'Maximum searches per chat turn', 12, 12, 'Shared by retries and agents. Quick, standard and comparative requests allow up to 3, 7 and 12 searches. Review starts after 2, 5 and 8.'],
       ] as const).map(([key, label, fallback, max, help]) => (
         <div key={key}>
           <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor={key}>{label}</label>
@@ -574,6 +574,33 @@ function WebSearchConfig({
           <p className="text-xs text-gray-500 mt-1">{help}</p>
         </div>
       ))}
+      <fieldset className="space-y-2 border-t pt-4" disabled={disabled}>
+        <legend className="text-sm font-medium text-gray-800">Web searches per chat turn</legend>
+        <p className="text-xs text-gray-600">
+          Agents and retries share one allowance. Some searches are reserved for revisions and final verification.
+          OECD and international comparisons use Comparative. Evidence review starts after 2, 5 or 8 searches respectively.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {([
+            ['searchQuickLimit', 'Quick'],
+            ['searchStandardLimit', 'Standard'],
+            ['searchComparativeLimit', 'Comparative / Deep'],
+          ] as const).map(([key, label]) => {
+            const value = (config[key] as number | undefined) ?? searchLimits(config)[key];
+            return (
+              <div key={key}>
+                <label htmlFor={key} className="text-sm font-medium text-gray-700">{label}</label>
+                <input id={key} type="number" min={1} max={maxSearchLimit} step={1}
+                  value={value} onChange={e => handleChange(key, e.target.value === '' ? '' : Number(e.target.value))}
+                  onBlur={e => { if (!e.target.value) handleChange(key, searchDefaults[key]); }}
+                  className="mt-1 w-full rounded-lg border px-3 py-2" />
+                {value > callCeiling && <p className="mt-1 text-xs text-amber-700">Tool Call Limits cap this at {callCeiling} calls.</p>}
+              </div>
+            );
+          })}
+        </div>
+        <p className="text-xs text-gray-500">Enter 1–{maxSearchLimit} searches per profile. Defaults are 3, 10 and 24.</p>
+      </fieldset>
       <fieldset className="space-y-2 border-t pt-4" disabled={disabled}>
         <legend className="text-sm font-medium text-gray-800">Web Extract batches per message</legend>
         <p className="text-xs text-gray-600">

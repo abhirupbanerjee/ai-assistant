@@ -304,6 +304,35 @@ export function providerCounts(raw: unknown, reported: number) {
   return { input, cachedInput, output, reasoning, total, reconciled };
 }
 
+// Chat gets the delivery decision and the most important next action. Full
+// receipt text is kept with the attachment, including corrections and advisories.
+export function deckSummary(data: Record<string, unknown>) {
+  const { document: doc, review } = data as Partial<import('@/types/pptx-gen').PptxGenResponse>;
+  const verified = releasable(review, doc?.digest);
+  const title = typeof doc?.title === 'string' ? doc.title.replace(/[^\p{L}\p{N} .,&’'–—-]/gu, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  const slides = doc?.slideCount ?? review?.pages;
+  const count = slides && Number.isSafeInteger(slides) && slides > 0 ? slides + '-slide ' : '';
+  const subject = title ? ' for “' + title + '”' : '';
+  const topics = doc?.sections?.filter(t => /^[\p{L}\p{N} .,&’'-]{2,42}$/u.test(t) && t !== title).slice(0, 3);
+  const scope = topics?.length ? ' It covers ' + new Intl.ListFormat('en').format(topics) + '.' : '';
+  if (verified) {
+    return 'I prepared the ' + count + 'presentation' + subject + '.' + scope + ' ' +
+      (review?.finalReview?.status === 'passed' ? 'The slides passed final review.' : 'Rendering checked. Review the slides before sharing.');
+  }
+  const issues = [...(review?.issues ?? []), ...(review?.receipt?.blockers ?? []),
+    ...(review?.finalReview?.unresolvedIssues ?? [])].join(' ');
+  const actions = [];
+  if (/country comparison|country example|international (?:comparison|benchmark)|comparisons? (?:to|with) a retrieved/i.test(issues))
+    actions.push('verify the sources for the country comparison');
+  else if (/source|evidence|citation|unsupported/i.test(issues)) actions.push('verify the supporting evidence');
+  if (/diagram|connector|arrow|flowchart|return path/i.test(issues)) actions.push('check the diagrams');
+  else if (/overlap|clipped|overflow|layout/i.test(issues)) actions.push('correct the slide layout');
+  if (review?.receipt?.unchecked?.length || review?.finalReview?.verificationFailure) actions.push('finish the slide review');
+  return 'I prepared a ' + count + 'draft presentation' + subject + '.' + scope + ' ' +
+    (actions.length ? 'Before sharing, ' + actions.slice(0, 2).join(' and ') + '.' : 'Please review it before sharing.');
+}
+
 export function deckStatus(data: Record<string, unknown>) {
   const review = data.review as
     import('@/types/pptx-gen').PresentationReview|undefined;

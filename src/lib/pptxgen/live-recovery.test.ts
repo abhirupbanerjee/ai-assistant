@@ -3,7 +3,7 @@ import test from 'node:test';
 import PDFDocument from 'pdfkit';
 import { DOMParser } from '@xmldom/xmldom';
 import { extractPdfPages } from '../artifact-preview/validation';
-import { checkResearch, presentationSources, prepareExport, statusConflict, textOnlyFallback } from './research-check';
+import { checkResearch, bindCountryNotes, specialistSources, presentationSources, prepareExport, statusConflict, textOnlyFallback } from './research-check';
 import { storyboard, type Frame } from './storyboard';
 import { inspectVisuals } from './visual-review';
 import { physicalReferences } from './review-excerpts';
@@ -106,4 +106,24 @@ test('a software licence needs retrieved project evidence on the same page',asyn
   }));
   const r=await checkResearch(slides,sources,async()=> 'reachable');
   assert.deepEqual([...r.problems.keys()],[0,2,3]);
+});
+
+test('country notes use only matched specialist retrievals, never an invented or failed source', async () => {
+  const evidence = specialistSources();
+  const link = 'https://example.org/services';
+  const missing = 'https://example.org/failure';
+  evidence.collect(JSON.stringify([{ url: link, raw_content: 'Service standard and accessibility.' },
+    { url: missing, success: false, content: 'failed' }]));
+  evidence.record([{title:'United Kingdom | Service Standard',url:link},
+    {title:'Denmark | Portal',url:missing},{title:'Estonia | Portal',url:'https://example.org/invented'}]);
+  assert.deepEqual(evidence.bindings(), [['United Kingdom', link]]);
+  const table:Frame = { type:'table',title:'Comparisons',
+    tableData:{ headers:['Country','Policy'], rows:[['United Kingdom','Service standard']] } };
+  const slide = bindCountryNotes(table, evidence.sources, evidence.bindings());
+  assert.equal(slide.speakerNotes, 'United Kingdom — ' + link);
+  assert.deepEqual(bindCountryNotes(slide, evidence.sources, evidence.bindings()), slide);
+  assert.equal((await checkResearch([slide], evidence.sources, async ()=>'reachable')).problems.size, 0);
+  const original = { ...table, speakerNotes:'United Kingdom — https://example.org/another' };
+  assert.equal(bindCountryNotes(original, evidence.sources, evidence.bindings()), original);
+  assert.equal(specialistSources().sources.size, 0);
 });

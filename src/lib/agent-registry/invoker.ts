@@ -208,7 +208,7 @@ export async function invokeAgent(
   // Isolate observations per invocation, including concurrent researchers.
   const researchUrls = needsResearch ? new Set<string>() : undefined;
   const systemMessage = buildSystemMessage(agent) + (input.instructions ? "\n"+input.instructions : "") + (needsResearch
-    ? '\nCall web_search for this task. Cite returned URLs in artifact.sources with title and url. Escalate if no public sources are available.'
+    ? '\nCall web_search for this task. Cite returned URLs in artifact.sources with title and url. For international comparisons, start each country-specific source title with the exact country label followed by | and the source title. Keep each jurisdiction distinct. Escalate if no public sources are available.'
     : '');
   let annotatedTask = task;
 

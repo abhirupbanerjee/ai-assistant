@@ -6,6 +6,7 @@ import { getRequestContext, runWithContextAsync, type RequestContext } from '../
 import * as policy from '../browser/routing';
 import * as ranking from './search-ranking';
 import * as turn from './research-turn';
+import * as searchConfig from './search-limits';
 import * as extraction from './extraction-limits';
 
 // Run the actual executor with deterministic network/DB adapters. Redis uses
@@ -23,6 +24,7 @@ function fixture(config: Record<string, unknown> = {},
     './search-ranking': ranking,
     './research-turn': turn,
     './extraction-limits': extraction,
+    './search-limits': searchConfig,
     '../db/compat/tool-config': {
       getWebSearchConfig: async () => ({
         enabled: enabled(),
@@ -40,6 +42,7 @@ function fixture(config: Record<string, unknown> = {},
   const fetch = async (url: string, init: { body: string; signal?: AbortSignal }) => {
     const payload = JSON.parse(init.body);
     requests.push({ payload, signal: init.signal });
+    if (url.endsWith('/map')) return Response.json({ message: 'Timed out' }, { status: 504 });
     if (url.endsWith('extract'))
       return Response.json({
         results: payload.urls.map((url: string) => extract(url, payload.query)),
@@ -157,7 +160,7 @@ test('quick lookup gets its own lower ceiling and a failed fetch can be retried'
   assert.equal(JSON.parse(next).error, undefined);
   assert.equal(quick.used, 2);
   assert.equal(quick.limit, 3);
-  assert.equal(new turn.ResearchTurn('compare conflicting sources').limit, 7);
+  assert.equal(new turn.ResearchTurn('compare conflicting sources').limit, 10);
 });
 test('parallel focused extraction deduplicates, limits time and allows a complete source', async () => {
   const { tools, requests } = fixture();
@@ -208,6 +211,7 @@ test('evidence projections retain URLs, isolate raw content, survive compaction 
 
 test('comparisons pause after eight and accept only two reasoned extensions per round', async () => {
   const t = new turn.ResearchTurn('compare across countries');
+  t.configure({ searchComparativeLimit: 12 });
   const run = async () => '{"results":[]}';
   const batch = t.batch();
   for (let i = 0; i < 8; i++) await t.search(String(i), batch, undefined, run);
@@ -418,5 +422,66 @@ test('an RFC title stub can match the query while omitting the actual section', 
     assert.equal(requests.length - before, 2);
     assert.equal(row.url, html.replace('.html','.txt'));
     assert.match(row.content, /\.invalid/);
+  });
+});
+
+test('OECD and multi-nation benchmarks select comparative with admin profile limits', async () => {
+  const { tools } = fixture();
+  for (const [message, expected, field] of [
+    ['look up a fact', 3, 'searchQuickLimit'],
+    ['research service delivery', 10, 'searchStandardLimit'],
+    ['Review oecd and top developed nations one stop shop platforms', 24, 'searchComparativeLimit'],
+    ['multi-nation benchmarking', 24, 'searchComparativeLimit'],
+  ] as const) {
+    const research = new turn.ResearchTurn(message);
+    assert.equal(research.limit, expected);
+    for (const value of [0, -1, '5', 3.5, null, 51])
+      assert.equal(tools.tavilyWebSearch.validateConfig({ [field]: value }).valid, false);
+    assert.equal(tools.tavilyWebSearch.validateConfig({ [field]: 50 }).valid, true);
+    research.configure({ [field]: 50 });
+    assert.equal(research.limit, 50);
+    research.configure({ [field]: 4 });
+    research.configure({ [field]: 25 });
+    assert.equal(research.limit, 4);
+  }
+  assert.deepEqual(searchConfig.searchLimits({ searchTurnLimit: 12 }), searchConfig.searchDefaults);
+  assert.deepEqual(searchConfig.searchLimits({ searchTurnLimit: 5 }), {
+    searchQuickLimit: 3, searchStandardLimit: 5, searchComparativeLimit: 5,
+  });
+});
+
+test('one turn reserves searches for revisions and final verification without resetting prior spend', async () => {
+  const { search, requests } = fixture();
+  await runWithContextAsync(scope, async () => {
+    const t = getRequestContext().researchTurn!;
+    for (const [revision, cap] of [[0,12],[1,16],[2,20],[3,24]]) {
+      const specialist = revision === 3 ? undefined :
+        { searchStage: { revision, maxRevisions: 2 } } as RequestContext['specialist'];
+      await runWithContextAsync({ specialist }, async () => {
+        const query = (i: number) => search({ query: 'query ' + i, gap_reason: 'missing_coverage' },
+          { searchComparativeLimit: 50 });
+        assert.equal(t.ceiling(specialist?.searchStage), cap);
+        for (let i = t.used; i < cap; i++) assert.equal((await query(i)).errorCode, undefined);
+        assert.equal((await query(cap)).errorCode, 'SEARCH_BUDGET');
+        assert.equal((await query(0))._toolOutcome.cache, 'turn');
+        assert.equal(requests.length, cap);
+      });
+    }
+  });
+});
+
+test('web_map times out promptly and only offers same-site results already returned this turn', async () => {
+  const { search, requests, tools } = fixture();
+  await runWithContextAsync(scope, async () => {
+    await search({});
+    const map = async (url: string) => JSON.parse(await tools.tavilyWebMap.execute({url}));
+    const result = await map('https://example.org/');
+    assert.equal(result.success, false);
+    assert.match(result.fallback, /Do not retry/);
+    assert.deepEqual(result.previousSearchLinks, ['https://example.org/0','https://example.org/1','https://example.org/2']);
+    assert.ok(requests[1].signal instanceof AbortSignal);
+    assert.deepEqual((await map('https://other.example.org')).previousSearchLinks, []);
+    assert.equal((await map('http://localhost')).success, false);
+    assert.equal(requests.length, 3);
   });
 });

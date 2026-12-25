@@ -1,6 +1,6 @@
 import { sealReview,fingerprint } from '../pptxgen/disposition';
 import { runState } from '../pptxgen/run-state';
-import { urls,publicKey,reviewerEvidence } from '../pptxgen/research-check';
+import { urls,publicKey,reviewerEvidence,bindCountryNotes } from '../pptxgen/research-check';
 import { checkExcerpts, physicalReferences } from '../pptxgen/review-excerpts';
 import { MAX_SLIDES, MIN_SLIDE_LIMIT, presentationBudget, validSlideLimit } from '../pptxgen/budget';
 import { inReviewTurn } from '../artifact-review/turn';
@@ -880,11 +880,14 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       // Check pagination and exhibit data before any paid model review.
       const state=runState(context,[policy,config.reviewerModel,maxSlides,context.browserModel,requestId]);
+      const bindings = context.specialistSources?.bindings();
+      const sources = context.presentationSources ?? new Map<string,string>();
+      if (bindings?.length && sources.size)
+        slidesToProcess = slidesToProcess.map(slide => bindCountryNotes(slide, sources, bindings));
       const origin=await state.diagram(request,slidesToProcess);
       const guard = prepareExport({ ...args, slides: slidesToProcess, request, maxSlides },
         config.reviewEnabled !== false && config.autoCorrect !== false);
       let prepared = guard.build();
-      const sources=context.presentationSources??new Map<string,string>();
       const candidates=[...new Set(prepared.plan.pages.flatMap(urls).map(publicKey).filter((k):k is string=>!!k&&sources.has(k)&&sources.get(k)!.length<500))];
       if(candidates.length&&context.presentationExtract&&config.autoCorrect&&config.reviewEnabled){
         try{await context.presentationExtract(candidates);}catch{context.generation?.signal.throwIfAborted();}
@@ -939,6 +942,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         organizationName,
       });
 
+      const sections = new Set<string>();
       if(result.review){
         if('critic' in editorial) result.review.critic=editorial.critic;
         const authored = result.revisedSlides ?? slidesToProcess;
@@ -973,6 +977,13 @@ For image slides, provide an imagePrompt describing the visual.`,
         const {readSlides}=await import('../projects/office');
         const exported=readSlides(result.buffer);
         if(exported.length!==r.pages)throw Error('Export page mapping failed.');
+        // Only name sections that survived review and are visible in the actual file.
+        for (const page of physical) {
+          if (page.page === 1 || guard.held.has(page.source - 1)) continue;
+          const title = authored[page.source - 1]?.title?.split(/\s+[|·—]\s+/)[0].trim();
+          if (title && title.length <= 42 && !/verification required|^(?:contents|agenda|overview|appendix|references|sources)$/i.test(title)
+            && exported[page.page - 1]?.text.includes(title)) sections.add(title);
+        }
         const mismatch:string[]=[];
         const entry=peer('pptx',r.digest,exported.map(p=>p.text).join('\n'),[],mismatch);
         if(policy.crossFile)mismatch.push(...conflicts(entry.facts,related));
@@ -1041,6 +1052,8 @@ For image slides, provide an imagePrompt describing the visual.`,
           filename,
           fileSize: result.fileSize,
           slideCount: result.slideCount,
+          title: args.title,
+          sections: [...sections].slice(0, 3),
           downloadUrl: `${downloadUrlPrefix}/${docId}/download`,
         },
       };

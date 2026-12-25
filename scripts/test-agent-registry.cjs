@@ -438,6 +438,14 @@ async function iterationCases(scope) {
   );
   assert.equal(events.filter((e) => e.state === 'revision_requested').length, 1);
   assert.equal(events.at(-1).state, 'completed');
+  const handovers = events.filter(e => e.handover).map(e => e.handover);
+  assert.equal(handovers.length, 5);
+  assert.deepEqual(handovers.map(h => h.to), [cards[1].agentName, cards[2].agentName,
+    cards[1].agentName, cards[2].agentName, 'Final response']);
+  assert.equal(handovers[2].from, cards[2].agentName);
+  assert.equal(handovers[2].revision, 1);
+  assert.equal(handovers[2].summary, 'clarify criteria');
+  assert.equal(handovers[2].revising, true);
   const rows = await history(db, 1, runId, 'a');
   assert.deepEqual(
     rows.map((r) => [r.step, r.member_position, r.revision]),

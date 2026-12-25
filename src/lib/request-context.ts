@@ -50,6 +50,7 @@ export interface RequestContext {
   /** Current instructions, including the prior brief for a presentation export retry. */
   presentationRequest?: string;
   /** Successful public web retrievals scoped to one presentation turn. */
+  specialistSources?: ReturnType<typeof import('./pptxgen/research-check').specialistSources>;
   presentationSources?: Map<string,string>;
   presentationExtract?:(urls:string[])=>Promise<void>;
   agentTask?: string;

@@ -1,3 +1,4 @@
+import { searchDefaults, maxSearchLimit } from './search-limits';
 import { extractionDefaults, maxExtractionLimit } from './extraction-limits';
 import { privateHost, webAccess, webUrl } from '../browser/routing';
 import { getRequestContext } from '../request-context';
@@ -379,6 +380,7 @@ export async function crawlWebsite(url: string, options?: CrawlOptions): Promise
 // ============ URL Map Functions ============
 
 export interface MapOptions {
+  timeoutMs?: number;
   limit?: number;           // Total URLs to discover (default 50)
   maxDepth?: number;        // 1-5, how deep to explore
   maxBreadth?: number;      // 1-500, links per page level
@@ -462,6 +464,7 @@ export async function mapWebsite(url: string, options?: MapOptions): Promise<Map
     console.log('Tavily Map: Starting map of', url);
 
     const response = await fetch('https://api.tavily.com/map', {
+      signal: options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined,
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -712,9 +715,9 @@ const webSearchConfigSchema = {
     resultCeiling: {
       type:'number', title:'Maximum results per query', minimum:1, maximum:20, default:6,
     },
-    searchTurnLimit: {
-      type:'number', title:'Maximum searches per chat turn', minimum:1, maximum:12, default:12,
-    },
+    ...Object.fromEntries(Object.entries(searchDefaults).map(([field, value]) => [
+      field, { type: 'number', title: field, minimum: 1, maximum: maxSearchLimit, default: value },
+    ])),
     ...Object.fromEntries(Object.entries(extractionDefaults).map(([field, value]) => [
       field, { type: 'number', title: field, minimum: 1, maximum: maxExtractionLimit, default: value },
     ])),
@@ -906,8 +909,8 @@ function validateWebSearchConfig(config: Record<string, unknown>): ValidationRes
     errors.push('defaultSearchDepth must be one of: basic, advanced, fast, ultra-fast');
   }
 
-  for (const field of ['maxResults', 'resultCeiling', 'searchTurnLimit', ...Object.keys(extractionDefaults)]) {
-    const max = field in extractionDefaults ? maxExtractionLimit : field === 'searchTurnLimit' ? 12 : 20;
+  for (const field of ['maxResults', 'resultCeiling', 'searchTurnLimit', ...Object.keys(searchDefaults), ...Object.keys(extractionDefaults)]) {
+    const max = field in extractionDefaults ? maxExtractionLimit : field in searchDefaults ? maxSearchLimit : field === 'searchTurnLimit' ? 12 : 20;
     if (config[field] !== undefined && (!Number.isInteger(config[field]) || !numInRange(config[field], 1, max))) {
       errors.push(field + ' must be an integer between 1 and ' + max);
     }
@@ -1053,7 +1056,7 @@ export const tavilyWebSearch: ToolDefinition = {
     defaultSearchDepth: 'advanced',
     maxResults: 3,
     resultCeiling: 6,
-    searchTurnLimit: 12,
+    ...searchDefaults,
     ...extractionDefaults,
     includeDomains: [],
     excludeDomains: [],
@@ -1144,7 +1147,8 @@ export const tavilyWebSearch: ToolDefinition = {
     const ctx = getRequestContext();
     const turn = ctx.researchTurn;
     const batch = ctx.researchBatch ?? turn?.batch();
-    if (turn) turn.limit = Math.min(turn.limit, bounded(globalSettings.searchTurnLimit, 12, 12));
+    turn?.configure(globalSettings);
+    const stage = ctx.specialist?.searchStage;
     const ceiling = Math.min(
       bounded(globalSettings.resultCeiling, 6),
       bounded(settings.resultCeiling, 20),
@@ -1157,7 +1161,7 @@ export const tavilyWebSearch: ToolDefinition = {
       defaultRows,
       ceiling,
       allowed: maxResults,
-      limit: turn?.limit,
+      limit: turn?.ceiling(stage),
       reason: gapReasons.find((r) => r === args.gap_reason),
     };
     const searchDepth = args.search_depth ?? settings.defaultSearchDepth ?? 'basic';
@@ -1301,7 +1305,7 @@ export const tavilyWebSearch: ToolDefinition = {
         });
       }
     };
-    const raw = turn && batch ? await turn.search(key, batch, args.gap_reason, retrieve) : await retrieve();
+    const raw = turn && batch ? await turn.search(key, batch, args.gap_reason, retrieve, stage) : await retrieve();
     const data = JSON.parse(raw);
     data._toolOutcome = {
       cache: data.errorCode === 'SEARCH_BUDGET' ? 'blocked' : cacheable ? 'miss' : 'bypass',
@@ -1579,11 +1583,24 @@ export const tavilyWebMap: ToolDefinition = {
     select_paths?: string[];
   }) => {
     const { config: settings } = await getWebSearchConfig();
+    const ctx = getRequestContext();
+    if (!webAccess(ctx).search || !isExtractionUrl(args.url))
+      return JSON.stringify({ success: false, error: 'Mapping is unavailable for this destination.' });
     const result = await mapWebsite(args.url, {
+      timeoutMs: 15000,
       limit: args.limit ?? (settings.mapLimit as number),
       maxDepth: args.max_depth ?? (settings.mapMaxDepth as number),
       selectPaths: args.select_paths,
     });
+    if (!result.success) {
+      // Keep the failure visible. Never route around access checks or spend a
+      // search automatically when the provider is slow.
+      return JSON.stringify({
+        ...result,
+        previousSearchLinks: args.select_paths?.length ? [] : ctx.researchTurn?.knownLinks(webUrl(args.url)) ?? [],
+        fallback: 'Do not retry the map. Use existing evidence or web_extract on previously retrieved links if allowed. Disclose any remaining coverage gaps.',
+      });
+    }
     return JSON.stringify(result);
   },
 };
