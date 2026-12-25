@@ -71,6 +71,8 @@ export interface PresentationReview {
   verified: 'structure' | 'render' | 'draft';
 }
 export interface PptxGenToolArgs {
+  storyboard?: import('../lib/pptxgen/intent').Scene[];
+  revisionOrder?: string[];
   figures?: import('../lib/pptxgen/figures').Figure[];
   evidenceMap?: import('../lib/pptxgen/planning').Evidence[];
   decisionData?: import('../lib/pptxgen/decision').Decision;
@@ -552,6 +554,8 @@ export interface PptxGenResponse {
     slideCount: number;
     title?: string;
     sections?: string[];
+    changedPages?:number[];
+    revisionAvailable?:boolean;
     downloadUrl: string;
   };
   imageGeneration?: {

@@ -147,6 +147,8 @@ export function renderFrame(
       );
       rule(0.5, 0.56, 9, tint);
       const headline = s.type === 'title';
+      const guide = s.revisionGuide && s.content?.split('\n').length===5 &&
+        fit(s.title,font,9,0.6,23,16,true);
       const extra = headline ? 0 : headerExtra(s.title, font);
       const figureTitle = s.type === 'mermaid' && !s.description && !extra;
       // Reserve more of the slide for the figure when the heading fits one line.
@@ -155,15 +157,15 @@ export function renderFrame(
         0.49,
         headline ? 0.84 : figureTitle ? 0.59 : 0.65,
         9,
-        headline ? 1.36 : figureTitle ? 0.43 : 0.86 + extra,
-        headline ? 34 : figureTitle ? 21 : 26,
-        headline ? 23 : 19,
+        headline ? 1.36 : guide ? 0.6 : figureTitle ? 0.43 : 0.86 + extra,
+        headline ? 34 : guide ? 23 : figureTitle ? 21 : 26,
+        headline ? 23 : guide ? 16 : 19,
         ink,
         true,
         'Headline',
       );
       const split = s.layout && s.layout !== 'full' && (image || s.type === 'metric-cards');
-      const top = figureTitle ? 1.08 : (s.description && !split ? 2.03 : 1.56) + extra;
+      const top = guide ? 1.27 : figureTitle ? 1.08 : (s.description && !split ? 2.03 : 1.56) + extra;
       if (s.description && !headline && !split)
         text(s.description, 0.51, 1.51 + extra, 8.95, 0.47, 14, 12, muted, false, 'Context');
       const available = 5 - top;
@@ -404,6 +406,22 @@ export function renderFrame(
           );
           text(v, 1.1, top + i * h, 8.38, h, 18, 13, ink, true, 'Decision');
         }
+      } else if (s.revisionGuide && s.content) {
+        const rows = s.content.split('\n');
+        const labels = ['Presentation', 'Slide '+n, 'What to show', 'Key details', 'Evidence'];
+        const pitch=available/labels.length;
+        const height=pitch-0.04;
+        const size=15;
+        const strong=(i:number)=>i===1;
+        if (rows.length===labels.length && rows.every((line,i)=>
+          fit(line,font,7.28,height,size,13,strong(i)) && fit(labels[i],font,1.58,height,14,12,true))) {
+          rows.forEach((line,i)=>{
+            const y=top+i*pitch;
+            if(i) rule(0.5,y-0.02,9,tint);
+            text(labels[i],0.5,y,1.58,height,14,12,accent,true,'Revision label '+(i+1));
+            text(line,2.22,y,7.28,height,size,13,ink,strong(i),'Revision instruction '+(i+1));
+          });
+        } else text(s.content,0.5,top,9,available,16,12,ink,false,'Revision instructions');
       } else if (s.type === 'content' && s.content) {
         if (s.icon && Object.hasOwn(icons, s.icon)) await icon(s.icon, 0.5, top + 0.14, 0.4, 'Topic');
         text(s.content, 1.12, top, 8.38, available, 16, 14, ink, false, 'Body');

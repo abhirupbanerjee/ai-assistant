@@ -2769,6 +2769,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await runMigration(database,'2026-12-24-specialist-output-v2',(await import('../agent-registry/migrate')).migrateSpecialistOutput);
   await runMigration(database,'2026-12-24-specialist-iterations-v3',(await import('../agent-registry/migrate')).migrateTeamLimits);
   await runMigration(database,'2026-12-24-specialist-team-budget-v4',(await import('../agent-registry/migrate')).migrateTeamBudget);
+  await runMigration(database,'2026-12-24-presentation-revisions-v1',(await import('./presentation-revisions-migration')).migratePresentationRevisions);
   await runMigration(database,'2026-12-24-specialist-team-calls-v5',(await import('../agent-registry/migrate')).migrateTeamCalls);
   console.log('[Kysely] PostgreSQL migrations completed');
 

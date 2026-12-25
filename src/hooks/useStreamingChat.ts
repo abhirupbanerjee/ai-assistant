@@ -149,6 +149,7 @@ export interface UseStreamingChatOptions {
 
 /** Per-send options (not part of persisted chat preferences) */
 export interface SendMessageOptions {
+  presentationTarget?:import('@/lib/pptxgen/selection').DeckTarget;
   browserSessionId?: string;
   /**
    * Regenerate/edit flow: id of the earliest message being replaced. The server
@@ -1088,6 +1089,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
           sourcePolicy: preferences?.sourcePolicy,
           sourcePolicyRevision: preferences?.sourcePolicyRevision,
           submissionId,
+          presentationTarget:options?.presentationTarget,
           activeCategoryId: preferences?.activeCategoryId,
           mode,
           // Include chat preferences if provided

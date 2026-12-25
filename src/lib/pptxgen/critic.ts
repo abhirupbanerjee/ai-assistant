@@ -140,7 +140,10 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
           if (item.description) expect(item.description);
         }
       if (frame.description) expect(frame.description);
-      if (frame.content && ['content', 'title', 'closing'].includes(frame.type)) expect(frame.content);
+      if (frame.content && ['content', 'title', 'closing'].includes(frame.type)) {
+        if (frame.revisionGuide) frame.content.split('\n').forEach(expect);
+        else expect(frame.content);
+      }
       if (frame.hero) {
         expect(frame.hero.value);
         expect(frame.hero.label);

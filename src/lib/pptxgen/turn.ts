@@ -315,7 +315,10 @@ export function deckSummary(data: Record<string, unknown>) {
   const count = slides && Number.isSafeInteger(slides) && slides > 0 ? slides + '-slide ' : '';
   const subject = title ? ' for “' + title + '”' : '';
   const topics = doc?.sections?.filter(t => /^[\p{L}\p{N} .,&’'-]{2,42}$/u.test(t) && t !== title).slice(0, 3);
-  const scope = topics?.length ? ' It covers ' + new Intl.ListFormat('en').format(topics) + '.' : '';
+  const scope = (doc?.changedPages?.length
+    ? ' Updated '+(doc.changedPages.length===1?'slide ':'slides ')+new Intl.ListFormat('en').format(doc.changedPages.map(String))+'.'
+    : topics?.length ? ' It covers ' + new Intl.ListFormat('en').format(topics) + '.' : '')+
+    (doc?.revisionAvailable===false?' Saved without editable revision history.':'');
   if (verified) {
     return 'I prepared the ' + count + 'presentation' + subject + '.' + scope + ' ' +
       (review?.finalReview?.status === 'passed' ? 'The slides passed final review.' : 'Rendering checked. Review the slides before sharing.');
@@ -324,15 +327,34 @@ export function deckSummary(data: Record<string, unknown>) {
     ...(review?.finalReview?.unresolvedIssues ?? [])].join(' ');
   const actions = [];
   const missing = [...new Set(Array.from(issues.matchAll(/Missing required (architecture|deployment|onboarding|workflow|timeline) diagram/g),m=>m[1]))];
+  if (/illustration was unavailable/i.test(issues)) actions.push('add the missing illustration or diagram');
   if (missing.length) actions.push('restore the missing '+new Intl.ListFormat('en').format(missing)+' diagram'+(missing.length>1?'s':''));
-  if (/layout placeholder/i.test(issues)) actions.push('replace the unfinished slides');
+  const layoutHint = /uses a text hint because the original layout did not fit/i.test(issues);
+  const withheld = layoutHint && /Unverified details were withheld/i.test(issues);
+  if (layoutHint) actions.push(withheld
+    ? 'verify the withheld material before restoring it'
+    : 'rebuild the flagged slides using the instructions on each page');
+  else if (/layout placeholder/i.test(issues)) actions.push('replace the unfinished slides');
   if (/country comparison|country example|international (?:comparison|benchmark)|comparisons? (?:to|with) a retrieved/i.test(issues))
     actions.push('verify the sources for the country comparison');
-  else if (/source|evidence|citation|unsupported/i.test(issues)) actions.push('verify the supporting evidence');
+  else if (!withheld && /source|evidence|citation|unsupported/i.test(issues)) actions.push('verify the supporting evidence');
   if (!missing.length && /diagram|connector|arrow|flowchart|return path/i.test(issues)) actions.push('check the diagrams');
-  else if (/overlap|clipped|overflow|layout/i.test(issues)) actions.push('correct the slide layout');
+  else if (!layoutHint && /overlap|clipped|overflow|layout/i.test(issues)) actions.push('correct the slide layout');
   if (review?.receipt?.unchecked?.length || review?.finalReview?.verificationFailure) actions.push('finish the slide review');
-  return 'I prepared a ' + count + 'draft presentation' + subject + '.' + scope + ' ' +
+  // Report physical slide numbers only from the receipt for this exact file.
+  // Unchecked slides are not necessarily defective. Keep technical detail in the attachment.
+  const receipt = review?.receipt;
+  const affected = receipt && doc?.digest && receipt.digest === doc.digest && review.digest === doc.digest
+    ? [...new Set([...receipt.exceptions, ...receipt.findings.flatMap(f => f.state === 'resolved' ? [] : f.pages)])]
+        .filter(n => Number.isInteger(n) && n > 0 && n <= review.pages)
+        .sort((a, b) => a - b)
+    : [];
+  const attention = affected.length
+    ? ' Review ' + (affected.length === 1 ? 'slide ' : 'slides ') +
+      new Intl.ListFormat('en').format(affected.slice(0, 8).map(String)) +
+      (affected.length > 8 ? ' and ' + (affected.length - 8) + ' more listed in the attachment' : '') + '.'
+    : '';
+  return 'I prepared a ' + count + 'draft presentation' + subject + '.' + scope + attention + ' ' +
     (actions.length ? 'Before sharing, ' + actions.slice(0, 2).join(' and ') + '.' : 'Please review it before sharing.');
 }
 

@@ -1,4 +1,6 @@
 'use client';
+import {PresentationTarget} from './PresentationTarget';
+import {type DeckLabel} from '@/lib/pptxgen/selection';
 import { savedTurn } from '@/lib/saved-turn';
 import { readEffort } from '@/lib/effort';
 
@@ -151,6 +153,10 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   const [htmlResume, setHtmlResume] = useState<{
     messageId:string; kind:'book'|'report'|'artifact'; label?:string; completed:number; total:number; model:string; busy:boolean
   } | null>(null);
+  const [deckChoice,chooseDeck]=useState<DeckLabel>();
+  const [deckIntent,setDeckIntent]=useState(false);
+  const [deckRefresh,refreshDecks]=useState(0);
+  const submittedDeck=useRef<DeckLabel|undefined>(undefined);
   const [messages, setMessages] = useState<Message[]>([]);
   const [uploads, setUploads] = useState<ThreadUploadItem[]>([]);
   const [pendingUploads, setPendingUploads] = useState<string[]>([]);
@@ -330,6 +336,11 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     agentResponses?: AgentResponseInfo[],
     userMessageId?: string
   ) => {
+    if(documents.some(doc=>doc.fileType==='pptx')){
+      const submitted=submittedDeck.current;
+      chooseDeck(old=>old===submitted?undefined:old);
+      refreshDecks(n=>n+1);
+    }
     const assistantMessage: Message = {
       id: messageId,
       role: 'assistant',
@@ -448,7 +459,27 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   const isAutonomousMode = Boolean(streamingState.autonomousPlan);
 
   // Fetch thread outputs from durable storage (survives summarization)
-  const { outputs: threadOutputs } = useThreadOutputs(threadId, htmlResume?.completed);
+  const { outputs: threadOutputs } = useThreadOutputs(threadId, (htmlResume?.completed??0)+deckRefresh);
+  const deckOutputs=threadOutputs.filter(o=>o.threadId===threadId&&o.fileType==='pptx');
+  const [cleared,setCleared]=useState(false);
+  const currentChoice=deckChoice??(deckIntent&&!cleared&&deckOutputs.length===1&&deckOutputs[0].presentation?.editable?deckOutputs[0].presentation:undefined);
+  const invalidChoice=currentChoice&&!deckOutputs.some(o=>o.presentation?.editable&&o.presentation.revision===currentChoice.revision&&o.presentation.head===currentChoice.head);
+  useEffect(()=>{chooseDeck(undefined);setCleared(false);setDeckIntent(false);submittedDeck.current=undefined;},[threadId]);
+  useEffect(()=>{
+    function select(e:Event){
+      const {thread,output}=(e as CustomEvent).detail;
+      if(thread!==threadId)return;
+      const row=threadOutputs.find(o=>o.threadId===threadId&&o.id===output);
+      if(row?.presentation?.editable)chooseDeck(row.presentation);
+      else setError('This presentation has no editable history. Reload the chat or request a new copy.');
+    }
+    window.addEventListener('chat:revise-presentation',select);
+    return ()=>window.removeEventListener('chat:revise-presentation',select);
+  },[threadId,threadOutputs]);
+  const draftIntent=useCallback((yes:boolean)=>{
+    setDeckIntent(yes);
+    if(!yes)setCleared(false);
+  },[]);
 
   // Compute aggregated artifacts (docs, images, podcasts) from messages + streaming state + thread outputs
   const { generatedDocs, generatedImages, generatedPodcasts } = useChatArtifacts({
@@ -967,7 +998,9 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       webSearchEnabled: sourceSubmission.sourcePolicy?.mode === 'selected' ? false : (preferences || chatPreferences).webSearchEnabled,
       activeCategoryId: resolveChatCategoryId(createdThread, activeThread),
     };
+    submittedDeck.current=currentChoice;
     const sendOptions = {
+      presentationTarget:currentChoice?{output:currentChoice.output,digest:currentChoice.digest,revision:currentChoice.revision,head:currentChoice.head}:undefined,
       browserSessionId: prefsToUse.browserMode === 'off' ? undefined : browserSessionId ?? undefined,
       resumeHtmlMessageId: options?.resumeHtmlMessageId,
       truncateFromMessageId: options?.truncateFromMessageId,
@@ -985,7 +1018,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     } finally {
       isSendingRef.current = false;
     }
-  }, [browserSessionId, threadId, createThread, sendStreamingMessage, chatPreferences, activeThread, artifactComments, onClearArtifactComments, sourceControls, pendingUploads.length, pendingUrlSources.length]);
+  }, [currentChoice,browserSessionId, threadId, createThread, sendStreamingMessage, chatPreferences, activeThread, artifactComments, onClearArtifactComments, sourceControls, pendingUploads.length, pendingUrlSources.length]);
 
 
 
@@ -1683,8 +1716,11 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
 
        {/* Input (wrapped in ErrorBoundary for resilience) */}
        <div className={desktop && hasFirstContent ? 'mx-auto w-full max-w-[792px] shrink-0 px-3 pb-3' : desktop ? 'mx-auto w-full max-w-[728px] shrink-0 px-6 pb-3' : phone ? 'mx-auto w-full max-w-lg shrink-0 px-4 pb-3' : 'mx-auto w-full shrink-0 '+(hasFirstContent?'max-w-5xl px-2 md:px-4 has-[details[open]]:max-h-[65%] has-[details[open]]:overflow-y-auto':'max-w-4xl px-4 md:px-9')}>
+       <PresentationTarget outputs={deckOutputs} selected={currentChoice} required={deckIntent} onChange={value=>{chooseDeck(value);setCleared(!value)}}/>
        <ErrorBoundary moduleName="MessageInput" fallback={<InputFallback />}>
-         <MessageInput onOpenBrowser={onBrowserSessionStarted}
+         <MessageInput onPresentationIntent={draftIntent}
+           requireDeckChoice={!!invalidChoice||(deckIntent&&deckOutputs.some(o=>o.presentation?.editable)&&!currentChoice)}
+           onOpenBrowser={onBrowserSessionStarted}
            visible={visible}
            draftScope={draftScope}
            starter={starter}

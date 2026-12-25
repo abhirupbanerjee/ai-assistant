@@ -42,7 +42,7 @@ test('both Suriname positions survive reviewer, compacted input and final writer
       agentName: 'X',
       artifact: { content },
     })) as Card[];
-    for (const old of [stepContext(cards.slice(0, 2), ''), writerEvidence(cards, 128000)])
+    for (const old of [stepContext(cards.slice(0, 2), ''), writerEvidence(cards, 64000)])
       for (const topic of topics) assert.ok(!old.includes('## ' + topic));
     w.commit(0, stamp(1), text, [], 'initial', undefined);
     w.commit(1, stamp(2), 'Verified the links.', [source], 'checked', undefined);
@@ -146,6 +146,10 @@ test('large atomic exhibits are flagged and never clipped or copied into another
   w.commit(0, stamp(1), '## Architecture\n~~~text\n' + 'x'.repeat(70000) + '\n~~~', [], 'add', undefined);
   assert.doesNotMatch(w.packet(2), /xxxx/);
   w.seal();
+  assert.match(w.issues().join(' '), /did not fit/);
+  assert.doesNotMatch(w.writer(64000), /xxxx/);
+  assert.ok(w.writer(120000).includes('x'.repeat(70000)));
+  // A larger writer cannot clear an earlier reviewer's coverage gap.
   assert.match(w.issues().join(' '), /did not fit/);
   runWithContext({ threadId: 'a', teamDelivery: w }, () => {
     assert.equal(getRequestContext().teamDelivery, w);

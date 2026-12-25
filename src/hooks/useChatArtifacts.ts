@@ -29,6 +29,7 @@ interface UseChatArtifactsOptions {
  */
 function outputToDocument(output: ThreadOutputItem): GeneratedDocumentInfo {
   return {
+    presentation:output.presentation,
     id: String(output.id),
     filename: output.filename,
     fileType: (output.fileType as 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'md' | 'html' | 'zip') || 'md',

@@ -479,6 +479,7 @@ export interface DisplaySettings {
  * Request body for streaming endpoint
  */
 export interface StreamChatRequest {
+  presentationTarget?:import('../lib/pptxgen/selection').DeckTarget;
   sourcePolicy?: import('./hosted-connectors').SourcePolicy;
   sourcePolicyRevision?: number;
   submissionId?: string;

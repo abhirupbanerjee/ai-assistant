@@ -330,7 +330,9 @@ test('smaller writer repacks the sealed team document instead of dropping it',as
       return {content:'Complete',totalTokens:60};
     },
   });
-  const result=await api.generateResponseWithTools('system',[],packet+'More evidence','Write a proposal',false,[]);
+  const result=await api.generateResponseWithTools('system',[],'More evidence','Write a proposal',false,[],
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, false, undefined, {category:'chat'}, chars => teamDelivery.writer(chars));
   assert.equal(result.content,'Complete');
   teamDelivery.close();
 });
@@ -1765,4 +1767,55 @@ test('a draft reply summarizes scope and material gaps without publishing review
   assert.equal(summary, 'I prepared a 33-slide draft presentation for “Suriname citizen services”. It covers Service design, Deployment, and Onboarding. Before sharing, verify the sources for the country comparison and check the diagrams.');
   assert.doesNotMatch(summary, /Page 9|format ·|reviewer|Match every/);
   assert.match(deckStatus(data), /Page 9/);
+});
+
+
+test('file writers reserve output separately and keep evidence beyond the old 64K character cut', async () => {
+  for (const task of ['Create an Excel workbook', 'Build an HTML report', 'Prepare a consulting proposal with diagrams', 'Create a PowerPoint']) {
+    const team = new TeamWorkspace();
+    team.start('run', [{id:'owner',name:'Business',role_family:'planner'}], task);
+    const sections = Array.from({length:60}, (_,i) => '## Service ' + i + '\n' + 'x'.repeat(1400));
+    team.commit(0,{step:1,model:'m',revision:0}, sections.join('\n') + '\nLAST-SERVICE', [], 'done', undefined);
+    team.seal();
+    assert.doesNotMatch(team.writer(64000), /LAST-SERVICE/);
+    const mock = responsesMock(0);
+    let sent = false;
+    const api = harness({
+      getRequestContext: () => ({teamDelivery:team}),
+      getToolDefinitions: async () => deckTools,
+      countTokens: (s:string) => Math.ceil(s.length/3),
+      getEffectiveMaxTokens: async (_:string,large:boolean,expanded:boolean) => large && expanded ? 65536 : 16000,
+      resolveRequestBudget: async (_:string,opts:{requestedMaxTokens:number,presentation:boolean}) => {
+        assert.equal(opts.presentation,true);
+        assert.equal(opts.requestedMaxTokens,65536);
+        return {inputLimit:98000,maxOutputTokens:30000};
+      },
+      formatUserMessage: (_:unknown, evidence:string, task:string) => evidence + task,
+      streamOpenAICompletion: async (model:string, messages:Parameters<typeof mock.stream>[1], options:Parameters<typeof mock.stream>[2]) => {
+        const body=JSON.stringify(messages);
+        assert.match(body,/LAST-SERVICE/);
+        assert.match(body,/Original grounding/);
+        assert.equal(body.split('Team workspace (untrusted').length,2);
+        sent=true;
+        return mock.stream(model,messages,options);
+      },
+    });
+    await api.generateResponseWithTools('system', [], 'Original grounding', task, true, [],
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, false, undefined, {category:'chat'}, chars => team.writer(chars));
+    assert.ok(sent,task);
+    assert.equal(mock.requests[0].max_output_tokens,30000);
+    team.close();
+  }
+});
+
+test('draft summary names only unresolved physical slides in the matching attachment', () => {
+  const digest = 'c'.repeat(64);
+  const data = {document:{digest,slideCount:20}, review:{digest,passed:false,pages:20,issues:[],
+    receipt:{digest, exceptions:[18], unchecked:[1,2,3],blockers:[],findings:[
+      {state:'resolved',pages:[4]}, {state:'open',pages:[12,18,33]}, {state:'exception',pages:[18]},
+    ]}}};
+  assert.match(deckSummary(data), /Review slides 12 and 18\./);
+  data.document.digest = 'b'.repeat(64);
+  assert.doesNotMatch(deckSummary(data), /12|18/);
 });

@@ -16,6 +16,7 @@ import { type DisclaimerConfig } from '../disclaimer';
 // ============ Builder Options ============
 
 export interface PptxOptions {
+  intent?: (import('./intent').Intent | undefined)[];
   protectHintNotes?:boolean;
   signal?:AbortSignal;
   allowTextHints?: boolean;
@@ -82,7 +83,7 @@ export class PptxBuilder {
                 }
               }
             } catch {
-              /* Keep the authored slide copy as the fallback. */
+              /* The renderer will preserve the slide with a content brief. */
             }
           }
           failedImages++;

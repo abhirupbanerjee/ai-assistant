@@ -1,4 +1,5 @@
 'use client';
+import {editRequest} from '@/lib/pptxgen/selection';
 
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo } from 'react';
 
@@ -43,6 +44,8 @@ interface UrlSourceInfo {
 }
 
 interface MessageInputProps {
+  onPresentationIntent?:(editing:boolean)=>void;
+  requireDeckChoice?:boolean;
   visible: boolean;
   draftScope: string;
   starter?: { prompt: string };
@@ -111,7 +114,7 @@ function replaceTriggerToken(
 }
 
 const MessageInput = memo(function MessageInput({
-  visible, draftScope, starter, welcome, phoneIdeas, desktopIdeas, categoryName, sourceControls, requireSources, onStartThread,
+  onPresentationIntent,requireDeckChoice,visible, draftScope, starter, welcome, phoneIdeas, desktopIdeas, categoryName, sourceControls, requireSources, onStartThread,
   onOpenBrowser,
   onSend,
   disabled,
@@ -141,6 +144,8 @@ const MessageInput = memo(function MessageInput({
   onSendOptions,
 }: MessageInputProps) {
   const [message, setMessage] = useState('');
+  const revising=editRequest(message);
+  useEffect(()=>onPresentationIntent?.(revising),[revising,onPresentationIntent]);
   const startingThread = useRef(false);
   const [creating,setCreating] = useState(false);
   // Mode defaults to normal on every page load.
@@ -420,6 +425,7 @@ const MessageInput = memo(function MessageInput({
     }
     resume.current=null;
 
+    if(requireDeckChoice){addToast('Choose a presentation to revise first.', 'error');return;}
     if(specialists.problem)return;
     const {finalMessage:output,toolHints}=buildSubmitPayload({
       message,activeAgentMentions:[],activeSlashCommands:[],knownAgentIds:new Set(),knownCommandKeys,
@@ -452,7 +458,7 @@ const MessageInput = memo(function MessageInput({
     clearDraft,
     specialists,
     knownCommandKeys,
-    onSendOptions,
+    requireDeckChoice,revising,onSendOptions,
     sharing.setShare, onPreferencesChange, onStartThread, addToast, streamlined,
   ]);
 

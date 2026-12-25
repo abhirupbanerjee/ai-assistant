@@ -5,7 +5,7 @@ import { fit, headerExtra } from './measure';
 // Read the original request, never a tool-provided count or a retrieved source.
 export function slideBounds(request: string, maximum = MAX_SLIDES) {
   // Later instructions supersede the original brief during a retry.
-  const counts = [...request.matchAll(/\b(?:(up to|at most|maximum(?: of)?|no more than|at least|minimum(?: of)?|exactly|about|around|roughly|between)\s+)?(\d{1,3})(?:\s*(?:[-–—]|to|through|and)\s*(\d{1,3}))?[ -]+(?:(?:concise|short|architecture|presentation|summary|executive|technical|detailed|content|total|board|briefing|landscape|widescreen|review|business|strategy|key|main)[ -]+){0,4}slides?\b/gi)];
+  const counts = [...request.matchAll(/\b(?:(up to|at most|maximum(?: of)?|no more than|at least|minimum(?: of)?|exactly|about|around|roughly|between)\s+)?(\d{1,3})(?:\s*(?:[-–—]|to|through|and)\s*(\d{1,3}))?[ -]+(?:(?:concise|short|powerpoint|pptx|architecture|presentation|summary|executive|technical|detailed|content|total|board|briefing|landscape|widescreen|review|business|strategy|key|main)[ -]+){0,4}slides?\b/gi)];
   const single = counts.at(-1);
   const range = single?.[3] ? [single[0],single[2],single[3]] : undefined;
   const count = Number(single?.[2]);

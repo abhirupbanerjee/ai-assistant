@@ -33,6 +33,7 @@ test('honor slide constraints after pagination and before link resolution', () =
   assert.equal(slideBounds('at most 8 slides').min, 1);
   assert.equal(slideBounds('at least 8 slides').max, 100);
   assert.equal(slideBounds('a 9-slide deck').min, 9);
+  assert.deepEqual(slideBounds('Prepare exactly 19 PowerPoint slides'), { min: 19, max: 19, pinned: [] });
   const slides: Frame[] = [
     {
       title: 'Capacity',

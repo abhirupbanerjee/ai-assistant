@@ -50,6 +50,7 @@ export function buildDocCanvasItem(doc: GeneratedDocumentInfo): ArtifactCanvasIt
     source: /^[1-9]\d*$/.test(String(doc.id)) ? { kind: 'output', id: String(doc.id) } : undefined,
     format,
     artifactId: doc.id,
+    presentation:doc.presentation,
     artifactType,
     title: doc.filename,
     downloadUrl: doc.downloadUrl,

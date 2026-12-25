@@ -1,4 +1,5 @@
 'use client';
+import {chooseDeck} from './PresentationTarget';
 
 import { useDesktopChat } from '@/components/chat/DesktopChat';
 import { useEffect, useRef, useState, useCallback } from 'react';
@@ -315,6 +316,7 @@ function ArtifactCanvasContent({
   return (
     <div className={'artifact-canvas flex flex-col h-full min-h-0 bg-white'+(phoneOffice ? ' pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]' : '')}>
       {(loading || saving || error) && <p role={error ? 'alert' : 'status'} className="p-2 text-sm border-b">{error || (saving ? 'Saving comment…' : 'Loading saved comments…')}</p>}
+      {!mobileComments&&artifact.presentation?.editable&&<button type="button" className="min-h-9 bg-blue-50 text-sm text-blue-800" onClick={()=>{chooseDeck(threadId,artifact.artifactId);onClose()}}>Revise this presentation · v{artifact.presentation.ordinal}</button>}
       {mobileComments ? (
         <MobileArtifactComments
           phoneFile={phoneOffice ? (artifact.artifactType==='pptx' ? 'pptx' : 'docx') : undefined}

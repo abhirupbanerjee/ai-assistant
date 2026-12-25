@@ -1,3 +1,5 @@
+import type {prepareRecord} from '../db/compat/presentation-revisions';
+import { RevisionProblem } from './revisions';
 import { SlideProblem } from './problem';
 import { readFile } from 'node:fs/promises';
 import { getDb } from '../db/kysely';
@@ -14,6 +16,7 @@ export async function registerDeck(
   bytes: Buffer,
   finalReview?: import('@/types/pptx-gen').PresentationReview['finalReview'],
   review?: import('@/types/pptx-gen').PresentationReview,
+  revision?: ReturnType<typeof prepareRecord>,
 ) {
   const config = JSON.stringify({ requestId, finalReview, review: review && {...review,manifest:undefined} });
   const db = await getDb();
@@ -31,9 +34,10 @@ export async function registerDeck(
           size,
           config,
         )
-      : addThreadOutput(thread, null, filename, filepath, 'pptx', size, config);
+      : addThreadOutput(thread, null, filename, filepath, 'pptx', size, config, null,revision?.bind);
   // A lost acknowledgement can follow a committed transaction. Never insert again.
-  const receipt = await persist().catch(() => undefined);
+  let failure:unknown;
+  const receipt = await persist().catch(e => {failure=e;return undefined});
   const fields = ['id', 'file_type', 'filename', 'filepath', 'file_size', 'generation_config'] as const;
   const rows = workspace
     ? await db
@@ -52,6 +56,12 @@ export async function registerDeck(
         .limit(2)
         .execute();
   const row = rows[0];
+  if(!row && failure instanceof RevisionProblem)throw failure;
+  if(revision?.retained&&row){
+    const saved=await db.selectFrom('presentation_revisions').select(['id','digest'])
+      .where('operation','=',requestId).where('output_id','=',row.id).executeTakeFirst();
+    if(!saved||saved.id!==revision.id||saved.digest!==review?.digest)throw Error('Revision registration incomplete');
+  }
   if (
     rows.length !== 1 ||
     !row ||

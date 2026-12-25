@@ -62,6 +62,12 @@ export function recoverLayout(story: Story, targets: number[], repairs: string[]
     if (!slides[n - 1]) continue;
     const next = narrow(slides[n - 1], allowExhibit);
     if (!next) continue;
+    const required = story.intent?.[n-1]?.visible;
+    if (required?.length) {
+      const visible = (frame: typeof next) => JSON.stringify({...frame,speakerNotes:undefined}).toLowerCase();
+      const before = visible(slides[n-1]), after = visible(next);
+      if (required.some(value => before.includes(value.toLowerCase()) && !after.includes(value.toLowerCase()))) continue;
+    }
     repairs.push(
       'Slide ' +
         n +

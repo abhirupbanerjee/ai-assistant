@@ -162,6 +162,7 @@ export interface Message {
 
 // Generated document info returned by doc_gen tool
 export interface GeneratedDocumentInfo {
+  presentation?:import('../lib/pptxgen/selection').DeckLabel;
   artifactCheck?: {verified:boolean;details?:string;issue?:string;reviewer?:string;corrections?:number};
   presentationCheck?: {verified:boolean;details?:string;disposition?:string;coverage?:string;unchecked?:number[];exceptions?:number[];backup?:string;issue?:string;design?:string;reviewer?:string;corrections?:number};
   id: string;
@@ -178,6 +179,7 @@ export interface GeneratedDocumentInfo {
  * Represents a durable artifact from thread_outputs table.
  */
 export interface ThreadOutputItem {
+  presentation?: import('../lib/pptxgen/selection').DeckLabel;
   id: number;
   threadId: string;
   messageId: string | null;

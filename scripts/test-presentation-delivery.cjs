@@ -1,3 +1,4 @@
+// Use node --import tsx scripts/test-presentation-delivery.cjs --team for the team draft regression.
 // Disposable PostgreSQL session with temporary tables. No application DB or model calls.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -21,7 +22,7 @@ function stub(name, exports) {
   require.cache[id] = { id, filename: id, loaded: true, exports };
 }
 stub('db/kysely', { getDb: async () => db });
-stub('db/compat/tool-config', { getToolConfig: async () => null });
+stub('db/compat/tool-config', { getToolConfig: async () => process.argv.includes('--team') ? { isEnabled: true, config: { reviewEnabled: false } } : null });
 stub('tools', { numInRange: () => true });
 stub('image-gen/provider-factory', { isImageGenEnabled: async () => false });
 const { yellowstone, render, root } = require('./test-presentation-quality.cjs');
@@ -30,7 +31,7 @@ process.env.DOC_OUTPUT_DIR = path.join(root, 'saved');
 const builder = require('../src/lib/pptxgen/pptx-builder');
 stub('pptxgen/pptx-builder', {
   ...builder,
-  generatePptx: (options) => builder.generatePptx({ ...options, convert: (b) => render('Fresh', b) }),
+  generatePptx: (options) => builder.generatePptx({ ...options, convert: (b) => render(options.protectHintNotes ? 'Protected' : 'Fresh', b) }),
 });
 const threads = require('../src/lib/db/compat/threads');
 let lost = false;
@@ -120,7 +121,7 @@ function fresh() {
 }
 async function main() {
   await pool.query(
-    "CREATE TEMP TABLE threads(id text); INSERT INTO threads VALUES ('main'); CREATE TEMP TABLE workspace_threads(id text,workspace_id text,session_id text); CREATE TEMP TABLE workspace_sessions(id text,workspace_id text);",
+    "CREATE TEMP TABLE settings(key text, value text); CREATE TEMP TABLE threads(id text); INSERT INTO threads VALUES ('main'); CREATE TEMP TABLE workspace_threads(id text,workspace_id text,session_id text); CREATE TEMP TABLE workspace_sessions(id text,workspace_id text);",
   );
   await pool.query(
     'CREATE TEMP TABLE thread_outputs(id serial primary key,thread_id text,message_id text,filename text,filepath text,file_type text,file_size int,generation_config text,expires_at text,created_at timestamp default now()); CREATE TEMP TABLE workspace_outputs(LIKE thread_outputs INCLUDING DEFAULTS,workspace_id text,session_id text);',
@@ -134,14 +135,24 @@ async function main() {
       },
       async () => JSON.parse(await pptxGenTool.execute(args)),
     );
+  if (process.argv.includes('--team')) return teamDraft();
   const story = fresh();
   assert.equal((await execute('missing', story)).errorCode, 'NO_CONTEXT');
+  // Structural failures must still stop registration. A localized layout
+  // failure now produces a usable draft and an explicit page reference.
+  const invalidInput = await execute('main', { ...story, slides: [] });
+  assert.equal(invalidInput.success, false);
+  assert.equal((await db.selectFrom('thread_outputs').selectAll().execute()).length, 0);
   const invalid = structuredClone(story);
   invalid.slides[4].rightContent = 'x'.repeat(400);
-  const err = await execute('main', invalid);
-  assert.equal(err.slide, 5);
-  assert.equal(err.retryable, true);
-  assert.ok(!fs.existsSync(process.env.DOC_OUTPUT_DIR));
+  const draft = await execute('main', invalid);
+  assert.ok(draft.success, draft.error);
+  assert.equal(draft.review.passed, false);
+  assert.deepEqual(draft.review.receipt.exceptions, [5]);
+  assert.equal(draft.document.slideCount, 11);
+  const first = await db.selectFrom('thread_outputs').selectAll().executeTakeFirstOrThrow();
+  const initialBytes = fs.readFileSync(first.filepath);
+  assert.equal(first.id, draft.document.id);
   lost = true;
   const start = performance.now();
   const result = await execute('main', story);
@@ -155,23 +166,106 @@ async function main() {
     result.review?.warnings,
   );
   assert.ok(result.success);
-  assert.equal(result.review.verified, 'render');
+  assert.equal(result.review.checks.render, 'passed');
+  assert.deepEqual(result.review.receipt.exceptions, []);
+  // No review provider is connected in this fixture.
+  assert.equal(result.review.passed, false);
+  assert.equal(result.review.finalReview.calls, 0);
   assert.equal(result.document.slideCount, 11);
   assert.equal(result.review.outline[4].title, 'Facts Measured, Assumptions Labeled');
   assert.ok(result.review.repairs.some((v) => v.includes('agenda')));
   assert.ok(!result.review.warnings.some((v) => v.includes('source')));
   fs.writeFileSync(path.join(root, 'Fresh.json'), JSON.stringify(result.review, null, 2));
   const rows = await db.selectFrom('thread_outputs').selectAll().execute();
-  assert.equal(rows.length, 1);
-  assert.equal(result.document.id, rows[0].id);
-  assert.equal(fs.readdirSync(process.env.DOC_OUTPUT_DIR).length, 1);
-  const bytes = fs.readFileSync(rows[0].filepath);
+  assert.equal(rows.length, 2);
+  assert.notEqual(result.document.id, first.id);
+  assert.ok(initialBytes.equals(fs.readFileSync(first.filepath)));
+  const saved = rows.find(row=>row.id===result.document.id);
+  assert.ok(saved);
+  assert.equal(fs.readdirSync(process.env.DOC_OUTPUT_DIR).length, 2);
+  const bytes = fs.readFileSync(saved.filepath);
   assert.ok(bytes.equals(fs.readFileSync(path.join(root, 'Fresh.pptx'))));
   const w = { exists: true, isWorkspace: true, workspaceId: 'w', sessionId: 's', actualThreadId: 'test' };
-  const args = [w, 'test', 'work', rows[0].filename, rows[0].filepath, bytes];
+  const args = [w, 'test', 'work', saved.filename, saved.filepath, bytes];
   assert.ok(await registerDeck(...args));
   await assert.rejects(registerDeck(...args), /Unverified presentation receipt/);
   console.log('One corrected file, lost acknowledgement recovered, duplicate receipt rejected.');
+}
+
+async function teamDraft() {
+  // Reproduce the team-only failure with an overfull 18th slide. Use the
+  // production renderer, output registration and read-back with no model.
+  lost = false;
+  const { openPackage } = require('../src/lib/projects/office');
+  const { deckSummary } = require('../src/lib/pptxgen/turn');
+  const slides = Array.from({ length: 19 }, (_, i) => ({
+    type: 'content', title: 'Service handover ' + (i + 1), content: 'Verify the service owner.',
+  }));
+  slides[17] = {
+    type: 'content', title: 'Service delivery in Suriname',
+    takeaway: 'Test the proposed pilot with both agencies.',
+    content: 'Verify owner and documents. '.repeat(60) + 'Proposed target of 42 cases per day.',
+    speakerNotes: 'Source: https://example.org/pilot?rev=9',
+    jump: { label: 'Decision', slide: 19 },
+  };
+  const request = {
+    title: 'Service pilot',
+    brief: { audience: 'the Government of Suriname', purpose: 'solution',
+      decision: 'Choose the first ten citizen services for a single government portal and agree on a pilot.' },
+    storyboard: slides.map((s,i)=>({
+      question: s.title+'?',
+      takeaway: i===17 ? 'Explain how two agencies will test one application from submission to decision.' : s.title,
+      narrative: i===17 ? 'A citizen submits once. Two agencies check the same file and send one decision through the portal.' : undefined,
+      visual: i===17?'Draw three lanes. Citizen submits required documents. Intake checks completeness. Licensing decides eligibility.':'a service journey',
+      detail: i===17?'Complete → Licensing → notify citizen. Missing document → request correction → citizen resubmits to Intake.':undefined,
+      sourceLabel: i===17?'Illustrative pilot design. Proposed target of 42 cases per day, subject to validation by both agencies.':undefined,
+      visible: i===17 ? ['required documents','the approval path','the return path when a document is missing'] : [],
+    })),
+    slides,
+  };
+  const { prepareExport } = require('../src/lib/pptxgen/research-check');
+  assert.deepEqual([...prepareExport({ ...request, maxSlides: 19 }, false).build().hints], [18]);
+  const draft = await runWithContextAsync({
+    threadId: 'main', userMessage: 'Prepare exactly 19 slides.',
+    canRepairTeamDeck: true, // Reproduce the original first-attempt context on the regression control.
+    teamDelivery: { requirements: () => [], issues: () => [] },
+  }, async () => JSON.parse(await pptxGenTool.execute(request)));
+  assert.ok(draft.success, draft.error);
+  assert.equal(draft.review.passed, false);
+  assert.equal(draft.document.slideCount, 19);
+  assert.ok(draft.review.receipt.exceptions.includes(18));
+  assert.match(deckSummary(draft), /Review slide 18[.]/);
+  const saved = await db.selectFrom('thread_outputs').selectAll().where('id', '=', draft.document.id).executeTakeFirstOrThrow();
+  const zip = openPackage(fs.readFileSync(saved.filepath));
+  const guide = zip.readAsText('ppt/slides/slide18.xml');
+  for (const phrase of ['Revision needed','Presentation','Slide 18','What to show','first ten citizen','Two agencies','required documents','Licensing','resubmits','42 cases','Illustrative pilot'])
+    assert.ok(guide.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').includes(phrase), phrase);
+  assert.match(zip.readAsText('ppt/slides/slide19.xml'), /Service handover 19/);
+  const notes = zip.readAsText('ppt/notesSlides/notesSlide18.xml');
+  assert.match(notes, /42 cases/);
+  assert.match(notes, /https:\/\/example.org\/pilot/);
+  console.log('Registered team draft.', deckSummary(draft));
+
+  // Public research must still produce a file without leaking unverified
+  // figures, sources or the original title through notes on a substitute.
+  const guarded = await runWithContextAsync({
+    threadId: 'main', userMessage: 'Prepare exactly 19 slides.',
+    presentationSources: new Map(), teamDelivery: { requirements: () => [], issues: () => [] },
+  }, async () => JSON.parse(await pptxGenTool.execute(structuredClone(request))));
+  assert.ok(guarded.success, guarded.error);
+  assert.equal(guarded.document.slideCount, 19);
+  assert.equal(guarded.review.passed, false);
+  assert.match(deckSummary(guarded), /Review slide 18[.]/);
+  assert.match(deckSummary(guarded), /withheld material/);
+  const row = await db.selectFrom('thread_outputs').selectAll().where('id', '=', guarded.document.id).executeTakeFirstOrThrow();
+  const protectedZip = openPackage(fs.readFileSync(row.filepath));
+  const page = protectedZip.readAsText('ppt/slides/slide18.xml');
+  assert.match(page, /Slide needs review/);
+  assert.match(page, /What to show/);
+  assert.doesNotMatch(page, /Two agencies|the first ten|Licensing|42 cases/);
+  assert.doesNotMatch(page + protectedZip.readAsText('ppt/notesSlides/notesSlide18.xml'), /42 cases|example.org|Service delivery in Suriname/);
+  assert.match(protectedZip.readAsText('ppt/slides/slide19.xml'), /Service handover 19/);
+  console.log('Registered protected research draft.', deckSummary(guarded));
 }
 main()
   .catch((e) => {

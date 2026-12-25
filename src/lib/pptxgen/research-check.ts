@@ -1,3 +1,4 @@
+import { verificationGuide } from './text-hint';
 import type { Frame, Story } from './storyboard';
 import type { Message } from '@/types';
 import { checkCitation, probeUrl } from '../tools/citation-health';
@@ -269,10 +270,7 @@ export function prepareExport(input: Story, auto: boolean) {
     if (!capabilities.repair || !p || held.has(index) || p.capture || p.imagePrompt || p.type==='image' || p.exhibit?.required?.length ||
         p.agendaData || p.chartLinks?.length || p.exhibit?.blocks.some(b => 'items' in b && b.items.some(x=>x.slide!=null)) ||
         held.size>=8 || held.size+1>=slides.length) return false;
-    const explanation = /country comparison|for each country/i.test(advice)
-      ? 'The country comparison is pending confirmation of primary sources for each jurisdiction.'
-      : advice;
-    slides[index] = {type:'content',title:'Verification required',content:explanation,jump:p.jump};
+    slides[index] = {type:'content',title:'Verification required',...verificationGuide(input,advice),jump:p.jump};
     held.set(index,advice);
     return true;
   }

@@ -223,7 +223,7 @@ export function presentationEditor(model: string, sources: Map<string, string>):
       .slice(0, 8);
     const revision = base.review.digest!.slice(0, 16);
     if (!targets.length) return { groups: [], tokens: 0 };
-    const subset = targets.map((n) => ({ slide: n, ...project(story.slides[n - 1]) }));
+    const subset = targets.map((n) => ({ slide: n, intent:story.intent?.[n-1], ...project(story.slides[n - 1]) }));
     const local = JSON.stringify(subset);
     const evidence = [...sources]
       .map(([url, text], i) => ({ id: i + 1, url, text: relevantPassage(text, local), local: local.includes(url) }))

@@ -1529,6 +1529,8 @@ export interface DB {
   upload_documents: UploadDocumentsTable;
   upload_sections: UploadSectionsTable;
   extraction_findings: ExtractionFindingsTable;
+  presentation_series:{id:string; thread_id:string;owner:number;org:number|null;ordinal:Generated<number>;latest:string|null;verified:string|null};
+  presentation_revisions:{id:string;series:string;ordinal:number;parent:string|null;output_id:number;operation:string;digest:string;dependencies:string;disposition:string;version:Generated<number>;payload:string|null;checksum:string|null;created_at:Generated<Date>};
   thread_outputs: ThreadOutputsTable;
   personal_preference_profiles: PersonalPreferenceProfilesTable;
   personal_interests: PersonalInterestsTable;

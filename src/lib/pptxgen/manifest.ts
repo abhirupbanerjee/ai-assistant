@@ -40,7 +40,7 @@ export function manifest(bytes: Buffer, pages: Frame[]): PresentationReview['man
     });
     return {
       page: i + 1,
-      id: f.exhibit?.id ?? 'page-' + (i + 1),
+      id: f.exhibit?.id ?? f.guideId ?? 'page-' + (i + 1),
       source: (f.sourceIndex ?? i) + 1,
       layout: f.placement?.layout ?? f.type,
       regions: f.placement?.regions ?? [],

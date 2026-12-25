@@ -31,6 +31,7 @@ import { xlsxGenTool } from '../tools/xlsx-gen';
 import { pptxGenTool } from '../tools/pptx-gen';
 import { diagramGenTool } from '../tools/diagram-gen';
 import { runWithContextAsync, getRequestContext } from '../request-context';
+import { authorBrief } from '../pptxgen/workspace';
 import { storyInstructions } from '../pptxgen/editorial';
 import { resolveSkills } from '../skills/resolver';
 import { getCategoryBySlug } from '../db/compat/categories';
@@ -513,7 +514,7 @@ export async function executeTask(
     const result = await Promise.race([
       runWithContextAsync({threadId:plan.thread_id??(plan as any).threadId,userId:plan.user_id??(plan as any).userId,
         privateExecutor:task.executor_profile === 'local_private',
-        agentTask:task.description},()=>performTaskExecution(task, plan, modelConfig, callbacks, executorSelection)),
+        presentationRequest:task.description,agentTask:task.description},()=>performTaskExecution(task, plan, modelConfig, callbacks, executorSelection)),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error(`Task execution timed out after ${timeoutMinutes} minutes`)), timeoutMs)
       ),
@@ -1279,7 +1280,7 @@ async function executePptxGenTool(
   const depContext = buildDependencyContext(task, plan);
   const prompt = `Generate a professional presentation for: ${task.description}
 
-${depContext}\n\n${storyInstructions}
+${depContext}\n\n${storyInstructions}${authorBrief(task.description)}
 
 Use the shared exhibit format above. For single visual slides these legacy types are also available.
 Available slide types and required fields:

@@ -32,8 +32,12 @@ export type Frame = SlideDefinition & {
   rowHeights?: number[];
   sourceIndex?: number;
   agendaColumns?: number;
+  /** Server-generated content brief for a draft page. */
+  guideId?: string;
+  revisionGuide?: boolean;
 };
 export interface Story {
+  intent?: (import('./intent').Intent | undefined)[];
   protectHintNotes?: boolean;
   // Private to a correction rebuild. Never accepted from model output.
   heldPageCounts?: ReadonlyMap<number, number>;
@@ -279,6 +283,7 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
       });
     }
   }
+  if (s.revisionGuide) return [s];
   if (s.type === 'content' && s.content && !s.capture) {
     return splitBody(
       s.content,
@@ -418,10 +423,7 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
       throw planFailure(e, i + 1);
     }
     if (hints?.has(i + 1)) {
-      if(story.protectHintNotes){
-        s={type:'content',title:'Slide needs review',sourceIndex:i,jump:s.jump,
-          content:'The original layout did not fit. Verify the source and restore this material before presenting.'};
-      }else s = textHint(s, font);
+      s = textHint(s, font, story);
       pageIssues.push('Page ' + (pages.length + 1) + ' uses a text hint because the original layout did not fit.'+
         (story.protectHintNotes?' Unverified details were withheld.':' Review the speaker notes.'));
     }
@@ -489,7 +491,7 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
     if (pages.length > MAX_SLIDES * 2)
       throw Error('Readable pagination exceeds the slide limit. Reduce the scope or split the deck.');
   });
-  const ids = pages.flatMap((p) => (p.exhibit?.id ? [p.exhibit.id] : []));
+  const ids = pages.flatMap((p) => p.exhibit?.id ?? p.guideId ?? []);
   if (new Set(ids).size !== ids.length) throw Error('Duplicate exhibit ID.');
   for (const p of pages) {
     // References in authored notes use source slide numbers. Resolve after all

@@ -1,3 +1,4 @@
+import { verificationGuide } from './text-hint';
 import { checkRevision, isolateRepairs } from './repair-validation';
 import { workflowFindings, gateContext } from './workflow-consistency';
 import { diagramReviewGuide, suppliedExample } from './diagram-guidance';
@@ -86,7 +87,7 @@ const editInstructions = [
   'Use {"op":"heading","slide":1,"title":"Same words"} only to normalize title casing or spaces. Use {"op":"recalculate","slide":1,"claim":0,"stat":0} only for an incorrect calculated stat with matching label, stated inputs and precision. Flag ambiguous, unsupported or linked changes without guessing.',
 ].join('\n');
 
-function reviewData(story: Story, deck: Candidate, options: ReviewOptions, history: ReviewHistory) {
+function reviewData(story: Story, deck: Candidate, options: ReviewOptions, history: ReviewHistory, hinted: number[]) {
   // Keep the authored facts and slide mapping. Do not send attachment bytes,
   // generation prompts, local paths or internal layout objects to the model.
   return JSON.stringify({
@@ -113,7 +114,9 @@ function reviewData(story: Story, deck: Candidate, options: ReviewOptions, histo
     technicalIssues: deck.review.issues.filter((issue) => issue !== designPending),
     pages: deck.review.outline,
     slides: deck.plan.pages.map(
-      ({ capture, imagePrompt, diagram, placement, rowHeights, reviewStyle, ...slide }) => slide,
+      ({ capture, imagePrompt, diagram, placement, rowHeights, reviewStyle, ...slide },i) =>
+        ({...slide, intent:hinted.includes(i+1)
+          ? undefined : story.intent?.[slide.sourceIndex??i]}),
     ),
   });
 }
@@ -301,7 +304,7 @@ async function reviewWithinBudget(
       const images = await bounded(reviewPageImages(deck.pdf, signal, true), signal);
       if (!images.length || images.length !== deck.plan.pages.length || images.length !== deck.review.pages)
         throw Error();
-      const data = reviewData(input, deck, options, ledger);
+      const data = reviewData(input, deck, options, ledger, hinted);
       let reduced = 0;
       for (let i = 0; i < images.length;) {
         stage = 'context';
@@ -720,8 +723,7 @@ async function reviewWithinBudget(
           type: 'content',
           title: 'Verification required',
           jump: p.jump,
-          content:
-            'A claim on this slide could not be verified. Confirm the primary source and scope before restoring it.',
+          ...verificationGuide(selectedInput),
         };
       }
       const heldPageCounts = new Map(ids.map(id => [id, physical(selected, [id]).length]));

@@ -13,5 +13,5 @@ export function presentationBudget(value: unknown) {
 }
 
 export function budgetInstructions(value: unknown) {
-  return `Plan at most ${presentationBudget(value)} rendered slides including cover, closing and pagination. This is a ceiling, not a target. Respect any smaller requested count. Leave room for tables that may split. Keep node labels short and put explanations in notes. For revisions return the complete updated deck unless the tool explicitly requests a one-slide correction.`;
+  return `Plan at most ${presentationBudget(value)} rendered slides including cover, closing and pagination. This is a ceiling, not a target. Respect any smaller requested count. Leave room for tables that may split. Keep labels and essential evidence visible. Put secondary detail in notes. Follow the selected page scope for an edit.`;
 }

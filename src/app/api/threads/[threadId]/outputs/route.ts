@@ -1,3 +1,6 @@
+import {labels} from '@/lib/db/compat/presentation-revisions';
+import {getReadyDb} from '@/lib/db/kysely';
+import {resolveUserOrganizationId} from '@/lib/org-membership';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getUserByEmail, getThreadOwner, getThreadOutputs } from '@/lib/db/compat';
@@ -51,9 +54,12 @@ export async function GET(
     // Get all thread outputs
     const outputs = await getThreadOutputs(threadId);
 
+    const versions=thread.user_id===dbUser.id&&outputs.some(o=>o.file_type==='pptx')?
+      await labels(await getReadyDb(),{thread:threadId,owner:dbUser.id,org:await resolveUserOrganizationId(user)}).catch(()=>[]):[];
     // Map to response format with download URLs
     const items: ThreadOutputItem[] = outputs.map((output) => ({
       id: output.id,
+      presentation:versions.find(v=>v.output===output.id),
       threadId: output.thread_id,
       messageId: output.message_id,
       filename: output.filename,

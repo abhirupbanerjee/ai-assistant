@@ -662,7 +662,8 @@ export async function addThreadOutput(
   fileType: 'image' | 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'md' | 'mp3' | 'wav' | 'html' | 'zip',
   fileSize: number,
   generationConfig?: string,
-  expiresAt?: string | null
+  expiresAt?: string | null,
+  bindDeck?: (transaction: Awaited<ReturnType<typeof getDb>>, output:number)=>Promise<void>
 ): Promise<DbThreadOutput> {
   const db = await getDb();
   const ctx = getRequestContext();
@@ -686,11 +687,12 @@ export async function addThreadOutput(
   const digest = recovery && ctx.exportIndex !== undefined
     ? await (await import('../../artifact-recovery')).outputDigest(filepath) : undefined;
   const project = ctx.projectEvidence?.project && ctx.threadId === threadId;
-  if (recovery || project) {
+  if (recovery || project || bindDeck) {
     const { recordOutput } = await import('../../projects/provenance');
     return db.transaction().execute(async tx => {
       const result = await insert(tx);
       if (project) await recordOutput(tx, ctx, result.id, threadId);
+      if (bindDeck) await bindDeck(tx,result.id);
       if (recovery && ctx.exportIndex !== undefined) await recovery.mark(ctx.exportIndex,{output:result.id,digest},tx);
       else if (recovery) await recovery.register(tx, result.id);
       return result as DbThreadOutput;

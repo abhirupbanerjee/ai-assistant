@@ -1,4 +1,5 @@
 'use client';
+import {chooseDeck} from './PresentationTarget';
 
 import ProjectFiles from './ProjectFiles';
 import { useState, useCallback, useMemo } from 'react';
@@ -347,8 +348,8 @@ export default function ArtifactsPanel({
                       const isExpired = badge.variant === 'expired';
                       const item = buildDocCanvasItem(doc);
                       return (
+                        <div key={doc.id}>
                         <ArtifactRow
-                          key={doc.id}
                           icon={<FileText size={14} className="text-purple-500 flex-shrink-0" />}
                           label={doc.filename}
                           title={doc.filename}
@@ -357,6 +358,8 @@ export default function ArtifactsPanel({
                           onClick={onArtifactClick ? () => handleArtifactClick(item) : undefined}
                           downloadUrl={isExpired ? undefined : doc.downloadUrl}
                         />
+                        {doc.presentation?.editable&&!isExpired&&<button type="button" className="pl-5 text-xs text-blue-700 hover:underline" onClick={()=>chooseDeck(threadId,doc.id)}>Revise this presentation · v{doc.presentation.ordinal}</button>}
+                        </div>
                       );
                     })}
                     {generatedImages.map((img) => {

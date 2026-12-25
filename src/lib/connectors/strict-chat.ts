@@ -39,6 +39,7 @@ export async function strictChatGate(request: NextRequest, body: Record<string, 
     const saved = user && typeof body.threadId === 'string' && process.env.DATABASE_PROVIDER === 'postgres'
       ? await services.lookupThreadSourcePolicy(user.email, body.threadId) : null;
     if (supplied?.mode !== 'selected' && saved?.policy.mode !== 'selected') return null;
+    if(body.presentationTarget)throw new HostedConnectorError('SOURCE_POLICY_STALE');
     if (!user) throw new HostedConnectorError('AUTH_REQUIRED', 401);
     if (!hostedCapabilities().authoritativeReads) throw new HostedConnectorError('AUTHORITY_DISABLED', 503);
     const p = await services.knowledgeRequestPrincipal(request, true);

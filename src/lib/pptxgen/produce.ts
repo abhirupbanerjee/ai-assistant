@@ -1,6 +1,6 @@
 import { renderMermaidSlides, type DiagramArt } from './mermaid-art';
 import { preflight, layoutTargets, recoverLayout } from './preflight';
-import { addHints, pageLayoutProblem } from './text-hint';
+import { addHints, missingVisual, pageLayoutProblem } from './text-hint';
 import { SlideProblem } from './problem';
 import { capabilities } from './features';
 import { crossingCount } from './routing';
@@ -145,14 +145,21 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
     deck.subject = story.brief?.decision || story.title;
     deck.theme = { headFontFace: plan.font, bodyFontFace: plan.font };
     const assets: Asset[][] = [];
-    for (const [i, frame] of plan.pages.entries()) {
+    for (let [i, frame] of plan.pages.entries()) {
       signal.throwIfAborted();
       assets.push([]);
       const key = frame.sourceIndex ?? i;
       if (frame.type === 'image' && !images.has(key)) images.set(key, await options.image?.(frame));
       if (frame.type === 'image' && !images.get(key)) {
-        frame.type = 'content';
-        frame.content = frame.content || (!frame.description ? frame.title : '');
+        if(options.allowTextHints){
+          const replacement=missingVisual(story,frame);
+          plan.pages[i]=replacement;
+          frame=replacement;
+          plan.issues.push('Page '+(i+1)+' uses a text hint because the illustration was unavailable.');
+        }else{
+          frame.type = 'content';
+          frame.content = frame.content || (!frame.description ? frame.title : '');
+        }
         plan.warnings.push('Slide ' + (i + 1) + ' used text because no image was available.');
       }
       try {

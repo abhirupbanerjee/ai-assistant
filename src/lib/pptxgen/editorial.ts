@@ -1,3 +1,4 @@
+import {planGuide} from './intent';
 import { hasReturn, workflowGuide } from './workflow-consistency';
 import { diagramBrief } from '../diagram-gen/brief';
 import { diagramReviewGuide, suppliedExample } from './diagram-guidance';
@@ -30,6 +31,7 @@ export const diagramInstructions = [
 ].join(' ');
 
 export const storyInstructions = [
+  planGuide,
   diagramInstructions,
   figureInstructions,
   'For research, give each factual comparison a complete primary source URL or document locator in speakerNotes on that slide. Match each country and figure to its source. Never truncate a link or invent one. Omit unsupported assertions or explicitly mark what remains unverified. Separate reported results from local proposals. Supply a concise, supported takeaway for complex slides.',
@@ -230,7 +232,8 @@ export function editorialOutline(args: PptxGenToolArgs, request = '') {
       ? reviewExcerpt(diagramBrief(request), 1500) : undefined,
     brief: args.brief,
     decisionData: args.decisionData,
-    slides: args.slides.map((s) => ({
+    slides: args.slides.map((s,i) => ({
+      intent: args.storyboard?.[i],
       title: s.title,
       type: s.type,
       takeaway: s.takeaway,

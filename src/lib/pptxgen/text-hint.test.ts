@@ -38,7 +38,11 @@ test('slide 9 can fail layout without costing a second chat call or changing the
   assert.match(notes, /Verify owner and documents/);
   const slide = zip.readAsText('ppt/slides/slide9.xml');
   assert.match(slide, /Test the proposed pilot/);
-  assert.match(slide, /speaker notes/);
+  assert.match(slide, /Presentation/);
+  assert.match(slide, /Slide 9/);
+  assert.match(slide, /What to show/);
+  assert.match(slide, /Compare like measures/);
+  assert.match(notes, /speaker notes/);
   assert.match(slide, /Decision/);
   for (let n = 1; n <= 10; n++) {
     if (n === 9) continue;
@@ -76,7 +80,11 @@ test('recover after pagination using authored numbers, without replaying image o
   const pages = result.plan.pages;
   const index = pages.findIndex(p => p.sourceIndex === 2);
   assert.ok(index > 2);
-  assert.match(pages[index].content!, /speaker notes/);
+  assert.match(pages[index].speakerNotes!, /speaker notes/);
+  assert.match(pages[index].content!, /Compare like measures/);
+  assert.ok(pages[0].revisionGuide);
+  assert.match(pages[0].content!,/labelled example/);
+  assert.doesNotMatch(JSON.stringify(pages[0]),/Private prompt/);
   assert.equal(pages.at(-1)?.content, 'Check the handoff.');
   assert.deepEqual(pageLayoutProblem(['Slide ' + (index+1) + ' · Object outside the canvas. Label'], pages)?.affected, [3]);
   assert.equal(pageLayoutProblem(['Slide 1 · Missing source evidence in notes.'], pages), undefined);

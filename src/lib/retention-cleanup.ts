@@ -302,6 +302,8 @@ export function startCleanupWorker(db:Store,cleanup:FileCleanup) {
     busy=true;
     try {
       await sql`DELETE FROM retention_runs WHERE state='preview' AND expires<=now()`.execute(db);
+      await import('./db/compat/presentation-revisions').then(({pruneExpired})=>pruneExpired(db))
+        .catch(()=>console.warn('[Retention] Could not prune expired presentation metadata.'));
       for (let n=0;n<10 && !stopped;n++) {
         const processed=await runCleanupBatch(db);
         const cleaned=await cleanRunFiles(db,cleanup);
