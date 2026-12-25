@@ -33,6 +33,7 @@ import type {
   SlideDefinition,
   SlideType,
 } from '@/types/pptx-gen';
+import { deckChecks } from '../agent-registry/requirements';
 import { getRequestContext } from '../request-context';
 import { getToolConfig } from '../db/compat/tool-config';
 import { generatePptx } from '../pptxgen/pptx-builder';
@@ -888,6 +889,16 @@ For image slides, provide an imagePrompt describing the visual.`,
       const guard = prepareExport({ ...args, slides: slidesToProcess, request, maxSlides },
         config.reviewEnabled !== false && config.autoCorrect !== false);
       let prepared = guard.build();
+      // Repair only affected authored slides, before paying for visual review.
+      // A second attempt retains the ordinary draft path and all evidence holds.
+      if(context.teamDelivery && context.canRepairTeamDeck && !hasImages) {
+        const affected=[...prepared.hints];
+        if(affected.length) throw new SlideProblem('SLIDE_LAYOUT',affected[0],'layout',
+          'Replace the affected layouts with simpler native exhibits. Preserve all content and sources.','plan',affected);
+        const workflows=[...guard.held].filter(([,note])=>note.startsWith('Confirm the workflow')).map(([i])=>i+1);
+        if(workflows.length) throw new SlideProblem('INVALID_INPUT',workflows[0],'workflow',
+          'Repair the workflow steps, lanes, connections and branch outcomes.','plan',workflows);
+      }
       const candidates=[...new Set(prepared.plan.pages.flatMap(urls).map(publicKey).filter((k):k is string=>!!k&&sources.has(k)&&sources.get(k)!.length<500))];
       if(candidates.length&&context.presentationExtract&&config.autoCorrect&&config.reviewEnabled){
         try{await context.presentationExtract(candidates);}catch{context.generation?.signal.throwIfAborted();}
@@ -977,6 +988,11 @@ For image slides, provide an imagePrompt describing the visual.`,
         const {readSlides}=await import('../projects/office');
         const exported=readSlides(result.buffer);
         if(exported.length!==r.pages)throw Error('Export page mapping failed.');
+        if (context.teamDelivery) {
+          const checks=deckChecks(context.teamDelivery.requirements(),readSlides(result.buffer,true),r,authored);
+          r.teamCoverage=checks.coverage;
+          extra.push(...checks.issues,...context.teamDelivery.issues());
+        }
         // Only name sections that survived review and are visible in the actual file.
         for (const page of physical) {
           if (page.page === 1 || guard.held.has(page.source - 1)) continue;

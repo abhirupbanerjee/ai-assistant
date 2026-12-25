@@ -406,7 +406,7 @@ const mainChat: HelpTab = {
             { title: 'Open Agents & teams', description: 'Type @ and part of a name, then choose a result. Selecting the result adds a chip to the draft.' },
             { title: 'Review the selection', description: 'Check the agent or team, step order, models and extra token allowance. Only available agents and published teams appear.' },
             { title: 'Add a command if needed', description: 'Type / and choose a tool or format. Remove a command independently or use Clear selection to remove the agent or team.' },
-            { title: 'Send and review', description: 'Sending runs the selection once. Open Run history to check each step. A saved draft keeps the choice, and a new message starts without it.' },
+            { title: 'Send and review', description: 'Chat teams work in a temporary document until the answer and files are delivered or the request stops. Run history keeps step usage and change records. A single agent can still save its findings. A saved draft keeps the choice, and a new message starts without it.' },
           ],
         },
         {

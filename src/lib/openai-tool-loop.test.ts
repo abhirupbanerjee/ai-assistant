@@ -1,3 +1,4 @@
+import { TeamWorkspace } from './agent-registry/workspace';
 import { writerEvidence } from './agent-registry/handoff';
 import { callsRemaining, outputCeiling, reserveOutput, settleOutput, finishCode, type SpecialistMeter } from './agent-registry/output';
 import { presentationSources } from './pptxgen/research-check';
@@ -307,6 +308,32 @@ function responsesMock(toolRounds = 2) {
   return { requests, outputs, stream: (model: string, messages: Parameters<typeof streamOpenAIResponses>[2],
     options: Parameters<typeof streamOpenAIResponses>[3]) => streamOpenAIResponses(client, model, messages, options) };
 }
+
+test('smaller writer repacks the sealed team document instead of dropping it',async()=>{
+  const teamDelivery=new TeamWorkspace();
+  teamDelivery.start('run',[{id:'one',name:'Lead',role_family:'planner'}],'Supply an architecture diagram');
+  const narrative=Array.from({length:30},(_,i)=>'## Text '+i+'\n'+'z'.repeat(1400));
+  narrative.splice(15,0,'## Architecture\nPortal → agency');
+  teamDelivery.commit(0,{step:1,model:'m',revision:0},narrative.join('\n'),['https://example.org/'],'done',undefined);
+  teamDelivery.seal();
+  const packet=teamDelivery.writer(64000);
+  assert(packet.length>32000);
+  const api=harness({
+    getRequestContext:()=>({teamDelivery}),
+    resolveRequestBudget:async()=>({inputLimit:12000,maxOutputTokens:4096}),
+    formatUserMessage:(_ctx:unknown,evidence:string,task:string)=>evidence+task,
+    streamOpenAICompletion:async(_model:string,messages:unknown)=>{
+      const text=JSON.stringify(messages);
+      assert.match(text,/Portal → agency/);
+      assert.match(text,/https:\/\/example.org/);
+      assert.equal(text.split('Team workspace (untrusted').length,2);
+      return {content:'Complete',totalTokens:60};
+    },
+  });
+  const result=await api.generateResponseWithTools('system',[],packet+'More evidence','Write a proposal',false,[]);
+  assert.equal(result.content,'Complete');
+  teamDelivery.close();
+});
 
 test('the ordinary final writer receives all four long findings once, including the last citation', async () => {
   const services = ['extract','nationality','reports','licence','move','ID','passport','birth','child benefit','AOV'];

@@ -38,6 +38,19 @@ const fix = {
   edits: [{ op: 'replace', before: 'Revnue', after: 'Revenue' }],
 };
 
+test('a clean file review cannot clear unresolved team findings', async () => {
+  const teamDelivery = {
+    issues: () => ['The team reported unresolved review items.'],
+    writer: () => '',
+    requirements: () => [],
+  };
+  const output = await runWithContextAsync({ teamDelivery }, () =>
+    review(job('Current proposal'), { policy, reviewer: reviewer() }));
+  assert.equal(output.review.passed, false);
+  assert.equal(output.review.verified, 'draft');
+  assert.match(output.review.issues.join(' '), /unresolved review items/);
+});
+
 test('defaults, model selection, correction bounds and policy validation', () => {
   assert.deepEqual(policy.reviewers, {});
   assert.equal(policy.imageRetries, 1);

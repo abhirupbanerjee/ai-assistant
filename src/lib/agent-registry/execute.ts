@@ -1,3 +1,4 @@
+import { workspaceInstructions, type TeamWorkspace } from './workspace';
 import { nextMember, teamInstructions } from './iterations';
 import { DEFAULT_INITIAL_CALLS, DEFAULT_REVISION_CALLS, MAX_REVISIONS, memberCallLimit } from './catalogue';
 import { callsRemaining, charged, DEFAULT_OUTPUT, diagnose, failures, type SpecialistMeter } from './output';
@@ -11,6 +12,7 @@ import type { Selection, RunEvent, Card } from './catalogue';
 import type { InvokeAgentInput, InvokeAgentResult } from './invoker';
 
 type Job = {
+  workspace?: TeamWorkspace;
   test?: boolean;
   scope: Scope;
   selection: Selection;
@@ -36,6 +38,8 @@ export async function executeSelection(
   const runId = randomUUID();
   const { org, option, available } = await resolveSelection(db, scope, selection);
   const members = option.members.map((id) => available.find((a) => a.id === id)!);
+  const workspace = job.workspace;
+  if (workspace && (scope.surface !== 'chat' || job.test || !scope.thread || !job.messageId || selection.kind !== 'team')) throw deny();
   const maxRevisions = Math.min(MAX_REVISIONS, option.maxRevisions ?? 0);
   const memberSpent = members.map(() => 0);
   const memberCalls = members.map(() => 0);
@@ -57,6 +61,7 @@ export async function executeSelection(
   let launched = false;
   let active: SpecialistMeter | undefined;
   try {
+    workspace?.start(runId,members,job.task);
     event('started');
     // Step is a unique billing sequence. Position may repeat during a revision.
     let index = 0;
@@ -140,7 +145,7 @@ export async function executeSelection(
             failures[code] +
             ' Remaining steps stopped.' +
             (scope.surface === 'chat' && scope.thread && !job.test
-              ? ' Check Agents & teams → Run history for available findings.'
+              ? ' Check Agents & teams → Run history for step details.'
               : ''),
         );
       };
@@ -148,8 +153,12 @@ export async function executeSelection(
       if (meter.limit <= 0) stop('step_budget');
       if (!callsRemaining(meter)) stop('call_limit');
       const prior = feedback ? cards : cards.slice(0, index);
-      meter.compactContext = (chars) => stepContext(prior, evidence, chars, feedback);
-      const context = stepContext(prior, evidence, undefined, feedback);
+      meter.compactContext = (chars) => {
+        try {
+          return workspace?.packet(index,evidence,chars,feedback) ?? stepContext(prior,evidence,chars,feedback);
+        } catch { return stop('input_limit'); }
+      };
+      let context = meter.compactContext(68000);
       launched = true;
       const attempt = () =>
         runWithContextAsync(
@@ -169,7 +178,7 @@ export async function executeSelection(
               threadId: scope.thread,
               modelOverride: model,
               instructions:
-                a.description +
+                a.description + (workspace ? ' '+workspaceInstructions : '') +
                 (selection.kind === 'team'
                   ? ' ' + teamInstructions(members, index, revision, maxRevisions)
                   : '') +
@@ -195,6 +204,7 @@ export async function executeSelection(
         meter.usedBeforeCall = undefined;
         meter.effective = undefined;
         meter.finish = undefined;
+        if (workspace) context=meter.compactContext(68000);
         result = await attempt();
       }
       if (result.modelUsed !== model) {
@@ -238,15 +248,27 @@ export async function executeSelection(
           ? { stop: 'stopped' as const }
           : nextMember(members, index, revision, maxRevisions, r.suggestedNext);
       const reason = r.suggestedNext.reason.slice(0, 2000);
-      // Free text stays in the owner's chat, never the organization-wide usage table.
+      const revising = 'revision' in move && move.revision !== revision;
+      let update: ReturnType<TeamWorkspace['commit']> | undefined;
+      if (workspace && 'index' in move) {
+        try {
+          update=workspace.commit(index,{step,revision,model},r.artifact.content,citations,reason,
+            r.artifact.metadata,revising ? move.index : undefined);
+          if (update.resume !== undefined) move.index=update.resume;
+        } catch { return stop('invalid_revision'); }
+      }
+      // Keep only the non-content receipt for temporary team drafts. Historical
+      // findings and ordinary single-agent runs keep the owner-only read path.
       if (scope.surface === 'chat' && scope.thread && job.messageId && !job.test) {
-        await sql`INSERT INTO agent_chat_findings(run_id,step,message_id,reason,finding)
-          SELECT ${runId}::uuid,${step}::int,m.id,${reason},${card.artifact.content}
+        const receipt=workspace ? 'Temporary team workspace · only the change record is retained.' : reason;
+        const detail=workspace ? (update?.receipt || 'Stopped before changes were accepted.') : card.artifact.content;
+        const saved=await sql`INSERT INTO agent_chat_findings(run_id,step,message_id,reason,finding)
+          SELECT ${runId}::uuid,${step}::int,m.id,${receipt},${detail}
           FROM messages m WHERE m.id=${job.messageId} AND m.thread_id=${scope.thread} AND m.role='user'`.execute(
           db,
         );
+        if(workspace && saved.numAffectedRows!==BigInt(1)) stop('access_changed');
       }
-      const revising = 'revision' in move && move.revision !== revision;
       const state = 'stop' in move ? 'failed' : revising ? 'revision_requested' : 'completed';
       await sql`UPDATE agent_run_steps SET requested_action=${r.suggestedNext.action},
         status=${state}, failure_code=${'stop' in move ? move.stop : null}, finished_at=now(),
@@ -261,7 +283,7 @@ export async function executeSelection(
       cards[index] = card;
       // The target sees the review and its earlier draft. Later agents only see updated predecessors.
       feedback = revising ? reason.trim() || 'Recheck the preceding findings.' : '';
-      if (!revising) cards.length = position;
+      if (!revising && update?.resume===undefined) cards.length = position;
       // Only the requesting user's live chat gets the summary. The destination
       // comes from the validated transition, never a model-proposed display name.
       const handover = scope.surface === 'chat' && !job.test ? {
@@ -269,18 +291,20 @@ export async function executeSelection(
         to: members[move.index]?.name ?? 'Final response',
         revision: move.revision,
         revising,
-        summary: findingSummary(revising ? reason : r.artifact.content,
+        summary: update?.reading ? 'Retrieving the complete section for review.' : findingSummary(revising ? reason : r.artifact.content,
           revising ? 'The reviewer requested another pass.' : 'Findings are ready for the next step.'),
       } : undefined;
       event(revising ? 'revision_requested' : 'step_completed', a.name, position, handover);
       revision = move.revision;
       index = move.index;
     }
+    workspace?.seal();
     for (const card of cards) job.card?.(card);
     await finish('completed');
     event('completed');
     return { runId, cards };
   } catch (error) {
+    workspace?.close();
     const status = launched ? 'failed' : 'blocked';
     await sql`UPDATE agent_run_steps SET status=${status},finished_at=now(),
       requested_output=${active?.requested ?? null},effective_output=${active?.effective ?? null},

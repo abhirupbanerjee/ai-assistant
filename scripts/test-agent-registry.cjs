@@ -446,6 +446,56 @@ async function iterationCases(scope) {
   assert.equal(handovers[2].revision, 1);
   assert.equal(handovers[2].summary, 'clarify criteria');
   assert.equal(handovers[2].revising, true);
+  // The actual Chat stream owns this object through delivery. Use the normal
+  // SQL receipts and model meter with deterministic providers.
+  const {TeamWorkspace}=require('../src/lib/agent-registry/workspace.ts');
+  const workspace=new TeamWorkspace();
+  const sequence=[];
+  const teamJob={scope,messageId,selection:asSelection(initial),workspace,requestId:randomUUID(),
+    task:'Supply an architecture diagram',evidence:async()=>'input'};
+  const result=await executeSelection(db,teamJob,async input=>{
+    const index=members.indexOf(input.agentId);
+    const payload=JSON.parse(input.context);
+    const meter=getRequestContext().specialist;
+    sequence.push(index);
+    reserveOutput(meter,4096,100);
+    meter.used+=500;
+    settleOutput(meter);
+    const comment=sequence.length===3;
+    if(sequence.length===4) {
+      assert.equal(payload.focus.action,'replace');
+      assert.equal(payload.focus.section,'S2@1');
+      assert.equal(meter.previousCalls,1);
+    }
+    if(sequence.length===5) {
+      assert.equal(payload.focus.action,'verify');
+      assert.match(input.context,/new private drawing/);
+      assert.doesNotMatch(input.context,/old private drawing/);
+    }
+    return {modelUsed:input.modelOverride,response:{roleFamily:'planner',confidence:1,
+      artifact:{type:'text',content:['## Summary\nRetain me\n## Architecture\nold private drawing',
+        'Research with private details','Review the drawing','## Architecture\\nnew private drawing','Accepted'][sequence.length-1],
+        metadata:comment?{focus:'S2@1'}:undefined},
+      suggestedNext:comment?{action:'loop_back',target_subtask:members[0],reason:'private correction'}:
+        {action:'complete',reason:'private approval'}}};
+  },async()=>'primary');
+  assert.deepEqual(sequence,[0,1,2,0,2]);
+  assert.match(workspace.writer(64000),/Retain me/);
+  assert.match(workspace.writer(64000),/new private drawing/);
+  assert.doesNotMatch(workspace.writer(64000),/old private drawing/);
+  assert.deepEqual((await history(db,1,result.runId)).map(r=>r.call_limit),[6,6,6,9,9]);
+  const records=(await query('SELECT reason,finding FROM agent_chat_findings WHERE run_id=$1',[result.runId])).rows;
+  assert.equal(records.length,5);
+  assert.doesNotMatch(JSON.stringify(records),/private|Retain me/);
+  assert.match(JSON.stringify(records),/resolve 1/);
+  await assert.rejects(finding(db,2,'a',result.runId,4));
+  workspace.close();
+  assert.throws(()=>workspace.writer(64000),/expired/);
+  const cancelled=new TeamWorkspace();
+  await assert.rejects(executeSelection(db,{...teamJob,workspace:cancelled,requestId:randomUUID(),
+    check:async()=>{throw Error('Cancelled');}},invoke,async()=>'primary'));
+  assert.throws(()=>cancelled.history(),/expired/);
+  console.log('Scoped section edit, skipped independent research, re-review, private receipts and cleanup passed');
   const rows = await history(db, 1, runId, 'a');
   assert.deepEqual(
     rows.map((r) => [r.step, r.member_position, r.revision]),

@@ -323,10 +323,13 @@ export function deckSummary(data: Record<string, unknown>) {
   const issues = [...(review?.issues ?? []), ...(review?.receipt?.blockers ?? []),
     ...(review?.finalReview?.unresolvedIssues ?? [])].join(' ');
   const actions = [];
+  const missing = [...new Set(Array.from(issues.matchAll(/Missing required (architecture|deployment|onboarding|workflow|timeline) diagram/g),m=>m[1]))];
+  if (missing.length) actions.push('restore the missing '+new Intl.ListFormat('en').format(missing)+' diagram'+(missing.length>1?'s':''));
+  if (/layout placeholder/i.test(issues)) actions.push('replace the unfinished slides');
   if (/country comparison|country example|international (?:comparison|benchmark)|comparisons? (?:to|with) a retrieved/i.test(issues))
     actions.push('verify the sources for the country comparison');
   else if (/source|evidence|citation|unsupported/i.test(issues)) actions.push('verify the supporting evidence');
-  if (/diagram|connector|arrow|flowchart|return path/i.test(issues)) actions.push('check the diagrams');
+  if (!missing.length && /diagram|connector|arrow|flowchart|return path/i.test(issues)) actions.push('check the diagrams');
   else if (/overlap|clipped|overflow|layout/i.test(issues)) actions.push('correct the slide layout');
   if (review?.receipt?.unchecked?.length || review?.finalReview?.verificationFailure) actions.push('finish the slide review');
   return 'I prepared a ' + count + 'draft presentation' + subject + '.' + scope + ' ' +
@@ -346,6 +349,7 @@ export function deckStatus(data: Record<string, unknown>) {
       (verified||!receipt.disposition.startsWith('Approved'))?receipt.disposition:'Verification incomplete';
     const lines=[
       'PowerPoint · '+status+'. '+(final?.checkedPages?.length??0)+' of '+review.pages+' pages reviewed.',
+      ...Object.entries(review.teamCoverage??{}).map(([topic,page])=>'Diagram · '+topic+' · slide '+page),
       ...receipt.blockers.slice(0,8),
       ...(receipt.blockers.length>8?['Additional unresolved findings: '+(receipt.blockers.length-8)]:[]),
       receipt.unchecked.length?'Unchecked pages: '+receipt.unchecked.join(', '):'',

@@ -59,7 +59,7 @@ function Findings({ thread, row }: { thread: string; row: Receipt }) {
         }
       }}
     >
-      <summary className="cursor-pointer underline">Review findings</summary>
+      <summary className="cursor-pointer underline">Review step details</summary>
       {error ? (
         'Unavailable'
       ) : !detail ? (

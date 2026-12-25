@@ -69,7 +69,7 @@ export async function readWorkbook(bytes: Buffer) {
     return { pageNumber: i + 1, text: '[Sheet: ' + sheet.name + ']\n' + rows.join('\n') };
   });
 }
-export function readSlides(bytes: Buffer) {
+export function readSlides(bytes: Buffer, visibleOnly = false) {
   const zip = openPackage(bytes);
   function xml(path: string) {
     const file = zip.getEntry(path);
@@ -109,6 +109,7 @@ export function readSlides(bytes: Buffer) {
     const item = slides.find((r) => r.id === el.getAttribute('r:id') && r.type.endsWith('/slide'));
     if (!item) throw Error('Missing slide');
     const parts = ['[Slide ' + (i + 1) + ']', text(item.file)];
+    if (visibleOnly) return { pageNumber: i + 1, text: parts[1] };
     for (const link of links(item.file)) {
       if (link.type.endsWith('/notesSlide')) parts.push('Notes', text(link.file));
       if (link.type.endsWith('/chart'))

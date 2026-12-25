@@ -1,3 +1,4 @@
+import { textIssues } from '../agent-registry/requirements';
 import { normalizeMarkdown } from '../docgen/md-builder';
 import { getRequestContext } from '../request-context';
 import { facts, type Peer } from './turn';
@@ -121,17 +122,21 @@ export async function reviewDocument<T extends Candidate>(
     title,
     original,
     inspect: async ({ buffer, source }, signal) => {
+      const {teamDelivery,artifactBatch}=getRequestContext();
+      // When a deck accompanies a document, verify its diagrams in the deck.
+      const checks=(visible:string) => teamDelivery ?
+        textIssues(artifactBatch?.includes('pptx') ? [] : teamDelivery.requirements(),visible) : [];
       if (format === 'md') {
         const text = buffer.toString();
         const issues = reviewFile('output.md', buffer, [{ text, pageNumber: 1 }])
           .results.filter((r) => r.status === 'failed')
           .map((r) => r.detail);
         if ((text.match(/^\s*\x60{3}/gm)?.length ?? 0) % 2) issues.push('Unclosed code fence.');
-        return { text, source, images: [], issues };
+        return { text, source, images: [], issues: [...issues,...checks(text)] };
       }
       const result =
         format === 'html' ? await browserView(buffer, false, signal) : await pages(buffer, format, signal);
-      return { ...result, source, text: source + '\n' + result.text };
+      return { ...result, issues:[...result.issues,...checks(result.text)], source, text: source + '\n' + result.text };
     },
     repair: ({ source }, edits, _, related) => create(editDocument(source, edits, related)),
   });

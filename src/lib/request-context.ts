@@ -13,6 +13,7 @@ import { AsyncLocalStorage } from 'async_hooks';
  * Context available during request processing
  */
 export interface RequestContext {
+  teamDelivery?: Pick<import('./agent-registry/workspace').TeamWorkspace,'requirements'|'issues'|'writer'>;
   specialist?: import('./agent-registry/output').SpecialistMeter;
   generation?: { signal: AbortSignal; check: () => Promise<void> };
   exportIndex?: number;
@@ -49,6 +50,7 @@ export interface RequestContext {
   userMessage?: string;
   /** Current instructions, including the prior brief for a presentation export retry. */
   presentationRequest?: string;
+  canRepairTeamDeck?: boolean;
   /** Successful public web retrievals scoped to one presentation turn. */
   specialistSources?: ReturnType<typeof import('./pptxgen/research-check').specialistSources>;
   presentationSources?: Map<string,string>;
@@ -105,7 +107,7 @@ export function runWithContext<T>(context: RequestContext, fn: () => T): T {
   const scope = { ...parent, ...context };
   // Share only work belonging to this request, including concurrently dispatched tools.
   if (!parent || (['organizationId','threadId','userId','messageId'] as const).some(
-    key => scope[key] !== parent[key])) { scope.htmlRecovery = context.htmlRecovery; scope.exportIndex = context.exportIndex; scope.artifactTurn = undefined; scope.artifactPending = undefined; scope.artifactBatch = undefined; }
+    key => scope[key] !== parent[key])) { scope.teamDelivery = context.teamDelivery; scope.htmlRecovery = context.htmlRecovery; scope.exportIndex = context.exportIndex; scope.artifactTurn = undefined; scope.artifactPending = undefined; scope.artifactBatch = undefined; }
   scope.artifactTurn ??= { files: [], queue: Promise.resolve() };
   if (scope.userMessage) scope.researchTurn ??= new ResearchTurn(scope.userMessage);
   return requestContextStorage.run(scope, fn);

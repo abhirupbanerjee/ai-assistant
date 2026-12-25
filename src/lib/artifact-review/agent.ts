@@ -216,7 +216,7 @@ export async function review<T extends Candidate>(
       if (!attempt) originalPages = n;
       if (!candidate.buffer.length || (!view.images.length && !['md', 'chart'].includes(format)) || n > 50)
         throw Error();
-      const defects = [...view.issues];
+      const defects = [...view.issues, ...(ctx.teamDelivery?.issues() ?? [])];
       const file = {
         ...peer(format, digest(candidate.buffer), view.text, [], defects),
         calculated: view.calculated,

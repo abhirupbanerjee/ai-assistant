@@ -22,6 +22,7 @@ export interface ReviewEvent {
   model?:string; reason?:string; elapsedMs?:number; tokens?:number; group?:string;
 }
 export interface PresentationReview {
+  teamCoverage?: Partial<Record<import('../lib/agent-registry/requirements').Topic,number>>;
   receipt?: {
     version:2; digest:string; disposition:PresentationDisposition; unchecked:number[]; exceptions:number[];
     blockers:string[]; manifestDigest?:string; requirementGaps:string[];
