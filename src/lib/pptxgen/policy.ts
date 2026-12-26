@@ -19,6 +19,9 @@ export function releasable(review: PresentationReview | undefined, digest?: stri
   if (review.receipt) {
     const r = review.receipt, final = review.finalReview;
     const checked = new Set(final?.checkedPages);
+    const reused = final?.reusedPages ?? [];
+    if (new Set(reused).size !== reused.length || reused.some(n => !checked.has(n)) ||
+        r.layoutPages?.length || r.evidencePages?.length) return false;
     if (r.version !== 2 || r.digest !== digest || !['Approved', 'Approved with advisories'].includes(r.disposition)
         || r.blockers.length || r.unchecked.length || r.exceptions.length || r.requirementGaps.length
         || r.findings.some(f=>f.state!=='resolved') || !final || final.verificationFailure

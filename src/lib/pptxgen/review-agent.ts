@@ -1,3 +1,4 @@
+import { reviewKeys, type Continuity, type PageProof } from './review-continuity';
 import { routeQuality, unclearBranches } from './routing';
 import { verificationGuide } from './text-hint';
 import { checkRevision, isolateRepairs } from './repair-validation';
@@ -38,6 +39,7 @@ export interface ReviewInput {
   signal: AbortSignal;
 }
 export interface ReviewOptions {
+  continuity?: Continuity;
   author?: AuthorRepair;
   /** Correction model, which may differ from the original author. */
   editorId?: string;
@@ -208,6 +210,9 @@ async function reviewWithinBudget(
       for (const action of changes) if (action.includes(' · recalculated ')) changed.add(action);
     }
     r.correctedIssues = [...changed];
+    if (options.continuity && r.digest) {
+      options.continuity.current = { digest:r.digest, pages:accepted.proofs.filter(p => !p.localOnly) };
+    }
     r.finalReview = {
       correctedIssues: r.correctedIssues,
       model: model?.id,
@@ -216,6 +221,7 @@ async function reviewWithinBudget(
       pages: r.pages,
       reviewedPages: covered,
       checkedPages: accepted.covered,
+      reusedPages: accepted.reused,
       verificationFailure: accepted.failure,
       calls,
       tokens,
@@ -265,6 +271,9 @@ async function reviewWithinBudget(
     notes: string[];
     findings: Assessment['issues'];
     covered: number[];
+    proofs: PageProof[];
+    minor: MinorFinding[];
+    reused: number[];
     failure?: string;
   };
   const events: ReviewEvent[] = [];
@@ -276,7 +285,7 @@ async function reviewWithinBudget(
   let history = history0;
   let selected = original,
     selectedInput = story;
-  let accepted: Check = { issues: [], notes: [], edits: [], findings: [], covered: [] };
+  let accepted: Check = { issues: [], notes: [], edits: [], findings: [], covered: [], proofs: [], minor: [], reused: [] };
   const retained: string[] = [];
   const seen = new Set([original.review.digest]);
   const event = (deck: Candidate, entry: Omit<ReviewEvent, 'digest'>) => {
@@ -289,27 +298,61 @@ async function reviewWithinBudget(
     deck: Candidate,
     allowEdits: boolean,
     ledger: ReviewHistory,
+    // A safety rebuild may finish after the provider deadline. The local
+    // identity check uses its own bounded clock and never extends model time.
+    hold?: { prior: Check; local: AbortSignal },
   ): Promise<Check> {
     const findings: Assessment['issues'] = [],
       edits: Assessment['edits'] = [],
       minor: MinorFinding[] = [],
       completed: number[] = [];
     const observed: string[] = [];
+    const proofs: PageProof[] = [], reused: number[] = [];
     let failure: string | undefined;
     const held = (v: string) => v.match(/^(?:Page|Slide) (\d+) uses a text hint/);
     const hinted = deck.review.issues.flatMap((v) => (held(v) ? [+held(v)![1]] : []));
-    for (const check of deck.plan.dataChecks ?? []) ledger.require(check);
+    for (const check of deck.plan.dataChecks ?? []) {
+      // The planner uses physical page numbers for these two checks.
+      const target = /^(?:Page (\d+) · |Check the source for slide (\d+)\.$)/.exec(check);
+      ledger.require(check, target ? Number(target[1] ?? target[2]) : undefined);
+    }
     ledger.restart();
     try {
-      signal.throwIfAborted();
+      const local = hold?.local ?? signal;
+      local.throwIfAborted();
       if (!deck.pdf || !model) throw Error();
       stage = 'images';
-      const images = await bounded(reviewPageImages(deck.pdf, signal, true), signal);
+      const images = await bounded(reviewPageImages(deck.pdf, local, true), local);
       if (!images.length || images.length !== deck.plan.pages.length || images.length !== deck.review.pages)
         throw Error();
+      const keys = options.continuity || input.protectHintNotes
+        ? reviewKeys(input, deck, options, images) : [];
+      const previous = hold?.prior.proofs ?? (deck === original ? options.continuity?.prior?.pages : undefined);
+      // An in-flight safety rebuild keeps findings on unchanged pages.
+      // A saved revision only imports clean checks and must review new concerns.
+      const pendingChecks = ledger.prior;
+      for (const proof of previous ?? []) {
+        const n = proof.page;
+        if (!proof.key || keys[n-1] !== proof.key || (!hold && model.id !== proof.model) || hinted.includes(n) ||
+            (!hold && (proof.localOnly || pendingChecks.some(f => f.page === n || f.page === undefined))) ||
+            reused.includes(n)) continue;
+        if (hold) {
+          findings.push(...hold.prior.findings.filter(f => f.page === n));
+          minor.push(...hold.prior.minor.filter(f => f.page === n));
+        }
+        reused.push(n);
+        completed.push(n);
+        proofs.push(proof);
+      }
+      for (const id of new Set(proofs.map(p => p.model))) {
+        event(deck, { actor: 'reviewer', model: id, state: 'retained',
+          pages: proofs.filter(p => p.model === id).map(p => p.page),
+          reason: hold ? 'unchanged_after_hold' : 'unchanged_revision' });
+      }
+      const pending = images.map((_,i) => i+1).filter(n => !reused.includes(n));
       const data = reviewData(input, deck, options, ledger, hinted);
       let reduced = 0;
-      for (let i = 0; i < images.length;) {
+      for (let i = 0; i < pending.length;) {
         stage = 'context';
         if (!model) throw Error();
         signal.throwIfAborted();
@@ -319,22 +362,23 @@ async function reviewWithinBudget(
         }
         const capacity = model.maxInputTokens - model.maxOutputTokens - 1800;
         let count = Math.min(
-          images.length - i,
-          reduced || Math.max(switched || /minimax/i.test(model.id) ? 3 : 5, Math.ceil(images.length / 5)),
+          pending.length - i,
+          reduced || Math.max(switched || /minimax/i.test(model.id) ? 3 : 5, Math.ceil(pending.length / 5)),
         );
         let payload = data;
         while (count > 0) {
           if (Math.ceil(Buffer.byteLength(data) / 2) + 1600 * count > capacity || data.length > 160000) {
             const scoped = JSON.parse(data);
             const slides = scoped.slides;
+            const assigned = pending.slice(i, i + count);
             scoped.gateContext = gateContext(deck.plan.pages);
             scoped.slides = slides.map((s: Record<string, unknown>, j: number) =>
-              j >= i && j < i + count
+              assigned.includes(j + 1)
                 ? s
                 : { title: s.title, type: s.type, claims: s.claims, takeaway: s.takeaway, contextOnly: true },
             );
-            const local = JSON.stringify(scoped.slides.slice(i, i + count));
-            scoped.publicEvidence = options.evidenceFor?.(deck.plan.pages.slice(i, i + count)) ??
+            const local = JSON.stringify(assigned.map(n => slides[n-1]));
+            scoped.publicEvidence = options.evidenceFor?.(assigned.map(n => deck.plan.pages[n-1])) ??
               scoped.publicEvidence?.filter(([url]: string[]) => local.includes(url));
             payload = JSON.stringify(scoped);
           }
@@ -350,8 +394,8 @@ async function reviewWithinBudget(
           failure = 'context';
           break;
         }
-        const batch = images.slice(i, i + count);
-        const pages = batch.map((_, offset) => i + offset + 1);
+        const pages = pending.slice(i, i + count);
+        const batch = pages.map(n => images[n-1]);
         const call = reviewDeadline(signal, options.callTimeoutMs ?? 50000);
         const callSignal = call.signal;
         const at = Date.now();
@@ -364,6 +408,7 @@ async function reviewWithinBudget(
           'Compare decision authority, scope, conditions and phase ordering. A proposed plan is not a reported result. Do not require citations for original proposals, invented deadlines or extra deliverables. A paraphrase is not a conflict. For contradictions identify the actual conflicting propositions and page numbers. For graphs trace arrow endpoints, return paths and decisions against the notes. Do not repeat a placeholder as a cosmetic issue. Report missing mandatory content.',
           'For material external assertions including notes, validate each comparison row, status qualifier and licence against the actual evidence supplied. A URL alone is not proof. Report unsupported scope separately from factual contradiction. Cite the affected phrase and what the source establishes. Use short direct JSON, without reasoning.',
           allowEdits ? editInstructions : 'Verification only. Return edits as an empty array.',
+          ...(reused.length ? ['Compare changed content with the rest of the deck. Report cross-page conflicts on the affected assigned page.'] : []),
           pageContract(pages),
         ].join('\n');
         const key = fingerprint([
@@ -378,7 +423,8 @@ async function reviewWithinBudget(
         const valid: string[] = [];
         try {
           stage = 'provider';
-          const saved = await options.checkpoint?.(key);
+          const saved = options.checkpoint
+            ? await bounded(options.checkpoint(key).catch(() => undefined), callSignal) : undefined;
           callSignal.throwIfAborted();
           cached = !!saved;
           if (!saved) calls++;
@@ -431,6 +477,13 @@ async function reviewWithinBudget(
           minor.push(...(result.minor ?? []));
           edits.push(...supported);
           completed.push(...pages);
+          for (const page of pages) {
+            const key = keys[page-1];
+            if (!key || hinted.includes(page)) continue;
+            const localOnly = result.issues.some(f => f.page === page) ||
+              result.minor?.some(f => f.page === page) || ledger.prior.some(f => f.page === page);
+            proofs.push({page, key, model:id, localOnly:localOnly || undefined});
+          }
           event(deck, {
             actor,
             model: id,
@@ -440,8 +493,12 @@ async function reviewWithinBudget(
             elapsedMs: Date.now() - at,
             reason: cached ? 'checkpoint' : undefined,
           });
-          if (!saved) await options.checkpoint?.(key, JSON.stringify(result));
           i += count;
+          // Cache failure must not discard or resubmit an accepted batch.
+          if (!saved && options.checkpoint) {
+            try { await bounded(options.checkpoint(key, JSON.stringify(result)), callSignal); }
+            catch { parent.throwIfAborted(); }
+          }
         } catch (error) {
           const reason = reviewFailure(error, callSignal.aborted, true);
           const code = error instanceof InvalidReview ? error.rule : (reason ?? 'provider');
@@ -480,7 +537,10 @@ async function reviewWithinBudget(
     for (const item of findings) if (item.kind !== 'format') ledger.require(describeIssue(item), item.page);
     // Recompute on every physical revision, even if the model missed a path.
     // These findings close only when the new graph itself passes.
-    findings.push(...workflowFindings(deck.plan.pages));
+    // Check split workflows once against the intact logical graph.
+    const workflows = deck.plan.pages.map(p => !p.workflowPart ? p :
+      p.workflowPart.section ? {type:'content' as const,title:p.title} : input.slides[p.sourceIndex!]);
+    findings.push(...workflowFindings(workflows));
     deck.plan.pages.forEach((page,i) => {
       if (page.diagram?.wires.length && routeQuality(page.diagram.wires).ambiguous)
         findings.push({page:i+1, kind:'format', message:unclearBranches});
@@ -493,7 +553,7 @@ async function reviewWithinBudget(
           kind: 'format',
           message: 'Restore the original material in a simpler layout. A text hint replaced this page.',
         });
-    return { edits, findings, covered: completed, issues, notes: minorNotes(minor, 'pptx'), failure };
+    return { edits, findings, covered: completed.sort((a,b)=>a-b), proofs, reused, minor, issues, notes: minorNotes(minor, 'pptx'), failure };
   }
 
   const preliminary = checkExcerpts(original.buffer, original.plan.pages, options.dataIssues ?? []);
@@ -805,9 +865,13 @@ async function reviewWithinBudget(
         (page) => 'Page ' + page + ' uses a text hint. The disputed assertion and notes were withheld.',
       );
       safe.review.issues.push(...replacements);
-      const after = await inspect(input, safe, false, residual);
+      const local = reviewDeadline(parent, 30000);
+      let after: Check;
+      try {
+        after = await inspect(input, safe, false, residual, {prior:accepted,local:local.signal});
+      } finally { local.close(); }
       parent.throwIfAborted();
-      // Never project a prior clean result onto a different digest.
+      // Only matching page proofs can survive a change in file digest.
       safe.review.attempts = [...(selected.review.attempts ?? []), ...(safe.review.attempts ?? [])];
       for (const id of ids)
         event(safe, { pages: physical(safe, [id]), actor: 'renderer', state: 'retained', reason: 'evidence_hold' });

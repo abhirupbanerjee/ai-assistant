@@ -522,7 +522,8 @@ export async function compose(
           txt({ ...a, h }, node.label, 17, 12, focus ? bg : ink, true, 'center', 'node title');
           graphField = path + '.detail';
           if (node.detail)
-            txt(below(a, h), node.detail, 14, 11, focus ? bg : muted, false, 'center', 'node detail');
+            txt(below(a, h), node.detail, 14, 11, focus ? bg : muted, false, 'center', 'node detail',
+              frame.workflowPart?.destinations?.get(node.id));
           group = undefined;
         });
         graphField = root + '.edges';

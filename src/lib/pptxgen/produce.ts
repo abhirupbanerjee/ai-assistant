@@ -1,3 +1,4 @@
+import { retryWorkflow } from './workflow-pages';
 import { spacingConcerns } from './flow-shapes';
 import { renderMermaidSlides, type DiagramArt } from './mermaid-art';
 import { preflight, layoutTargets, recoverLayout, simplifyLayout } from './preflight';
@@ -41,15 +42,15 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
     revisionSignal?.throwIfAborted();
     options.signal?.throwIfAborted();
     const prepared = preflight(input, options.reviewer?.autoCorrect, options.allowTextHints);
-    const { hints } = prepared;
+    const { hints, splits } = prepared;
     let result: Candidate;
     const reflowed = new Set<number>();
     const rerouted = new Set<number>();
     let plan: Candidate['plan'] | undefined = prepared.plan;
     for (;;) {
       try {
-        plan ??= storyboard(prepared.story, false, hints);
-        result = await buildCandidate(prepared.story, {...options,signal:revisionSignal??options.signal}, images, drawings, plan, hints);
+        plan ??= storyboard(prepared.story, false, hints, splits);
+        result = await buildCandidate(prepared.story, {...options,signal:revisionSignal??options.signal}, images, drawings, plan, hints, splits);
         if (options.allowTextHints && capabilities.repair) {
           const problem = pageLayoutProblem(result.review.issues, result.plan.pages);
           if (problem) throw problem;
@@ -60,12 +61,17 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
         revisionSignal?.throwIfAborted();
         const targets = layoutTargets(error);
         if (!capabilities.repair || !targets.length) throw error;
+        if (splits.size && error instanceof SlideProblem && error.field === 'pagination' &&
+            retryWorkflow(prepared.story, targets, splits, hints, error)) {
+          plan = undefined;
+          continue;
+        }
         if (error instanceof SlideProblem && error.field === 'geometry') {
           const slides = prepared.story.slides.slice();
           let changed = false;
           for (const n of targets) {
             const slide = slides[n-1];
-            if (!slide || rerouted.has(n)) continue;
+            if (!slide || splits.has(n) || rerouted.has(n)) continue;
             const graph = slide.exhibit?.blocks.flatMap((b,i) => b.kind === 'graph' && b.nodes.length >= 4 ? [i] : []);
             if (graph?.length) {
               slides[n-1] = { ...slide, reviewStyle: { ...slide.reviewStyle, foldGraph: graph } };
@@ -88,7 +94,8 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
           (options.allowTextHints && simplifyLayout(prepared.story, targets, prepared.simplified, prepared.repairs));
         if (recovered) {
           prepared.story = recovered;
-        } else if (!options.allowTextHints || !addHints(prepared.story, hints, targets)) throw error;
+        } else if (!options.allowTextHints ||
+          (!retryWorkflow(prepared.story,targets,splits,hints,error) && !addHints(prepared.story, hints, targets))) throw error;
         plan = undefined;
       }
     }
@@ -106,7 +113,7 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
     : original;
 }
 
-async function buildCandidate(story: Story, options: ProductionOptions, images: Map<number, Buffer | undefined>, drawings: Map<string, DiagramArt>, initial:Candidate["plan"], hints: ReadonlySet<number>) {
+async function buildCandidate(story: Story, options: ProductionOptions, images: Map<number, Buffer | undefined>, drawings: Map<string, DiagramArt>, initial:Candidate["plan"], hints: ReadonlySet<number>, splits: ReadonlyMap<number,number>) {
   const started = Date.now();
   const signal = options.signal ?? new AbortController().signal;
   const repairs: string[] = [];
@@ -114,7 +121,7 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
   let affected: Set<number> | undefined;
   async function attempt(compact: boolean) {
     signal.throwIfAborted();
-    const plan = compact ? storyboard(story, true, hints) : initial;
+    const plan = compact ? storyboard(story, true, hints, splits) : initial;
     const hasExhibits = plan.pages.some((page) => page.exhibit);
     if (hasExhibits && !capabilities.regions) throw Error('Exhibit rendering is disabled.');
     if (hasExhibits && plan.pages.some((page) => page.type === 'image'))

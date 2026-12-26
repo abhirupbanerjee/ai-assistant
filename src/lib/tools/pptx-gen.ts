@@ -4,6 +4,7 @@ import {DeckWorkspace,recoveryIntents} from '../pptxgen/workspace';
 import {semanticReview} from '../pptxgen/semantic-review';
 import {plan,sceneSchema} from '../pptxgen/intent';
 import {merge,pageMap,snapshot as revisionSnapshot,verifyUntouched,RevisionProblem,needs} from '../pptxgen/revisions';
+import { reviewContinuity, retainChecks } from '../pptxgen/review-continuity';
 import { sealReview,fingerprint } from '../pptxgen/disposition';
 import { runState } from '../pptxgen/run-state';
 import { urls,publicKey,reviewerEvidence,bindCountryNotes } from '../pptxgen/research-check';
@@ -774,6 +775,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       // Use admin-configured limits, falling back to defaults
       const request = context.presentationRequest ?? context.userMessage ?? context.effort?.task ?? '';
       const adminMax = presentationBudget(config.maxSlides);
+      const legacyPagination = !!base && !base.structural && base.data.layoutVersion !== 3;
+      const workflowLimits = base && !base.structural ? base.data.workflowLimits : undefined;
       const revisionPageCount = base && !base.structural ? base.data.pages.length : undefined;
       const {max:maxSlides,min:minSlides} = slideBounds(revisionPageCount ? 'Exactly '+revisionPageCount+' slides' : request,adminMax);
       if(minSlides>adminMax)return reject({success:false,stage,requestId,retryable:false,errorCode:'INVALID_INPUT',
@@ -794,7 +797,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       }
 
       // Reject partial tool calls. Dropping a page invalidates both the narrative and slide links.
-      if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || typeof s.type !== 'string' || !s.type || 'guideId' in s || 'revisionGuide' in s || 'reviewStyle' in s || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
+      if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || typeof s.type !== 'string' || !s.type || 'workflowPart' in s || 'guideId' in s || 'revisionGuide' in s || 'reviewStyle' in s || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
         return reject({success:false,stage,requestId,retryable:true,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
@@ -905,7 +908,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         if (saved.count > 1) heldPageCounts.set(i+1,saved.count);
         return {...slide, revisionGuide:true, guideId:saved.guideId};
       });
-      const guard = prepareExport({ ...args, intent:intents, heldPageCounts, revisionPageCount, slides: slidesToProcess, request, maxSlides,
+      const guard = prepareExport({ ...args, intent:intents, heldPageCounts, revisionPageCount, legacyPagination, workflowLimits, slides: slidesToProcess, request, maxSlides,
         protectHintNotes:!!context.presentationSources||!!base?.data.protected },
         config.reviewEnabled !== false && config.autoCorrect !== false);
       let prepared = guard.build();
@@ -954,6 +957,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       hasImages=slidesToProcess.some(slide=>slide.type==='image');
       const preliminary = 'dataIssues' in editorial ? editorial.dataIssues : [];
       if (reviewer) {
+        if (run) reviewer.continuity = reviewContinuity(base);
         reviewer.requestId=requestId;
         reviewer.checkpoint=state.checkpoint;
         reviewer.publicEvidence=sourceChecks?.excerpts;
@@ -966,7 +970,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(reviewer&&policy.crossFile)reviewer.batch=context.artifactBatch;
       await context.generation?.check();
       const result = await generatePptx({
-        intent:safeIntent, heldPageCounts, revisionPageCount,
+        intent:safeIntent, heldPageCounts, revisionPageCount, legacyPagination, workflowLimits,
         signal:context.generation?.signal,
         allowTextHints: true,
         protectHintNotes:!!context.presentationSources||!!base?.data.protected,
@@ -1064,8 +1068,14 @@ For image slides, provide an imagePrompt describing the visual.`,
         }
         r.correctedIssues=[...new Set([...prepared.correctedIssues,...(r.correctedIssues??[])])];
         if(final)final.correctedIssues=r.correctedIssues;
-        sealReview(r,result.buffer,heldIssues,extra);
-        if(result.guides?.length) workspace.bind(recoveryIntents(intents,result.guides,guard.held,protectedDraft));
+        const scenes = result.guides?.length ? recoveryIntents(intents,result.guides,guard.held,protectedDraft) : intents;
+        const reasons = new Map<number,'layout'|'workflow'|'evidence'>();
+        for (const page of physical) {
+          const reason = scenes[page.source-1]?.recovery?.reason;
+          if (reason) reasons.set(page.page,reason);
+        }
+        sealReview(r,result.buffer,heldIssues,extra,reasons);
+        if(result.guides?.length) workspace.bind(scenes);
         if(r.passed&&policy.crossFile)remember(entry);
         r.models = {
           author,
@@ -1092,6 +1102,9 @@ For image slides, provide an imagePrompt describing the visual.`,
           saved=revisionSnapshot({...args,theme:args.theme??config.defaultTheme},result.revisedSlides??slidesToProcess,
             intents,result.review,topics,result.buffer,!!context.presentationSources||!!base?.data.protected,changedPages??[],
             result.guides,guard.held,reason=>{ failure=reason; });
+          if(saved) saved.reviewRecord = retainChecks(reviewer?.continuity?.current,result.review);
+          if(saved && result.workflowLimits?.length) saved.workflowLimits = result.workflowLimits;
+          if(saved && legacyPagination) delete saved.layoutVersion;
         }catch{ failure='snapshot_failed'; }
         revision=prepareRecord(run,requestId,result.review,saved,failure);
       }

@@ -1,3 +1,5 @@
+import { workflowPages, type WorkflowPart } from './workflow-pages';
+import { resolveVisible, slideReferences } from './page-references';
 import { workflowFindings } from './workflow-consistency';
 import { suppliedExample } from './diagram-guidance';
 import { checkMermaid, nativeEquivalent } from './mermaid';
@@ -37,6 +39,7 @@ export type Frame = SlideDefinition & {
   /** Server-generated content brief for a draft page. */
   guideId?: string;
   revisionGuide?: boolean;
+  workflowPart?: WorkflowPart;
 };
 export interface Story {
   intent?: (import('./intent').Intent | undefined)[];
@@ -45,6 +48,10 @@ export interface Story {
   heldPageCounts?: ReadonlyMap<number, number>;
   /** Server-selected export size for a nonstructural revision. */
   revisionPageCount?: number;
+  /** Reproduce existing exports before measured table packing was introduced. */
+  legacyPagination?: boolean;
+  /** Authored slide number and node limit from the last successful export. */
+  workflowLimits?: [number, number][];
   figures?: import('./figures').Figure[];
   evidenceMap?: Evidence[];
   decisionData?: Decision;
@@ -97,7 +104,7 @@ export function widths(slide: Frame) {
   return weights.map((n) => (9 * n) / sum);
 }
 
-function tables(slide: Frame, font: string, compact: boolean) {
+function tables(slide: Frame, font: string, compact: boolean, legacy: boolean) {
   const table = slide.tableData!;
   if (!table.headers.length || !table.rows.length || table.rows.length > 2000 || table.headers.length > 16)
     throw Error('Provide a complete, readable table with 1–16 columns.');
@@ -118,6 +125,35 @@ function tables(slide: Frame, font: string, compact: boolean) {
       const next = measure(candidate);
       if (total(next) < total(measured)) { col = candidate; measured = next; }
       if (total(measured) <= budget) break;
+    }
+  }
+  // Use the original spacing whenever it fits. The renderer uses 0.02"
+  // top and bottom insets. Allow additional leading and a safety margin.
+  // Never reduce the 11pt body or 12pt header text to force a fit.
+  if (!legacy && total(measured) > budget) {
+    const pageCount = (values: number[]) => {
+      const [header, ...rows] = values;
+      let used = header, pages = 1;
+      for (const row of rows) {
+        if (header + row > budget) return Infinity;
+        if (used + row > budget) { used = header; pages++; }
+        used += row;
+      }
+      return pages;
+    };
+    const before = pageCount(measured);
+    let best = before;
+    for (const candidate of [col, widths(slide), ...tableWidths(data, font, 9, 0.18, size, bold)]) {
+      const heights = data.map((row, i) => Math.max(0.32, ...row.map((text, j) => {
+        const parts = lines(String(text), font, size(i), candidate[j] - 0.18, bold(i, j));
+        return parts ? parts.length * size(i) * 1.27 / 72 + 0.09 : Infinity;
+      })));
+      const count = pageCount(heights);
+      if (count < best || (count === best && best < before && total(heights) < total(measured))) {
+        best = count;
+        col = candidate;
+        measured = heights;
+      }
     }
   }
   const head = measured[0];
@@ -183,12 +219,12 @@ export function gridGeometry(s: Frame, font: string) {
   }
 }
 
-function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame[] {
+function paginate(s: Frame, font: string, compact: boolean, pack: number, legacy: boolean): Frame[] {
   if (s.type === 'mermaid' && s.mermaidMode !== 'vector') {
     const native = nativeEquivalent(s);
     if (native) {
       try {
-        const pages = paginate(native, font, compact, pack);
+        const pages = paginate(native, font, compact, pack, legacy);
         if (pages.length === 1 || s.mermaidMode === 'native') return pages;
       } catch (e) {
         if (s.mermaidMode === 'native') throw e;
@@ -253,9 +289,10 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
       },
       font,
       compact,
+      legacy,
     );
   }
-  if (s.type === 'table' && s.tableData) return tables(s, font, compact);
+  if (s.type === 'table' && s.tableData) return tables(s, font, compact, legacy);
   if (s.type === 'chart' && s.chartData) {
     const { series, categories, chartType } = s.chartData;
     if (
@@ -344,7 +381,7 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
   return [s];
 }
 
-export function storyboard(story: Story, compact = false, hints?: ReadonlySet<number>) {
+export function storyboard(story: Story, compact = false, hints?: ReadonlySet<number>, splits?: ReadonlyMap<number,number>) {
   try { story = { ...story, evidenceMap: validateInventory(story) }; } catch (e) { throw planFailure(e); }
   // Revision targets are exported page numbers, already mapped to their source
   // slides by baseFor. Only a new deck can pin a source index to a page number.
@@ -381,12 +418,12 @@ export function storyboard(story: Story, compact = false, hints?: ReadonlySet<nu
   }
   // Do not repaginate an unrelated frame just because the renderer is
   // repairing one exhibit. Preserve page numbers and explicit slide bounds.
-  const plan = buildPlan(story, compact && bounds.max > story.slides.length, 0, hints);
+  const plan = buildPlan(story, compact && bounds.max > story.slides.length, 0, hints, splits);
   const displaced = (pages: Frame[]) => bounds.pinned.find((i) => pages[i - 1]?.sourceIndex !== i - 1);
   let final = plan;
   if (plan.pages.length > bounds.max || displaced(plan.pages)) {
-    final = buildPlan(story, false, 2, hints);
-    if (final.pages.length < bounds.min) final = buildPlan(story, compact, 1, hints);
+    final = buildPlan(story, false, 2, hints, splits);
+    if (final.pages.length < bounds.min) final = buildPlan(story, compact, 1, hints, splits);
   }
   if (final.pages.length > bounds.max) {
     const expanded = story.slides.flatMap((_, i) =>
@@ -401,6 +438,11 @@ export function storyboard(story: Story, compact = false, hints?: ReadonlySet<nu
     throw new SlideProblem('INVALID_INPUT', undefined, 'pagination',
       'Invalid slide count. Supply at least ' + bounds.min + ' slides.');
   const moved = displaced(final.pages);
+  if (moved && splits?.size) {
+    const earlier = [...splits.keys()].filter(n => n < moved);
+    if (earlier.length) throw new SlideProblem('SLIDE_LAYOUT', earlier[0], 'pagination',
+      'Keep the requested slide position.', 'plan', earlier);
+  }
   if (moved)
     throw Error(
       'Slide ' + moved + ' needs more room for preceding content. Preserve the requested position.',
@@ -408,7 +450,7 @@ export function storyboard(story: Story, compact = false, hints?: ReadonlySet<nu
   return final;
 }
 
-function buildPlan(story: Story, compact: boolean, pack: number, hints?: ReadonlySet<number>) {
+function buildPlan(story: Story, compact: boolean, pack: number, hints?: ReadonlySet<number>, splits?: ReadonlyMap<number,number>) {
   const font = fontFor(story.font),
     pages: Frame[] = [],
     repairs: string[] = [],
@@ -434,7 +476,7 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
         raw.chartData.categories.some(c => typeof c !== 'string') ||
         raw.chartData.series.some(r => !Array.isArray(r?.values) || r.values.length !== raw.chartData!.categories.length)))
       throw planFailure(Error('Invalid chart series'), i + 1);
-    let s: Frame = { ...raw, placement: undefined, diagram: undefined, sourceIndex: i };
+    let s: Frame = { ...raw, workflowPart: undefined, placement: undefined, diagram: undefined, sourceIndex: i };
     try {
       checkMermaid(s);
       prepare(s, i, story);
@@ -493,7 +535,11 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
           throw Error('Invalid evidence hold');
         // Keep page numbers stable even if the original table had continuations.
         parts = Array.from({length: count}, () => ({...s}));
-      } else parts = paginate(s, font, compact, pack);
+      } else if (splits?.has(i+1) && !hints?.has(i+1)) {
+        const split = workflowPages(s, splits.get(i+1)!, pages.length+1);
+        if (!split) throw new SlideProblem('SLIDE_LAYOUT',i+1,'workflow','Use a smaller linked diagram.');
+        parts = split;
+      } else parts = paginate(s, font, compact, pack, !!story.legacyPagination);
     } catch (err) {
       const root = s.type === 'mermaid' ? 'mermaid' : s.type === 'timeline' ? 'timelineData' : s.swimlaneData ? 'swimlaneData' : 'processData';
       throw planFailure(err, i + 1, root);
@@ -502,7 +548,7 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
     parts.forEach((p, j) =>
       pages.push({
         ...p,
-        title: p.title + (parts.length > 1 ? '  (' + (j + 1) + '/' + parts.length + ')' : ''),
+        title: p.title + (parts.length > 1 && !p.workflowPart ? '  (' + (j + 1) + '/' + parts.length + ')' : ''),
       }),
     );
     // A six-event roadmap and four metrics can each fold two pages into one.
@@ -513,9 +559,7 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
   const ids = pages.flatMap((p) => p.exhibit?.id ?? p.guideId ?? []);
   if (new Set(ids).size !== ids.length) throw Error('Duplicate exhibit ID.');
   for (const p of pages) {
-    // References in authored notes use source slide numbers. Resolve after all
-    // page splits, including ranges whose final slide has continuations.
-    const resolveReferences = (v: string) =>
+    const resolveReferences = !story.legacyPagination ? slideReferences(starts, pages.length, pageIssues) : (v: string) =>
       v.replace(
         /\b(slides?\s+)(\d+)(?:(\s*(?:to|through|–|-)\s*)(\d+))?\b/gi,
         (match, word, start, sep, end) => {
@@ -527,10 +571,11 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
           return word + first + (end ? sep + ((starts[Number(end)] ?? pages.length + 1) - 1) : '');
         },
       );
+    if (!story.legacyPagination) resolveVisible(p, resolveReferences);
     for (const block of p.exhibit?.blocks ?? [])
       if ('items' in block)
         for (const item of block.items)
-          if (item.slide) {
+          if (item.slide && !p.workflowPart) {
             const target = starts[item.slide - 1];
             if (!target) throw Error('Invalid item navigation target.');
             item.slide = target;
@@ -552,7 +597,7 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
         }),
       };
     if (p.type === 'agenda') p.agendaColumns = planAgenda(p, font, repairs, (p.sourceIndex ?? 0) + 1);
-    if (p.jump) {
+    if (p.jump && !p.workflowPart?.section) {
       const dest = starts[p.jump.slide - 1];
       if (!Number.isInteger(p.jump.slide) || !dest || !p.jump.label?.trim())
         throw Error('Invalid slide navigation target.');
@@ -587,7 +632,10 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
   const review = reviewDecision(story, pages);
   review.issues.push(...pageIssues);
   dataChecks.push(...review.dataChecks);
-  for (const finding of workflowFindings(pages))
+  // A conditional or return path can span multiple detail pages.
+  const workflows = pages.map(p => !p.workflowPart ? p :
+    p.workflowPart.section ? { type:'content' as const,title:p.title } : story.slides[p.sourceIndex!]);
+  for (const finding of workflowFindings(workflows))
     review.issues.push('Page ' + finding.page + ' · consistency · ' + finding.message);
   review.issues.push(...architectureIssues(story.request || '', pages));
   review.issues.push(...missingReleases(story.request ?? '', pages));

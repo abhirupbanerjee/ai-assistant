@@ -351,6 +351,25 @@ export function deckSummary(data: Record<string, unknown>) {
         .filter(n => Number.isInteger(n) && n > 0 && n <= review.pages)
         .sort((a, b) => a - b)
     : [];
+  const actionPages = (pages: number[] = []) => {
+    const valid = pages.filter(n => affected.includes(n));
+    if (!valid.length) return '';
+    return (valid.length === 1 ? 'slide ' : 'slides ') +
+      new Intl.ListFormat('en').format(valid.slice(0, 6).map(String)) +
+      (valid.length > 6 ? ' and ' + (valid.length-6) + ' more' : '');
+  };
+  const evidence = actionPages(receipt?.evidencePages);
+  const layout = actionPages(receipt?.layoutPages);
+  if (evidence || layout) {
+    const other = affected.filter(n => !receipt?.evidencePages?.includes(n) && !receipt?.layoutPages?.includes(n));
+    const tasks = [
+      evidence && ' Verify the evidence on ' + evidence + '.',
+      layout && ' Check the layout or diagram on ' + layout + '.',
+      other.length && ' Review ' + actionPages(other) + '.',
+      receipt?.unchecked.length && ' ' + receipt.unchecked.length + (receipt.unchecked.length === 1 ? ' slide still needs review.' : ' slides still need review.'),
+    ];
+    return 'I prepared a ' + count + 'draft presentation' + subject + '.' + scope + tasks.filter(Boolean).join('');
+  }
   const attention = affected.length
     ? ' Review ' + (affected.length === 1 ? 'slide ' : 'slides ') +
       new Intl.ListFormat('en').format(affected.slice(0, 8).map(String)) +
@@ -373,10 +392,13 @@ export function deckStatus(data: Record<string, unknown>) {
       (verified||!receipt.disposition.startsWith('Approved'))?receipt.disposition:'Verification incomplete';
     const lines=[
       'PowerPoint · '+status+'. '+(final?.checkedPages?.length??0)+' of '+review.pages+' pages reviewed.',
+      final?.reusedPages?.length ? 'Checks retained for unchanged pages · ' + final.reusedPages.join(', ') : '',
+      receipt.evidencePages?.length ? 'Evidence to verify · ' + receipt.evidencePages.join(', ') : '',
+      receipt.layoutPages?.length ? 'Layout or diagram to check · ' + receipt.layoutPages.join(', ') : '',
+      receipt.unchecked.length?'Unchecked pages: '+receipt.unchecked.join(', '):'',
       ...Object.entries(review.teamCoverage??{}).map(([topic,page])=>'Diagram · '+topic+' · slide '+page),
       ...receipt.blockers.slice(0,8),
       ...(receipt.blockers.length>8?['Additional unresolved findings: '+(receipt.blockers.length-8)]:[]),
-      receipt.unchecked.length?'Unchecked pages: '+receipt.unchecked.join(', '):'',
       final?.verificationFailure?'Review interrupted ('+final.verificationFailure+').':'',
       receipt.exceptions.length?'Text hints on pages '+receipt.exceptions.join(', ')+'.':'',
       ...review.issues.filter(i=>i.includes('uses a text hint')),

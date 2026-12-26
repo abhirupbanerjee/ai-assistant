@@ -1,3 +1,4 @@
+import { retryWorkflow } from './workflow-pages';
 import { applyReviewEdits, type Assessment } from './review-edits';
 import { repairTables } from './calculated-claims';
 import { claimValue } from './decision';
@@ -208,6 +209,18 @@ export function simplifyLayout(story: Story, targets: number[], tried: Set<numbe
 // files. Structural errors (including missing branches) go back to the author.
 export function preflight(input: Story, autoCorrect = false, allowTextHints = false) {
   const hints = new Set<number>();
+  const splits = new Map<number, number>();
+  // Reuse the exported partition before checking exact page counts. A
+  // replacement can switch to another slide type or become a protected hold.
+  if (allowTextHints && input.revisionPageCount && !input.legacyPagination && capabilities.graphs) {
+    for (const [n, limit] of input.workflowLimits ?? []) {
+      const s = input.slides[n - 1];
+      if (!s || ![4, 5, 6].includes(limit) || s.revisionGuide || s.capture || s.exhibit?.required?.length) continue;
+      if (s.processData?.edges || s.swimlaneData?.edges ||
+          (Array.isArray(s.exhibit?.blocks) && s.exhibit.blocks.some(b => b.kind === 'graph')))
+        splits.set(n, limit);
+    }
+  }
   const repairs: string[] = [];
   const correctedIssues: string[] = [];
   let story = resolveFigures(input, autoCorrect ? repairs : undefined, correctedIssues);
@@ -240,11 +253,13 @@ export function preflight(input: Story, autoCorrect = false, allowTextHints = fa
     simplified = new Set<number>();
   for (;;) {
     try {
-      const plan = storyboard(story, false, hints);
-      return { story, plan, repairs, correctedIssues, hints, simplified };
+      const plan = storyboard(story, false, hints, splits);
+      return { story, plan, repairs, correctedIssues, hints, splits, simplified };
     } catch (error) {
       const affected = layoutTargets(error);
       if (!capabilities.repair || !affected.length) throw error;
+      if (splits.size && error instanceof SlideProblem && error.field === 'pagination' &&
+          retryWorkflow(story, affected, splits, hints, error)) continue;
       const targets = affected.filter((n) => !tried.has(n));
       if (targets.length && tried.size < 8) {
         targets.forEach((n) => tried.add(n));
@@ -259,6 +274,7 @@ export function preflight(input: Story, autoCorrect = false, allowTextHints = fa
         story = simpler;
         continue;
       }
+      if (allowTextHints && retryWorkflow(story,affected,splits,hints,error)) continue;
       if (!allowTextHints || !addHints(story, hints, affected)) throw error;
     }
   }

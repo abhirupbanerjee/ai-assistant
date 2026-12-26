@@ -11,6 +11,10 @@ import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 
 export type SavedPlan = {
+  layoutVersion?: 3;
+  reviewRecord?: import('./review-continuity').ReviewRecord;
+  /** Authored slide number and node limit from the last successful export. */
+  workflowLimits?: [number, number][];
   deck: Deck;
   scenes: Intent[];
   pages: string[];
@@ -152,7 +156,12 @@ export function merge(base: Base, edit: Deck) {
         ...incoming,
         speakerNotes: incoming.speakerNotes ?? (data.scenes[i].recovery ? undefined : prior.speakerNotes),
         evidence: incoming.evidence ?? prior.evidence,
-        jump: incoming.jump ?? prior.jump,
+        // The native guide had an implicit Next link. An exhibit uses an
+        // explicit footer link, so retain navigation across that layout change.
+        jump: incoming.jump ?? prior.jump ??
+          (data.scenes[i].recovery && incoming.type === 'exhibit' && old.length > 1
+            ? i + 1 < old.length ? { label: 'Next', slide: i + 2 } : { label: 'Back to start', slide: 1 }
+            : undefined),
       };
       if (fingerprint(deck.slides[i]) !== fingerprint(prior)) changed.push(old[i]);
     });
@@ -397,6 +406,7 @@ export function snapshot(
   const { title, theme, accentColor, font } = args;
   const deck = { title, theme, accentColor, font, brief: args.brief, ...inventory, slides };
   return {
+    layoutVersion: 3,
     deck,
     scenes,
     pages,

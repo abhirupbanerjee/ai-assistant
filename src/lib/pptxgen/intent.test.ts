@@ -1,3 +1,5 @@
+import { reviewContinuity } from './review-continuity';
+import { fingerprint } from './disposition';
 import { recoverLayout } from './preflight';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -171,12 +173,29 @@ test('page targeting, structural edits, shared pagination, navigation and out-of
     editable: true,
   };
   const select = (q: string) => baseFor(label, data, Buffer.alloc(0), q, []);
+  const previous = select('Revise slide 2');
+  const digest = fingerprint(previous.bytes);
+  const checks = [1,2,3].map(page=>({page,model:'reviewer',key:'key'+page}));
+  previous.data.reviewRecord={digest,pages:checks};
+  assert.equal(reviewContinuity(previous).prior,undefined);
+  const bound={...previous,label:{...previous.label,digest}};
+  assert.deepEqual(reviewContinuity(bound).prior?.pages.map(p=>p.page),[1,3]);
+  assert.equal(reviewContinuity({...bound,structural:true}).prior,undefined);
+  assert.equal(reviewContinuity({...bound,indices:[]}).prior,undefined);
+  assert.equal(reviewContinuity({...bound,bytes:Buffer.from('changed')}).prior,undefined);
+  delete previous.data.reviewRecord;
   const change = structuredClone(deck);
   change.slides[0].title = 'Tampered';
   change.slides[1].title = 'Edit';
   const next = merge(select('Revise slide 2'), change);
   assert.equal(next.deck.slides[0].title, 'Open');
   assert.equal(next.deck.slides[1].title, 'Edit');
+  data.scenes[1].recovery = {reason:'layout',count:1};
+  const restored = merge(select('Revise slide 2'), {...deck,slides:[{
+    type:'exhibit',title:'Review',exhibit:{version:1,blocks:[{kind:'statement',text:'Ready'}]}
+  }]});
+  assert.deepEqual(restored.deck.slides[1].jump, {label:'Next',slide:3});
+  delete data.scenes[1].recovery;
   const removed = merge(select('Remove slide 2'), { ...deck, revisionOrder: ['s1', 's3'] });
   assert.equal(removed.deck.slides[0].jump?.slide, 2);
   assert.throws(

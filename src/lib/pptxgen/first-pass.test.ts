@@ -164,7 +164,7 @@ test('numeric table totals are checked without summing rates', () => {
   assert.deepEqual(issues(), []);
 });
 test('preflight uses a larger native table on the same page and keeps the source immutable', async () => {
-  const rows = Array.from({ length: 9 }, (_, i) => ['Show ' + (i + 1), String(i + 1)]);
+  const rows = Array.from({ length: 10 }, (_, i) => ['Show ' + (i + 1), String(i + 1)]);
   const s: Story = {
     title: 'Example',
     maxSlides: 1,

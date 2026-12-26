@@ -1,3 +1,4 @@
+import { retainChecks } from './review-continuity';
 import { checkTaskQuality } from '../agent/checker';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { reviewBudget, chooseReviewer, presentationReviewer, visualBackup } from './reviewer-model';
 import { reviewCandidate, type ReviewOptions } from './review-agent';
 import { applyReviewEdits, reviewResponse } from './review-edits';
-import type { Candidate } from './produce';
+import { produce, type Candidate } from './produce';
 import { storyboard, type Story } from './storyboard';
 import { exportFailure } from './delivery';
 import { sealReview } from './disposition';
@@ -845,4 +846,135 @@ test('branch repair uses one local change and rolls back unless the new page is 
     assert.equal(source.slides[0].processData!.orientation, 'horizontal');
     assert.ok(result.review.events?.some((e) => e.state === (rollback ? 'rolled-back' : 'retained')));
   }
+});
+
+async function reviewFixture(input: Story) {
+  // Use real slide XML and speaker notes. The independent rasterizer reads
+  // a small, deterministic PDF so a note-only change cannot rely on pixels.
+  const pptx = await produce(input, {});
+  const view = await candidate('Review', pptx.plan.pages.length);
+  view.plan = pptx.plan;
+  view.buffer = pptx.buffer;
+  view.review.digest = pptx.review.digest;
+  return view;
+}
+const seven = (): Story => ({
+  title: 'Service plan',
+  protectHintNotes: true,
+  slides: Array.from({ length: 7 }, (_, i) => ({
+    type: 'content',
+    title: 'Service ' + (i + 1),
+    content: 'Check owner and eligibility.',
+  })),
+});
+
+test('deadline followed by a protected hold retains completed checks and findings only on matching slides', async () => {
+  const input = seven();
+  input.slides[0].speakerNotes = 'Disputed note';
+  const original = await reviewFixture(input);
+  let calls = 0;
+  const policy = options(async (_, v) => {
+    if (++calls === 2)
+      return new Promise((_, reject) => {
+        const timer = setTimeout(() => reject(Error('Review deadline was ignored')), 6000);
+        v.signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            reject(v.signal.reason);
+          },
+          { once: true },
+        );
+      });
+    return answer({
+      checkedPages: [1, 2, 3, 4, 5],
+      issues: [
+        { page: 1, kind: 'accuracy', message: 'Unsupported service date.' },
+        { page: 3, kind: 'format', message: 'Overlapping heading.' },
+      ],
+      edits: [],
+    });
+  });
+  policy.timeoutMs = 3000;
+  policy.callTimeoutMs = 4000;
+  policy.continuity = {};
+  const out = await reviewCandidate(input, original, policy, reviewFixture, signal);
+  const review = sealReview(out.review, out.buffer);
+  assert.equal(calls, 2);
+  assert.equal(review.finalReview?.verificationFailure, 'deadline');
+  assert.deepEqual(review.finalReview?.checkedPages, [2, 3, 4, 5]);
+  assert.deepEqual(review.finalReview?.reusedPages, [2, 3, 4, 5]);
+  assert.deepEqual(review.receipt?.unchecked, [1, 6, 7]);
+  assert.deepEqual(review.receipt?.evidencePages, [1]);
+  assert.deepEqual(review.receipt?.layoutPages, [3]);
+  assert.deepEqual(
+    policy.continuity.current?.pages.map((p) => p.page),
+    [2, 4, 5],
+  );
+  assert.equal(review.passed, false);
+  assert.match(review.issues.join(' '), /Overlapping heading/);
+  assert.equal(out.plan.pages[0].speakerNotes, undefined);
+});
+
+test('revision checks reuse clean pages only, skip no pending page and bind notes, sources and model', async () => {
+  const input = seven(),
+    original = await reviewFixture(input);
+  const batches: number[][] = [];
+  const policy = options(async (_, v) => {
+    const checkedPages = v.data.split('\n')[0].match(/\d+/g)!.map(Number);
+    batches.push(checkedPages);
+    assert.equal(v.images.length, checkedPages.length);
+    if (batches.length === 2) throw Error('unavailable');
+    return answer({ ...clean, checkedPages });
+  });
+  policy.autoCorrect = false;
+  policy.continuity = {};
+  const initial = await reviewCandidate(input, original, policy, unexpected, signal);
+  const receipt = sealReview(initial.review, initial.buffer, [], ['Page 4 · Verify the source.']);
+  const prior = retainChecks(policy.continuity.current, receipt);
+  assert.deepEqual(
+    prior?.pages.map((p) => p.page),
+    [1, 2, 3, 5],
+  );
+  const revised = seven();
+  revised.slides[1].speakerNotes = 'New qualification';
+  policy.continuity = { prior };
+  const result = await reviewCandidate(revised, await reviewFixture(revised), policy, unexpected, signal);
+  assert.deepEqual(batches, [
+    [1, 2, 3, 4, 5],
+    [6, 7],
+    [2, 4, 6, 7],
+  ]);
+  assert.deepEqual(result.review.finalReview?.reusedPages, [1, 3, 5]);
+  const pending = await reviewFixture(revised);
+  pending.plan.dataChecks = ['Check the source for slide 3.'];
+  const extra = await reviewCandidate(revised, pending, policy, unexpected, signal);
+  assert.deepEqual(extra.review.finalReview?.reusedPages, [1, 5]);
+  assert.equal(extra.review.passed, false);
+  assert.deepEqual(result.review.finalReview?.checkedPages, [1, 2, 3, 4, 5, 6, 7]);
+  for (const change of [
+    { publicEvidence: [['revised evidence']] },
+    { resolve: async () => ({ id: 'different', maxInputTokens: 64000, maxOutputTokens: 4096 }) },
+  ]) {
+    const rerun = await reviewCandidate(
+      revised,
+      await reviewFixture(revised),
+      { ...policy, ...change },
+      unexpected,
+      signal,
+    );
+    assert.deepEqual(rerun.review.finalReview?.reusedPages, []);
+    assert.equal(rerun.review.finalReview?.calls, 2);
+  }
+});
+
+test('a failed checkpoint write does not discard or repeat a completed batch', async () => {
+  const policy = options(async () => answer(clean));
+  policy.checkpoint = async (_key, value) => {
+    if (value) throw Error('cache unavailable');
+    return undefined;
+  };
+  const r = await reviewCandidate(story, await candidate(), policy, unexpected, signal);
+  assert.equal(r.review.finalReview?.calls, 1);
+  assert.equal(r.review.finalReview?.status, 'passed');
 });

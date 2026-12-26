@@ -510,14 +510,17 @@ function measureDiagram(s: SlideDefinition, font: string, expand: boolean): Diag
   return diagram;
 }
 
+export function validatedWorkflow(s: Frame) {
+  if (s.processData && s.swimlaneData) throw Error('Supply only one workflow definition.');
+  const d = flow.parse(s.swimlaneData ?? s.processData);
+  if (s.type === 'swimlane' && !d.lanes) throw Error('A swimlane needs named lanes.');
+  validateGraph(d);
+  return d;
+}
+
 export function diagramPages(s: Frame, font: string, compact: boolean, pack = false): Frame[] {
   const t = s.type === 'timeline' ? events.parse(s.timelineData) : undefined;
-  if (s.processData && s.swimlaneData) throw Error('Supply only one workflow definition.');
-  const d = t ? undefined : flow.parse(s.swimlaneData ?? s.processData);
-  if (d) {
-    if (s.type === 'swimlane' && !d.lanes) throw Error('A swimlane needs named lanes.');
-    validateGraph(d);
-  }
+  const d = t ? undefined : validatedWorkflow(s);
   const pages: Frame[] = [];
   const total = t?.events.length ?? d!.steps.length;
   const graph = !!(d?.lanes || d?.edges);

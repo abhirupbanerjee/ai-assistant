@@ -6,7 +6,7 @@ import { releasable } from './policy';
 import { statusConflict, checkResearch, reviewerEvidence } from './research-check';
 import { storyboard, type Story } from './storyboard';
 import { preflight } from './preflight';
-import { deckStatus } from './turn';
+import { deckSummary, deckStatus } from './turn';
 import type { PresentationReview } from '@/types/pptx-gen';
 
 const bytes = Buffer.from('actual exported file'),
@@ -217,4 +217,38 @@ test('arrows inside a diagram finding or its resolution do not truncate the save
   assert.equal(open.id, closed.id);
   assert.equal(open.issue, issue);
   assert.equal(open.proof, undefined);
+});
+
+test('receipt separates evidence and layout from unchecked pages and prevents fabricated coverage', () => {
+  const r = example();
+  r.pages = 3;
+  r.finalReview!.pages = 3;
+  r.finalReview!.reusedPages = [];
+  const hint = (n: number) => 'Page ' + n + ' uses a text hint. Unverified details were withheld.';
+  sealReview(
+    r,
+    bytes,
+    [hint(1), hint(2)],
+    [],
+    new Map([
+      [1, 'evidence'],
+      [2, 'layout'],
+    ]),
+  );
+  assert.deepEqual(r.receipt?.unchecked, [3]);
+  assert.deepEqual(r.receipt?.layoutPages, [2]);
+  assert.deepEqual(r.receipt?.evidencePages, [1]);
+  const report = { review: r, document: { digest } };
+  assert.match(
+    deckSummary(report),
+    /Verify the evidence on slide 1\. Check the layout or diagram on slide 2\. 1 slide still needs review/,
+  );
+  assert.match(deckStatus(report), /Evidence to verify · 1/);
+  assert.match(deckStatus(report), /Layout or diagram to check · 2/);
+  assert.match(deckStatus(report), /Unchecked pages: 3/);
+  r.finalReview!.reusedPages = [3];
+  assert.throws(() => sealReview(r, bytes), /carried page coverage/);
+  const f = sealReview(example(), bytes);
+  f.finalReview!.reusedPages = [1, 1];
+  assert.equal(releasable(f, digest), false);
 });

@@ -25,6 +25,8 @@ export interface PresentationReview {
   teamCoverage?: Partial<Record<import('../lib/agent-registry/requirements').Topic,number>>;
   receipt?: {
     version:2; digest:string; disposition:PresentationDisposition; unchecked:number[]; exceptions:number[];
+    evidencePages?:number[];
+    layoutPages?:number[];
     blockers:string[]; manifestDigest?:string; requirementGaps:string[];
     findings:{id:string;issue:string;pages:number[];state:'open'|'resolved'|'exception';proof?:string}[];
   };
@@ -48,6 +50,7 @@ export interface PresentationReview {
     pages: number;
     reviewedPages?: number;
     checkedPages?:number[];
+    reusedPages?:number[];
     verificationFailure?:string;
     calls: number;
     tokens: number;
@@ -519,6 +522,8 @@ export interface PptxGenConfig {
 // ============ Generation Result ============
 
 export interface PptxResult {
+  /** Authored slide number and node limit from the last successful export. */
+  workflowLimits?: [number, number][];
   /** Internal only. Re-evaluate author warnings against accepted changes. */
   revisedSlides?: SlideDefinition[];
   /** Server-only final guide frames. Never accept these in tool arguments. */

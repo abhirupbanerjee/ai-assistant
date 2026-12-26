@@ -1,4 +1,5 @@
 import { pageLayoutProblem } from './text-hint';
+import { exportedLimits } from './workflow-pages';
 import { produce } from './produce';
 /**
  * PPTX Builder - Generate PowerPoint presentations using PptxGenJS
@@ -21,6 +22,10 @@ export interface PptxOptions {
   heldPageCounts?: ReadonlyMap<number, number>;
   /** Server-selected export size for a nonstructural revision. */
   revisionPageCount?: number;
+  /** Reproduce existing exports before measured table packing was introduced. */
+  legacyPagination?: boolean;
+  /** Authored slide number and node limit from the last successful export. */
+  workflowLimits?: [number, number][];
   signal?:AbortSignal;
   allowTextHints?: boolean;
   figures?: import('./figures').Figure[];
@@ -102,6 +107,7 @@ export class PptxBuilder {
       buffer,
       review,
       revisedSlides,
+      workflowLimits: exportedLimits(plan.pages),
       guides: plan.pages.filter(page => page.revisionGuide),
       slideCount: plan.pages.length,
       fileSize: buffer.length,

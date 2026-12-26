@@ -20,7 +20,8 @@ const requirement =
   /requested|mandatory|include (?:a dedicated|an editable)|required (?:architecture|flow|diagram|content|slide)|missing (?:architecture|diagram|workflow)/i;
 
 // Fold observations only after all validators have seen the selected bytes.
-export function sealReview(r: PresentationReview, bytes: Buffer, holds: string[] = [], extra: string[] = []) {
+export function sealReview(r: PresentationReview, bytes: Buffer, holds: string[] = [], extra: string[] = [],
+  reasons: ReadonlyMap<number, 'layout' | 'workflow' | 'evidence'> = new Map()) {
   const digest = fingerprint(bytes),
     f = r.finalReview;
   if (!r.pages || digest !== r.digest || (f && (f.digest !== digest || f.pages !== r.pages)))
@@ -49,6 +50,9 @@ export function sealReview(r: PresentationReview, bytes: Buffer, holds: string[]
       [...checked].some((n) => !Number.isInteger(n) || n < 1 || n > r.pages))
   )
     throw Error('Invalid page coverage');
+  const reused = f?.reusedPages ?? [];
+  if (new Set(reused).size !== reused.length || reused.some(n => !checked.has(n)))
+    throw Error('Invalid carried page coverage');
   const unchecked = Array.from({ length: r.pages }, (_, i) => i + 1).filter((n) => !checked.has(n));
   const all = unique(
     [...r.issues, ...(f?.unresolvedIssues ?? []), ...holds, ...extra].filter((i) => i !== designPending),
@@ -114,12 +118,29 @@ export function sealReview(r: PresentationReview, bytes: Buffer, holds: string[]
     const proof = match?.proof;
     return { id: fingerprint(text).slice(0, 16), issue: text, pages: location(text), state, proof };
   };
+  // Classify only open findings. The server knows why each replacement
+  // was made, even when protected notes use the same wording for all holds.
+  const evidence = new Set<number>(), layout = new Set<number>();
+  for (const issue of [...hints, ...blockers]) {
+    const primary = /^(?:Slide|Page) (\d+)\b/i.exec(issue);
+    for (const n of primary ? [Number(primary[1])] : location(issue)) {
+      if (n < 1 || n > r.pages) continue;
+      const reason = reasons.get(n);
+      if (hint.test(issue) && reason) {
+        (reason === 'evidence' ? evidence : layout).add(n);
+      } else if (/original layout did not fit|review the layout/i.test(issue)) layout.add(n);
+      else if (/\b(evidence|citations?|sources?|unsourced|unsupported|unverified|unsubstantiated|withheld|misattributed)\b/i.test(issue)) evidence.add(n);
+      else if (/\b(format|layout|overlap\w*|clipped|overflow|legib\w*|connector\w*|flowchart|diagram|workflow)\b/i.test(issue)) layout.add(n);
+    }
+  }
   r.receipt = {
     version: 2,
     disposition,
     digest,
     unchecked,
     exceptions,
+    evidencePages: [...evidence].sort((a,b) => a-b),
+    layoutPages: [...layout].sort((a,b) => a-b),
     blockers,
     requirementGaps: gaps,
     manifestDigest: r.physicalMap ? fingerprint(r.physicalMap) : undefined,
