@@ -318,7 +318,9 @@ export function deckSummary(data: Record<string, unknown>) {
   const scope = (doc?.changedPages?.length
     ? ' Updated '+(doc.changedPages.length===1?'slide ':'slides ')+new Intl.ListFormat('en').format(doc.changedPages.map(String))+'.'
     : topics?.length ? ' It covers ' + new Intl.ListFormat('en').format(topics) + '.' : '')+
-    (doc?.revisionAvailable===false?' Saved without editable revision history.':'');
+    (doc?.revisionAvailable===false ? (doc.revisionReason==='protected_dependency'
+      ? ' Download available. Editing is unavailable because a shared value depends on withheld material.'
+      : ' Saved without editable revision history.') : '');
   if (verified) {
     return 'I prepared the ' + count + 'presentation' + subject + '.' + scope + ' ' +
       (review?.finalReview?.status === 'passed' ? 'The slides passed final review.' : 'Rendering checked. Review the slides before sharing.');

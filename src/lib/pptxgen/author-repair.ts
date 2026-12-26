@@ -82,6 +82,7 @@ const project = (s: Frame) => ({
 });
 function protectedSlide(s: Frame) {
   return (
+    s.revisionGuide ||
     s.capture ||
     s.imagePrompt ||
     s.agendaData ||
@@ -218,12 +219,15 @@ export function authorGroups(
 export function presentationEditor(model: string, sources: Map<string, string>): AuthorRepair {
   return async (story, base, issues, signal) => {
     const ids = new Set(issues.map((v) => (base.plan.pages[v.page - 1]?.sourceIndex ?? v.page - 1) + 1));
+    const withheld = new Set(base.plan.pages.flatMap((page,i) =>
+      story.protectHintNotes && page.revisionGuide ? [page.sourceIndex ?? i] : []));
     const targets = [...ids]
-      .filter((n) => story.slides[n - 1] && !protectedSlide(story.slides[n - 1]))
+      .filter((n) => !withheld.has(n-1) && story.slides[n - 1] && !protectedSlide(story.slides[n - 1]))
       .slice(0, 8);
     const revision = base.review.digest!.slice(0, 16);
     if (!targets.length) return { groups: [], tokens: 0 };
-    const subset = targets.map((n) => ({ slide: n, intent:story.intent?.[n-1], ...project(story.slides[n - 1]) }));
+    const subset = targets.map((n) => ({ slide: n, intent:withheld.size ?
+      {...story.intent?.[n-1], transition:undefined} : story.intent?.[n-1], ...project(story.slides[n - 1]) }));
     const local = JSON.stringify(subset);
     const evidence = [...sources]
       .map(([url, text], i) => ({ id: i + 1, url, text: relevantPassage(text, local), local: local.includes(url) }))
@@ -232,14 +236,15 @@ export function presentationEditor(model: string, sources: Map<string, string>):
     const input = {
       revision,
       brief: story.brief,
-      decision: story.decisionData,
+      decision: withheld.size ? undefined : story.decisionData,
       request: story.request,
       issues: issues.map((v) => ({
         ...v,
         slide: (base.plan.pages[v.page - 1]?.sourceIndex ?? v.page - 1) + 1,
       })),
       targets: subset,
-      gateContext: gateContext(story.slides),
+      gateContext: gateContext(story.slides.map((slide,i) =>
+        withheld.has(i) ? {type:'content',title:'Verification required'} : slide)),
       evidence,
     };
     // Prioritize target slides and their own sources. Never slice a JSON

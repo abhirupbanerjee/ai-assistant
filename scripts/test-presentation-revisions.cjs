@@ -47,15 +47,110 @@ const {
 } = require('../src/lib/db/compat/presentation-revisions');
 const { editorContext, pageSignatures } = require('../src/lib/pptxgen/revisions');
 const actor = { thread: 'main', owner: 1, org: null };
-const execute = (deckRun, userMessage, deck) =>
+const execute = (deckRun, userMessage, deck, presentationSources) =>
   runWithContextAsync(
-    { threadId: 'main', browserUserId: 1, messageId: randomUUID(), userMessage, deckRun },
+    {
+      threadId: 'main',
+      browserUserId: 1,
+      messageId: randomUUID(),
+      userMessage,
+      deckRun,
+      presentationSources,
+    },
     async () => JSON.parse(await pptxGenTool.execute(structuredClone(deck))),
   );
 const start = () => startRun(db, actor, randomUUID(), []);
 const rows = () => labels(db, actor);
 const read = (doc) => fs.readFileSync(path.join(process.env.DOC_OUTPUT_DIR, doc.filename));
+async function reviseMixed(page) {
+  const [head] = await rows();
+  const run = await start(),
+    task = 'Revise slide ' + page;
+  await loadBase(db, run, task, head);
+  const data = run.base.data;
+  assert.doesNotMatch(
+    JSON.stringify(data) + editorContext(run.base),
+    /WithheldName|WithheldOwner|HiddenValue|HiddenNote/,
+  );
+  assert.equal(data.scenes[page - 1].recovery.reason, page === 13 ? 'layout' : 'evidence');
+  assert.deepEqual(
+    data.deck.figures.map((f) => f.id),
+    ['count'],
+  );
+  assert.deepEqual(data.deck.evidenceMap, []);
+  const result = await execute(run, task, {
+    title: data.deck.title,
+    slides: [
+      { type: 'content', title: 'Service ' + page, content: 'Confirm the pilot owner with the agency.' },
+    ],
+  });
+  assert.ok(result.success, result.error);
+  assert.deepEqual(result.document.changedPages, [page]);
+  assert.deepEqual(result.review.receipt.exceptions, page === 13 ? [16] : []);
+  const before = pageSignatures(run.base.bytes, 19),
+    after = pageSignatures(read(result.document), 19);
+  assert.deepEqual(
+    before.flatMap((v, i) => (v === after[i] ? [] : [i + 1])),
+    [page],
+  );
+}
+
+async function mixedDraft(slides) {
+  const deck = {
+    title: 'Service review',
+    slides: structuredClone(slides),
+    brief: { audience: 'Service leads', purpose: 'solution', decision: 'Select a pilot.' },
+    figures: [
+      { id: 'count', unit: 'cases', value: 12 },
+      { id: 'HiddenValue', unit: 'cases', value: 37 },
+    ],
+    decisionData: { owner: 'WithheldOwner' },
+    evidenceMap: [],
+  };
+  deck.slides[0].content = 'Pilot volume {{fact:count}}';
+  deck.slides[12] = {
+    type: 'content',
+    title: 'WithheldName',
+    speakerNotes: 'HiddenNote',
+    content: 'Check the service owner and request approval. '.repeat(50) + '{{fact:HiddenValue}}',
+  };
+  deck.slides[15] = {
+    type: 'exhibit',
+    title: 'WithheldName',
+    exhibit: { version: 1, blocks: [{ kind: 'statement', text: 'HiddenNote', refs: ['MissingReference'] }] },
+  };
+  deck.slides[17] = {
+    type: 'two-column',
+    title: 'Intake checks',
+    leftContent:
+      'Verify the names of the applicants and the status of the documents before passing the application for review.\nCheck each document.',
+    rightContent: 'Confirm the submission.',
+    speakerNotes: 'Record the outcome.',
+  };
+  const result = await execute(await start(), 'Prepare exactly 19 PowerPoint slides', deck, new Map());
+  assert.ok(result.success, result.error);
+  assert.equal(result.document.revisionAvailable, true, result.document.revisionReason);
+  assert.deepEqual(result.review.receipt.exceptions, [13, 16]);
+  assert.ok(result.review.repairs.some((r) => r.includes('full-width editable text box')));
+  const bytes = read(result.document);
+  for (const page of [13, 16]) {
+    require('node:child_process').execFileSync(
+      process.execPath,
+      [...process.execArgv, __filename, '--restart'],
+      {
+        env: { ...process.env, RESTART_SCHEMA: name, MIXED_PAGE: String(page) },
+        stdio: 'inherit',
+      },
+    );
+    assert.ok(bytes.equals(read(result.document)));
+  }
+  console.log(
+    'PASS protected draft, native text recovery, separate restart edits on 13 and 16, unchanged slides and notes',
+  );
+}
+
 async function main() {
+  if (restart && process.env.MIXED_PAGE) return reviseMixed(Number(process.env.MIXED_PAGE));
   if (restart) {
     const [head] = await rows();
     const run = await start();
@@ -238,6 +333,7 @@ async function main() {
   assert.equal((await pool.query('select count(*) as n from presentation_revisions')).rows[0].n, '2');
   await pool.query('DELETE FROM thread_outputs');
   assert.equal((await pool.query('select count(*) as n from presentation_series')).rows[0].n, '0');
+  await mixedDraft(slides);
   console.log(
     'PASS encrypted create, duplicate, two targeted edits, unchanged pages, stale selection, digest, permissions, concurrent commits and cascade',
   );

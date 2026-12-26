@@ -2,6 +2,56 @@ import { blocks, SectionStore, offerRecord } from '../agent-registry/section-wor
 import type { TeamWorkspace } from '../agent-registry/workspace';
 import type { Intent } from './intent';
 import { matches, requestedDiagrams, type Topic } from '../agent-registry/requirements';
+import type { Frame } from './storyboard';
+
+// The request workspace and encrypted history use the same projection.
+// Never derive a new claim from the wording of a disputed slide.
+export function recoveryIntents(
+  intent: Intent[],
+  guides: Frame[],
+  holds: ReadonlyMap<number, string>,
+  protectedNotes: boolean,
+) {
+  const scenes = structuredClone(intent);
+  if (!guides.length) return scenes;
+  for (const [i, scene] of scenes.entries()) {
+    // Default transitions copy the next title, which may have been withheld.
+    if (guides.some((g) => g.sourceIndex === i + 1) || protectedNotes) delete scene.transition;
+    const parts = guides.filter((g) => g.sourceIndex === i);
+    const guide = parts[0];
+    if (!guide?.content) continue;
+    const title = parts.length > 1 ? 'Verification required' : guide.title;
+    const reason =
+      title !== 'Verification required'
+        ? 'layout'
+        : /workflow|lane|branch/i.test(holds.get(i) ?? '') || scenes[i].recovery?.reason === 'workflow'
+          ? 'workflow'
+          : 'evidence';
+    const rows = guide.content.split('\n');
+    const previous = scenes[i];
+    scenes[i] = {
+      id: previous.id,
+      topic: previous.topic,
+      derived: true,
+      refs: [],
+      ...(!protectedNotes && reason === 'layout' ? { visible: previous.visible, links: previous.links } : {}),
+      question:
+        reason === 'workflow'
+          ? 'Which handoffs and outcomes need confirmation?'
+          : reason === 'evidence'
+            ? 'Which source verifies this claim?'
+            : protectedNotes
+              ? 'How should the verified material fit on this page?'
+              : previous.question,
+      takeaway: rows[1] ?? title,
+      visual: rows[2] ?? 'content',
+      detail: rows[3],
+      sourceLabel: rows[4],
+      recovery: { reason, count: parts.length, guideId: guide.guideId },
+    };
+  }
+  return scenes;
+}
 
 type RecordPart = { key: string; version: number; body: string };
 // Per-output scratch state. No file path, live team handle or application-wide cache.
@@ -28,6 +78,8 @@ export class DeckWorkspace {
         'storyboard.md/' + row.id,
         JSON.stringify({
           id: row.id,
+          recovery: row.recovery,
+          figureIds: row.figureIds,
           question: row.question,
           narrative: row.narrative,
           detail: row.detail,

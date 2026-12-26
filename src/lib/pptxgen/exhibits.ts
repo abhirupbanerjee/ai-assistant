@@ -1,14 +1,16 @@
+import { flowBody, type FlowShape } from './flow-shapes';
 import { SlideProblem } from './problem';
 import { capabilities } from './features';
 import type Pptx from 'pptxgenjs';
 import type { Story, Frame } from './storyboard';
 import type { Diagram } from './diagram';
+import { graphPenalty, inlineNumber, measuredPositions, preferredTitle } from './graph-fit';
 import { fit, lines, tableWidths } from './measure';
 import type { Block } from './planning';
-import { foldedPositions, graphCache, positions } from './graph-layout';
+import { decisionPositions, foldedPositions, graphCache, positions } from './graph-layout';
 import { geometry, concept } from './symbols';
 import { normalizeAccent } from './palette';
-import { BranchLabelError, crossingCount, route, type Box } from './routing';
+import { BranchLabelError, clearer, routeQuality, route, type Box } from './routing';
 import { split, candidates } from './regions';
 import type { icons } from './icons';
 
@@ -125,30 +127,66 @@ export async function compose(
     if (block.kind === 'graph' && !block.direction) rotated.set(block, { ...block, direction: 'down' });
   }
   if (rotated.size) plans.push(...options.map(option => ({...option, folded: false, rotate: true})));
-  let best: { crossings: number; commit: () => void } | undefined;
-  let alternatives = 0;
+  let best: { score: ReturnType<typeof routeQuality>; commit: () => void } | undefined;
+  const branching = e.blocks.some(
+    (b) =>
+      b.kind === 'graph' &&
+      b.edges.some(
+        (edge) => edge.label && b.edges.some((other) => other !== edge && other.from === edge.from),
+      ),
+  );
+  let alternatives = 0, measuredAlternatives = 0;
   let field = '';
   let crowdedField = '';
-  const twoWay = e.blocks.some(block => block.kind === 'graph' &&
-    block.edges.some(edge => block.edges.some(other => edge.from === other.to && edge.to === other.from)));
-  const variants = plans.map(plan => ({...plan, wideNodes: false}));
-  if (e.blocks.some(b => b.kind === 'graph' && b.nodes.length >= 7)) {
-    variants.push(...plans.filter(p => p.folded && p.boxes.some(b => b.w >= 7.05 * u))
-      .map(p => ({ ...p, wideNodes: true })));
+  const twoWay = e.blocks.some(
+    (block) =>
+      block.kind === 'graph' &&
+      block.edges.some((edge) =>
+        block.edges.some((other) => edge.from === other.to && edge.to === other.from),
+      ),
+  );
+  const variants = plans.map((plan) => ({ ...plan, wideNodes: false }));
+  if (e.blocks.some((b) => b.kind === 'graph' && b.nodes.length >= 7)) {
+    variants.push(
+      ...plans
+        .filter((p) => p.folded && p.boxes.some((b) => b.w >= 7.05 * u))
+        .map((p) => ({ ...p, wideNodes: true })),
+    );
   }
-  const attempts = variants.flatMap(plan => twoWay
-    ? [{ ...plan, insetPair: true }, { ...plan, insetPair: false }]
-    : [{ ...plan, insetPair: false }]);
-  for (const { layout, boxes, folded, rotate, insetPair, wideNodes } of attempts) {
+  const attempts = variants.flatMap((plan) =>
+    twoWay
+      ? [
+          { ...plan, insetPair: true },
+          { ...plan, insetPair: false },
+        ]
+      : [{ ...plan, insetPair: false }],
+  );
+  const choices = attempts.flatMap((a) =>
+    branching && twoWay && a.insetPair && !a.folded && !a.rotate
+      ? [
+          { ...a, decision: false },
+          { ...a, decision: true, insetPair: false },
+        ]
+      : [{ ...a, decision: false }],
+  );
+  const seenRoutes = new Set<string>();
+  const hasGraph = e.blocks.some(b => b.kind === 'graph');
+  // Compare the measured option with its original, preserving the search
+  // budget for diagrams that need the original spacing for their return paths.
+  const trials = choices.flatMap(c => hasGraph && !c.decision
+    ? [{ ...c, measured: true }, { ...c, measured: false }] : [{ ...c, measured: false }]);
+  for (const { layout, boxes, folded, rotate, insetPair, wideNodes, decision, measured } of trials) {
     signal.throwIfAborted();
+    if (measured && measuredAlternatives >= 3) continue;
     const draws: Draw[] = [];
     const d: Diagram = { font, groups: new Map(), wires: [], parts: [] };
     let group: string | undefined,
       serial = 0,
       step = 0,
       prefix = 'Page';
-    const register = (b: Box, kind: 'text' | 'rect' | 'icon', role: string, text?: string) => {
+    const register = (b: Box, kind: 'text' | 'rect' | 'icon' | FlowShape, role: string, text?: string) => {
       const name =
+        role === 'edge label' ? d.wires.at(-1)!.name + ' label' :
         role === 'headline'
           ? 'Headline'
           : role === 'Navigation'
@@ -157,10 +195,10 @@ export async function compose(
       d.parts.push({ ...b, group, kind, color: 'ink', name, text });
       return name;
     };
-    function rect(b: Box, color: string, r = 'fill') {
-      const objectName = register(b, 'rect', r);
+    function rect(b: Box, color: string, r = 'fill', kind: 'rect' | FlowShape = 'rect') {
+      const objectName = register(b, kind, r);
       draws.push((p) =>
-        p.addShape(deck.ShapeType.rect, {
+        p.addShape(deck.ShapeType[kind], {
           ...b,
           objectName,
           fill: { color },
@@ -187,7 +225,8 @@ export async function compose(
       const live =
         mode === 'live' && ['label', 'detail', 'statement', 'value', 'node title', 'node detail'].includes(r);
       const floor = Math.max(10, Math.round((live ? Math.max(min, 15) : min) * u));
-      const max = Math.max(floor, min, Math.round((size + (live ? 2 : 0)) * u) - (compact ? 1 : 0));
+      const preferred = r === 'node title' ? preferredTitle(u) : r === 'edge label' ? 12 : 0;
+      const max = Math.max(floor, min, Math.max(preferred, Math.round((size + (live ? 2 : 0)) * u)) - (compact ? 1 : 0));
       let t = fit(v, font, b.w, b.h, max, floor, bold);
       if (t && (r === 'headline' || r === 'statement') && !v.includes('\n') && /\n\S{1,8}$/.test(t.text)) {
         for (let size = t.size - 1; size >= Math.max(floor, max - 4); size--) {
@@ -399,10 +438,16 @@ export async function compose(
       } else if (block.kind === 'graph') {
         const root = 'exhibit.blocks[' + index + ']';
         graphField = root + '.nodes';
-        const nodeBoxes =
-          (folded || frame.reviewStyle?.foldGraph?.includes(index)) && block.nodes.length >= 4
+        const foldBlock = !!(folded || frame.reviewStyle?.foldGraph?.includes(index)) && block.nodes.length >= 4;
+        const oriented = (rotate && rotated.get(block)) || block;
+        const original = decision ? decisionPositions(block, b) :
+          foldBlock
             ? foldedPositions(block, b, u, wideNodes)
-            : await positions((rotate && rotated.get(block)) || block, b, signal, cache);
+            : await positions(oriented, b, signal, cache);
+        const nodeBoxes = measured && original
+          ? measuredPositions(block, b, original, font, u, foldBlock, oriented.direction === 'down', frame.numberedProcess)
+          : original;
+        if (!nodeBoxes) throw new Crowded('graph layout');
         // A native U-turn between co-linear ports collapses on import.
         // Inset one endpoint of a two-way pair symmetrically. The main
         // arrow remains horizontal and the return can use the top ports.
@@ -431,8 +476,15 @@ export async function compose(
           group = 'Step ' + step;
           d.groups.set(group, r);
           const focus = node.role === 'decision' || node.role === 'join';
-          rect(r, focus ? accent : panel, 'node');
-          rect({ ...r, h: 0.046 * u }, focus ? ink : accent, 'rule');
+          const body = !node.icon && !node.detail
+            ? flowBody(node.role, r, node.label, font, Math.max(13, Math.round(15 * u)))
+            : undefined;
+          rect(r, focus ? accent : panel, 'node', body?.kind);
+          if (body) {
+            txt(body.text, node.label, 17, 12, focus ? bg : ink, true, 'center', 'node title');
+            group = undefined;
+            return;
+          }
           // Inferred status symbols can turn a negative exit into a success.
           const key = frame.reviewStyle?.hideIcons?.includes(index) ? undefined : node.icon;
           let a = pad(r, 0.095 * u, 0.065 * u);
@@ -445,6 +497,15 @@ export async function compose(
             a = box(a.x + 0.31 * u, a.y, a.w - 0.31 * u, a.h);
           }
           graphField = path + '.label';
+          const number = measured && frame.numberedProcess && inlineNumber(node);
+          if (number && a.w > 1) {
+            const offset = 0.36;
+            txt({ ...a, w: offset - 0.04 }, number, 15, 11, focus ? bg : accent, true, 'center', 'node number');
+            a = box(a.x + offset, a.y, a.w - offset, a.h);
+            txt(a, node.label, 17, 12, focus ? bg : ink, true, 'center', 'node title');
+            group = undefined;
+            return;
+          }
           let h = node.detail ? a.h * 0.48 : a.h;
           if (node.detail) {
             const titleMin = Math.max(10, Math.round((mode === 'live' ? 15 : 12) * u));
@@ -637,6 +698,8 @@ export async function compose(
       );
     } catch (err) {
       const slide = (frame.sourceIndex ?? n - 1) + 1;
+      signal.throwIfAborted();
+      if (best && err instanceof Error && err.message.startsWith('Local graph layout timeout')) break;
       if (err instanceof BranchLabelError) {
         graphFailure = new SlideProblem('SLIDE_LAYOUT', slide,
           graphField + '[' + err.index + '].label', err.message, 'render');
@@ -670,10 +733,17 @@ export async function compose(
         })),
       };
     };
-    const crossings = crossingCount(d.wires);
-    if (!crossings) return commit();
-    if (!best || best.crossings > crossings) best = { crossings, commit };
-    if (++alternatives >= 5) break;
+    const score = routeQuality(d.wires);
+    if (!hasGraph) return commit();
+    score.cost += graphPenalty(d, u);
+    if (!measured && !branching && !twoWay && !score.crossings && !score.ambiguous)
+      return best && !clearer(score, best.score) ? best.commit() : commit();
+    const key = JSON.stringify([measured, d.wires.map(w => w.points)]);
+    if (seenRoutes.has(key)) continue;
+    seenRoutes.add(key);
+    if (!best || clearer(score, best.score)) best = { score, commit };
+    if (measured) measuredAlternatives++;
+    else if (++alternatives >= (branching || twoWay ? 3 : 5)) break;
   }
   if (best) return best.commit();
   if (tableFailure) throw tableFailure;

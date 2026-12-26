@@ -18,6 +18,9 @@ import { type DisclaimerConfig } from '../disclaimer';
 export interface PptxOptions {
   intent?: (import('./intent').Intent | undefined)[];
   protectHintNotes?:boolean;
+  heldPageCounts?: ReadonlyMap<number, number>;
+  /** Server-selected export size for a nonstructural revision. */
+  revisionPageCount?: number;
   signal?:AbortSignal;
   allowTextHints?: boolean;
   figures?: import('./figures').Figure[];
@@ -99,6 +102,7 @@ export class PptxBuilder {
       buffer,
       review,
       revisedSlides,
+      guides: plan.pages.filter(page => page.revisionGuide),
       slideCount: plan.pages.length,
       fileSize: buffer.length,
       imageSlides,

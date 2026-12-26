@@ -1,3 +1,4 @@
+import { flowBody, flowRoles, type FlowShape } from './flow-shapes';
 import { workflowLayout } from '../diagram-gen/workflow';
 import { concept } from './symbols';
 import { icons } from './icons';
@@ -38,7 +39,7 @@ const flow = z
             description: optionalText,
             icon: z.enum(Object.keys(icons) as [keyof typeof icons, ...(keyof typeof icons)[]]).optional(),
             lane: label.optional(),
-            kind: z.enum(['task', 'decision', 'fork', 'join']).optional(),
+            kind: z.enum(flowRoles).optional(),
           })
           .strict(),
       )
@@ -54,7 +55,7 @@ const flow = z
 export type Part = Box & {
   name: string;
   group?: string;
-  kind: 'text' | 'rect' | 'ellipse' | 'diamond' | 'icon';
+  kind: 'text' | 'rect' | 'ellipse' | FlowShape | 'icon';
   text?: string;
   size?: number;
   bold?: boolean;
@@ -328,7 +329,7 @@ function measureDiagram(s: SlideDefinition, font: string, expand: boolean): Diag
   const edges = d.edges ?? linear(d.steps);
   const nodes = new Map<number, Box>();
   let area = box(0.5, top, 9, height);
-  if (!lanes && !d.edges) {
+  if (!lanes && !d.edges && !d.steps.some(step => step.kind && !['task', 'fork', 'join'].includes(step.kind))) {
     const count = d.steps.length,
       gap = vertical ? 0.23 : 0.42;
     const pitch = ((vertical ? height : 9) + gap) / count;
@@ -437,17 +438,20 @@ function measureDiagram(s: SlideDefinition, font: string, expand: boolean): Diag
       const decision =
         step.kind === 'decision' ||
         (step.kind !== 'fork' && edges.filter((e) => e.from === step.number).length > 1);
-      // Preserve a Mermaid decision diamond when its entire label fits
-      // in the safe central rectangle. Keep the four group ports unchanged.
-      if (s.mermaid && step.kind === 'decision' && !step.icon && !step.description &&
-          d.showNumbers === false && fit(step.title, font, w * 0.54, h * 0.42, 14, 10, true)) {
-        add(name + ' body', b, 'diamond', 'accent', name, true);
-        text(name + ' title', step.title, box(x + w * 0.23, y + h * 0.29, w * 0.54, h * 0.42),
-          14, 10, 'background', true, name, true);
+      const body = !step.icon && !step.description
+        ? flowBody(step.kind, b, step.title, font, s.mermaid ? 10 : 12, d.showNumbers !== false)
+        : undefined;
+      add(name + ' body', b, body?.kind ?? 'rect', decision ? 'accent' : 'background', name, true);
+      const color = decision ? 'background' : 'ink';
+      if (body) {
+        const a = body.text;
+        const offset = d.showNumbers === false ? 0 : 0.3;
+        if (offset) text(name + ' number', String(step.number), {...a, w: 0.26}, 12, 10,
+          decision ? 'background' : 'accent', true, name, true);
+        text(name + ' title', step.title, {...a, x:a.x+offset, w:a.w-offset},
+          15, s.mermaid ? 10 : 12, color, true, name, true);
         continue;
       }
-      add(name + ' body', b, 'rect', decision ? 'accent' : 'background', name, true);
-      const color = decision ? 'background' : 'ink';
       const num = d.showNumbers !== false,
         left = (num ? 0.31 : 0.055) + (step.icon?.length ? 0.31 : 0);
       if (step.icon)
@@ -480,7 +484,7 @@ function measureDiagram(s: SlideDefinition, font: string, expand: boolean): Diag
         name + ' title',
         step.title,
         box(x + left, y + 0.012, w - left - 0.045, th),
-        14,
+        step.description ? 14 : 15,
         10,
         color,
         true,
@@ -502,7 +506,7 @@ function measureDiagram(s: SlideDefinition, font: string, expand: boolean): Diag
   }
   diagram.wires = d.showArrows === false ? [] : route(edges, nodes, area, font, !!lanes && vertical);
   for (const e of diagram.wires)
-    if (e.labelBox) text(e.name + ' label', e.label, e.labelBox, 11, 10, 'accent', true, undefined, true);
+    if (e.labelBox) text(e.name + ' label', e.label, e.labelBox, 12, 10, 'accent', true, undefined, true);
   return diagram;
 }
 

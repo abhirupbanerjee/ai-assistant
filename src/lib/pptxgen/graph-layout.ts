@@ -110,6 +110,53 @@ export async function positions(g: Graph, b: Box, signal: AbortSignal, cache = g
   });
 }
 
+// A compact alternative for a sequence of binary checks with return paths.
+// Keep an early terminal below its parent, leaving the next rank available
+// for the check. Only placement ignores back edges. The router still receives
+// the complete graph with the original IDs and directions.
+export function decisionPositions(g: Graph, area: Box) {
+  if (g.direction === 'down' || g.nodes.length < 4 || g.nodes.length > 12) return;
+  const edges = rankingEdges(g);
+  if (edges.length === g.edges.length) return;
+  const roots = g.nodes.filter((n) => !edges.some((e) => e.to === n.id));
+  if (roots.length !== 1 || edges.length !== g.nodes.length - 1) return;
+  const cells = new Map<string, { col: number; row: number }>();
+  const children = (id: string) => edges.filter((e) => e.from === id).map((e) => e.to);
+  function place(id: string, col: number, row: number): boolean {
+    const next = children(id);
+    if (next.length > 2) return false;
+    cells.set(id, { col, row });
+    if (next.length < 2) return !next.length || place(next[0], col + 1, row);
+    const stop = next.find((child) => !g.edges.some((e) => e.from === child));
+    const check = next.find((child) => children(child).length === 2);
+    if (stop && check) {
+      cells.set(id, { col, row: 0 });
+      cells.set(stop, { col, row: 1 });
+      return place(check, col + 1, 0.5);
+    }
+    return place(next[0], col + 1, 0) && place(next[1], col + 1, 1);
+  }
+  if (!place(roots[0].id, 0, 0.5) || cells.size !== g.nodes.length) return;
+  const byColumn = new Map<number, number[]>();
+  for (const { col, row } of cells.values()) {
+    const used = byColumn.get(col) ?? [];
+    if (used.includes(row) || (used.length && (row === 0.5 || used.includes(0.5)))) return;
+    byColumn.set(col, [...used, row]);
+  }
+  const pitch = area.w / byColumn.size,
+    w = pitch * 0.6,
+    h = Math.min(1.15, area.h * 0.29);
+  return g.nodes.map((n) => {
+    const { col, row } = cells.get(n.id)!;
+    return {
+      x: area.x + (col + 0.5) * pitch - w / 2,
+      y: area.y + area.h * (0.205 + 0.59 * row) - h / 2,
+      w,
+      h,
+    };
+  });
+}
+
 // A long run of layers can compress even the first node below the minimum
 // width. Fold the authored order into rows, alternating direction so the
 // last node of one row is above the first node of the next. The normal

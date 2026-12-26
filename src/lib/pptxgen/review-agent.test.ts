@@ -783,3 +783,66 @@ test('a saturated renderer records missing coverage without invoking or blaming 
   assert.equal(out.review.finalReview?.reviewedPages,0);
   assert.equal(out.review.passed,false);
 });
+
+test('branch repair uses one local change and rolls back unless the new page is verified', async () => {
+  const source: Story = {
+    title: 'Pilot',
+    slides: [
+      {
+        type: 'process',
+        title: 'Review',
+        processData: {
+          orientation: 'horizontal',
+          steps: ['Complete?', 'Approve', 'Correct'].map((title, i) => ({
+            title,
+            number: i + 1,
+            kind: i === 0 ? 'decision' : 'task',
+          })),
+          edges: [
+            { from: 1, to: 2, label: 'Yes' },
+            { from: 1, to: 3, label: 'No' },
+          ],
+        },
+      },
+    ],
+  };
+  const build = async (input: Story) => ({
+    ...(await candidate(input.slides[0].processData!.orientation)),
+    plan: storyboard(input),
+  });
+  for (const rollback of [false, true]) {
+    const original = await build(source);
+    let reviews = 0,
+      attempts = 0;
+    const reviewer = options(async () =>
+      answer({
+        checkedPages: [1],
+        edits: [],
+        issues:
+          ++reviews === 1 || rollback
+            ? [{ page: 1, kind: 'format', message: 'Separate the branch labels.' }]
+            : [],
+      }),
+    );
+    reviewer.cycles = 2;
+    reviewer.author = unexpected;
+    const result = await reviewCandidate(
+      source,
+      original,
+      reviewer,
+      async (draft) => {
+        attempts++;
+        assert.equal(draft.slides[0].processData?.orientation, 'vertical');
+        return build(draft);
+      },
+      signal,
+    );
+    assert.equal(attempts, 1);
+    assert.equal(reviews, 2);
+    assert.equal(result.review.finalReview?.calls, 2);
+    assert.equal(result.buffer.equals(original.buffer), rollback);
+    assert.equal(result.review.passed, !rollback);
+    assert.equal(source.slides[0].processData!.orientation, 'horizontal');
+    assert.ok(result.review.events?.some((e) => e.state === (rollback ? 'rolled-back' : 'retained')));
+  }
+});

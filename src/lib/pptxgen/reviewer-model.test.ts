@@ -1,3 +1,4 @@
+import { flowRoles } from './flow-shapes';
 import { deckSettings, readPolicy } from '../artifact-review/config';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,6 +20,7 @@ function load<T>(path: string, mocks: Record<string, unknown>): T {
 test('admin saves an eligible reviewer, preserves legacy settings, and can switch back to fallback', async () => {
   const { pptxGenTool: tool } = load<typeof import('../tools/pptx-gen')>('src/lib/tools/pptx-gen.ts', {
     '../tool-number': { numInRange },
+    '../pptxgen/flow-shapes': { flowRoles },
     '../pptxgen/planning': { toolSchema: () => ({}) },
   });
   let admin = true;

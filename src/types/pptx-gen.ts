@@ -344,7 +344,7 @@ export interface ProcessEdge {
 export interface ProcessStep {
   icon?: keyof typeof import('../lib/pptxgen/icons').icons;
   lane?: string;
-  kind?: 'task' | 'decision' | 'fork' | 'join';
+  kind?: (typeof import('../lib/pptxgen/flow-shapes').flowRoles)[number];
   /** Step number (1-based) */
   number: number;
   /** Step title */
@@ -521,6 +521,8 @@ export interface PptxGenConfig {
 export interface PptxResult {
   /** Internal only. Re-evaluate author warnings against accepted changes. */
   revisedSlides?: SlideDefinition[];
+  /** Server-only final guide frames. Never accept these in tool arguments. */
+  guides?: import('../lib/pptxgen/storyboard').Frame[];
   review?: PresentationReview;
   /** Generated file buffer */
   buffer: Buffer;
@@ -556,6 +558,7 @@ export interface PptxGenResponse {
     sections?: string[];
     changedPages?:number[];
     revisionAvailable?:boolean;
+    revisionReason?:string;
     downloadUrl: string;
   };
   imageGeneration?: {

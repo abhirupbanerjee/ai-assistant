@@ -7,6 +7,29 @@ import { critique } from './critic';
 import { openPackage } from '../projects/office';
 import type { PptxGenToolArgs } from '@/types/pptx-gen';
 
+test('revision numbers address rendered pages after a table splits, without weakening new-deck pins', async () => {
+  const story: Story = {
+    title: 'Decisions',
+    slides: [
+      { type: 'table', title: 'Comparison', tableData: {
+        headers: ['Number', 'Item'], rows: Array.from({ length: 12 }, (_, i) => [String(i), 'Item ' + i]),
+      } },
+      { type: 'closing', title: 'Select one' },
+    ],
+  };
+  const original = storyboard(story).pages;
+  const revisionPageCount = original.length;
+  assert.ok(revisionPageCount > 2);
+  const request = 'Revise only slide ' + revisionPageCount;
+  assert.throws(() => storyboard({ ...story, request }), /preceding content/);
+  const revision = { ...story, request, revisionPageCount };
+  const result = await produce(revision);
+  assert.deepEqual(result.plan.pages.map(p => p.sourceIndex), original.map(p => p.sourceIndex));
+  assert.equal(result.plan.pages.at(-1)?.title, 'Select one');
+  assert.throws(() => storyboard({ ...revision, revisionPageCount: revisionPageCount + 1 }), /at least/);
+  assert.throws(() => storyboard({ ...revision, maxSlides: 2 }), /slide limit/);
+});
+
 test('oversized tables repeat their header, preserve order and resolve both links after pagination', () => {
   const rows = Array.from({ length: 12 }, (_, i) => [String(i), 'Item ' + i]);
   const story: Story = {

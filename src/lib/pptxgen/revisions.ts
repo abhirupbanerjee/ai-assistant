@@ -6,6 +6,7 @@ import { type Intent, plan } from './intent';
 import type { Topic } from '../agent-registry/requirements';
 import { openPackage, readSlides } from '../projects/office';
 import { fingerprint } from './disposition';
+import { recoveryIntents } from './workspace';
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 
@@ -149,7 +150,7 @@ export function merge(base: Base, edit: Deck) {
       if (!incoming) needs('The requested slide was missing.');
       deck.slides[i] = {
         ...incoming,
-        speakerNotes: incoming.speakerNotes ?? prior.speakerNotes,
+        speakerNotes: incoming.speakerNotes ?? (data.scenes[i].recovery ? undefined : prior.speakerNotes),
         evidence: incoming.evidence ?? prior.evidence,
         jump: incoming.jump ?? prior.jump,
       };
@@ -255,6 +256,49 @@ export function pageMap(review: PresentationReview, scenes: Intent[]) {
   const map = review.physicalMap ?? review.manifest ?? [];
   return map.map((m) => scenes[m.source - 1]?.id);
 }
+// Dependency IDs are scoped to their inventory. Follow inputs in both graphs
+// and never retain a value shared with a withheld slide, even indirectly.
+function isolatedInventory(args: Deck, selected: Frame[], held: Set<number>, intent: Intent[]) {
+  const figures = new Map(args.figures?.map((f) => [f.id, f]));
+  const evidence = new Map(args.evidenceMap?.map((e) => [e.id, e]));
+  function dependencies(withheld: boolean) {
+    const facts = new Set<string>(),
+      refs = new Set<string>();
+    for (const [i, slide] of selected.entries()) {
+      if (held.has(i) !== withheld) continue;
+      // The selected frames have already had their fact placeholders expanded.
+      for (const id of intent[i].figureIds ?? []) facts.add(id);
+      for (const frame of [args.slides[i], slide]) {
+        for (const link of frame.chartLinks ?? []) facts.add(link.id);
+        for (const token of JSON.stringify(frame).matchAll(/\{\{fact:([\w-]+)\}\}/g)) facts.add(token[1]);
+        for (const block of frame.exhibit?.blocks ?? []) for (const id of block.refs ?? []) refs.add(id);
+      }
+    }
+    // Set iteration also visits newly added IDs. Cycles cannot loop indefinitely.
+    for (const id of facts) {
+      const f = figures.get(id);
+      if (f?.evidenceId) refs.add(f.evidenceId);
+      for (const input of f?.inputs ?? []) facts.add(input);
+    }
+    for (const id of refs) for (const input of evidence.get(id)?.inputs ?? []) refs.add(input);
+    return { facts, refs };
+  }
+  const keep = dependencies(false),
+    blocked = dependencies(true);
+  if (
+    [...keep.facts].some((id) => blocked.facts.has(id) || !figures.has(id)) ||
+    [...keep.refs].some((id) => blocked.refs.has(id) || !evidence.has(id))
+  )
+    return;
+  return {
+    figures: args.figures?.filter((f) => keep.facts.has(f.id)),
+    evidenceMap: args.evidenceMap?.filter((e) => keep.refs.has(e.id)),
+  };
+}
+
+export type SnapshotFailure =
+  'invalid_page_map' | 'excluded_asset' | 'protected_dependency' | 'missing_guide' | 'snapshot_failed';
+
 export function snapshot(
   args: Deck,
   selected: Frame[],
@@ -264,13 +308,51 @@ export function snapshot(
   bytes: Buffer,
   protectedNotes: boolean,
   changed: number[],
+  guides: Frame[] = [],
+  holds: ReadonlyMap<number, string> = new Map(),
+  failed: (reason: SnapshotFailure) => void = () => {},
 ): SavedPlan | undefined {
   const pages = pageMap(review, intent);
-  if (pages.length !== review.pages || pages.some((id) => !id) || selected.length !== intent.length) return;
+  const skip = (reason: SnapshotFailure) => {
+    failed(reason);
+    return undefined;
+  };
+  if (
+    pages.length !== review.pages ||
+    pages.some((id) => !id) ||
+    selected.length !== intent.length ||
+    args.slides.length !== intent.length
+  )
+    return skip('invalid_page_map');
+  if (selected.some((s) => s.capture || s.imagePrompt || s.type === 'image')) return skip('excluded_asset');
   const held = new Set((review.receipt?.exceptions ?? []).map((p) => pages[p - 1]));
-  if (protectedNotes && held.size && (args.figures?.length || args.evidenceMap?.length || args.decisionData))
-    return;
-  const visible = held.size ? readSlides(bytes, true) : [];
+  const indices = new Set(intent.flatMap((row, i) => (held.has(row.id) ? [i] : [])));
+  if (indices.size !== held.size || guides.some((g) => !indices.has(g.sourceIndex ?? -1)))
+    return skip('invalid_page_map');
+  const protectedDraft =
+    held.size > 0 && (protectedNotes || guides.some((g) => g.title.startsWith('Verification required')));
+  const inventory = protectedDraft
+    ? isolatedInventory(args, selected, indices, intent)
+    : { figures: args.figures, evidenceMap: args.evidenceMap, decisionData: args.decisionData };
+  if (!inventory) return skip('protected_dependency');
+  // Use only the final server guides. Extracted text includes headers and
+  // footers and cannot reproduce an untouched native slide.
+  for (const i of indices) {
+    const parts = guides.filter((g) => g.sourceIndex === i);
+    if (
+      !parts.length ||
+      parts.length !== pages.filter((id) => id === intent[i].id).length ||
+      parts.some(
+        (g) =>
+          !g.revisionGuide ||
+          !g.content ||
+          g.content !== parts[0].content ||
+          (protectedNotes && (g.speakerNotes || g.evidence || g.claims || g.guideId)) ||
+          (parts.length > 1 && !g.title.startsWith('Verification required  (')),
+      )
+    )
+      return skip('missing_guide');
+  }
   // Only the original file's exported text can assist a later layout repair.
   // Never recover withheld language from the unredacted author arguments.
   const repairContext: Record<string, string> = {};
@@ -280,24 +362,20 @@ export function snapshot(
       if (held.has(id) && p.text.length <= 20000) repairContext[id] = p.text;
     }
   }
-  const scenes = structuredClone(intent);
+  const scenes = recoveryIntents(intent, guides, holds, protectedNotes);
   const slides = selected.map((s, i) => {
-    if (held.has(scenes[i].id)) {
-      const title = 'Slide needs review';
-      scenes[i] = {
-        id: scenes[i].id,
-        question: 'What must be verified?',
-        takeaway: title,
-        topic: scenes[i].topic,
-        visual: 'content',
-        derived: true,
-        refs: [],
-      };
+    if (indices.has(i)) {
+      const parts = guides.filter((g) => g.sourceIndex === i);
+      const guide = parts[0];
+      const title = parts.length > 1 ? 'Verification required' : guide.title;
       return {
         type: 'content' as const,
         title,
-        jump: s.jump,
-        content: visible[pages.indexOf(scenes[i].id)]?.text.slice(0, 2400) || title,
+        jump: guide.jump,
+        content: guide.content,
+        speakerNotes: guide.speakerNotes,
+        claims: guide.claims,
+        evidence: guide.evidence,
       };
     }
     const {
@@ -316,9 +394,8 @@ export function snapshot(
     } = s;
     return safe;
   });
-  const { title, theme, accentColor, font, brief, figures, evidenceMap, decisionData } = args;
-  const deck = { title, theme, accentColor, font, brief, figures, evidenceMap, decisionData, slides };
-  if (selected.some((s) => s.capture || s.imagePrompt || s.type === 'image')) return;
+  const { title, theme, accentColor, font } = args;
+  const deck = { title, theme, accentColor, font, brief: args.brief, ...inventory, slides };
   return {
     deck,
     scenes,
@@ -327,7 +404,7 @@ export function snapshot(
     changed,
     protected: protectedNotes,
     repairContext,
-    evidence: review.evidence,
+    evidence: review.evidence?.filter((e) => !held.has(pages[e.page - 1])),
     issues: [
       ...new Set(review.receipt?.findings.flatMap((f) => (f.state === 'resolved' ? [] : f.pages)) ?? []),
     ],

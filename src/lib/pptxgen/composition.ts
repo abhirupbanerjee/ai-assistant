@@ -24,7 +24,7 @@ export function renderFrame(
   const page = deck.addSlide();
   const cover = s.type === 'title' || s.type === 'closing';
   const dark = story.theme === 'dark' || cover;
-  const { background, ink, accent, muted, tint } = normalizeAccent(story.accentColor, dark);
+  const { background, ink, accent, muted, tint } = normalizeAccent(story.accentColor ?? (s.diagram ? '007368' : undefined), dark);
   page.background = { color: background };
   function text(
     str: string,

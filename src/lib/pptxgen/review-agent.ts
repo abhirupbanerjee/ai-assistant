@@ -1,3 +1,4 @@
+import { routeQuality, unclearBranches } from './routing';
 import { verificationGuide } from './text-hint';
 import { checkRevision, isolateRepairs } from './repair-validation';
 import { workflowFindings, gateContext } from './workflow-consistency';
@@ -90,6 +91,7 @@ const editInstructions = [
 function reviewData(story: Story, deck: Candidate, options: ReviewOptions, history: ReviewHistory, hinted: number[]) {
   // Keep the authored facts and slide mapping. Do not send attachment bytes,
   // generation prompts, local paths or internal layout objects to the model.
+  const protectedHold = story.protectHintNotes && deck.plan.pages.some(p => p.revisionGuide);
   return JSON.stringify({
     priorFindings: history.prior,
     publicEvidence: options.evidenceFor?.(deck.plan.pages) ?? options.publicEvidence,
@@ -103,9 +105,9 @@ function reviewData(story: Story, deck: Candidate, options: ReviewOptions, histo
     title: story.title,
     brief: story.brief,
     request: story.request,
-    figures: deck.resolvedFigures ?? story.figures,
-    evidence: story.evidenceMap,
-    decision: story.decisionData,
+    figures: protectedHold ? undefined : deck.resolvedFigures ?? story.figures,
+    evidence: protectedHold ? undefined : story.evidenceMap,
+    decision: protectedHold ? undefined : story.decisionData,
     digest: deck.review.digest,
     checks: deck.review.checks,
     advisories: [...new Set([...(options.advisories ?? []), ...deck.review.warnings])]
@@ -115,8 +117,9 @@ function reviewData(story: Story, deck: Candidate, options: ReviewOptions, histo
     pages: deck.review.outline,
     slides: deck.plan.pages.map(
       ({ capture, imagePrompt, diagram, placement, rowHeights, reviewStyle, ...slide },i) =>
-        ({...slide, intent:hinted.includes(i+1)
-          ? undefined : story.intent?.[slide.sourceIndex??i]}),
+        ({...slide, intent:slide.revisionGuide || hinted.includes(i+1) ? undefined :
+          protectedHold ? { ...story.intent?.[slide.sourceIndex??i], transition:undefined } :
+          story.intent?.[slide.sourceIndex??i]}),
     ),
   });
 }
@@ -478,6 +481,10 @@ async function reviewWithinBudget(
     // Recompute on every physical revision, even if the model missed a path.
     // These findings close only when the new graph itself passes.
     findings.push(...workflowFindings(deck.plan.pages));
+    deck.plan.pages.forEach((page,i) => {
+      if (page.diagram?.wires.length && routeQuality(page.diagram.wires).ambiguous)
+        findings.push({page:i+1, kind:'format', message:unclearBranches});
+    });
     const issues = [...new Set([...findings.map(describeIssue), ...observed, ...ledger.outstanding])];
     for (const page of hinted)
       if (!findings.some((v) => v.page === page))
@@ -492,6 +499,7 @@ async function reviewWithinBudget(
   const preliminary = checkExcerpts(original.buffer, original.plan.pages, options.dataIssues ?? []);
   for (const issue of preliminary)
     history.require('Preliminary data check · ' + physicalReferences(issue, original.plan.pages));
+  const branchAttempts = new Set<number>();
   const limit = options.autoCorrect ? Math.max(0, Math.min(2, options.cycles ?? 1)) : 0;
   try {
     parent.throwIfAborted();
@@ -509,8 +517,43 @@ async function reviewWithinBudget(
       const input = selectedInput;
       const ledger = history;
       const proposals: RepairGroup[] = [];
+      // One local, layout-only correction per flagged diagram. Reuse the
+      // normal render and verification budget and never rewrite its evidence.
+      const branchEdits = new Set<number>();
+      for (const issue of accepted.findings) {
+        const id = sources(base, issue.page);
+        if (
+          issue.kind !== 'format' ||
+          !/branch|connector|arrow|return path|crossing path/i.test(issue.message) ||
+          branchAttempts.has(id) ||
+          accepted.findings.some((f) => f.kind !== 'format' && sources(base, f.page) === id) ||
+          !base.plan.pages[issue.page - 1]?.diagram?.wires.some((w) => w.label)
+        )
+          continue;
+        const frame = structuredClone(input.slides[id - 1]);
+        const graphs = frame.exhibit?.blocks.filter(
+          (b) => b.kind === 'graph' && b.edges.some((edge) => edge.label),
+        );
+        const flow = frame.processData ?? frame.swimlaneData;
+        if (frame.mermaid || frame.revisionGuide) continue;
+        if (graphs?.length === 1 && graphs[0].kind === 'graph') {
+          const graph = graphs[0];
+          graph.direction = graph.direction === 'down' ? 'right' : 'down';
+        } else if (flow) {
+          flow.orientation = flow.orientation === 'vertical' ? 'horizontal' : 'vertical';
+        } else continue;
+        branchAttempts.add(id);
+        branchEdits.add(id);
+        proposals.push({
+          slides: [id],
+          frames: [frame],
+          actor: 'renderer',
+          repairs: ['Slide ' + id + ' · Rerouted the labelled decision paths.'],
+        });
+      }
       const bySlide = new Map<number, Assessment['edits']>();
       for (const edit of accepted.edits) {
+        if (branchAttempts.has(edit.slide)) continue;
         const group = bySlide.get(edit.slide) ?? [];
         if (!group.some((x) => JSON.stringify(x) === JSON.stringify(edit))) group.push(edit);
         bySlide.set(edit.slide, group);
@@ -539,7 +582,8 @@ async function reviewWithinBudget(
         });
       }
       const needs = accepted.findings.filter(
-        (v) => !proposals.some((p) => p.slides.includes(sources(base, v.page)) && v.kind === 'format'),
+        (v) => !branchAttempts.has(sources(base,v.page)) &&
+          !proposals.some((p) => p.slides.includes(sources(base, v.page)) && v.kind === 'format'),
       );
       if (
         options.author &&
@@ -571,6 +615,7 @@ async function reviewWithinBudget(
             reason: result.groups.length ? undefined : 'no_supported_patch',
           });
           for (const group of result.groups) {
+            if (group.slides.some(id => branchAttempts.has(id))) continue;
             // An unrelated typography suggestion must not suppress a substantive
             // correction on the same page. Apply safe presentation-only edits
             // to the editor's version and keep the entire dependency group atomic.
@@ -628,7 +673,7 @@ async function reviewWithinBudget(
           attempt++;
           const ids = new Set(groups.flatMap(g => g.slides));
           const next = await bounded(rebuild(draftFor(groups), signal), signal);
-          checkRevision(base, next, ids, seen);
+          checkRevision(base, next, ids, seen, new Set([...ids].filter(id => branchEdits.has(id))));
           if (options.validate) await bounded(options.validate(next, ids, signal), signal);
           return next;
         }, (group, reason) => trace(group, 'rolled-back', signal.aborted ? 'deadline' : reason),
@@ -656,7 +701,7 @@ async function reviewWithinBudget(
           if (check.failure) break;
           // A subsequent permitted edit on the same group may finish a multi-step repair.
           if (failed.length === pending.length && round + 1 < limit && check.edits.length && !check.failure) {
-            const more = check.edits.filter((e) => authorized.has(e.slide));
+            const more = check.edits.filter((e) => authorized.has(e.slide) && !branchAttempts.has(e.slide));
             if (more.length)
               try {
                 const change = applyReviewEdits(revised, more);
@@ -723,10 +768,11 @@ async function reviewWithinBudget(
           type: 'content',
           title: 'Verification required',
           jump: p.jump,
-          ...verificationGuide(selectedInput),
+          ...verificationGuide(selectedInput, '', p),
         };
       }
-      const heldPageCounts = new Map(ids.map(id => [id, physical(selected, [id]).length]));
+      const heldPageCounts = new Map(selectedInput.heldPageCounts);
+      for (const id of ids) heldPageCounts.set(id, physical(selected, [id]).length);
       const input = { ...selectedInput, slides: draft, heldPageCounts };
       const hold = reviewDeadline(parent, 30000);
       let safe: Candidate;

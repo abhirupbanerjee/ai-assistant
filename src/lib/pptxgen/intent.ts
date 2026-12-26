@@ -19,19 +19,52 @@ export const sceneSchema = z.object({
     .optional(),
 });
 export type Scene = z.infer<typeof sceneSchema>;
-export type Intent = Scene & { id: string; topic?: Topic; refs: string[]; derived: boolean };
+export type Recovery = { reason: 'layout' | 'workflow' | 'evidence'; count: number; guideId?: string };
+export type Intent = Scene & {
+  /** Fact references before interpolation, retained only by the host. */
+  figureIds?: string[];
+  recovery?: Recovery;
+  id: string;
+  topic?: Topic;
+  refs: string[];
+  derived: boolean;
+};
 export const planGuide =
-  'State the audience and decision in the presentation brief. Before writing slides, supply storyboard in order. Make each slide goal and its supporting visual specific enough for another author to rebuild the slide. For a substantive slide enable reconstruction using that slide alone. In narrative write the actual message, not a summary of the task. In visual give exact layout and labels. In detail give exact values, units or named decision paths including exceptions. In sourceLabel identify the supplied source, date and locator or explicitly mark an illustration or unknown. Never invent facts. Keep each field under 120 characters when possible. For each slide give question, takeaway, visual, optional transition, visible (short exact essential labels, qualifiers and figures), and links (from, to and optional label using visible node names). Use the same order for slides. Show comparisons with aligned native measures, architecture with connected systems, deployment with hosting boundaries, service onboarding with owner lanes and approval outcomes. For reconciliation show both records converging on the inspector, then distinct supported outcomes. Only use relationships supported by the brief. Keep essential evidence visible. Put supporting detail in notes. For long decks keep the plan short. For a targeted edit return just the requested slides in order.';
+  'State the audience and decision in the presentation brief. Before writing slides, supply storyboard in order. Make each slide goal and its supporting visual specific enough for another author to rebuild the slide. For a substantive slide enable reconstruction using that slide alone. In narrative write the actual message, not a summary of the task. In visual give exact layout and labels. In detail give exact values, units or named decision paths including exceptions. In sourceLabel identify the supplied source, date and locator or explicitly mark an illustration or unknown. Never invent facts. Keep each field under 120 characters when possible. For each slide give question, takeaway, visual, optional transition, visible (short exact essential labels, qualifiers and figures), and links (from, to and optional label using visible node names). Use the same order for slides. Show comparisons with aligned native measures, architecture with connected systems, deployment with hosting boundaries, service onboarding with owner lanes and approval outcomes. For reconciliation show both records converging on the inspector, then distinct supported outcomes. Only use relationships supported by the brief. When space is tight, use a simple editable diagram or full-width text box. Keep essential evidence visible. Put supporting detail in notes. For long decks keep the plan short. For a targeted edit return just the requested slides in order.';
 export function plan(
   args: PptxGenToolArgs,
   topics: Topic[],
   ids: string[] = [],
   previous?: Intent[],
 ): Intent[] {
+  const entries =
+    Array.isArray(args.storyboard) && args.storyboard.length <= 100
+      ? args.storyboard.map((row) => sceneSchema.safeParse(row).data)
+      : [];
+  // Partial plans have no reliable offsets. Require a unique match in both directions.
+  const key = (v?: string) => (typeof v === 'string' ? v.trim().replace(/\?$/, '').trim().toLowerCase() : '');
+  const matchesBySlide =
+    entries.length === args.slides.length
+      ? undefined
+      : args.slides.map((s) =>
+          entries.filter((scene) => {
+            if (!scene) return false;
+            const question = key(scene.question),
+              takeaway = key(scene.takeaway);
+            return (
+              (question && [s.title, s.exhibit?.question].map(key).includes(question)) ||
+              (takeaway && [s.title, s.takeaway, s.exhibit?.callout].map(key).includes(takeaway))
+            );
+          }),
+        );
   const supplied =
-    Array.isArray(args.storyboard) && args.storyboard.length === args.slides.length ? args.storyboard : [];
+    matchesBySlide?.map((rows) =>
+      rows.length === 1 && matchesBySlide.filter((other) => other.includes(rows[0])).length === 1
+        ? rows[0]
+        : undefined,
+    ) ?? entries;
   return args.slides.map((s, i) => {
-    const provided = sceneSchema.safeParse(supplied[i]).data;
+    const provided = supplied[i];
     const topic = topics.find((t) => matches(t, s.title));
     const blocks = Array.isArray(s.exhibit?.blocks) ? s.exhibit.blocks.filter(Boolean) : [];
     const visible = [
@@ -41,6 +74,7 @@ export function plan(
       ]),
     ];
     return {
+      figureIds: Array.from(JSON.stringify(s).matchAll(/\{\{fact:([\w-]+)\}\}/g), (m) => m[1]),
       question:
         provided?.question ??
         s.exhibit?.question ??

@@ -12,6 +12,7 @@ export function addHints(story: Story, hints: Set<number>, targets: number[]) {
     if (
       !s ||
       hints.has(n) ||
+      s.revisionGuide ||
       s.capture ||
       s.type === 'image' ||
       s.type === 'mermaid' ||
@@ -211,7 +212,55 @@ function purpose(story: Story, protectedContent = false) {
   );
 }
 
-export function verificationGuide(story: Story, advice = '') {
+// Describe only the shape of a protected draft. Counts are editing instructions,
+// never claims about the underlying service or system.
+function structure(s?: Frame) {
+  if (!s) return;
+  const block = s.exhibit?.blocks.find((b) => b.kind === 'graph');
+  const flow = s.processData ?? s.swimlaneData;
+  if (block || flow) {
+    const count = block?.nodes.length ?? flow!.steps.length;
+    const edges = block?.edges.length ?? flow?.edges?.length ?? Math.max(0, count - 1);
+    return (
+      'Check the draft diagram (' +
+      count +
+      (count === 1 ? ' node, ' : ' nodes, ') +
+      edges +
+      (edges === 1 ? ' connection' : ' connections') +
+      '). Confirm each direction, owner and exception against the source.'
+    );
+  }
+  const table = s.tableData ?? s.exhibit?.blocks.find((b) => b.kind === 'table');
+  if (table)
+    return (
+      'Verify each of the ' +
+      table.rows.length +
+      ' draft rows against the source. Confirm the units and period for each column.'
+    );
+  const chart = s.chartData ?? s.exhibit?.blocks.find((b) => b.kind === 'chart');
+  if (chart)
+    return (
+      'Verify the ' +
+      chart.series.length +
+      ' draft series across ' +
+      chart.categories.length +
+      ' categories. Check units and the time period.'
+    );
+  if (s.timelineData)
+    return (
+      'Check each of the ' + s.timelineData.events.length + ' milestone dates against the approved schedule.'
+    );
+  if (s.leftContent && s.rightContent)
+    return 'Check both sides of the comparison against the same period, population and source.';
+  if (s.content) {
+    const count = s.content.split(/\n+/).filter(Boolean).length;
+    return count > 1
+      ? 'Check the sources for all ' + count + ' draft paragraphs. Separate proposals from confirmed facts.'
+      : 'Verify the main claim against the original source. Separate the proposed action from any reported outcome.';
+  }
+}
+
+export function verificationGuide(story: Story, advice = '', source?: Frame) {
   const diagram = /workflow|branch|lane/i.test(advice);
   const country = /country|jurisdiction/i.test(advice);
   const licence = /licen[cs]e/i.test(advice);
@@ -233,7 +282,7 @@ export function verificationGuide(story: Story, advice = '') {
           : 'Include a primary source, date and scope for each claim. Mark any remaining gaps explicitly.',
   );
   const detail = diagram
-    ? 'Start → check → decide. If complete, notify the applicant. Otherwise request corrections and repeat the check.'
+    ? 'Confirm where each branch leads, who handles exceptions and whether a return path is required.'
     : country
       ? 'For each example, separate the current service from the proposed adaptation. Leave unconfirmed results blank.'
       : licence
@@ -243,7 +292,15 @@ export function verificationGuide(story: Story, advice = '') {
     ...copy,
     content: [
       copy.content,
-      detail,
+      /target or a reported result/i.test(advice)
+        ? 'Check the dated source to establish whether the figure is a target or an observed result.'
+        : /unavailable citation|full URL/i.test(advice)
+          ? 'Locate the original publication and confirm the complete address and passage supporting the claim.'
+          : /reconcile the displayed/i.test(advice)
+            ? 'Find the cited record and match the exact statement or figure to its source before restoring the exhibit.'
+            : country || licence
+              ? detail
+              : (structure(source) ?? detail),
       'Illustrative structure only. The disputed content is withheld pending verification.',
     ].join('\n'),
   };
@@ -318,7 +375,7 @@ function contentBrief(story: Story, s: Frame, font: string, protectedContent: bo
     'Show the supporting evidence, where it came from and how it affects the decision.',
   );
   const authored = !protectedContent && scene && !scene.derived ? scene : undefined;
-  const serviceExample = service && !diagram && !data && !topic && kind !== 'image';
+  const serviceExample = !protectedContent && service && !diagram && !data && !topic && kind !== 'image';
   // Use only complete units that will fit. Never promote protected material
   // or emit the author prompt as audience-facing copy.
   const row = (items: (string | undefined)[], fallback: string, bold = false) => {
@@ -346,6 +403,9 @@ function contentBrief(story: Story, s: Frame, font: string, protectedContent: bo
   );
   const point = row(
     [
+      protectedContent && !diagram && !data && !topic && s.content
+        ? 'The original text exceeded the available space. Recover one verified point and put supporting detail in speaker notes.'
+        : undefined,
       authored?.narrative,
       authored?.takeaway,
       ...(protectedContent
@@ -364,6 +424,9 @@ function contentBrief(story: Story, s: Frame, font: string, protectedContent: bo
   const visual = row(
     [
       explicitLayout,
+      protectedContent && !diagram && !data && !topic && s.content
+        ? 'Use one editable text box for the conclusion and a short supporting example. Keep the source and any qualifications visible.'
+        : undefined,
       serviceExample
         ? 'Draw three lanes from left to right. Citizen submits a form and documents. Intake checks them. The reviewer decides.'
         : undefined,
@@ -388,6 +451,7 @@ function contentBrief(story: Story, s: Frame, font: string, protectedContent: bo
     'Complete → send to reviewer → notify citizen. Missing document → request correction → return to intake.';
   const detail = row(
     [
+      protectedContent ? structure(s) : undefined,
       paths.join('. '),
       authored?.detail,
       data ? facts.filter((f) => /\d/.test(f)).join(' · ') : undefined,
@@ -469,6 +533,8 @@ export function textHint(s: Frame, font: string, story: Story): Frame {
   const intent = story.intent?.[s.sourceIndex ?? -1];
   const notes = [
     'Rebuild this slide around one supported point. Use the material below and preserve the sources.',
+    intent?.question,
+    intent?.takeaway,
     intent?.narrative,
     intent?.detail,
     intent?.sourceLabel,

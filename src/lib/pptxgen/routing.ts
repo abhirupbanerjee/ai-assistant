@@ -44,19 +44,81 @@ function exits(port: number, a: Point, b: Point) {
   return [a.y - b.y, a.x - b.x, b.y - a.y, b.x - a.x][port] > 0.055;
 }
 
+// A valid label must project onto its own line and be clearly separated
+// from other lines. Work in slide inches, including for the XML read-back.
+function labelDistance(b: Box, s: Box) {
+  const dx = Math.abs(b.x + b.w / 2 - s.x - s.w / 2);
+  const dy = Math.abs(b.y + b.h / 2 - s.y - s.h / 2);
+  const gap = Math.hypot(Math.max(0, dx - (b.w + s.w) / 2), Math.max(0, dy - (b.h + s.h) / 2));
+  const overhang = s.w > s.h ? Math.max(0, dx - s.w / 2) : Math.max(0, dy - s.h / 2);
+  return gap + overhang;
+}
+
+function labelCost(b: Box, own: Box[], others: Box[]) {
+  let distance = Infinity,
+    rival = Infinity;
+  for (const s of own) distance = Math.min(distance, labelDistance(b, s));
+  for (const s of others) rival = Math.min(rival, labelDistance(b, s));
+  // Leave room for the stroke and the small coordinate rounding in DrawingML.
+  if (distance < 0.015 || distance > 0.09 || rival < distance + 0.025) return 100;
+  return Math.max(0, 0.16 - rival) * 15;
+}
+
+export function clearLabel(box: Box, own: Point[], others: Point[][]) {
+  return labelCost(box, segments(own), others.flatMap(segments)) < 100;
+}
+
+export function routeQuality(wires: Wire[]) {
+  const paths = wires.map((w) => segments(w.points));
+  let ambiguous = 0,
+    proximity = 0,
+    length = 0,
+    bends = 0;
+  for (const [i, wire] of wires.entries()) {
+    const path = paths[i];
+    if (wire.labelBox) {
+      const cost = labelCost(
+        wire.labelBox,
+        path,
+        paths.flatMap((p, j) => (i === j ? [] : p)),
+      );
+      if (cost >= 100) ambiguous++;
+      else proximity += cost;
+    }
+    bends += path.length - 1;
+    for (const segment of path) length += segment.w + segment.h;
+  }
+  return { ambiguous, crossings: crossingCount(wires), cost: proximity + bends * 0.55 + length };
+}
+export function clearer(a: ReturnType<typeof routeQuality>, b: ReturnType<typeof routeQuality>) {
+  return a.ambiguous !== b.ambiguous
+    ? a.ambiguous < b.ambiguous
+    : a.crossings !== b.crossings
+      ? a.crossings < b.crossings
+      : a.cost < b.cost - 0.001;
+}
+
+export const unclearBranches =
+  'Separate each branch label from competing paths and place it beside its own arrow.';
+
 // Only generate paths representable by one native connector. Each bend
 // alternates axes, so moving an endpoint in an editor keeps the edge attached.
 export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, font: string, verticalLanes = false): Wire[] {
   // Route a two-way handoff as a pair before other branches consume its
   // ports. Return the wires in their authored order, even when Yes came first.
+  let best: Wire[] | undefined;
+  let quality: ReturnType<typeof routeQuality> | undefined;
   if (verticalLanes) {
     const paired = edges.filter(e => edges.some(r => r.from === e.to && r.to === e.from));
     if (paired.length) {
       const ordered = [...paired, ...edges.filter(e => !paired.includes(e))];
       try {
         const result = routeOrdered(ordered, nodes, area, font, true);
-        if (result.every(w => w.points.length <= 4))
-          return edges.map(edge => result[ordered.indexOf(edge)]);
+        if (result.every(w => w.points.length <= 4)) {
+          best = edges.map(edge => result[ordered.indexOf(edge)]);
+          quality = routeQuality(best);
+          if (!quality.ambiguous && !quality.crossings) return best;
+        }
       } catch (error) {
         if (error instanceof BranchLabelError) throw new BranchLabelError(edges.indexOf(ordered[error.index]));
         if (!(error instanceof Error && error.message.startsWith('No clear route'))) throw error;
@@ -65,7 +127,8 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
   }
   // A greedy first pass can consume the only port available for a return.
   // Keep the authored error and edge order even when an alternate order wins.
-  let best: Wire[] | undefined;
+  const branching = edges.some(e => e.label && edges.some(other => other !== e &&
+    (other.from === e.from || (other.from === e.to && other.to === e.from))));
   let failure: unknown;
   const orders = [edges];
   if (edges.length >= 2 && edges.length <= 16) {
@@ -74,12 +137,16 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
       (edges.some(r => r.from === e.to && r.to === e.from) ? 10 : 0) + (e.label ? 1 : 0);
     orders.push([...edges].sort((a,b) => weight(b) - weight(a)), [...edges].reverse());
   }
-  for (const order of orders) {
+  for (const [index,order] of orders.entries()) {
+    if (index && order.every((e,i) => edges[i] === e)) continue;
     try {
       const candidate = routeOrdered(order, nodes, area, font, false);
-      if (!best || crossingCount(candidate) < crossingCount(best))
+      const score = routeQuality(candidate);
+      if (!quality || clearer(score, quality)) {
+        quality = score;
         best = edges.map(e => candidate[order.indexOf(e)]);
-      if (!crossingCount(best)) break;
+      }
+      if (!branching && !quality.crossings && !quality.ambiguous) break;
     } catch (error) {
       if (error instanceof BranchLabelError) throw new BranchLabelError(edges.indexOf(order[error.index]));
       if (!(error instanceof Error && error.message.startsWith('No clear route'))) throw error;
@@ -119,11 +186,17 @@ function routeOrdered(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
       to = nodes.get(edge.to)!;
     let best: { score: number; wire: Wire } | undefined;
     const label = edge.label?.trim();
-    const sizes = label ? [0.21, 0.4].flatMap(h => {
-      const w = [0.55, 0.75, 0.95, 1.15, 1.4, 1.7, 2].find(width =>
-        fit(label, font, width - 0.04, h, 11, 10, true));
-      return w ? [{w,h}] : [];
-    }) : [];
+    // Prefer a readable label before trying the same routes with a tighter fit.
+    const sizes: { w: number; h: number; reduced: boolean }[] = [];
+    if (label) {
+      for (const pt of [12, 10]) {
+        for (const h of [0.21, 0.4]) {
+          const w = [0.55, 0.75, 0.95, 1.15, 1.4, 1.7, 2].find(width =>
+            fit(label, font, width - 0.04, h, pt, pt, true));
+          if (w && !sizes.some(size => size.w === w && size.h === h)) sizes.push({ w, h, reduced: pt < 12 });
+        }
+      }
+    }
     if (label && !sizes.length) throw new BranchLabelError(index);
     function consider(start: number, end: number, points: Point[]) {
       if (!exits(start, points[0], points[1]) || !exits(end, points.at(-1)!, points.at(-2)!)) return;
@@ -174,25 +247,49 @@ function routeOrdered(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
       let labelBox: Box | undefined;
       if (label) {
         // Keep labels adjacent to their own segment, clear of all wires and text.
-        placement: for (const {w: lw, h: lh} of sizes) {
+        let penalty = Infinity;
+        placement: for (const { w: lw, h: lh, reduced } of sizes) {
           for (const p of [...path].sort((a, b) => b.w - a.w)) {
             // A nearby elbow or another label may obstruct just the midpoint.
-            for (const offset of [0.5, 0.25, 0.75]) for (const side of [-1, 1]) {
-              const b = {
-                x: p.w > 0.001 ? p.x + p.w * offset - lw / 2 : p.x + (side === 1 ? 0.055 : -lw - 0.055),
-                y: p.w > 0.001 ? p.y + (side === 1 ? 0.035 : -lh - 0.035) : p.y + p.h * offset - lh / 2,
-                w: lw,
-                h: lh,
-              };
-              if (inside(b) && ![...boxes, ...occupied, ...path, ...labels].some((q) => overlap(b, q, 0.025))) {
-                labelBox = b;
-                break placement;
+            for (const offset of [0.5, 0.25, 0.75])
+              for (const side of [-1, 1]) {
+                const b = {
+                  x: p.w > 0.001 ? p.x + p.w * offset - lw / 2 : p.x + (side === 1 ? 0.055 : -lw - 0.055),
+                  y: p.w > 0.001 ? p.y + (side === 1 ? 0.035 : -lh - 0.035) : p.y + p.h * offset - lh / 2,
+                  w: lw,
+                  h: lh,
+                };
+                if (
+                  inside(b) &&
+                  ![...boxes, ...occupied, ...path, ...labels].some((q) => overlap(b, q, 0.025))
+                ) {
+                  const cost =
+                    labelCost(b, path, occupied) +
+                    // Above the width cost of a small vertical label, below the cost of moving it off-center.
+                    (reduced ? 0.08 : 0) +
+                    (lh > 0.3 ? 0.6 : 0) +
+                    (offset === 0.5 ? 0 : 0.12) +
+                    Math.max(0, lw - p.w) * (p.w ? 1 : 0.25);
+                  if (cost < penalty) {
+                    labelBox = b;
+                    penalty = cost;
+                    if (cost === 0) break placement;
+                  }
+                }
               }
-            }
           }
         }
         if (!labelBox) return;
+        score += penalty;
       }
+      // A later branch must not steal a previously placed label.
+      for (const b of labels)
+        for (const s of path) {
+          const gap = labelDistance(b, s);
+          if (gap < 0.08) score += 10;
+          else if (gap < 0.15) score += 0.8;
+        }
+      if (best && score >= best.score) return;
       best = {
         score,
         wire: { ...edge, name: 'Edge ' + edge.from + ' to ' + edge.to, start, end, points, labelBox },

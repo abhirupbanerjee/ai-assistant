@@ -1,6 +1,6 @@
 import {operation,prepareRecord} from '../db/compat/presentation-revisions';
 import {requestedDiagrams} from '../agent-registry/requirements';
-import {DeckWorkspace} from '../pptxgen/workspace';
+import {DeckWorkspace,recoveryIntents} from '../pptxgen/workspace';
 import {semanticReview} from '../pptxgen/semantic-review';
 import {plan,sceneSchema} from '../pptxgen/intent';
 import {merge,pageMap,snapshot as revisionSnapshot,verifyUntouched,RevisionProblem,needs} from '../pptxgen/revisions';
@@ -19,6 +19,7 @@ import { exhibitSchema, evidenceSchema, toolSchema } from '../pptxgen/planning';
 import { slideBounds } from '../pptxgen/constraints';
 import {randomUUID} from 'node:crypto';
 import { existingDeck, registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
+import { flowRoles } from '../pptxgen/flow-shapes';
 import { presentationWorkflow } from '../pptxgen/reviewer-model';
 import { citationConcerns, diagramConcerns, editorialReview, numericalConcerns, storyInstructions, teamSlideGuide } from '../pptxgen/editorial';
 /**
@@ -243,7 +244,7 @@ const workflowSchema = {
         properties: {
           lane:{type:'string',description:'Exact owner name from lanes'},
           icon:{type:'string'},
-          kind:{type:'string',enum:['task','decision','fork','join']},
+          kind:{type:'string',enum:[...flowRoles],description:'Choose the step role from the source. Use start and end only for actual terminals, database for stored data, and decision for labeled choices.'},
           number: { type: 'integer', description: 'Step number (1-based)' },
           title: { type: 'string', description: 'Step title' },
           description: { type: 'string', description: 'Step detail' },
@@ -773,7 +774,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       // Use admin-configured limits, falling back to defaults
       const request = context.presentationRequest ?? context.userMessage ?? context.effort?.task ?? '';
       const adminMax = presentationBudget(config.maxSlides);
-      const {max:maxSlides,min:minSlides} = slideBounds(base && !base.structural ? 'Exactly '+base.data.pages.length+' slides' : request,adminMax);
+      const revisionPageCount = base && !base.structural ? base.data.pages.length : undefined;
+      const {max:maxSlides,min:minSlides} = slideBounds(revisionPageCount ? 'Exactly '+revisionPageCount+' slides' : request,adminMax);
       if(minSlides>adminMax)return reject({success:false,stage,requestId,retryable:false,errorCode:'INVALID_INPUT',
         error:'The request exceeds the slide limit of '+adminMax+' including pagination.'});
       const maxImageSlides = config.maxImageSlides ?? PPTX_GEN_DEFAULTS.maxImageSlides;
@@ -850,7 +852,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       // Tier 3 enhancement: ensure plain "content" fallback slides carry an
       // icon so they are not bare text walls. If the LLM omitted an icon we
       // auto-assign one via the keyword-to-icon heuristic.
-      slidesToProcess = slidesToProcess.map((slide) => {
+      slidesToProcess = slidesToProcess.map((slide,i) => {
+        if (merged && !merged.changed.includes(merged.ids[i])) return slide;
         if (omitIcons && TEXT_FALLBACK_TYPES.has(slide.type)) return { ...slide, icon: undefined };
         if (TEXT_FALLBACK_TYPES.has(slide.type) && !slide.icon) {
           const inferred = autoIcon(slide.title, slide.content || slide.description || '');
@@ -893,7 +896,17 @@ For image slides, provide an imagePrompt describing the visual.`,
       if (bindings?.length && sources.size)
         slidesToProcess = slidesToProcess.map(slide => bindCountryNotes(slide, sources, bindings));
       const origin=await state.diagram(request,slidesToProcess);
-      const guard = prepareExport({ ...args, intent:intents, slides: slidesToProcess, request, maxSlides },
+      // Restore trusted rendering metadata only after validating the model's
+      // replacement slides. A replacement never inherits a hold.
+      const heldPageCounts = new Map<number, number>();
+      slidesToProcess = slidesToProcess.map((slide,i) => {
+        const saved = intents[i]?.recovery;
+        if (!saved) return slide;
+        if (saved.count > 1) heldPageCounts.set(i+1,saved.count);
+        return {...slide, revisionGuide:true, guideId:saved.guideId};
+      });
+      const guard = prepareExport({ ...args, intent:intents, heldPageCounts, revisionPageCount, slides: slidesToProcess, request, maxSlides,
+        protectHintNotes:!!context.presentationSources||!!base?.data.protected },
         config.reviewEnabled !== false && config.autoCorrect !== false);
       let prepared = guard.build();
       // Preflight already tried native repairs. A renderable plan with a layout
@@ -923,8 +936,16 @@ For image slides, provide an imagePrompt describing the visual.`,
           ...(base?.indices.length ? {autoCorrect:false} : {}),
         }, author, eligibleSources,
       );
-      const safeIntent=intents.map((row,i)=>guard.held.has(i)?undefined:row);
-      const editorial = await editorialReview({...args,storyboard:safeIntent.map(row=>row??{question:'Verification required',visual:'hold',takeaway:'Review evidence'}),slides:slidesToProcess},context,request,reviewer?.editorId);
+      const protectedDraft = !!context.presentationSources || !!base?.data.protected;
+      const withheld = new Map(prepared.plan.pages.flatMap(p =>
+        p.revisionGuide && (protectedDraft || guard.held.has(p.sourceIndex!)) ? [[p.sourceIndex!,p] as const] : []));
+      const safeIntent = intents.map((row,i) => withheld.has(i) ? undefined :
+        withheld.size ? {...row, transition:undefined} : row);
+      const editorial = await editorialReview({
+        ...args, decisionData: withheld.size ? undefined : args.decisionData,
+        storyboard:safeIntent.map(row=>row??{question:'Verification required',visual:'hold',takeaway:'Review evidence'}),
+        slides:slidesToProcess.map((s,i)=>withheld.get(i) ?? s),
+      },context,request,reviewer?.editorId);
       const logo=config.branding?.enabled && config.branding.logoUrl;
       const localLogo=logo && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo) && logo.length<1400000
         ? Buffer.from(logo.split(',')[1],'base64') : undefined;
@@ -945,7 +966,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(reviewer&&policy.crossFile)reviewer.batch=context.artifactBatch;
       await context.generation?.check();
       const result = await generatePptx({
-        intent:safeIntent,
+        intent:safeIntent, heldPageCounts, revisionPageCount,
         signal:context.generation?.signal,
         allowTextHints: true,
         protectHintNotes:!!context.presentationSources||!!base?.data.protected,
@@ -984,6 +1005,8 @@ For image slides, provide an imagePrompt describing the visual.`,
         editorial.warnings = checkExcerpts(result.buffer, pages, editorial.warnings);
         const heldIssues = pages.flatMap((p,i)=>{
           const n = p.sourceIndex;
+          const prior = intents[n]?.recovery;
+          if (prior) return ['Page ' + (i+1) + ' uses a text hint. Review the ' + prior.reason + ' before publication.'];
           if (guard.held.has(n)) return ['Page ' + (i+1) + ' uses a text hint. ' + guard.held.get(n)];
           return sourceIssues.has(n) ? ['Page ' + (i+1) + ' · ' + sourceIssues.get(n)] : [];
         });
@@ -1042,6 +1065,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         r.correctedIssues=[...new Set([...prepared.correctedIssues,...(r.correctedIssues??[])])];
         if(final)final.correctedIssues=r.correctedIssues;
         sealReview(r,result.buffer,heldIssues,extra);
+        if(result.guides?.length) workspace.bind(recoveryIntents(intents,result.guides,guard.held,protectedDraft));
         if(r.passed&&policy.crossFile)remember(entry);
         r.models = {
           author,
@@ -1063,11 +1087,13 @@ For image slides, provide an imagePrompt describing the visual.`,
       stage='write';
       if(run&&result.review){
         let saved;
+        let failure:import('../pptxgen/revisions').SnapshotFailure|undefined;
         try{
           saved=revisionSnapshot({...args,theme:args.theme??config.defaultTheme},result.revisedSlides??slidesToProcess,
-            intents,result.review,topics,result.buffer,!!context.presentationSources||!!base?.data.protected,changedPages??[]);
-        }catch{ /* A missing revision record must not suppress a new attachment. */ }
-        revision=prepareRecord(run,requestId,result.review,saved);
+            intents,result.review,topics,result.buffer,!!context.presentationSources||!!base?.data.protected,changedPages??[],
+            result.guides,guard.held,reason=>{ failure=reason; });
+        }catch{ failure='snapshot_failed'; }
+        revision=prepareRecord(run,requestId,result.review,saved,failure);
       }
       if(base&&!revision)needs('The edit could not be verified. Your original is unchanged.');
       const prefix=result.review?.passed?'':(result.review?.receipt?.disposition??'Draft')+' - ';
@@ -1089,6 +1115,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         if(winner)return winner;
         throw error;
       }
+      if(revision?.reason) console.warn('[PptxGen] Revision history unavailable',requestId,revision.reason);
       const downloadUrlPrefix=threadContext.isWorkspace?'/api/workspace-documents':'/api/documents';
       const review=result.review;
       if(review?.receipt){
@@ -1119,6 +1146,7 @@ For image slides, provide an imagePrompt describing the visual.`,
           filename,
           fileSize: result.fileSize,
           slideCount: result.slideCount, changedPages, revisionAvailable:revision?.editable??(run?false:undefined),
+          revisionReason:revision?.reason,
           title: args.title,
           sections: [...sections].slice(0, 3),
           downloadUrl: `${downloadUrlPrefix}/${docId}/download`,

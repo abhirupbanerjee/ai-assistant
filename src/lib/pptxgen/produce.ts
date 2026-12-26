@@ -1,9 +1,10 @@
+import { spacingConcerns } from './flow-shapes';
 import { renderMermaidSlides, type DiagramArt } from './mermaid-art';
-import { preflight, layoutTargets, recoverLayout } from './preflight';
+import { preflight, layoutTargets, recoverLayout, simplifyLayout } from './preflight';
 import { addHints, missingVisual, pageLayoutProblem } from './text-hint';
 import { SlideProblem } from './problem';
 import { capabilities } from './features';
-import { crossingCount } from './routing';
+import { routeQuality, unclearBranches } from './routing';
 import { manifest } from './manifest';
 import { conclude, designPending } from './policy';
 import { canvas, compose, mastersFor } from './exhibits';
@@ -83,7 +84,8 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
         }
         const fresh = targets.filter(n => !reflowed.has(n));
         fresh.forEach(n => reflowed.add(n));
-        const recovered = fresh.length && recoverLayout(prepared.story, fresh, prepared.repairs);
+        const recovered = (fresh.length && recoverLayout(prepared.story, fresh, prepared.repairs)) ||
+          (options.allowTextHints && simplifyLayout(prepared.story, targets, prepared.simplified, prepared.repairs));
         if (recovered) {
           prepared.story = recovered;
         } else if (!options.allowTextHints || !addHints(prepared.story, hints, targets)) throw error;
@@ -233,6 +235,13 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
     )
       plan.warnings.push('Check repeated layout across different topics.');
 
+    plan.pages.forEach((p,i) => {
+      if (!p.diagram?.wires.length) return;
+      for (const warning of spacingConcerns(p.diagram)) plan.warnings.push('Page ' + (i + 1) + ' · ' + warning);
+      const score = routeQuality(p.diagram.wires);
+      if (score.ambiguous) plan.issues.push('Page ' + (i+1) + ' · ' + unclearBranches);
+      if (score.crossings) plan.warnings.push('Page '+(i+1)+' · Inspect crossing paths for ambiguous branches and arrow endpoints.');
+    });
     if (!options.reviewer) plan.issues.push(...plan.dataChecks);
     if (plan.issues.length) {
       review.passed = false;
@@ -248,10 +257,6 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
       sourceSlide: (p.sourceIndex ?? 0) + 1,
     }));
     review.warnings.push(...plan.warnings);
-    plan.pages.forEach((p,i)=>{
-      if(p.diagram?.wires.length&&crossingCount(p.diagram.wires))
-        review.warnings.push('Page '+(i+1)+' · Inspect crossing paths for ambiguous branches and arrow endpoints.');
-    });
     review.repairs = [...new Set([...repairs, ...plan.repairs])];
     attempts.push({
       digest: review.digest,

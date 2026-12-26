@@ -270,7 +270,7 @@ export function prepareExport(input: Story, auto: boolean) {
     if (!capabilities.repair || !p || held.has(index) || p.capture || p.imagePrompt || p.type==='image' || p.exhibit?.required?.length ||
         p.agendaData || p.chartLinks?.length || p.exhibit?.blocks.some(b => 'items' in b && b.items.some(x=>x.slide!=null)) ||
         held.size>=8 || held.size+1>=slides.length) return false;
-    slides[index] = {type:'content',title:'Verification required',...verificationGuide(input,advice),jump:p.jump};
+    slides[index] = {type:'content',title:'Verification required',...verificationGuide(input,advice,p),jump:p.jump};
     held.set(index,advice);
     return true;
   }

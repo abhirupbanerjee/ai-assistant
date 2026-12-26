@@ -152,14 +152,24 @@ export function operation(run: DeckRun, slot: string | number) {
     key.slice(20, 32),
   ].join('-');
 }
-export function prepareRecord(run: DeckRun, op: string, review: PresentationReview, data?: SavedPlan) {
+export function prepareRecord(
+  run: DeckRun,
+  op: string,
+  review: PresentationReview,
+  data?: SavedPlan,
+  failure?: import('../../pptxgen/revisions').SnapshotFailure,
+) {
   const id = randomUUID(),
     base = run.base?.label,
     series = base?.series ?? randomUUID(),
     digest = review.digest!;
   let payload: string | null = null,
     checksum: string | null = null;
-  if (canStore() && data) {
+  let reason: string | undefined;
+  if (!enabled()) reason = 'disabled';
+  else if (!canStore()) reason = 'encryption_unavailable';
+  else if (!data) reason = failure ?? 'snapshot_failed';
+  else {
     const raw = JSON.stringify({
       id,
       scope: run.dependencies,
@@ -169,17 +179,19 @@ export function prepareRecord(run: DeckRun, op: string, review: PresentationRevi
       digest,
       data,
     });
-    if (
-      Buffer.byteLength(raw) <= 1500000 &&
-      !/(?:data:[^;,]+;base64|file:\/\/|\/tmp\/|\/home\/|[?&](?:token|key|signature|sig|x-amz-signature)=|Bearer\s+[\w.-]+|-----BEGIN [A-Z ]*PRIVATE KEY)/i.test(
+    if (Buffer.byteLength(raw) > 1500000) reason = 'size_limit';
+    else if (
+      /(?:data:[^;,]+;base64|file:\/\/|\/tmp\/|\/home\/|[?&](?:token|key|signature|sig|x-amz-signature)=|Bearer\s+[\w.-]+|-----BEGIN [A-Z ]*PRIVATE KEY)/i.test(
         raw,
       )
-    ) {
+    )
+      reason = 'excluded_content';
+    else {
       try {
         payload = encrypt(raw);
         checksum = fingerprint(raw);
       } catch {
-        /* no plaintext fallback */
+        reason = 'encryption_failed';
       }
     }
   }
@@ -189,6 +201,9 @@ export function prepareRecord(run: DeckRun, op: string, review: PresentationRevi
   let retained = true;
   return {
     id,
+    get reason() {
+      return retained ? reason : 'registration_failed';
+    },
     get editable() {
       return retained && !!payload;
     },

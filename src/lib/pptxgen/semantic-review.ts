@@ -1,4 +1,6 @@
+import { clearLabel, type Point } from './routing';
 import { DOMParser } from '@xmldom/xmldom';
+import { nativeEquivalent } from './mermaid';
 import { openPackage } from '../projects/office';
 import { relationships, type Intent } from './intent';
 import type { PresentationReview, SlideDefinition } from '@/types/pptx-gen';
@@ -7,25 +9,95 @@ import type { Topic } from '../agent-registry/requirements';
 const norm = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').toLowerCase().trim();
 const contains = (text: string, value: string) => norm(text).includes(norm(value));
 const all = (doc: Document | Element, name: string) => Array.from(doc.getElementsByTagName(name));
+const nameOf = (shape: Element) => all(shape, 'p:cNvPr')[0]?.getAttribute('name') ?? '';
+const copy = (shape: Element) =>
+  norm(
+    all(shape, 'a:t')
+      .map((t) => t.textContent)
+      .join(' '),
+  );
+function geometry(shape: Element) {
+  const t = all(shape, 'a:xfrm')[0];
+  if (!t) return;
+  const off = all(t, 'a:off')[0],
+    ext = all(t, 'a:ext')[0];
+  const unit = (el: Element, key: string) =>
+    el?.hasAttribute(key) ? Number(el.getAttribute(key)) / 914400 : NaN;
+  const box = { x: unit(off, 'x'), y: unit(off, 'y'), w: unit(ext, 'cx'), h: unit(ext, 'cy') };
+  if (!Object.values(box).every(Number.isFinite) || box.w < 0 || box.h < 0) return;
+  return { t, box };
+}
+
+// Invert the straight and elbow presets emitted by finishNative. Do not
+// trust the planned route when checking the delivered file.
+function routeFromXml(c: Element): Point[] {
+  const geo = geometry(c);
+  if (!geo) return [];
+  const {
+    t,
+    box: { x, y, w, h },
+  } = geo;
+  const rot = Number(t.getAttribute('rot') || 0);
+  if (rot !== 0 && rot !== 5400000) return [];
+  const preset = all(c, 'a:prstGeom')[0]?.getAttribute('prst') ?? '';
+  const count = preset === 'straightConnector1' ? 1 : Number(/^bentConnector([234])$/.exec(preset)?.[1]);
+  if (!count) return [];
+  const adj = all(c, 'a:gd').map(
+    (g) => Number(/^val (-?\d+)$/.exec(g.getAttribute('fmla') ?? '')?.[1]) / 100000,
+  );
+  if (adj.length !== Math.max(0, count - 2) || !adj.every(Number.isFinite)) return [];
+  const u = adj[0] ?? 1,
+    v = adj[1] ?? 1;
+  const points = [[0, 0]];
+  if (count >= 2) points.push([u, 0]);
+  if (count >= 3) points.push([u, v]);
+  if (count === 4) points.push([1, v]);
+  points.push([1, 1]);
+  const sign = (key: string) => (/^(1|true)$/.test(t.getAttribute(key) ?? '') ? -1 : 1);
+  return points.map(([a, b]) => {
+    const dx = (a - 0.5) * sign('flipH') * w,
+      dy = (b - 0.5) * sign('flipV') * h;
+    return { x: x + w / 2 + (rot ? -dy : dx), y: y + h / 2 + (rot ? dx : dy) };
+  });
+}
+
 function endpoints(xml: string) {
   const d = new DOMParser().parseFromString(xml, 'application/xml') as unknown as Document;
   const points = new Map<string, string>();
   for (const g of all(d, 'p:grpSp')) {
     const id = all(g, 'p:cNvPr')[0]?.getAttribute('id');
-    if (id)
-      points.set(
-        id,
-        all(g, 'a:t')
-          .map((t) => t.textContent)
-          .join(' '),
-      );
+    const title = all(g, 'p:sp').find((p) =>
+      /^(?:Step \d+ title|Region \d+ node title \d+)$/.test(nameOf(p)),
+    );
+    if (id && title) points.set(id, copy(title));
   }
-  return all(d, 'p:cxnSp').map((c) => {
+  const labels = new Map<string, Element | null>();
+  for (const shape of all(d, 'p:sp')) {
+    const name = nameOf(shape);
+    if (name.endsWith(' label')) labels.set(name, labels.has(name) ? null : shape);
+  }
+  const connectors = all(d, 'p:cxnSp');
+  const paths = connectors.map(routeFromXml);
+  return connectors.map((c, i) => {
     const end = (tag: string) => points.get(all(c, 'a:' + tag)[0]?.getAttribute('id') ?? '') ?? '';
+    const label = labels.get(nameOf(c) + ' label');
+    const g = label && geometry(label);
+    const attached =
+      label &&
+      g &&
+      g.box.w > 0 &&
+      g.box.h > 0 &&
+      !/^(1|true)$/.test(all(label, 'p:cNvPr')[0].getAttribute('hidden') ?? '') &&
+      clearLabel(
+        g.box,
+        paths[i],
+        paths.filter((_, j) => i !== j),
+      );
     return {
       from: end('stCxn'),
       to: end('endCxn'),
-      directed: all(c, 'a:tailEnd').some((v) => v.getAttribute('type') !== 'none'),
+      directed: all(c, 'a:tailEnd').some((v) => v.getAttribute('type') === 'triangle'),
+      label: attached && label ? copy(label) : undefined,
     };
   });
 }
@@ -54,8 +126,13 @@ export function semanticReview(
     }
     if (row.visible?.some((label) => !contains(text, label)))
       flag('Restore the required visible evidence or qualifier.');
-    const s = slides[i],
-      topic = row.topic;
+    const source = slides[i];
+    const topic = row.topic;
+    // Use the authored source, never the connectors being tested. Auto can
+    // fall back to vector output, so first check the committed page layout.
+    const nativeFlow = source?.type === 'mermaid' && source.mermaid && source.mermaidMode !== 'vector' &&
+      mapped.length === 1 && ['process', 'swimlane'].includes(mapped[0].layout);
+    const s = nativeFlow ? nativeEquivalent(source) ?? source : source;
     const reconcile = /inspector/i.test(brief) && /converg|both records|two records/i.test(brief);
     if (
       !s ||
@@ -102,8 +179,13 @@ export function semanticReview(
       if (
         !edge.from ||
         !edge.to ||
-        !actual.some((a) => a.directed && contains(a.from, edge.from) && contains(a.to, edge.to)) ||
-        (edge.label && !contains(text, edge.label))
+        !actual.some(
+          (a) =>
+            a.directed &&
+            a.from === norm(edge.from) &&
+            a.to === norm(edge.to) &&
+            (!edge.label || (a.label === norm(edge.label) && contains(text, edge.label))),
+        )
       )
         flag('Check the direction, attachment and label of the planned connection.');
     }

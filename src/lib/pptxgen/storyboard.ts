@@ -28,6 +28,8 @@ export type Frame = SlideDefinition & {
   hero?: { value: string; label: string };
   diagram?: Diagram;
   replaceableIcons?: boolean;
+  /** A process converted by preflight can show its generated step numbers inline. */
+  numberedProcess?: boolean;
   placement?: import('./regions').Placement;
   rowHeights?: number[];
   sourceIndex?: number;
@@ -41,6 +43,8 @@ export interface Story {
   protectHintNotes?: boolean;
   // Private to a correction rebuild. Never accepted from model output.
   heldPageCounts?: ReadonlyMap<number, number>;
+  /** Server-selected export size for a nonstructural revision. */
+  revisionPageCount?: number;
   figures?: import('./figures').Figure[];
   evidenceMap?: Evidence[];
   decisionData?: Decision;
@@ -56,6 +60,12 @@ export interface Story {
   footer?: string;
   logo?: Buffer;
 }
+// Measure the same native body box and minimum size as composition.ts.
+export function fitsFullBody(s: Frame, content: string, font: string) {
+  const height = (s.description ? 2.97 : 3.44) - headerExtra(s.title, font);
+  return !!fit(content, font, 8.38, height, 16, 14);
+}
+
 function splitBody(text: string, font: string, capacity: number) {
   const wrapped = lines(text, font, 15, 8.38);
   if (!wrapped) throw Error('Break long words or move URLs to the notes.');
@@ -285,6 +295,9 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
   }
   if (s.revisionGuide) return [s];
   if (s.type === 'content' && s.content && !s.capture) {
+    // A full-width recovery can fit slightly more than the conservative
+    // paragraph paginator. Use the same measured box and font floor as export.
+    if (s.layout === 'full' && fitsFullBody(s, s.content, font)) return [s];
     return splitBody(
       s.content,
       font,
@@ -333,7 +346,13 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number): Frame
 
 export function storyboard(story: Story, compact = false, hints?: ReadonlySet<number>) {
   try { story = { ...story, evidenceMap: validateInventory(story) }; } catch (e) { throw planFailure(e); }
-  const bounds = slideBounds(story.request ?? '', story.maxSlides);
+  // Revision targets are exported page numbers, already mapped to their source
+  // slides by baseFor. Only a new deck can pin a source index to a page number.
+  // Keep the actual request intact for the evidence and reviewer checks.
+  const bounds = slideBounds(
+    story.revisionPageCount ? 'Exactly ' + story.revisionPageCount + ' slides' : story.request ?? '',
+    story.maxSlides,
+  );
   if (bounds.min > bounds.max)
     throw Error('Invalid slide count. The requested minimum exceeds the slide limit.');
   if (!story.slides.length || story.slides.length > bounds.max)

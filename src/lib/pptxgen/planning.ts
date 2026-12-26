@@ -1,3 +1,4 @@
+import { flowRoles } from './flow-shapes';
 import { SlideProblem } from './problem';
 import { capabilities } from './features';
 import { z } from 'zod/v4';
@@ -59,7 +60,7 @@ const graph = z.strictObject({
         label: text,
         detail: text.optional(),
         icon,
-        role: z.enum(['decision', 'input', 'output', 'task', 'join', 'fork']).optional(),
+        role: z.enum(flowRoles).optional(),
       }),
     )
     .min(2)
