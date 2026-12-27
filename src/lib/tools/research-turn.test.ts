@@ -1,3 +1,4 @@
+import { knowledgeTools } from './availability';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
@@ -42,6 +43,7 @@ function fixture(config: Record<string, unknown> = {},
   const fetch = async (url: string, init: { body: string; signal?: AbortSignal }) => {
     const payload = JSON.parse(init.body);
     requests.push({ payload, signal: init.signal });
+    if (config.testResponseStatus) return new Response(null, {status:Number(config.testResponseStatus)});
     if (url.endsWith('/map')) return Response.json({ message: 'Timed out' }, { status: 504 });
     if (url.endsWith('extract'))
       return Response.json({
@@ -484,4 +486,34 @@ test('web_map times out promptly and only offers same-site results already retur
     assert.equal((await map('http://localhost')).success, false);
     assert.equal(requests.length, 3);
   });
+});
+
+test('architecture prompts use standard research without defeating caps or explicit quick requests', () => {
+  for (const brief of ['Solution architecture for a bank','Prepare architecture views for Suriname','Architectural views of a hospital']) {
+    assert.equal(new turn.ResearchTurn(brief).kind,'standard');
+    assert.equal(new turn.ResearchTurn('Quick '+brief).kind,'quick');
+    assert.equal(new turn.ResearchTurn('Comparative '+brief).kind,'comparative');
+  }
+});
+
+test('hard provider quotas stop subsequent requests within this turn only', async () => {
+  for (const status of [432,433]) {
+    const {search,requests}=fixture({testResponseStatus:status});
+    const researchTurn = new turn.ResearchTurn('Solution architecture for a service');
+    await runWithContextAsync({...scope,researchTurn},async()=>{
+      assert.equal((await search({query:'first'})).errorCode,'SEARCH_QUOTA');
+      assert.equal((await search({query:'second'})).errorCode,'SEARCH_QUOTA');
+      assert.equal(requests.length,1);
+    });
+    assert.equal(new turn.ResearchTurn('new request').quotaExceeded,false);
+  }
+});
+
+test('advertise retrieval only for accessible source types', async () => {
+  const empty={kb:false,linked:false,uploaded:false,onDemand:true,extraction:true};
+  assert.deepEqual([...knowledgeTools(empty)].sort(),['kb_read','kb_search','kb_summary','knowledge_extract']);
+  for (const source of ['kb','linked']) assert.deepEqual([...knowledgeTools({...empty,[source]:true})],['knowledge_extract']);
+  assert.equal(knowledgeTools({...empty,uploaded:true}).size,0);
+  assert.deepEqual([...knowledgeTools({...empty,uploaded:true,extraction:false})],['knowledge_extract']);
+  assert.equal(knowledgeTools({...empty,uploaded:true,onDemand:false}).has('kb_search'),true);
 });

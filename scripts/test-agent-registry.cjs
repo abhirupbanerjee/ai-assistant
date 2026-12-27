@@ -491,9 +491,13 @@ async function iterationCases(scope) {
   await assert.rejects(finding(db,2,'a',result.runId,4));
   workspace.close();
   assert.throws(()=>workspace.writer(64000),/expired/);
+  const {RegistryError}=require('../src/lib/agent-registry/directory');
+  const cancelEvents=[];
+  calls.length=0;
   const cancelled=new TeamWorkspace();
   await assert.rejects(executeSelection(db,{...teamJob,workspace:cancelled,requestId:randomUUID(),
-    check:async()=>{throw Error('Cancelled');}},invoke,async()=>'primary'));
+    event:e=>cancelEvents.push(e),check:async()=>{if(calls.length) throw new RegistryError('Generation was stopped.', 'cancelled');}},invoke,async()=>'primary'));
+  assert.equal((await history(db,1,cancelEvents[0].runId)).at(-1).failure_code,'cancelled');
   assert.throws(()=>cancelled.history(),/expired/);
   console.log('Scoped section edit, skipped independent research, re-review, private receipts and cleanup passed');
   const rows = await history(db, 1, runId, 'a');

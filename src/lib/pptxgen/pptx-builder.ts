@@ -1,3 +1,4 @@
+import type { WorkflowLayout } from '@/types/pptx-gen';
 import { pageLayoutProblem } from './text-hint';
 import { exportedLimits } from './workflow-pages';
 import { produce } from './produce';
@@ -26,6 +27,9 @@ export interface PptxOptions {
   legacyPagination?: boolean;
   /** Authored slide number and node limit from the last successful export. */
   workflowLimits?: [number, number][];
+  workflowLayouts?: WorkflowLayout[];
+  visualRecovery?: boolean;
+  diagramImages?: ReadonlyMap<number, Buffer>;
   signal?:AbortSignal;
   allowTextHints?: boolean;
   figures?: import('./figures').Figure[];
@@ -108,6 +112,10 @@ export class PptxBuilder {
       review,
       revisedSlides,
       workflowLimits: exportedLimits(plan.pages),
+      workflowLayouts: plan.pages.flatMap((p): WorkflowLayout[] =>
+        p.workflowFallback || p.workflowPart?.firstDetail
+          ? [[p.sourceIndex!+1,p.workflowFallback ?? 'compact']] : !p.workflowPart && !p.revisionGuide && options.slides[p.sourceIndex!]?.diagramPreference === 'mermaid'
+            ? [[p.sourceIndex!+1,'original']] : []),
       guides: plan.pages.filter(page => page.revisionGuide),
       slideCount: plan.pages.length,
       fileSize: buffer.length,

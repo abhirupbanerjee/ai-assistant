@@ -68,6 +68,21 @@ export function clearLabel(box: Box, own: Point[], others: Point[][]) {
   return labelCost(box, segments(own), others.flatMap(segments)) < 100;
 }
 
+// Overlapping starts or arrowheads on a two-way hub obscure which response
+// goes with each request. A simple one-way fan-out remains valid.
+export function sharedExchanges(wires: Wire[]) {
+  const used = new Set<string>();
+  let shared = 0;
+  for (const w of wires) {
+    if (!wires.some(other => other.from === w.to && other.to === w.from)) continue;
+    for (const port of [w.from + ':' + w.start, w.to + ':' + w.end]) {
+      if (used.has(port)) shared++;
+      used.add(port);
+    }
+  }
+  return shared;
+}
+
 export function routeQuality(wires: Wire[]) {
   const paths = wires.map((w) => segments(w.points));
   let ambiguous = 0,
@@ -88,7 +103,7 @@ export function routeQuality(wires: Wire[]) {
     bends += path.length - 1;
     for (const segment of path) length += segment.w + segment.h;
   }
-  return { ambiguous, crossings: crossingCount(wires), cost: proximity + bends * 0.55 + length };
+  return { ambiguous, crossings: crossingCount(wires), cost: sharedExchanges(wires) * 8 + proximity + bends * 0.55 + length };
 }
 export function clearer(a: ReturnType<typeof routeQuality>, b: ReturnType<typeof routeQuality>) {
   return a.ambiguous !== b.ambiguous
@@ -108,7 +123,7 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
   // ports. Return the wires in their authored order, even when Yes came first.
   let best: Wire[] | undefined;
   let quality: ReturnType<typeof routeQuality> | undefined;
-  if (verticalLanes) {
+  if (verticalLanes || edges.length <= 16) {
     const paired = edges.filter(e => edges.some(r => r.from === e.to && r.to === e.from));
     if (paired.length) {
       const ordered = [...paired, ...edges.filter(e => !paired.includes(e))];
@@ -117,7 +132,7 @@ export function route(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
         if (result.every(w => w.points.length <= 4)) {
           best = edges.map(edge => result[ordered.indexOf(edge)]);
           quality = routeQuality(best);
-          if (!quality.ambiguous && !quality.crossings) return best;
+          if (verticalLanes && !quality.ambiguous && !quality.crossings) return best;
         }
       } catch (error) {
         if (error instanceof BranchLabelError) throw new BranchLabelError(edges.indexOf(ordered[error.index]));

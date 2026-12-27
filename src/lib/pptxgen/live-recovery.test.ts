@@ -56,8 +56,8 @@ test('ten rows balance and physical review references follow pagination',()=>{
   const {pages}=storyboard({title:'Plan',slides:[table,page]});
   assert.deepEqual(pages.slice(0,2).map(x=>{const b=x.exhibit!.blocks[0];return b.kind==='table' && b.rows.length}),[5,5]);
   assert.equal(physicalReferences('Slides 1 and 2. Check 2027.',pages),'Slides 1–2 and 3. Check 2027.');
-  assert.equal(reviewBudget('presentation-review',128000,20000,'fireworks/minimax-m4'),16384);
-  assert.equal(reviewBudget('presentation-review',128000,6000,'fireworks/minimax-m4'),6000);
+  assert.equal(reviewBudget('presentation-review',128000,20000),20000);
+  assert.equal(reviewBudget('presentation-review',128000,6000),6000);
 });
 test('connected solution graph with concise labels is an architecture diagram',()=>{
   const s:Frame={type:'exhibit',title:'Solution architecture',exhibit:{version:1,blocks:[{kind:'graph',

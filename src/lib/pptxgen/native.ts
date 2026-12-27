@@ -67,6 +67,10 @@ export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[])
       types.documentElement.appendChild(svgType);
     write(zip, '[Content_Types].xml', types);
   }
+  // Single-visual fallback frames use the compact 10-inch coordinate system.
+  // A deck authored entirely as exhibits may have a 13 1/3-inch canvas.
+  const slideWidth = attr(children(parse(zip,'ppt/presentation.xml'),'p:sldSz')[0],'cx');
+  const factor = slideWidth / 9144000;
   assets.forEach((list, index) => {
     const diagram = frames[index].diagram;
     const path = 'ppt/slides/slide' + (index + 1) + '.xml',
@@ -79,6 +83,21 @@ export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[])
     const idsInUse = new Set<number>();
     let serial = Math.max(0, ...originals.map((el) => attr(el, 'id'))) + 1;
     let repaired = false;
+    const mode = frames[index].workflowFallback;
+    if (factor > 1 && mode && mode !== 'native') {
+      const scale = (tag:string, keys:string[]) => {
+        for (const el of children(tree,tag)) for (const key of keys) {
+          if (el.hasAttribute(key)) el.setAttribute(key,String(Math.round(attr(el,key)*factor)));
+        }
+      };
+      scale('a:off',['x','y']);
+      scale('a:ext',['cx','cy']);
+      scale('a:gridCol',['w']);
+      scale('a:tr',['h']);
+      scale('a:tcPr',['marL','marR','marT','marB']);
+      for (const tag of ['a:rPr','a:defRPr','a:endParaRPr']) scale(tag,['sz']);
+      repaired = true;
+    }
     for (const el of originals) {
       const id = attr(el, 'id');
       if (idsInUse.has(id)) {

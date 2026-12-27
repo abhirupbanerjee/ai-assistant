@@ -224,7 +224,7 @@ const all = [
   closing,
   slide('content', { content: 'Ask guests about travel preferences.' }),
   slide('two-column', { leftContent: 'Earlier departures', rightContent: 'Later departures' }),
-  slide('table', { tableData: { headers: ['Team', 'Task'], rows: [['Desk', 'Book']] } }),
+  slide('table', { evidence: 'Synthetic data for layout QA in test-presentation-quality.cjs', tableData: { headers: ['Team', 'Task'], rows: [['Desk', 'Book']] } }),
   slide('metric-cards', { metricCardsData: { cards: [{ label: 'Responses', value: '125', trend: 'up' }] } }),
   slide('swot', {
     swotData: {
@@ -261,7 +261,7 @@ const all = [
     pyramidData: { levels: [{ label: 'Service' }, { label: 'Demand', description: 'Guest survey' }] },
   }),
   slide('radial-progress', { radialProgressData: { items: [{ label: 'Progress', value: 20 }] } }),
-  slide('comparison-matrix', {
+  slide('comparison-matrix', { evidence: 'Synthetic data for layout QA in test-presentation-quality.cjs',
     comparisonMatrixData: { headers: ['Check', 'A', 'B'], rows: [{ criteria: 'Seats', A: '12', B: '18' }] },
   }),
   slide('quote', {

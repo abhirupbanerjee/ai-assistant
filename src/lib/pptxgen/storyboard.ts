@@ -1,4 +1,7 @@
-import { workflowPages, type WorkflowPart } from './workflow-pages';
+import { capabilities } from './features';
+import type { WorkflowLayout } from '@/types/pptx-gen';
+import { alternateFrame, eligible, requiresNative, type Alternate } from './workflow-fallback';
+import { graphOf, workflowPages, type WorkflowPart } from './workflow-pages';
 import { resolveVisible, slideReferences } from './page-references';
 import { workflowFindings } from './workflow-consistency';
 import { suppliedExample } from './diagram-guidance';
@@ -40,8 +43,15 @@ export type Frame = SlideDefinition & {
   guideId?: string;
   revisionGuide?: boolean;
   workflowPart?: WorkflowPart;
+  workflowFallback?: import('@/types/pptx-gen').WorkflowFallback;
 };
 export interface Story {
+  /** Ephemeral, reset per build. Only set for validated layout failures. */
+  alternates?: Map<number, Alternate>;
+  /** Trusted, per-build trials. These never enter the author input or encrypted plan. */
+  diagramTrials?: ReadonlyMap<number, 'original'|'vector'|'image'|'table'>;
+  diagramImages?: ReadonlyMap<number, Buffer>;
+  visualRecovery?: boolean;
   intent?: (import('./intent').Intent | undefined)[];
   protectHintNotes?: boolean;
   // Private to a correction rebuild. Never accepted from model output.
@@ -52,6 +62,7 @@ export interface Story {
   legacyPagination?: boolean;
   /** Authored slide number and node limit from the last successful export. */
   workflowLimits?: [number, number][];
+  workflowLayouts?: WorkflowLayout[];
   figures?: import('./figures').Figure[];
   evidenceMap?: Evidence[];
   decisionData?: Decision;
@@ -483,6 +494,30 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
     } catch (e) {
       throw planFailure(e, i + 1);
     }
+    delete s.workflowFallback;
+    let alternate = story.alternates?.get(i+1);
+    if (!alternate && story.visualRecovery && s.diagramPreference === 'mermaid' &&
+        !requiresNative(story.request ?? '') && story.brief?.canvas !== 'standard' &&
+        !splits?.has(i+1) && !hints?.has(i+1) && capabilities.graphs) {
+      const graph = graphOf(s);
+      if (graph && eligible(story, s, graph)) {
+        try {
+          alternateFrame(s,graph,'vector');
+          alternate = 'vector';
+          story.alternates?.set(i+1,'vector');
+        } catch { /* Preserve the validated native graph if Mermaid cannot encode it. */ }
+      }
+    }
+    if ((alternate === 'native' || alternate === 'vector' || alternate === 'image' || alternate === 'table') &&
+        !hints?.has(i+1) && !s.revisionGuide && !s.capture) {
+      const graph = graphOf(s);
+      if (graph && eligible(story, s, graph)) {
+        s = alternateFrame(s, graph, alternate);
+        repairs.push('Slide ' + (i+1) + ' · Preserved workflow as ' +
+          (alternate === 'image' ? 'a generated illustration with editable heading and source in notes.' :
+           alternate === 'native' ? 'an editable graph with step owners.' : alternate === 'vector' ? 'a Mermaid vector with source in notes.' : 'an editable transition table.'));
+      }
+    }
     if (hints?.has(i + 1)) {
       s = textHint(s, font, story);
       pageIssues.push('Page ' + (pages.length + 1) + ' uses a text hint because the original layout did not fit.'+
@@ -496,10 +531,10 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
       throw Error('Remove private preview links before exporting.');
     if (seen.has(s.title)) warnings.push('Repeated headline on slide ' + (i + 1));
     seen.add(s.title);
-    if (s.type === 'content' && !s.content && !s.description && !s.capture)
+    if (s.type === 'content' && !s.content && !s.description && !s.capture && s.workflowFallback !== 'image')
       throw Error('Missing content on slide ' + (i + 1));
     if (
-      s.type === 'content' &&
+      s.type === 'content' && !s.workflowFallback &&
       s.takeaway &&
       s.title !== s.takeaway &&
       fit(s.takeaway, font, 9, 0.85, 25, 20, true)
@@ -536,7 +571,9 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
         // Keep page numbers stable even if the original table had continuations.
         parts = Array.from({length: count}, () => ({...s}));
       } else if (splits?.has(i+1) && !hints?.has(i+1)) {
-        const split = workflowPages(s, splits.get(i+1)!, pages.length+1);
+        const split = workflowPages(s, splits.get(i+1)!, pages.length+1,
+          !!story.workflowLimits?.some(([n]) => n === i+1) &&
+          !story.workflowLayouts?.some(([n,mode]) => n === i+1 && mode === 'compact'));
         if (!split) throw new SlideProblem('SLIDE_LAYOUT',i+1,'workflow','Use a smaller linked diagram.');
         parts = split;
       } else parts = paginate(s, font, compact, pack, !!story.legacyPagination);
@@ -633,11 +670,11 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
   review.issues.push(...pageIssues);
   dataChecks.push(...review.dataChecks);
   // A conditional or return path can span multiple detail pages.
-  const workflows = pages.map(p => !p.workflowPart ? p :
-    p.workflowPart.section ? { type:'content' as const,title:p.title } : story.slides[p.sourceIndex!]);
+  const workflows = pages.map(p => p.workflowFallback ? story.slides[p.sourceIndex!] : !p.workflowPart ? p :
+    p.workflowPart.section && !p.workflowPart.firstDetail ? { type:'content' as const,title:p.title } : story.slides[p.sourceIndex!]);
   for (const finding of workflowFindings(workflows))
     review.issues.push('Page ' + finding.page + ' · consistency · ' + finding.message);
-  review.issues.push(...architectureIssues(story.request || '', pages));
+  review.issues.push(...architectureIssues(story.request || '', pages.map((p,i) => p.workflowFallback === 'vector' || p.workflowFallback === 'image' ? workflows[i] : p)));
   review.issues.push(...missingReleases(story.request ?? '', pages));
   warnings.push(...review.warnings);
   return { pages, font, repairs, warnings, dataChecks, issues: review.issues, brief: story.brief };

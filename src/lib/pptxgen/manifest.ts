@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DOMParser } from '@xmldom/xmldom';
 import { openPackage } from '../projects/office';
 import type { Frame } from './storyboard';
@@ -39,6 +40,10 @@ export function manifest(bytes: Buffer, pages: Frame[]): PresentationReview['man
       return [{ name, id: Number(n.getAttribute('id')), kind, region: f.placement?.regions[region - 1]?.id }];
     });
     return {
+      ...(f.workflowFallback && {workflowFallback:f.workflowFallback,
+        workflowSourceDigest:f.workflowFallback === 'image'
+          ? createHash('sha256').update(f.speakerNotes?.split('Diagram source (illustration)\n').at(-1) ?? '').digest('hex')
+          : f.mermaid ? createHash('sha256').update(f.mermaid).digest('hex') : undefined}),
       page: i + 1,
       id: f.exhibit?.id ?? f.guideId ?? 'page-' + (i + 1),
       source: (f.sourceIndex ?? i) + 1,

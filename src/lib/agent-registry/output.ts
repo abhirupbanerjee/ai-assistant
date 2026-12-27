@@ -91,7 +91,12 @@ export const failures = {
   timeout: 'The provider timed out.',
   provider_error: 'The model call failed.',
   stopped: 'The specialist requested review or another step.',
-  access_changed: 'The selection or access changed during the run.',
+  access_changed: 'Access to this agent or workspace changed during the run.',
+  selection_changed: 'The agent or team was updated. Refresh your selection before retrying.',
+  model_changed: 'The response came from a different model than the selected one.',
+  cancelled: 'Generation was stopped.',
+  disconnected: 'The chat connection closed before the step finished.',
+  validation_failed: 'The run could not be revalidated. Check run history before retrying.',
 };
 export type Failure = keyof typeof failures;
 

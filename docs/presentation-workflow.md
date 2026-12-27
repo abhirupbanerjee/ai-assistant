@@ -12,6 +12,8 @@ In **Admin → Settings → Artifacts**, set **Maximum slides per presentation**
 
 The maximum includes the cover, closing and continuation pages. A smaller count in the request takes precedence. The limit does not change the separate image budget, provider output capacity, review timeouts or memory checks. The visual reviewer must cover all pages before sign-off. Review or rendering failures leave a draft.
 
+In **Admin → Tools → Presentation Generator**, **Maximum reviewer output tokens per call** sets the output ceiling for visual review of rendered slides. The default is 64,000 tokens, including for existing configurations with no saved value. Enter a whole number from 1 to 128,000. Each call respects the selected primary or backup model's output limit and the context remaining after the slide images, instructions and evidence. The Consulting team's Independent Quality Reviewer has a separate budget.
+
 For a revision, the author must deliver a complete PowerPoint. A targeted correction can send one slide after an export error. The server merges it into the original deck for that turn. An outline alone cannot confirm delivery. If a preliminary reviewer flags a shortened excerpt, the exporter checks the quoted fragment against the actual PowerPoint text and notes. Unresolved source issues still require review.
 
 ## When a slide does not fit

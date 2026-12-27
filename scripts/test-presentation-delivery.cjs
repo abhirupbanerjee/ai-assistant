@@ -234,7 +234,7 @@ async function teamDraft() {
   assert.equal(draft.review.passed, false);
   assert.equal(draft.document.slideCount, 19);
   assert.ok(draft.review.receipt.exceptions.includes(18));
-  assert.match(deckSummary(draft), /Review slide 18[.]/);
+  assert.match(deckSummary(draft), /Verify the evidence on slide 18[.]/);
   const saved = await db.selectFrom('thread_outputs').selectAll().where('id', '=', draft.document.id).executeTakeFirstOrThrow();
   const zip = openPackage(fs.readFileSync(saved.filepath));
   const guide = zip.readAsText('ppt/slides/slide18.xml');
@@ -255,7 +255,7 @@ async function teamDraft() {
   assert.ok(guarded.success, guarded.error);
   assert.equal(guarded.document.slideCount, 19);
   assert.equal(guarded.review.passed, false);
-  assert.match(deckSummary(guarded), /Review slide 18[.]/);
+  assert.match(deckSummary(guarded), /Verify the evidence on slide 18[.]/);
   assert.match(deckSummary(guarded), /withheld material/);
   const row = await db.selectFrom('thread_outputs').selectAll().where('id', '=', guarded.document.id).executeTakeFirstOrThrow();
   const protectedZip = openPackage(fs.readFileSync(row.filepath));

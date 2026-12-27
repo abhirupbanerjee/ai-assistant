@@ -404,28 +404,20 @@ export default function ProcessingIndicator({
                       item.category === 'memory' ? 'bg-purple-100 text-purple-700' :
                       'bg-green-100 text-green-700';
 
+                    const tool = item._kind === 'tool' ? item : undefined;
+                    const limited = tool?.outcome === 'limited';
+                    const skipped = tool?.outcome === 'skipped';
+                    const failed = tool?.status === 'error' && !limited && !skipped;
+                    const tone = limited ? 'text-amber-700' : skipped ? 'text-gray-500' : failed ? 'text-red-600' : 'text-gray-700';
                     return (
-                      <div key={i} className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className={`px-1.5 py-0.5 rounded font-medium flex-shrink-0 ${badgeColor}`}>
-                            {item.category.toUpperCase()}
-                          </span>
-                          {item._kind === 'tool' && getToolStatusIcon((item as ToolExecutionState & { _kind: 'tool'; category: 'tool'; timestamp: number }).status)}
-                          <span className={item._kind === 'tool' && (item as ToolExecutionState & { _kind: 'tool'; category: 'tool'; timestamp: number }).status === 'error' ? 'text-red-600' : 'text-gray-700'}>
-                            {item._kind === 'tool'
-                              ? (item as ToolExecutionState & { _kind: 'tool'; category: 'tool'; timestamp: number }).displayName
-                              : (item as OperationLogEntry & { _kind: 'log' }).message}
-                          </span>
-                        </div>
-                        {item._kind === 'tool' && (() => {
-                          const t = item as ToolExecutionState & { _kind: 'tool'; category: 'tool'; timestamp: number };
-                          return (t.duration !== undefined || t.error) ? (
-                            <div className="flex items-center gap-2">
-                              {t.duration !== undefined && <span className="text-gray-400">{formatDuration(t.duration)}</span>}
-                              {t.error && <span className="text-red-500 max-w-[200px] truncate" title={t.error}>{t.error}</span>}
-                            </div>
-                          ) : null;
-                        })()}
+                      <div key={i} className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs [overflow-wrap:anywhere] ${tone}`}>
+                        <span className={`px-1.5 py-0.5 rounded font-medium ${limited ? 'bg-amber-100' : skipped ? 'bg-gray-100' : failed ? 'bg-red-100' : badgeColor}`}>
+                          {limited ? 'LIMIT' : skipped ? 'SKIPPED' : tool?.outcome === 'quota' ? 'QUOTA' : item.category.toUpperCase()}
+                        </span>
+                        {tool && !limited && !skipped && getToolStatusIcon(tool.status)}
+                        <span className="min-w-0">{item._kind === 'tool' ? item.displayName : item.message}</span>
+                        {tool?.duration !== undefined && <span className="text-gray-500">{formatDuration(tool.duration)}</span>}
+                        {tool?.error && <span className="min-w-0 basis-full">{tool.error}</span>}
                       </div>
                     );
                   })}

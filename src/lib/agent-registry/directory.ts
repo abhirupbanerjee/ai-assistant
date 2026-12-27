@@ -19,9 +19,13 @@ import {
 
 export type Store = Kysely<DB>;
 export type Scope = { user: number; surface: Surface; thread?: string; category?: number };
-export class RegistryError extends Error {}
+export class RegistryError extends Error {
+  constructor(message:string, readonly reason?: 'access_changed'|'selection_changed'|'cancelled'|'disconnected') {
+    super(message);
+  }
+}
 export const deny = (message = 'Agent or team unavailable. Check access or refresh your selection.') =>
-  new RegistryError(message);
+  new RegistryError(message, 'access_changed');
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
 export type Member = {
   auto_fallback: boolean;
@@ -229,6 +233,8 @@ export async function resolveSelection(db: Store, scope: Scope, selection: Selec
   const option = directoryResult.options.find(
     (o) => o.kind === selection.kind && o.id === selection.id && o.version === selection.version,
   );
+  if (!option && directoryResult.options.some(o => o.kind === selection.kind && o.id === selection.id))
+    throw new RegistryError('This selection changed. Refresh and choose again.', 'selection_changed');
   if (!option) throw deny('This selection changed or is no longer eligible. Refresh and choose again.');
   return { ...directoryResult, option };
 }

@@ -148,6 +148,23 @@ test('all image batches are covered and retain the full deck context', async () 
   assert.ok(result.review.passed);
 });
 
+test('visual review caps each batch to remaining context without reducing later calls', async () => {
+  for (const [inputLimit, outputLimit] of [[64000,64000],[128000,128000],[200000,128000],[16384,16000]]) {
+    const seen: number[] = [];
+    const policy = options(async (model,input) => {
+      seen.push(model.maxOutputTokens);
+      const pages = input.data.split('\n')[0].match(/\d+/g)!.map(Number);
+      return answer({ ...clean, checkedPages:pages });
+    });
+    policy.resolve = async () => ({id:'reviewer',maxInputTokens:inputLimit,maxOutputTokens:outputLimit});
+    const result = await reviewCandidate(story,await candidate('Trial',6),policy,unexpected,signal);
+    assert.equal(result.review.finalReview?.reviewedPages,6);
+    assert.ok(seen.every(n => n > 0 && n <= outputLimit && n < inputLimit));
+    if (inputLimit === 200000) assert.deepEqual(seen,[128000,128000]);
+    if (inputLimit === 64000 || inputLimit === 128000) assert.ok(seen[1] > seen[0]);
+  }
+});
+
 test('unavailable, malformed, incomplete or unsafe reviews always keep the original draft', async () => {
   for (const reviewer of [
     { ...options(unexpected), resolve: async () => undefined },
@@ -388,9 +405,13 @@ test('a later invalid response can resume missing pages without erasing earlier 
 });
 
 test('review completion headroom respects model limits and document type', () => {
-  assert.equal(reviewBudget('presentation-review', 64000, 512000), 8192);
+  assert.equal(reviewBudget('presentation-review', 200000, 160000), 64000);
+  assert.equal(reviewBudget('presentation-review', 200000, 160000, 128000), 128000);
+  assert.equal(reviewBudget('presentation-review', 200000, 160000, 128001), 64000);
+  assert.equal(reviewBudget('presentation-review', 200000, 160000, 12000), 12000);
+  assert.equal(reviewBudget('presentation-author-repair', 200000, 160000, 128000), 4096);
   assert.equal(reviewBudget('presentation-review', 64000, 2048), 2048);
-  assert.equal(reviewBudget('presentation-review', 16384, 16000), 4096);
+  assert.equal(reviewBudget('presentation-review', 16384, 16000), 16000);
   assert.equal(reviewBudget('artifact-review-html', 64000, 16000), 4096);
 });
 

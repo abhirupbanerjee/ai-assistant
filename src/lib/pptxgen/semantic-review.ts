@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { graphOf } from './workflow-pages';
+import { workflowSource } from './workflow-fallback';
 import { clearLabel, type Point } from './routing';
 import { DOMParser } from '@xmldom/xmldom';
 import { nativeEquivalent } from './mermaid';
@@ -117,16 +120,46 @@ export function semanticReview(
   const pages = review.manifest ?? [];
   for (const [i, row] of intent.entries()) {
     const mapped = pages.filter((p) => p.source === i + 1);
-    const text = mapped.map((p) => visible[p.page - 1]?.text ?? '').join(' ');
+    let text = mapped.map((p) => visible[p.page - 1]?.text ?? '').join(' ');
     const page = mapped[0]?.page;
     const flag = (reason: string) => issues.add((page ? 'Page ' + page + ' · ' : '') + reason);
     if (!page) {
       flag('Check slide mapping against the approved outline.');
       continue;
     }
+    const source = slides[i];
+    const entry = mapped[0];
+    const mode = entry.workflowFallback;
+    let verifiedWorkflow = false;
+    // Only accept an export-bound transformation of this exact authored graph.
+    // Ordinary pictures and free-form Mermaid remain subject to normal review.
+    if (source && mode && mapped.every(p => p.workflowFallback === mode) &&
+        review.digest === createHash('sha256').update(bytes).digest('hex')) {
+      const graph = graphOf(source);
+      const vector = mode === 'vector' && entry.objects.some(o => o.kind === 'svg' && o.name === 'Mermaid diagram');
+      const illustration = mode === 'image' && review.finalReview?.digest === review.digest &&
+        review.finalReview?.status === 'passed' && review.finalReview.checkedPages?.includes(entry.page) &&
+        entry.objects.some(o => o.kind === 'image' && o.name === 'Generated diagram');
+      if (graph && mapped.length === 1 && (vector || illustration)) {
+        verifiedWorkflow = (['LR','TB'] as const).some(dir => {
+          const source = workflowSource(graph,dir);
+          return source && createHash('sha256').update(source).digest('hex') === entry.workflowSourceDigest;
+        });
+        if (verifiedWorkflow)
+          text += ' ' + [...graph.nodes.flatMap(n => [n.label,n.detail]), ...graph.edges.map(e => e.label)].join(' ');
+      } else if (graph && mode === 'table') {
+        const names = new Map(graph.nodes.map(n => [n.id,norm([n.label,n.detail].filter(Boolean).join(' · '))]));
+        const rows = mapped.flatMap(p => {
+          const xml = archive.readAsText('ppt/slides/slide'+p.page+'.xml');
+          const doc = new DOMParser().parseFromString(xml,'application/xml');
+          return all(doc,'a:tr').slice(1).map(r => all(r,'a:tc').map(copy));
+        });
+        const expected = graph.edges.map(e => [names.get(e.from),norm(e.label || '→'),names.get(e.to)]);
+        verifiedWorkflow = JSON.stringify(rows) === JSON.stringify(expected);
+      }
+    }
     if (row.visible?.some((label) => !contains(text, label)))
       flag('Restore the required visible evidence or qualifier.');
-    const source = slides[i];
     const topic = row.topic;
     // Use the authored source, never the connectors being tested. Auto can
     // fall back to vector output, so first check the committed page layout.
@@ -175,7 +208,7 @@ export function semanticReview(
       )
         flag('Verify the planned connection and its branch label.');
     }
-    for (const edge of [...expected, ...(row.links ?? [])]) {
+    for (const edge of verifiedWorkflow ? [] : [...expected, ...(row.links ?? [])]) {
       if (
         !edge.from ||
         !edge.to ||

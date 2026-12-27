@@ -36,6 +36,7 @@ export function sealReview(r: PresentationReview, bytes: Buffer, holds: string[]
       return {
         id: 's' + m.source + '-p' + part,
         source: m.source,
+        ...(m.workflowFallback && {workflowFallback:m.workflowFallback}),
         part,
         objects: m.objects.map((o) => o.id),
         fingerprint: fingerprint(m),
@@ -128,7 +129,11 @@ export function sealReview(r: PresentationReview, bytes: Buffer, holds: string[]
       const reason = reasons.get(n);
       if (hint.test(issue) && reason) {
         (reason === 'evidence' ? evidence : layout).add(n);
-      } else if (/original layout did not fit|review the layout/i.test(issue)) layout.add(n);
+      } else if (/original layout did not fit|review the layout|^(?:Page|Slide) \d+\s*·\s*(?:format|layout)\s*·/i.test(issue)) {
+        // A format finding can quote a node such as "Evidence complete?".
+        // Only separate evidence findings should create an evidence action.
+        layout.add(n);
+      }
       else if (/\b(evidence|citations?|sources?|unsourced|unsupported|unverified|unsubstantiated|withheld|misattributed)\b/i.test(issue)) evidence.add(n);
       else if (/\b(format|layout|overlap\w*|clipped|overflow|legib\w*|connector\w*|flowchart|diagram|workflow)\b/i.test(issue)) layout.add(n);
     }

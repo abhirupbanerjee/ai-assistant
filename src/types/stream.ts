@@ -128,7 +128,9 @@ export const PHASE_MESSAGES: Record<string, string> = {
 /**
  * Tool execution state for UI tracking
  */
+export type ToolOutcome = 'skipped' | 'limited' | 'quota';
 export interface ToolExecutionState {
+  outcome?: ToolOutcome;
   callId?: string;
   action?: string;
   name: string;
@@ -225,7 +227,7 @@ export type StreamEvent =
 
   // Tool execution tracking
   | { type: 'tool_start'; callId?: string; name: string; displayName: string }
-  | { type: 'tool_end'; callId?: string; name: string; success: boolean; duration?: number; error?: string }
+  | { type: 'tool_end'; outcome?: ToolOutcome; callId?: string; name: string; success: boolean; duration?: number; error?: string }
 
   // Artifacts
   | { type: 'artifact'; subtype: 'visualization'; data: MessageVisualization }
@@ -562,7 +564,7 @@ export interface StreamingCallbacks {
   /** Called with reasoning/thinking content from think-tag models (<think>…</think> blocks) */
   onThinkingChunk?: (text: string) => void;
   onToolStart?: (name: string, displayName: string, callId?: string) => void;
-  onToolEnd?: (name: string, success: boolean, duration: number, error?: string, callId?: string) => void;
+  onToolEnd?: (name: string, success: boolean, duration: number, error?: string, callId?: string, outcome?: ToolOutcome) => void;
   onArtifact?: (type: 'visualization' | 'document' | 'image' | 'diagram' | 'podcast' | 'agent', data: MessageVisualization | GeneratedDocumentInfo | GeneratedImageInfo | DiagramHint | PodcastHint | AgentResponseInfo) => void;
   /** Called when browser_task_start creates a session — the client opens the BrowserSessionViewer. */
   onBrowserSessionStarted?: (session: BrowserSessionInfo) => void;

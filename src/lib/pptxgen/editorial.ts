@@ -16,6 +16,7 @@ export const figureInstructions = 'For repeated amounts, rates and totals, defin
 
 // Keep these rules in planner summaries, direct tool calls and delegated deck prompts.
 export const teamSlideGuide =
+  'Choose diagramPreference for each new single structured graph. Use native for editable shapes and simple flows or mermaid for branching layouts. Supply the same complete nodes and directed edges in an exhibit graph or process/swimlane data either way. Honor explicit format instructions. Keep supplied Mermaid syntax as Mermaid. ' +
   'For PowerPoint choose native type swimlane with swimlaneData when the question is who owns each step, especially approvals, team handoffs and returns. Choose native type kanban with kanbanData for independent tasks grouped by current status. For an ordered process without owners use process. For dated dependencies use a Gantt diagram.';
 
 export const diagramInstructions = [

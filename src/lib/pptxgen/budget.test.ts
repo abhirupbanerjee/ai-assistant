@@ -1,4 +1,5 @@
-import test from 'node:test';
+import { closeBrowser } from '../docgen/html/server-renderer';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { pptxGenTool, PPTX_GEN_DEFAULTS } from '../tools/pptx-gen';
 import { TOOL_DEFAULTS } from '../db/utils';
@@ -12,9 +13,25 @@ import { checkExcerpts } from './review-excerpts';
 import { architectureIntent } from './architecture';
 import { deckTask, directDeckRequest } from './turn';
 
+after(closeBrowser);
+
 const topic = (i: number): Frame => ({
   type: 'content', title: 'Service ' + i, content: 'Test the handoff.',
   speakerNotes: 'Source: https://example.org/record-' + i,
+});
+
+test('PowerPoint reviewer settings agree on the default, range and existing configurations', () => {
+  assert.equal(TOOL_DEFAULTS.pptx_gen.config.reviewerOutputTokens, 64000);
+  assert.equal(PPTX_GEN_DEFAULTS.reviewerOutputTokens, 64000);
+  const properties = pptxGenTool.configSchema.properties as Record<string, Record<string, unknown>>;
+  const prop = properties.reviewerOutputTokens;
+  assert.equal(prop.default, 64000);
+  assert.equal(prop.maximum, 128000);
+  assert.equal(pptxGenTool.validateConfig!({}).valid, true);
+  for (const n of [1, 8192, 64000, 128000])
+    assert.equal(pptxGenTool.validateConfig!({reviewerOutputTokens:n}).valid, true);
+  for (const n of [null, 0, 10.25, 128001, '64000', true, NaN, Infinity])
+    assert.equal(pptxGenTool.validateConfig!({reviewerOutputTokens:n}).valid, false);
 });
 
 test('PowerPoint seed, schema, admin validation and planning have the same limit', () => {

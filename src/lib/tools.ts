@@ -427,9 +427,10 @@ export async function getToolDefinitions(
     }
   }
 
+  const hidden = await (await import('./tools/availability')).unavailableTools(getRequestContext());
   // Add static tool definitions
   for (const tool of Object.values(AVAILABLE_TOOLS)) {
-    if (tool.category !== 'autonomous' || !(await isToolEnabled(tool.name))) continue;
+    if (hidden.has(tool.name) || tool.category !== 'autonomous' || !(await isToolEnabled(tool.name))) continue;
 
     // Category-level filter: skip tools explicitly disabled for this category
     if (disabledCategoryTools && disabledCategoryTools.has(tool.name)) continue;
@@ -724,6 +725,10 @@ export async function executeTool(
   }
 
   // Check if tool is enabled
+  if (['knowledge_extract','kb_search','kb_read','kb_summary'].includes(name) &&
+      (await (await import('./tools/availability')).unavailableTools(browser)).has(name)) {
+    return JSON.stringify({ success:false, errorCode:'SOURCE_UNAVAILABLE', error:'No eligible documents are available for this operation.' });
+  }
   if (!(await isToolEnabled(name))) {
     return JSON.stringify({
       success: false,

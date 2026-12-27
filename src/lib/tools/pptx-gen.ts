@@ -9,11 +9,15 @@ import { sealReview,fingerprint } from '../pptxgen/disposition';
 import { runState } from '../pptxgen/run-state';
 import { urls,publicKey,reviewerEvidence,bindCountryNotes } from '../pptxgen/research-check';
 import { checkExcerpts, physicalReferences } from '../pptxgen/review-excerpts';
-import { MAX_SLIDES, MIN_SLIDE_LIMIT, presentationBudget, validSlideLimit } from '../pptxgen/budget';
+import {
+  DEFAULT_REVIEWER_OUTPUT_TOKENS, MAX_REVIEWER_OUTPUT_TOKENS, reviewerOutputTokens, validReviewerOutputTokens,
+  MAX_SLIDES, MIN_SLIDE_LIMIT, presentationBudget, validSlideLimit,
+} from '../pptxgen/budget';
 import { inReviewTurn } from '../artifact-review/turn';
 import Ajv, { type ValidateFunction } from 'ajv';
 import { SlideProblem } from '../pptxgen/problem';
 import { failureInfo,saveReplay } from '../pptxgen/diagnostics';
+import { restoredDiagrams } from '../pptxgen/diagram-choice';
 import { prepareExport, checkResearch, textOnlyFallback } from '../pptxgen/research-check';
 import { chartLinkSchema, figureSchema } from '../pptxgen/figures';
 import { exhibitSchema, evidenceSchema, toolSchema } from '../pptxgen/planning';
@@ -63,6 +67,7 @@ const MAX_PAYLOAD_MB = 5;
 export const PPTX_GEN_DEFAULTS: PptxGenConfig = {
   reviewEnabled: true,
   reviewerModel: '',
+  reviewerOutputTokens: DEFAULT_REVIEWER_OUTPUT_TOKENS,
   reviewerFallback: false,
   captureFailedDecks: false,
   autoCorrect: true,
@@ -93,6 +98,11 @@ const pptxGenConfigSchema = {
     reviewerModel: {
       type: 'string', title: 'Presentation reviewer', default: '',
       description: 'Follow the global fallback or choose an eligible vision model for presentations only.',
+    },
+    reviewerOutputTokens: {
+      type: 'number', title: 'Maximum reviewer output tokens per call',
+      default: DEFAULT_REVIEWER_OUTPUT_TOKENS, minimum: 1, maximum: MAX_REVIEWER_OUTPUT_TOKENS,
+      description: 'Applies to visual review of PowerPoint slides. Defaults to 64,000 and allows up to 128,000. The model and space needed for slide images and text can lower this limit.',
     },
     reviewerFallback: {
       type: 'boolean', title: 'Allow backup for a selected reviewer', default: false,
@@ -167,12 +177,15 @@ const pptxGenConfigSchema = {
 function validatePptxGenConfig(config: Record<string, unknown>): ValidationResult {
   const errors: string[] = [];
 
-  for (const key of ['reviewEnabled', 'autoCorrect','reviewerFallback','captureFailedDecks']) {
+  for (const key of ['reviewEnabled', 'autoCorrect','reviewerFallback','captureFailedDecks','enableImageGeneration']) {
     if (config[key] !== undefined && typeof config[key] !== 'boolean') errors.push(key + ' must be a boolean.');
   }
   if (config.reviewerModel !== undefined && (typeof config.reviewerModel !== 'string' ||
       config.reviewerModel.length > 256 || config.reviewerModel.trim() !== config.reviewerModel))
     errors.push('Select an eligible presentation reviewer or use the global fallback.');
+
+  if (config.reviewerOutputTokens !== undefined && !validReviewerOutputTokens(config.reviewerOutputTokens))
+    errors.push('Reviewer output tokens per call must be a whole number between 1 and 128,000.');
 
   if (config.maxSlides !== undefined) {
     if (!validSlideLimit(config.maxSlides)) {
@@ -368,6 +381,7 @@ For image slides, provide an imagePrompt describing the visual.`,
                   description: 'Choose exhibit for editable compositions. Other visual types include (chart, table, timeline, metric-cards, swot, funnel, before-after, process, swimlane, kanban, pyramid, radial-progress, icon-grid, comparison-matrix, stats, comparison, two-column, quote, agenda, team, geo). Use "image" (Tier 2) only when no visual type fits. Use "content" (Tier 3) only as a last-resort narrative fallback.',
                 },
                 mermaid: {type:'string',maxLength:20000,description:'Plain Mermaid source for a mermaid slide. Use real line breaks. No fences, directives or links.'},
+                diagramPreference: {type:'string',enum:['native','mermaid'],description:'Choose first layout for a single exhibit graph or structured process/swimlane with edges. Supply the complete structured diagram. Use native for editable shapes, mermaid for complex routing.'},
                 mermaidMode: {type:'string',enum:['auto','native','vector'],description:'Auto prefers native objects where supported. Native requires editable objects. Vector preserves Mermaid layout as a graphic.'},
                 chartLinks:{type:'array',description:'Only for native charts. Omit block for chartData. For exhibits set block to the zero-based index in exhibit.blocks including non-chart blocks. Use zero-based series and point indices. One link per numeric point. Never use a figure placeholder in numeric arrays, IDs, sources or claims.',items:toolSchema(chartLinkSchema),maxItems:500},
                 claims:{type:'array',items:{type:'object',properties:{
@@ -777,6 +791,16 @@ For image slides, provide an imagePrompt describing the visual.`,
       const adminMax = presentationBudget(config.maxSlides);
       const legacyPagination = !!base && !base.structural && base.data.layoutVersion !== 3;
       const workflowLimits = base && !base.structural ? base.data.workflowLimits : undefined;
+      // Match retained artwork to its scene, even after insertions. Never
+      // restore old pixels over a rewritten graph in a full-deck revision.
+      const workflowLayouts = base && merged
+        ? base.data.workflowLayouts?.flatMap(([n,mode]): import('@/types/pptx-gen').WorkflowLayout[] => {
+            const id = base.data.scenes[n-1]?.id;
+            const target = merged.ids.indexOf(id)+1;
+            if (!target || (base.structural && mode === 'compact')) return [];
+            return !merged.changed.includes(id) || workflowLimits?.some(([source]) => source === n)
+              ? [[target,mode]] : [];
+          }) : undefined;
       const revisionPageCount = base && !base.structural ? base.data.pages.length : undefined;
       const {max:maxSlides,min:minSlides} = slideBounds(revisionPageCount ? 'Exactly '+revisionPageCount+' slides' : request,adminMax);
       if(minSlides>adminMax)return reject({success:false,stage,requestId,retryable:false,errorCode:'INVALID_INPUT',
@@ -797,7 +821,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       }
 
       // Reject partial tool calls. Dropping a page invalidates both the narrative and slide links.
-      if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || typeof s.type !== 'string' || !s.type || 'workflowPart' in s || 'guideId' in s || 'revisionGuide' in s || 'reviewStyle' in s || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
+      if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || typeof s.type !== 'string' || !s.type || (s.diagramPreference !== undefined && !['native','mermaid'].includes(s.diagramPreference)) ||
+          'workflowPart' in s || 'workflowFallback' in s || 'guideId' in s || 'revisionGuide' in s || 'reviewStyle' in s || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
         return reject({success:false,stage,requestId,retryable:true,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
@@ -893,7 +918,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       );
 
       // Check pagination and exhibit data before any paid model review.
-      const state=runState(context,[policy,config.reviewerModel,maxSlides,context.browserModel,requestId]);
+      const state=runState(context,[policy,config.reviewerModel,reviewerOutputTokens(config.reviewerOutputTokens),maxSlides,context.browserModel,requestId]);
       const bindings = context.specialistSources?.bindings();
       const sources = context.presentationSources ?? new Map<string,string>();
       if (bindings?.length && sources.size)
@@ -908,7 +933,8 @@ For image slides, provide an imagePrompt describing the visual.`,
         if (saved.count > 1) heldPageCounts.set(i+1,saved.count);
         return {...slide, revisionGuide:true, guideId:saved.guideId};
       });
-      const guard = prepareExport({ ...args, intent:intents, heldPageCounts, revisionPageCount, legacyPagination, workflowLimits, slides: slidesToProcess, request, maxSlides,
+      const diagramImages = restoredDiagrams(base, workflowLayouts, merged?.ids);
+      const guard = prepareExport({ ...args, visualRecovery:true, diagramTrials:undefined, diagramImages, intent:intents, heldPageCounts, revisionPageCount, legacyPagination, workflowLayouts, workflowLimits, slides: slidesToProcess, request, maxSlides,
         protectHintNotes:!!context.presentationSources||!!base?.data.protected },
         config.reviewEnabled !== false && config.autoCorrect !== false);
       let prepared = guard.build();
@@ -932,6 +958,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       const initialDiagrams = diagramConcerns(prepared.plan.pages, request);
       const author = context.browserModel ?? context.projectModel;
       const eligibleSources = new Map([...sources].filter(([url]) => !sourceChecks?.stale.has(url)));
+      let attemptedDiagrams = 0;
       const reviewer = await presentationWorkflow(
         {
           ...config,
@@ -958,6 +985,21 @@ For image slides, provide an imagePrompt describing the visual.`,
       const preliminary = 'dataIssues' in editorial ? editorial.dataIssues : [];
       if (reviewer) {
         if (run) reviewer.continuity = reviewContinuity(base);
+        const remaining = maxImageSlides - imageSlides.length - diagramImages.size;
+        if (reviewer.autoCorrect && remaining > 0 && imageGenAvailable && config.enableImageGeneration !== false &&
+            !protectedDraft && !context.privateExecutor && !context.desktopGrant && context.browserMode !== 'desktop') {
+          reviewer.diagramImageBudget = remaining;
+          reviewer.diagramImage = async (prompt, signal) => {
+            const { isToolEnabledForCategory } = await import('../db/compat/category-tool-config');
+            for (const id of context.categoryIds ?? [])
+              if (!(await isToolEnabledForCategory('image_gen',id))) return;
+            const { generateImageBuffer } = await import('../image-gen/provider-factory');
+            signal.throwIfAborted();
+            attemptedDiagrams++;
+            const raw = await generateImageBuffer({prompt,style:'infographic',aspectRatio:'16:9',resolution:'1K'});
+            if (raw.success && !raw.error && raw.provider !== 'ascii') return raw.buffer;
+          };
+        }
         reviewer.requestId=requestId;
         reviewer.checkpoint=state.checkpoint;
         reviewer.publicEvidence=sourceChecks?.excerpts;
@@ -970,7 +1012,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(reviewer&&policy.crossFile)reviewer.batch=context.artifactBatch;
       await context.generation?.check();
       const result = await generatePptx({
-        intent:safeIntent, heldPageCounts, revisionPageCount, legacyPagination, workflowLimits,
+        visualRecovery:true, diagramImages,
+        intent:safeIntent, heldPageCounts, revisionPageCount, legacyPagination, workflowLayouts, workflowLimits,
         signal:context.generation?.signal,
         allowTextHints: true,
         protectHintNotes:!!context.presentationSources||!!base?.data.protected,
@@ -1103,6 +1146,7 @@ For image slides, provide an imagePrompt describing the visual.`,
             intents,result.review,topics,result.buffer,!!context.presentationSources||!!base?.data.protected,changedPages??[],
             result.guides,guard.held,reason=>{ failure=reason; });
           if(saved) saved.reviewRecord = retainChecks(reviewer?.continuity?.current,result.review);
+          if(saved && result.workflowLayouts?.length) saved.workflowLayouts = result.workflowLayouts;
           if(saved && result.workflowLimits?.length) saved.workflowLimits = result.workflowLimits;
           if(saved && legacyPagination) delete saved.layoutVersion;
         }catch{ failure='snapshot_failed'; }
@@ -1167,11 +1211,12 @@ For image slides, provide an imagePrompt describing the visual.`,
       };
 
       // Add image generation stats if applicable
-      if (imageGenAvailable && (result.imageSlides > 0 || result.failedImages > 0)) {
+      if (imageGenAvailable && (result.imageSlides > 0 || result.failedImages > 0 || attemptedDiagrams > 0)) {
+        const used = (review?.manifest ?? []).filter(p => p.workflowFallback === 'image' && !diagramImages.has(p.source)).length;
         response.imageGeneration = {
-          attempted: result.imageSlides + result.failedImages,
-          successful: result.imageSlides,
-          failed: result.failedImages,
+          attempted: result.imageSlides + result.failedImages + attemptedDiagrams,
+          successful: result.imageSlides + used,
+          failed: result.failedImages + attemptedDiagrams - used,
         };
       }
 

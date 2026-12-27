@@ -3188,6 +3188,7 @@ export async function generateResponseWithTools(
       errorMsg: string | undefined,
       duration: number,
     ) => {
+      let outcome: import('@/types/stream').ToolOutcome | undefined;
       // Parse result for error detection, artifacts, terminal tool check
       try {
         const parsed = JSON.parse(result);
@@ -3284,6 +3285,11 @@ export async function generateResponseWithTools(
         }
         const emptyExtraction = toolName === 'web_extract' && Array.isArray(parsed) &&
           !parsed.some(row => row?.success);
+        if (['SEARCH_BUDGET','EXTRACT_BUDGET'].includes(parsed.errorCode)) outcome = 'limited';
+        if (parsed.errorCode === 'SEARCH_QUOTA') outcome = 'quota';
+        if (parsed.errorCode === 'SOURCE_UNAVAILABLE' ||
+            (toolName === 'knowledge_extract' && parsed.errorCode === 'DISABLED') ||
+            (toolName === 'kb_search' && parsed.errorCode === 'NOT_FOUND' && parsed.availableDocs?.length === 0)) outcome = 'skipped';
         const hasError = parsed.error || parsed.errorCode || parsed.success === false || emptyExtraction;
         const errorValue = emptyExtraction ? 'No pages could be extracted.' : parsed.error;
         if (sharedSources && success && !hasError && (toolName === 'web_search' || toolName === 'web_extract')) {
@@ -3541,7 +3547,7 @@ export async function generateResponseWithTools(
         logger.debug(`Tool ${toolName} returned non-JSON result, treating as text response`);
       }
 
-      callbacks?.onToolEnd?.(toolName, success, duration, errorMsg, toolCallId);
+      callbacks?.onToolEnd?.(toolName, success, duration, errorMsg, toolCallId, outcome);
 
       // Build compliance record
       const executionRecord: ToolExecutionRecord = {
@@ -3662,6 +3668,7 @@ export async function generateResponseWithTools(
           return JSON.stringify({ error: 'No saved evidence available.' });
         return webEvidence.read(JSON.parse(raw));
       }
+      if (research?.quotaExceeded && TAVILY_TOOL_NAMES.includes(name)) return research.quotaFailure();
       const invoke = (args: string) => {
         browserContext.generation?.signal.throwIfAborted();
         const generate = () => executeTool(name, args, toolConfigOverrides.get(name), threadId);
@@ -4003,6 +4010,10 @@ export async function generateResponseWithTools(
     if(deckTurn && !useAnthropicDirect && (pendingDeckError || totalToolCalls>=researchLimit)){
       tools=tools?.filter(t=>!researchTool(t.function.name));
       completionParams.tools=tools;
+    }
+    if (research?.quotaExceeded && !useAnthropicDirect) {
+      tools = tools?.filter(t => !TAVILY_TOOL_NAMES.includes(t.function.name));
+      completionParams.tools = tools;
     }
     const hideSearch = research && !useAnthropicDirect && research.used >= research.ceiling(specialistMeter?.searchStage);
     const hideExtract = !useAnthropicDirect && research?.extractionExhausted;

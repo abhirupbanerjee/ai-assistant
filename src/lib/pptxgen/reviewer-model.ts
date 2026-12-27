@@ -1,3 +1,4 @@
+import { reviewerOutputTokens } from './budget';
 import { normalizeModelId } from '../model-compatibility';
 import type { PptxGenConfig } from '@/types/pptx-gen';
 import type { ReviewOptions } from './review-agent';
@@ -44,13 +45,12 @@ export function visualBackup<T extends { id: string }>(
   return proven.find((m) => m.id === preferred) ?? proven[0];
 }
 
-// Reasoning and JSON share the completion limit. Reserve headroom on large
-// visual reviews without increasing the cap on single-file checks.
-export function reviewBudget(stage: string, input: number, output: number, model = '') {
-  // Reasoning-only responses exhausted the shared 8k budget on complex decks.
-  if (stage === 'presentation-review' && input >= 65536 && /minimax/i.test(model))
-    return Math.min(output, 16384);
-  return Math.min(output, stage === 'presentation-review' && input >= 32768 ? 8192 : 4096);
+// The batch planner further limits PowerPoint responses to the context left
+// after the images, instructions and evidence. Other artifact stages keep their cap.
+export function reviewBudget(stage: string, input: number, output: number, configured?: number) {
+  return stage === 'presentation-review'
+    ? Math.min(input, output, reviewerOutputTokens(configured))
+    : Math.min(output, 4096);
 }
 
 export function presentationReviewer(
@@ -61,6 +61,8 @@ export function presentationReviewer(
   editor?: string,
 ): ReviewOptions | undefined {
   if (config.reviewEnabled === false) return;
+  const outputLimit = (input?: number | null, output?: number | null) =>
+    reviewBudget(stage, input ?? 32768, output ?? 4096, config.reviewerOutputTokens);
   return {
     cycles: config.cycles,
     autoCorrect: config.autoCorrect !== false,
@@ -74,7 +76,7 @@ export function presentationReviewer(
           priced: fallbackCost(m) !== null,
           ceiling: fallbackCost(m) === null ? undefined : Math.max(m.inputCostPer1M!, m.outputCostPer1M!),
           maxInputTokens: m.maxInputTokens ?? 32768,
-          maxOutputTokens: reviewBudget(stage, m.maxInputTokens ?? 32768, m.maxOutputTokens ?? 4096, m.id),
+          maxOutputTokens: outputLimit(m.maxInputTokens, m.maxOutputTokens),
         })),
         config.reviewerModel,
         settings.universalFallback,
@@ -120,7 +122,7 @@ export function presentationReviewer(
             ? undefined
             : Math.max(backup.inputCostPer1M!, backup.outputCostPer1M!),
         maxInputTokens: backup.maxInputTokens ?? 32768,
-        maxOutputTokens: reviewBudget(stage, backup.maxInputTokens ?? 32768, backup.maxOutputTokens ?? 4096, backup.id),
+        maxOutputTokens: outputLimit(backup.maxInputTokens, backup.maxOutputTokens),
       };
     },
     async complete(model, input) {
@@ -157,7 +159,7 @@ export function presentationReviewer(
           undefined,
           undefined,
           undefined,
-          reviewBudget(stage, model.maxInputTokens, model.maxOutputTokens, model.id),
+          outputLimit(model.maxInputTokens, model.maxOutputTokens),
           45000,
           stage,
         ),

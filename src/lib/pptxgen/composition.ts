@@ -169,7 +169,17 @@ export function renderFrame(
       if (s.description && !headline && !split)
         text(s.description, 0.51, 1.51 + extra, 8.95, 0.47, 14, 12, muted, false, 'Context');
       const available = 5 - top;
-      if (s.type === 'mermaid') {
+      if (s.workflowFallback === 'image') {
+        const png = story.diagramImages?.get(s.sourceIndex! + 1);
+        if (!png) throw Error('Missing verified diagram artwork.');
+        const { width, height } = await sharp(png, { limitInputPixels:16_000_000 }).metadata();
+        if (!width || !height) throw Error('Invalid diagram artwork.');
+        const scale = Math.min(9.2 / width, available / height);
+        const w = width * scale, h = height * scale;
+        page.addImage({ data:'data:image/png;base64,' + png.toString('base64'),
+          x:(10-w)/2, y:top+(available-h)/2, w, h,
+          objectName:'Generated diagram', altText:s.title + '. Diagram source in speaker notes.' });
+      } else if (s.type === 'mermaid') {
         if (!drawing) throw Error('Missing Mermaid artwork.');
         const room = available + 0.13;
         const scale = Math.min(9.36 / drawing.width, room / drawing.height);
@@ -444,7 +454,7 @@ export function renderFrame(
           [c.label, c.status, c.value, c.unit, c.period, c.source].filter((v) => v !== undefined).join(' · '),
         ),
         story.brief?.audience,
-        s.mermaid && 'Mermaid source\n' + s.mermaid,
+        s.mermaid && 'Mermaid source\n' + (drawing?.plottedSource ?? s.mermaid),
       ]
         .filter(Boolean)
         .join('\n') || s.title,

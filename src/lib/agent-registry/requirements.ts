@@ -83,6 +83,10 @@ export function deckChecks(
     const connected = kinds.includes('connector') || kinds.includes('freeform');
     const graphic =
       connected ||
+      (page.workflowFallback === 'image' && !!page.workflowSourceDigest &&
+        review.finalReview?.status === 'passed' && review.finalReview.digest === review.digest &&
+        review.finalReview.checkedPages?.includes(page.page) &&
+        page.objects.some(o=>o.kind === 'image' && o.name === 'Generated diagram')) ||
       (['mermaid', 'image'].includes(page.layout) && kinds.some((k) => k === 'svg' || k === 'image')) ||
       (['timeline', 'process', 'swimlane'].includes(page.layout) &&
         kinds.filter((k) => k === 'shape').length >= 2);

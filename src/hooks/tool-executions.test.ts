@@ -29,3 +29,13 @@ test('operations keep independent status and duration for repeated and parallel 
     ['running', undefined, undefined],
   ]);
 });
+
+test('expected tool stops keep their reason and do not report successful results', () => {
+  for (const outcome of ['skipped','limited','quota'] as const) {
+    const name='web_search';
+    const rows = updateToolExecutions([], {type:'tool_start',name,displayName:'Web Search'}, 1);
+    const [end] = updateToolExecutions(rows, {type:'tool_end',name,duration:3,success:false,outcome}, 4);
+    assert.equal(end.outcome,outcome);
+    assert.notEqual(end.status,'success');
+  }
+});

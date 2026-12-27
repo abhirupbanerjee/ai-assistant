@@ -21,6 +21,10 @@ export interface ReviewEvent {
   state: 'checked'|'rejected'|'retained'|'rolled-back'|'proposed'|'pending'|'attempted';
   model?:string; reason?:string; elapsedMs?:number; tokens?:number; group?:string;
 }
+export type WorkflowFallback = 'native' | 'vector' | 'image' | 'table';
+/** Server-only recovery mode keyed by the one-based authored slide number. */
+export type WorkflowLayout = [number, WorkflowFallback | 'compact' | 'original'];
+
 export interface PresentationReview {
   teamCoverage?: Partial<Record<import('../lib/agent-registry/requirements').Topic,number>>;
   receipt?: {
@@ -30,7 +34,7 @@ export interface PresentationReview {
     blockers:string[]; manifestDigest?:string; requirementGaps:string[];
     findings:{id:string;issue:string;pages:number[];state:'open'|'resolved'|'exception';proof?:string}[];
   };
-  physicalMap?: {id:string;source:number;part:number;objects:number[];fingerprint:string}[];
+  physicalMap?: {workflowFallback?:WorkflowFallback;id:string;source:number;part:number;objects:number[];fingerprint:string}[];
   /** Requested defaults and actual participants for this export. */
   models?: { author?: string; editor?: string; reviewer?: string; requestedAuthor?: string; requestedReviewer?: string };
   events?: ReviewEvent[];
@@ -59,7 +63,7 @@ export interface PresentationReview {
     fallback?: {from?:string;to:string;reason:string};
   };
   checks?:Record<'content'|'editability'|'layout'|'render'|'design','passed'|'failed'|'not_requested'|'unavailable'>;
-  manifest?:{page:number;id:string;source:number;layout:string;regions:import('../lib/pptxgen/regions').Placement['regions'];rejected:string[];objects:{id:number;name:string;kind:string;region?:string}[]}[];
+  manifest?:{workflowFallback?: WorkflowFallback; workflowSourceDigest?:string;page:number;id:string;source:number;layout:string;regions:import('../lib/pptxgen/regions').Placement['regions'];rejected:string[];objects:{id:number;name:string;kind:string;region?:string}[]}[];
   production?:{version:1;mode:string;pages:number;components:number;elapsedMs:number;renderer?:{queueMs:number;submissions:number;failure?:string};pdfDigest?:string};
   attempts?:{digest:string;passed:boolean;issues:string[];verified:string}[];
   digest?: string;
@@ -129,6 +133,8 @@ export type SlideType =
 export interface SlideDefinition {
   /** Retain the authoring source in slide notes, including native conversions. */
   mermaid?: string;
+  /** First choice for a structured workflow. The original graph remains authoritative. */
+  diagramPreference?: 'native' | 'mermaid';
   mermaidMode?: 'auto' | 'native' | 'vector';
   exhibit?: import('../lib/pptxgen/planning').Exhibit;
   chartLinks?: import('../lib/pptxgen/figures').ChartLink[];
@@ -496,6 +502,8 @@ export interface ThemeConfig {
 export interface PptxGenConfig {
   reviewEnabled?: boolean;
   reviewerModel?: string;
+  /** Per-call output ceiling for the rendered PowerPoint review. */
+  reviewerOutputTokens?: number;
   autoCorrect?: boolean;
   reviewerFallback?: boolean;
   captureFailedDecks?: boolean;
@@ -524,6 +532,7 @@ export interface PptxGenConfig {
 export interface PptxResult {
   /** Authored slide number and node limit from the last successful export. */
   workflowLimits?: [number, number][];
+  workflowLayouts?: WorkflowLayout[];
   /** Internal only. Re-evaluate author warnings against accepted changes. */
   revisedSlides?: SlideDefinition[];
   /** Server-only final guide frames. Never accept these in tool arguments. */

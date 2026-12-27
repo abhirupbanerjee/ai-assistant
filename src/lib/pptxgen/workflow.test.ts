@@ -252,3 +252,13 @@ test('receipt separates evidence and layout from unchecked pages and prevents fa
   f.finalReview!.reusedPages = [1, 1];
   assert.equal(releasable(f, digest), false);
 });
+
+test('format findings quoting evidence labels stay separate from factual gaps', () => {
+  const r = example();
+  sealReview(r,bytes,[],[
+    'Page 1 · format · Move the Evidence complete? decision beside its Yes branch.',
+    'Page 2 · evidence · Verify the source for this exchange.',
+  ]);
+  assert.deepEqual(r.receipt?.layoutPages,[1]);
+  assert.deepEqual(r.receipt?.evidencePages,[2]);
+});

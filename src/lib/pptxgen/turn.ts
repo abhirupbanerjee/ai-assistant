@@ -315,7 +315,13 @@ export function deckSummary(data: Record<string, unknown>) {
   const count = slides && Number.isSafeInteger(slides) && slides > 0 ? slides + '-slide ' : '';
   const subject = title ? ' for “' + title + '”' : '';
   const topics = doc?.sections?.filter(t => /^[\p{L}\p{N} .,&’'-]{2,42}$/u.test(t) && t !== title).slice(0, 3);
-  const scope = (doc?.changedPages?.length
+  const notices = review?.digest && review.digest === doc?.digest ? (review.physicalMap ?? review.manifest ?? []).map((p,i) =>
+    p.workflowFallback === 'table'
+      ? ' The diagram on slide '+(i+1)+' could not be rendered clearly. An editable table describes each connection.'
+      : p.workflowFallback === 'image'
+        ? ' Slide '+(i+1)+' uses a generated image. Its elements cannot be edited separately. The diagram source is in the notes.'
+        : '').join('') : '';
+  const scope = notices + (doc?.changedPages?.length
     ? ' Updated '+(doc.changedPages.length===1?'slide ':'slides ')+new Intl.ListFormat('en').format(doc.changedPages.map(String))+'.'
     : topics?.length ? ' It covers ' + new Intl.ListFormat('en').format(topics) + '.' : '')+
     (doc?.revisionAvailable===false ? (doc.revisionReason==='protected_dependency'
@@ -365,6 +371,7 @@ export function deckSummary(data: Record<string, unknown>) {
     const tasks = [
       evidence && ' Verify the evidence on ' + evidence + '.',
       layout && ' Check the layout or diagram on ' + layout + '.',
+      withheld && ' Verify the withheld material before restoring it.',
       other.length && ' Review ' + actionPages(other) + '.',
       receipt?.unchecked.length && ' ' + receipt.unchecked.length + (receipt.unchecked.length === 1 ? ' slide still needs review.' : ' slides still need review.'),
     ];

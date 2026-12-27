@@ -1,3 +1,4 @@
+import * as budget from './budget';
 import { flowRoles } from './flow-shapes';
 import { deckSettings, readPolicy } from '../artifact-review/config';
 import test from 'node:test';
@@ -12,6 +13,7 @@ function load<T>(path: string, mocks: Record<string, unknown>): T {
   const code = ts.transpileModule(readFileSync(path, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
+  mocks = { './budget': budget, '../pptxgen/budget': budget, ...mocks };
   const exports = {};
   new Function('exports', 'require', code)(exports, (key: string) => mocks[key] ?? {});
   return exports as T;
@@ -51,7 +53,11 @@ test('admin saves an eligible reviewer, preserves legacy settings, and can switc
       })
     ).status;
   assert.equal(await save({ reviewerModel: 'available', autoCorrect: false }), 200);
-  assert.deepEqual(row.config, { defaultTheme: 'corporate', reviewerModel: 'available', autoCorrect: false });
+  assert.deepEqual({ ...row.config }, { defaultTheme: 'corporate', reviewerModel: 'available', autoCorrect: false });
+  assert.equal(await save({ reviewerOutputTokens: 128000 }), 200);
+  for (const invalid of [0, -5, 1.5, 128001, null, '64000', false])
+    assert.equal(await save({ reviewerOutputTokens: invalid }), 400);
+  assert.equal(row.config.reviewerOutputTokens, 128000);
   assert.equal(await save({ reviewerModel: 'retired' }), 400);
   assert.equal(await save({ reviewEnabled: 'false' }), 400);
   assert.equal(row.config.reviewerModel, 'available');
@@ -64,12 +70,16 @@ test('admin saves an eligible reviewer, preserves legacy settings, and can switc
 test('live preference is resolved at review time and sends tool-free JPEG messages to the selected model', async () => {
   let pin = 'first';
   let logged = 0;
+  const sent: number[] = [];
   const { presentationReviewer } = load<typeof import('./reviewer-model')>(
     'src/lib/pptxgen/reviewer-model.ts',
     {
       '../model-compatibility': { normalizeModelId },
       '../llm-fallback': {
-        getEligibleFallbackModels: async () => [{ id: 'first' }, { id: 'second' }],
+        getEligibleFallbackModels: async () => [
+          { id: 'first', maxInputTokens: 200000, maxOutputTokens: 24000 },
+          { id: 'second', maxInputTokens: 200000, maxOutputTokens: 160000 },
+        ],
         fallbackCost: () => 2,
       },
       '../db/compat/config': { getLlmFallbackSettings: async () => ({ universalFallback: pin }) },
@@ -88,8 +98,9 @@ test('live preference is resolved at review time and sends tool-free JPEG messag
         generateToolCompletion: async (
           spec: { model: string },
           messages: { content: unknown }[],
-          tools: unknown,
+          tools: unknown, _choice: unknown, _temperature: unknown, limit: number,
         ) => {
+          sent.push(limit);
           assert.equal(spec.model, 'second');
           assert.equal(tools, undefined);
           assert.deepEqual(messages[1].content, [
@@ -112,7 +123,16 @@ test('live preference is resolved at review time and sends tool-free JPEG messag
     images: ['AA=='],
     signal: new AbortController().signal,
   });
-  assert.equal(logged, 23);
+  const raised = presentationReviewer({ reviewerOutputTokens: 128000 })!;
+  const larger = (await raised.resolve())!;
+  assert.equal(larger.maxOutputTokens, 128000);
+  for (const maxOutputTokens of [larger.maxOutputTokens, 12000]) {
+    await raised.complete({ ...larger, maxOutputTokens }, {
+      system: 'Review', data: 'deck', images: ['AA=='], signal: new AbortController().signal,
+    });
+  }
+  assert.deepEqual(sent, [64000, 128000, 12000]);
+  assert.equal(logged, 69);
 });
 
 test('reviewer backup respects named pins, price ranking, independent authorship and retry limit', async () => {
@@ -148,12 +168,14 @@ test('PowerPoint roles apply to prepared slides, reject aliases on both routes a
   const models = load<typeof import('./reviewer-model')>('src/lib/pptxgen/reviewer-model.ts', {
     '../model-compatibility': { normalizeModelId },
     '../llm-fallback': {
-      getEligibleFallbackModels: async () => eligible.map((id) => ({ id })),
+      getEligibleFallbackModels: async () => eligible.map((id) => ({
+        id, maxInputTokens: 200000, maxOutputTokens: id === 'backup' ? 96000 : 128000,
+      })),
       fallbackCost: () => 1,
     },
     '../request-context': { getRequestContext: () => ({ browserModel: 'writer' }) },
     '../db/compat/config': { getLlmFallbackSettings: async () => ({ universalFallback: 'editor' }) },
-    '../db/compat/tool-config': { getToolConfig: async () => ({ config: { reviewerModel: 'legacy' } }) },
+    '../db/compat/tool-config': { getToolConfig: async () => ({ config: { reviewerModel: 'legacy', reviewerOutputTokens: 110000 } }) },
     '../artifact-review/config': { getPolicy: async () => policy, deckSettings, history: async () => [] },
     './author-model': { availableAuthor: async (id?: string) => available ? id : undefined },
     './author-repair': { presentationEditor: (id: string) => { calls.push(id); return async () => ({ groups: [], tokens: 0 }); } },
@@ -162,6 +184,8 @@ test('PowerPoint roles apply to prepared slides, reject aliases on both routes a
   assert.equal(shared.editorId, 'editor');
   assert.deepEqual(calls, ['editor']);
   assert.equal((await shared.resolve())?.id, 'critic');
+  assert.equal((await shared.resolve())?.maxOutputTokens, 110000);
+  assert.equal((await shared.backup!(await shared.resolve()))?.maxOutputTokens, 96000);
   assert.equal((await shared.backup!(await shared.resolve()))?.id, 'backup');
   const config = deckSettings({}, policy);
   const conflict = (await models.presentationWorkflow({ ...config, reviewerModel: 'openai/editor' }, 'writer'))!;

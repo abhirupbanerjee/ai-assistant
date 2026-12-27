@@ -1,4 +1,5 @@
-import test from 'node:test';
+import { closeBrowser } from '../docgen/html/server-renderer';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPackage, readSlides } from '../projects/office';
 import { storyboard, type Frame } from './storyboard';
@@ -9,6 +10,8 @@ import { pageSignatures } from './revisions';
 import { exportedLimits, workflowPages } from './workflow-pages';
 import { slideReferences } from './page-references';
 import type { Graph } from './planning';
+
+after(closeBrowser);
 
 function handoffs(): Graph {
   const labels = [

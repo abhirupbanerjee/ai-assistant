@@ -50,6 +50,19 @@ export function requiresFresh(message: string) {
 export class ResearchTurn {
   readonly kind: keyof typeof profiles;
   readonly profile: (typeof profiles)[keyof typeof profiles];
+  private quotaStatus?: 432 | 433;
+  get quotaExceeded() { return this.quotaStatus !== undefined; }
+  recordQuota(status: number) {
+    if (status === 432 || status === 433) this.quotaStatus = status;
+  }
+  quotaFailure() {
+    return JSON.stringify({
+      success: false, errorCode: 'SEARCH_QUOTA', results: [],
+      error: 'Tavily ' + (this.quotaStatus === 433 ? 'pay-as-you-go' : 'usage') +
+        ' limit reached. Check the provider allowance. Use available evidence and disclose gaps.',
+      _toolOutcome: { provider: 'tavily', cache: 'blocked', ok: false, httpStatus: this.quotaStatus },
+    });
+  }
   used = 0;
   limit: number;
   private configured = false;
@@ -104,6 +117,9 @@ export class ResearchTurn {
         message,
       )
         ? 'comparative'
+        : /\b(?:solution architecture|architectur(?:e|al) views?|government (?:digital )?services? design|public service design)\b/i.test(message) &&
+          !/\b(?:quick|briefly|simple|short)\b/i.test(message)
+          ? 'standard'
         : /\b(?:compare|comparison|research|analyse|analyze|conflict\w*|versus|vs|evaluate|review)\b/i.test(
               message,
             )
@@ -172,6 +188,7 @@ export class ResearchTurn {
         _toolOutcome: { ...data._toolOutcome, cache: 'turn', latencyMs: 0, requestId: null },
       });
     }
+    if (this.quotaExceeded) return this.quotaFailure();
     const gap = gapReasons.includes(reason as Reason) ? (reason as Reason) : undefined;
     const error =
       this.used >= this.limit
@@ -191,6 +208,7 @@ export class ResearchTurn {
     try {
       const result = await work;
       const data = JSON.parse(result);
+      if (data._toolOutcome?.provider === 'tavily') this.recordQuota(data._toolOutcome.httpStatus);
       if (data.error || data.errorCode || data.success === false) this.calls.delete(key);
       else if (Array.isArray(data.results)) for (const row of data.results) {
         if (this.links.size >= 160) break;
@@ -211,6 +229,7 @@ export class ResearchTurn {
   async extract(key: string, run: () => Promise<string>, settings: ExtractionSettings = {}) {
     const prior = this.calls.get(key);
     if (prior) return prior;
+    if (this.quotaExceeded) return this.quotaFailure();
     // Snapshot the admin policy once. Reserve before starting work, including
     // parallel calls from other agents. Allow one extra attempt per turn.
     this.extractLimit ??= extractionLimits(settings)[extractionFields[this.kind]];

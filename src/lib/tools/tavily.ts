@@ -4,7 +4,7 @@ import { privateHost, webAccess, webUrl } from '../browser/routing';
 import { getRequestContext } from '../request-context';
 import { preferredHosts, rankSearchResults } from './search-ranking';
 import { getWebSearchConfig } from '../db/compat/tool-config';
-import { bounded, gapReasons, requiresFresh, searchKey } from './research-turn';
+import { ResearchTurn, bounded, gapReasons, requiresFresh, searchKey } from './research-turn';
 import { getCachedQuery, cacheQuery } from '../redis';
 import { validateUrlIsPublic } from '../ssrf-guard';
 import type { ToolDefinition, ValidationResult, ToolExecutionOptions } from '../tools';
@@ -170,6 +170,8 @@ export async function extractWebContent(
       }
     }
 
+    const quota = getRequestContext().researchTurn;
+    if (quota?.quotaExceeded) throw new Error(JSON.parse(quota.quotaFailure()).error);
     const response = await fetch('https://api.tavily.com/extract', {
       signal: options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined,
       method: 'POST',
@@ -181,6 +183,8 @@ export async function extractWebContent(
     });
 
     if (!response.ok) {
+      quota?.recordQuota(response.status);
+      if (quota?.quotaExceeded) throw new Error(JSON.parse(quota.quotaFailure()).error);
       const errorData = await response.json().catch(() => ({}));
       throw new Error(`Tavily API error: ${response.status} - ${errorData.message || 'Unknown error'}`);
     }
@@ -1252,6 +1256,15 @@ export const tavilyWebSearch: ToolDefinition = {
         });
 
         if (!response.ok) {
+          if (response.status === 432 || response.status === 433) {
+            const scope = turn ?? new ResearchTurn('');
+            scope.recordQuota(response.status);
+            const failure = JSON.parse(scope.quotaFailure());
+            failure._toolOutcome.cache = cacheable ? 'miss' : 'bypass';
+            failure._toolOutcome.latencyMs = Date.now() - startedAt;
+            failure._toolOutcome.requestId = response.headers.get('x-request-id') ?? response.headers.get('request-id');
+            return JSON.stringify(failure);
+          }
           const requestId = response.headers.get('x-request-id') ?? response.headers.get('request-id');
           return JSON.stringify({
             error: 'Web search provider rejected the request',
@@ -1416,7 +1429,9 @@ export const tavilyWebExtract: ToolDefinition = {
       }, () => turn.reserveRecovery(), exactOnly, !query);
       return JSON.stringify(rows);
     };
-    return turn.extract('extract:' + key, run, config);
+    const extracted = await turn.extract('extract:' + key, run, config);
+    return turn.quotaExceeded && !JSON.parse(extracted)?.some?.((r: ExtractResult) => r.success)
+      ? turn.quotaFailure() : extracted;
   },
 };
 

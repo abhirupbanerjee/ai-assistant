@@ -883,7 +883,15 @@ export async function POST(request: NextRequest) {
                 const result=await executeSelection(await getReadyDb(),{
                   workspace,scope:specialistScope,selection:specialist,requestId:body.submissionId!,messageId:userMessageId,task:message,
                   evidence:async()=>[await referencesFor(message),ragResult.context,thread.messages.slice(-4).map(m=>m.content.slice(0,2500)).join('\n')].filter(Boolean).join('\n'),
-                  check:async()=>{if(request.signal.aborted) throw Error('Cancelled'); await generation?.check();},
+                  check:async()=>{
+                    try { await generation?.check(); }
+                    catch (error) {
+                      if (generation?.signal.aborted) throw new RegistryError('Generation was stopped.', 'cancelled');
+                      throw error;
+                    }
+                    if (request.signal.aborted)
+                      throw new RegistryError('Chat disconnected before the step finished.', 'disconnected');
+                  },
                   // Send progress only. Run history retains team change records or standalone findings.
                   event:send,
                 });
@@ -1018,8 +1026,8 @@ export async function POST(request: NextRequest) {
                 fallbackSafe = false;
                 send({ type: 'tool_start', name, displayName, callId });
               },
-              onToolEnd: (name: string, success: boolean, duration: number, error?: string, callId?: string) => {
-                send({ type: 'tool_end', name, success, duration, error, callId });
+              onToolEnd: (name: string, success: boolean, duration: number, error?: string, callId?: string, outcome?: import('@/types/stream').ToolOutcome) => {
+                send({ type: 'tool_end', name, success, duration, error, callId, outcome });
               },
               onArtifact: (type: 'visualization' | 'document' | 'image' | 'diagram' | 'podcast' | 'agent', data: MessageVisualization | GeneratedDocumentInfo | GeneratedImageInfo | DiagramHint | PodcastHint | AgentResponseInfo) => {
                 fallbackSafe = false;

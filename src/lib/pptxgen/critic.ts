@@ -109,6 +109,9 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
         issues.push(prefix + 'Missing or clipped content: ' + v.slice(0, 60));
     };
 
+    if (frame.workflowFallback === 'image' &&
+        (!all(doc,'p:pic').some(pic => all(pic,'p:cNvPr')[0]?.getAttribute('name') === 'Generated diagram') ||
+         (pdf && !layout?.images))) issues.push(prefix + 'Missing generated diagram.');
     if (frame.type === 'mermaid') {
       const pic = all(doc, 'p:pic').find(p => all(p, 'p:cNvPr')[0]?.getAttribute('name') === 'Mermaid diagram');
       for (const [tag, ext] of [['a:blip', '.png'], ['asvg:svgBlip', '.svg']]) {

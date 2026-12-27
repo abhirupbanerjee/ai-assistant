@@ -7,7 +7,7 @@ import { stepContext } from './handoff';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { getRequestContext, runWithContextAsync } from '../request-context';
-import { deny, readTools, tierAllowed, resolveSelection, type Store, type Scope } from './directory';
+import { RegistryError, deny, readTools, tierAllowed, resolveSelection, type Store, type Scope } from './directory';
 import type { Selection, RunEvent, Card } from './catalogue';
 import type { InvokeAgentInput, InvokeAgentResult } from './invoker';
 
@@ -208,8 +208,7 @@ export async function executeSelection(
         result = await attempt();
       }
       if (result.modelUsed !== model) {
-        meter.error = 'access_changed';
-        throw deny();
+        stop('model_changed');
       }
       const r = result.response;
       if (meter.error) stop(meter.error);
@@ -223,7 +222,7 @@ export async function executeSelection(
       )
         stop('invalid_response');
       await validate().catch((error) => {
-        meter.error = 'access_changed';
+        meter.error = (error instanceof RegistryError && error.reason) || 'validation_failed';
         throw error;
       });
       if (a.role_family === 'researcher' && scope.surface === 'chat' && !job.test)
@@ -305,10 +304,12 @@ export async function executeSelection(
     return { runId, cards };
   } catch (error) {
     workspace?.close();
+    const failure = active?.error ?? (error instanceof RegistryError ? error.reason : undefined) ??
+      (active ? diagnose(active, error) : 'validation_failed');
     const status = launched ? 'failed' : 'blocked';
     await sql`UPDATE agent_run_steps SET status=${status},finished_at=now(),
       requested_output=${active?.requested ?? null},effective_output=${active?.effective ?? null},
-      model_calls=${active?.calls ?? null},budget_used=${active ? charged(active) : null},tokens=${active?.used || null},failure_code=${active ? (active.error ?? diagnose(active, error)) : 'access_changed'},
+      model_calls=${active?.calls ?? null},budget_used=${active ? charged(active) : null},tokens=${active?.used || null},failure_code=${failure},
       finish_reason=${active?.finish ?? null} WHERE run_id=${runId} AND status='running'`.execute(db);
     await finish(status);
     event(status);

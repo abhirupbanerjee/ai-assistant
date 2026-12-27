@@ -1,3 +1,4 @@
+import { alternateFrame, eligible, requiresNative } from './workflow-fallback';
 import { validatedWorkflow } from './diagram';
 import type { Frame, Story } from './storyboard';
 import { capabilities } from './features';
@@ -7,13 +8,13 @@ import { addHints } from './text-hint';
 
 export function exportedLimits(pages: Frame[]): [number, number][] {
   return pages.flatMap((p): [number, number][] =>
-    p.workflowPart?.section === 0 && p.sourceIndex !== undefined
+    (p.workflowPart?.section === 0 || p.workflowPart?.firstDetail) && p.sourceIndex !== undefined
       ? [[p.sourceIndex + 1, p.workflowPart.limit]]
       : [],
   );
 }
 
-function graphOf(s: Frame): Graph | undefined {
+export function graphOf(s: Frame): Graph | undefined {
   if (s.exhibit) {
     if (!Array.isArray(s.exhibit.blocks)) return;
     const graphs = s.exhibit.blocks.filter((b) => b.kind === 'graph');
@@ -75,19 +76,21 @@ function partition(graph: Graph, cap: number) {
   return groups.length > 1 ? groups : undefined;
 }
 
-export type WorkflowPart = { section: number; limit: number; destinations?: Map<string, number> };
-export function workflowPages(s: Frame, cap: number, first: number): Frame[] | undefined {
+export type WorkflowPart = { section: number; firstDetail?: boolean; limit: number; destinations?: Map<string, number> };
+export function workflowPages(s: Frame, cap: number, first: number, retainIndex = false): Frame[] | undefined {
   const graph = graphOf(s);
   if (!graph || graph.nodes.length < 6 || graph.nodes.length > 24) return;
   if (graph.nodes.some((n) => !graph.edges.some((e) => e.from === n.id || e.to === n.id))) return;
   const groups = partition(graph, cap);
   if (!groups) return;
+  const compact = !retainIndex && groups.length <= 3 && !s.jump &&
+    !s.exhibit?.callout && !s.exhibit?.blocks.some(b => b.kind !== 'graph' || b.title);
   const owner = new Map<string, number>();
   groups.forEach((group, i) => group.forEach((id) => owner.set(id, i + 1)));
   const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
   const items = groups.map((group, i) => {
-    const labels = [...group].map((id) => nodes.get(id)!.label);
-    return { label: labels.join(' · '), slide: first + i + 1 };
+    const start = nodes.get([...group][0])!.label;
+    return { label: start + (group.size > 1 ? ' and ' + (group.size - 1) + ' related steps' : ''), slide: first + i + 1 };
   });
   const id = s.exhibit?.id ?? 'slide-' + (s.sourceIndex! + 1);
   const blocks = s.exhibit?.blocks.filter((b) => b.kind !== 'graph') ?? [];
@@ -127,7 +130,7 @@ export function workflowPages(s: Frame, cap: number, first: number): Frame[] | u
         .map((node) => {
           const target = owner.get(node.id);
           if (!target || group.has(node.id)) return node;
-          destinations.set(node.id, first + target);
+          destinations.set(node.id, first + target - (compact ? 1 : 0));
           return { ...node, role: undefined, detail: 'See part ' + target };
         }),
     };
@@ -144,14 +147,14 @@ export function workflowPages(s: Frame, cap: number, first: number): Frame[] | u
     return {
       ...base,
       type: 'exhibit',
-      workflowPart: { section: i + 1, limit: cap, destinations },
+      workflowPart: { section: i + 1, firstDetail: compact && !i, limit: cap, destinations },
       title: s.title + ' · Part ' + (i + 1),
-      description: undefined,
-      jump: { label: 'Overview', slide: first },
+      description: compact && !i ? s.description : undefined,
+      jump: compact ? undefined : { label: 'Overview', slide: first },
       exhibit: { version: 1, id: id + '-part-' + (i + 1), role: 'diagram', blocks: [part] },
     };
   });
-  return [overview, ...details];
+  return compact ? details : [overview, ...details];
 }
 
 // Attempt only after ordinary layout retries. Use bounded retries and
@@ -165,6 +168,34 @@ export function retryWorkflow(
 ) {
   if (!capabilities.graphs || story.legacyPagination || story.slides.some((s) => s.type === 'image'))
     return false;
+  // Try a lossless rendering before splitting, even for short, cyclic graphs.
+  // Track attempts independently of authored slides to preserve evidence and edits.
+  for (const n of targets) {
+    const slide = story.slides[n-1];
+    if (!story.alternates || !slide || hints.has(n) || splits.has(n)) continue;
+    const graph = graphOf(slide);
+    if (!graph || !eligible(story,slide,graph)) continue;
+    const previous = story.alternates.get(n);
+    if (previous === 'vector' && slide.diagramPreference === 'mermaid') {
+      story.alternates.set(n,'original');
+      return true;
+    }
+    if (!previous && story.alternates.size >= 8) continue;
+    // Keep each lane owner next to the step before resorting to an image.
+    if (!previous && slide.swimlaneData && graph.nodes.length <= 10 &&
+        !/\b(?:swim[ -]?lanes?|owner lanes?)\b/i.test(story.request ?? '')) {
+      story.alternates.set(n,'native');
+      return true;
+    }
+    if ((!previous || previous === 'native') && !requiresNative(story.request ?? '') && story.brief?.canvas !== 'standard') {
+      try {
+        alternateFrame(slide,graph,'vector');
+        story.alternates.set(n,'vector');
+        return true;
+      } catch { /* An incompatible label still has a native recovery path. */ }
+    }
+    if (previous !== 'table') story.alternates.set(n,'partition');
+  }
   if (error instanceof SlideProblem && error.field === 'pagination' && splits.size) {
     const last = [...splits.keys()].reverse().find((n) => targets.includes(n));
     if (last === undefined) return false;
@@ -185,13 +216,21 @@ export function retryWorkflow(
     const cap = splits.get(n);
     if (!cap && splits.size >= 8) continue;
     const graph = graphOf(s);
-    if (!graph || graph.nodes.length < 6 || graph.nodes.length > 24) continue;
+    if (!graph || graph.nodes.length > 24) continue;
+    if (story.alternates?.get(n) === 'table') continue;
     for (const limit of cap ? [5, 4] : [6, 5, 4]) {
       if (cap && limit >= cap) continue;
-      if (partition(graph, limit)) {
+      if (graph.nodes.length >= 6 && partition(graph, limit)) {
         splits.set(n, limit);
         return true;
       }
+    }
+    if (story.alternates && (story.alternates.has(n) || story.alternates.size < 8) &&
+        eligible(story, s, graph) && story.brief?.canvas !== 'standard' &&
+        !requiresNative(story.request ?? '')) {
+      splits.delete(n);
+      story.alternates.set(n, 'table');
+      return true;
     }
     if (cap) {
       splits.delete(n);

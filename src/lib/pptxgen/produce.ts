@@ -1,11 +1,12 @@
-import { retryWorkflow } from './workflow-pages';
+import { eligible, requiresNative } from './workflow-fallback';
+import { retryWorkflow, graphOf } from './workflow-pages';
 import { spacingConcerns } from './flow-shapes';
-import { renderMermaidSlides, type DiagramArt } from './mermaid-art';
+import { drawingKey, renderMermaidSlides, type DiagramArt } from './mermaid-art';
 import { preflight, layoutTargets, recoverLayout, simplifyLayout } from './preflight';
 import { addHints, missingVisual, pageLayoutProblem } from './text-hint';
 import { SlideProblem } from './problem';
 import { capabilities } from './features';
-import { routeQuality, unclearBranches } from './routing';
+import { routeQuality, sharedExchanges, unclearBranches } from './routing';
 import { manifest } from './manifest';
 import { conclude, designPending } from './policy';
 import { canvas, compose, mastersFor } from './exhibits';
@@ -54,12 +55,22 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
         if (options.allowTextHints && capabilities.repair) {
           const problem = pageLayoutProblem(result.review.issues, result.plan.pages);
           if (problem) throw problem;
+          for (const p of result.plan.pages) {
+            const n = p.sourceIndex! + 1;
+            if (!p.diagram || p.workflowPart || p.workflowFallback || prepared.story.alternates?.has(n) ||
+                (prepared.story.alternates?.size ?? 0) >= 8 ||
+                requiresNative(input.request ?? '') || input.brief?.canvas === 'standard') continue;
+            const graph = graphOf(p);
+            if (graph && eligible(prepared.story,p,graph) && sharedExchanges(p.diagram.wires) >= 2)
+              throw new SlideProblem('SLIDE_LAYOUT', n, 'geometry', 'Separate two-way exchange paths.');
+          }
         }
         break;
       } catch (error) {
         options.signal?.throwIfAborted();
         revisionSignal?.throwIfAborted();
         const targets = layoutTargets(error);
+        if (targets.some(n => input.diagramTrials?.has(n))) throw error;
         if (!capabilities.repair || !targets.length) throw error;
         if (splits.size && error instanceof SlideProblem && error.field === 'pagination' &&
             retryWorkflow(prepared.story, targets, splits, hints, error)) {
@@ -87,6 +98,11 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
             plan = undefined;
             continue;
           }
+        }
+        if (targets.some(n => prepared.story.alternates?.has(n)) &&
+          retryWorkflow(prepared.story,targets,splits,hints,error)) {
+          plan = undefined;
+          continue;
         }
         const fresh = targets.filter(n => !reflowed.has(n));
         fresh.forEach(n => reflowed.add(n));
@@ -145,7 +161,15 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
           throw Error('Native icons are disabled.');
       }
     }
-    await renderMermaidSlides(plan.pages, drawings, signal);
+    try {
+      await renderMermaidSlides(plan.pages, drawings, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      const failed = plan.pages.find(p => p.workflowFallback === 'vector' &&
+        (error instanceof SlideProblem ? p.sourceIndex! + 1 === error.slide : !drawings.has(drawingKey(p))));
+      if (!failed) throw error;
+      throw new SlideProblem('SLIDE_LAYOUT',failed.sourceIndex! + 1,'workflow','Choose a compact native workflow.');
+    }
     const deck = new Pptx();
     deck.layout = canvas(story).layout;
     if (plan.pages.some((p) => p.exhibit)) mastersFor(deck, story, plan.font);
@@ -194,8 +218,12 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
             assets[i],
             compact,
             images.get(key),
-            frame.type === 'mermaid' ? drawings.get(frame.mermaid!) : undefined,
+            frame.type === 'mermaid' ? drawings.get(drawingKey(frame)) : undefined,
           );
+        if (frame.workflowFallback === 'vector') {
+          const plotted = drawings.get(drawingKey(frame))?.plottedSource;
+          if (plotted) plan.pages[i] = {...frame, mermaid:plotted};
+        }
       } catch (e) {
         if (e instanceof SlideProblem) throw e;
         if (e instanceof Error) {

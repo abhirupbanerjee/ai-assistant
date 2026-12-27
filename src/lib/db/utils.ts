@@ -1,4 +1,4 @@
-import { MAX_SLIDES } from '../pptxgen/budget';
+import { DEFAULT_REVIEWER_OUTPUT_TOKENS, MAX_SLIDES } from '../pptxgen/budget';
 /**
  * Pure utility functions and constants extracted from old sync DB modules.
  *
@@ -402,6 +402,7 @@ export const TOOL_DEFAULTS: Record<string, { enabled: boolean; config: Record<st
     config: {
       reviewEnabled: true,
       reviewerModel: '',
+      reviewerOutputTokens: DEFAULT_REVIEWER_OUTPUT_TOKENS,
       reviewerFallback: false,
       captureFailedDecks: false,
       autoCorrect: true,

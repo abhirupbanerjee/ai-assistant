@@ -1,6 +1,16 @@
 // Shared by the admin form, tool schema, planner and review worker.
 export const MAX_SLIDES = 100;
 export const MIN_SLIDE_LIMIT = 5;
+export const DEFAULT_REVIEWER_OUTPUT_TOKENS = 64_000;
+export const MAX_REVIEWER_OUTPUT_TOKENS = 128_000;
+
+export function validReviewerOutputTokens(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= MAX_REVIEWER_OUTPUT_TOKENS;
+}
+
+export function reviewerOutputTokens(value: unknown) {
+  return validReviewerOutputTokens(value) ? value : DEFAULT_REVIEWER_OUTPUT_TOKENS;
+}
 
 export function validSlideLimit(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= MIN_SLIDE_LIMIT && value <= MAX_SLIDES;

@@ -53,6 +53,7 @@ export function updateToolExecutions(
   return rows.map((row, i) => i !== index ? row : {
     ...row,
     status: event.success ? 'success' : 'error',
+    ...(event.outcome ? { outcome: event.outcome } : {}),
     duration: event.duration,
     error: event.error,
   });

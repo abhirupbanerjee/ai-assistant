@@ -1042,7 +1042,11 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
    * Send message and start streaming
    */
   const sendMessage = useCallback(async (message: string, threadId: string, mode: 'normal' | 'autonomous' | 'swarm' = 'normal', preferences?: ChatPreferences, options?: SendMessageOptions) => {
-    // Abort any existing stream
+    // Same-thread double submissions must not cancel a running specialist.
+    // Stop explicitly clears the controller, including before a Resume.
+    if (abortControllerRef.current && !abortControllerRef.current.signal.aborted &&
+        attemptRef.current?.threadId === threadId && !completedRef.current) return;
+    // A new thread can still supersede a previous stream.
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
@@ -1218,6 +1222,8 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         errorRecoverable: true,
       }));
       onError?.('FETCH_ERROR', message, true);
+    } finally {
+      if (currentVersion === messageVersionRef.current) abortControllerRef.current = null;
     }
   }, [processEvent, onError]);
 

@@ -1,3 +1,4 @@
+import type { WorkflowLayout } from '@/types/pptx-gen';
 import type { PptxGenToolArgs as Deck, PresentationReview, SlideDefinition } from '@/types/pptx-gen';
 import type { Frame } from './storyboard';
 import type { DeckLabel } from './selection';
@@ -15,6 +16,7 @@ export type SavedPlan = {
   reviewRecord?: import('./review-continuity').ReviewRecord;
   /** Authored slide number and node limit from the last successful export. */
   workflowLimits?: [number, number][];
+  workflowLayouts?: WorkflowLayout[];
   deck: Deck;
   scenes: Intent[];
   pages: string[];

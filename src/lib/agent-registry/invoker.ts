@@ -394,8 +394,8 @@ function buildAgentCompletionParams(input: {
       onToolStart: (name: string, displayName: string, callId?: string) => {
         parentCallbacks?.onToolStart?.(`↳ ${name}`, `[${agent.name}] ${displayName}`, callId);
       },
-      onToolEnd: (name: string, success: boolean, duration: number, error?: string, callId?: string) => {
-        parentCallbacks?.onToolEnd?.(`↳ ${name}`, success, duration, error, callId);
+      onToolEnd: (name: string, success: boolean, duration: number, error?: string, callId?: string, outcome?: import('@/types/stream').ToolOutcome) => {
+        parentCallbacks?.onToolEnd?.(`↳ ${name}`, success, duration, error, callId, outcome);
       },
     } : undefined,
     images: undefined,

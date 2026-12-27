@@ -1,3 +1,8 @@
+import sharp from 'sharp';
+import { illustrationPrompt } from './diagram-choice';
+import { graphOf } from './workflow-pages';
+import { eligible, requiresNative } from './workflow-fallback';
+import { capabilities } from './features';
 import { reviewKeys, type Continuity, type PageProof } from './review-continuity';
 import { routeQuality, unclearBranches } from './routing';
 import { verificationGuide } from './text-hint';
@@ -39,6 +44,8 @@ export interface ReviewInput {
   signal: AbortSignal;
 }
 export interface ReviewOptions {
+  diagramImageBudget?: number;
+  diagramImage?: (prompt:string, signal:AbortSignal) => Promise<Buffer | undefined>;
   continuity?: Continuity;
   author?: AuthorRepair;
   /** Correction model, which may differ from the original author. */
@@ -119,7 +126,8 @@ function reviewData(story: Story, deck: Candidate, options: ReviewOptions, histo
     pages: deck.review.outline,
     slides: deck.plan.pages.map(
       ({ capture, imagePrompt, diagram, placement, rowHeights, reviewStyle, ...slide },i) =>
-        ({...slide, intent:slide.revisionGuide || hinted.includes(i+1) ? undefined :
+        ({...slide, expectedDiagram:slide.workflowFallback && !slide.revisionGuide ?
+          graphOf(story.slides[slide.sourceIndex ?? i]) : undefined, intent:slide.revisionGuide || hinted.includes(i+1) ? undefined :
           protectedHold ? { ...story.intent?.[slide.sourceIndex??i], transition:undefined } :
           story.intent?.[slide.sourceIndex??i]}),
     ),
@@ -325,7 +333,7 @@ async function reviewWithinBudget(
       const images = await bounded(reviewPageImages(deck.pdf, local, true), local);
       if (!images.length || images.length !== deck.plan.pages.length || images.length !== deck.review.pages)
         throw Error();
-      const keys = options.continuity || input.protectHintNotes
+      const keys = options.continuity || input.protectHintNotes || input.visualRecovery
         ? reviewKeys(input, deck, options, images) : [];
       const previous = hold?.prior.proofs ?? (deck === original ? options.continuity?.prior?.pages : undefined);
       // An in-flight safety rebuild keeps findings on unchanged pages.
@@ -347,10 +355,23 @@ async function reviewWithinBudget(
       for (const id of new Set(proofs.map(p => p.model))) {
         event(deck, { actor: 'reviewer', model: id, state: 'retained',
           pages: proofs.filter(p => p.model === id).map(p => p.page),
-          reason: hold ? 'unchanged_after_hold' : 'unchanged_revision' });
+          reason: hold ? (input.diagramTrials?.size ? 'unchanged_after_diagram' : 'unchanged_after_hold') : 'unchanged_revision' });
       }
       const pending = images.map((_,i) => i+1).filter(n => !reused.includes(n));
       const data = reviewData(input, deck, options, ledger, hinted);
+      const guidance = [
+        instructions,
+        'Compare any expectedDiagram with the rendered page. Flag missing, invented or changed nodes, labels, arrow directions or connections as accuracy issues. Flag unreadable diagram labels, ambiguous arrows, clipping and overlaps as format issues. An editable connection table is an acceptable fallback.',
+        diagramReviewGuide(input.request ?? '', deck.plan.pages),
+        'Compare decision authority, scope, conditions and phase ordering. A proposed plan is not a reported result. Do not require citations for original proposals, invented deadlines or extra deliverables. A paraphrase is not a conflict. For contradictions identify the actual conflicting propositions and page numbers. For graphs trace arrow endpoints, return paths and decisions against the notes. Do not repeat a placeholder as a cosmetic issue. Report missing mandatory content.',
+        'For material external assertions including notes, validate each comparison row, status qualifier and licence against the actual evidence supplied. A URL alone is not proof. Report unsupported scope separately from factual contradiction. Cite the affected phrase and what the source establishes. Use short direct JSON, without reasoning.',
+        allowEdits ? editInstructions : 'Verification only. Return edits as an empty array.',
+        ...(reused.length ? ['Compare changed content with the rest of the deck. Report cross-page conflicts on the affected assigned page.'] : []),
+      ].join('\n');
+      // Budget the shared instructions once, then account for the page list,
+      // evidence and rendered images in each batch.
+      const overhead = Math.ceil(Buffer.byteLength(guidance + pageContract(pending)) / 2) + 512;
+      const estimate = (text: string, pages: number) => Math.ceil(Buffer.byteLength(text) / 2) + 1600 * pages;
       let reduced = 0;
       for (let i = 0; i < pending.length;) {
         stage = 'context';
@@ -360,14 +381,19 @@ async function reviewWithinBudget(
           failure = 'call_limit';
           break;
         }
-        const capacity = model.maxInputTokens - model.maxOutputTokens - 1800;
+        // A large configured ceiling must not crowd slides out of a small
+        // context. Reserve a working response and give it any unused space.
+        const context = model.maxInputTokens - overhead;
+        const reserve = Math.min(model.maxOutputTokens, 8192, Math.floor(model.maxInputTokens / 4));
+        const capacity = context - reserve;
         let count = Math.min(
           pending.length - i,
           reduced || Math.max(switched || /minimax/i.test(model.id) ? 3 : 5, Math.ceil(pending.length / 5)),
         );
         let payload = data;
         while (count > 0) {
-          if (Math.ceil(Buffer.byteLength(data) / 2) + 1600 * count > capacity || data.length > 160000) {
+          payload = data;
+          if (estimate(data, count) > capacity || data.length > 160000) {
             const scoped = JSON.parse(data);
             const slides = scoped.slides;
             const assigned = pending.slice(i, i + count);
@@ -383,7 +409,7 @@ async function reviewWithinBudget(
             payload = JSON.stringify(scoped);
           }
           if (
-            Math.ceil(Buffer.byteLength(payload) / 2) + 1600 * count <= capacity &&
+            estimate(payload, count) <= capacity &&
             payload.length <= 160000
           )
             break;
@@ -396,21 +422,14 @@ async function reviewWithinBudget(
         }
         const pages = pending.slice(i, i + count);
         const batch = pages.map(n => images[n-1]);
+        const system = guidance + '\n' + pageContract(pages);
         const call = reviewDeadline(signal, options.callTimeoutMs ?? 50000);
         const callSignal = call.signal;
         const at = Date.now();
         let used = 0;
         const actor = 'reviewer' as const;
         const id = model.id;
-        const system = [
-          instructions,
-          diagramReviewGuide(input.request ?? '', deck.plan.pages),
-          'Compare decision authority, scope, conditions and phase ordering. A proposed plan is not a reported result. Do not require citations for original proposals, invented deadlines or extra deliverables. A paraphrase is not a conflict. For contradictions identify the actual conflicting propositions and page numbers. For graphs trace arrow endpoints, return paths and decisions against the notes. Do not repeat a placeholder as a cosmetic issue. Report missing mandatory content.',
-          'For material external assertions including notes, validate each comparison row, status qualifier and licence against the actual evidence supplied. A URL alone is not proof. Report unsupported scope separately from factual contradiction. Cite the affected phrase and what the source establishes. Use short direct JSON, without reasoning.',
-          allowEdits ? editInstructions : 'Verification only. Return edits as an empty array.',
-          ...(reused.length ? ['Compare changed content with the rest of the deck. Report cross-page conflicts on the affected assigned page.'] : []),
-          pageContract(pages),
-        ].join('\n');
+        const maxOutputTokens = Math.min(model.maxOutputTokens, context - estimate(payload, count));
         const key = fingerprint([
           deck.review.digest,
           deck.review.production?.pdfDigest,
@@ -418,6 +437,7 @@ async function reviewWithinBudget(
           system,
           payload,
           id,
+          maxOutputTokens,
         ]);
         let cached = false;
         const valid: string[] = [];
@@ -431,7 +451,7 @@ async function reviewWithinBudget(
           const output = saved
             ? { content: saved, tokens_used: 0, finishReason: 'stop' }
             : await bounded(
-                options.complete(model, {
+                options.complete({ ...model, maxOutputTokens }, {
                   signal: callSignal,
                   system,
                   data: 'Images in order for physical pages ' + pages.join(', ') + '\n' + payload,
@@ -538,8 +558,8 @@ async function reviewWithinBudget(
     // Recompute on every physical revision, even if the model missed a path.
     // These findings close only when the new graph itself passes.
     // Check split workflows once against the intact logical graph.
-    const workflows = deck.plan.pages.map(p => !p.workflowPart ? p :
-      p.workflowPart.section ? {type:'content' as const,title:p.title} : input.slides[p.sourceIndex!]);
+    const workflows = deck.plan.pages.map(p => p.workflowFallback ? input.slides[p.sourceIndex!] : !p.workflowPart ? p :
+      p.workflowPart.section && !p.workflowPart.firstDetail ? {type:'content' as const,title:p.title} : input.slides[p.sourceIndex!]);
     findings.push(...workflowFindings(workflows));
     deck.plan.pages.forEach((page,i) => {
       if (page.diagram?.wires.length && routeQuality(page.diagram.wires).ambiguous)
@@ -571,8 +591,101 @@ async function reviewWithinBudget(
     model = await bounded(options.resolve(), signal);
     if (!model && !(await switchReviewer('unavailable'))) throw Error();
     accepted = await inspect(story, original, limit > 0, history);
+    // A clean first rendering wins. Compare only a flagged page, leaving the
+    // accepted deck and its review history intact until a replacement passes.
+    let budget = options.diagramImageBudget ?? 0;
+    let verificationUnavailable = false;
+    if (limit && story.visualRecovery && capabilities.repair && capabilities.graphs && !accepted.failure &&
+        !requiresNative(story.request ?? '') && story.brief?.canvas !== 'standard' &&
+        !/\b(?:mermaid only|only mermaid|must use mermaid|use mermaid exclusively)\b/i.test(story.request ?? '')) {
+      for (let page = 1; page <= selected.plan.pages.length; page++) {
+        if (accepted.failure || signal.aborted) break;
+        const frame = selected.plan.pages[page-1];
+        const n = sources(selected,page);
+        const source = selectedInput.slides[n-1];
+        const mode = frame.workflowFallback;
+        const faults = accepted.findings.filter(f => f.page === page);
+        if (!source || frame.revisionGuide || frame.workflowPart || mode === 'image' ||
+            physical(selected,[n]).length !== 1 || branchAttempts.has(n) ||
+            faults.some(f => f.kind !== 'format') ||
+            (mode !== 'table' && !faults.some(f =>
+              /\b(diagram|arrows?|branches|branch|paths?|flows?|flowchart|boxes|nodes?|labels?|connectors?|wires?|edges?|routing|lanes?)\b/i.test(f.message)))) continue;
+        const graph = graphOf(source);
+        if (!graph || !eligible(selectedInput,source,graph)) continue;
+        const trials: Array<'original'|'vector'|'image'|'table'> = [];
+        if (mode === 'vector') {
+          if (source.diagramPreference === 'mermaid') trials.push('original');
+        } else if (mode !== 'table' && source.diagramPreference !== 'mermaid') trials.push('vector');
+        const prompt = budget > 0 && options.diagramImage && illustrationPrompt(selectedInput,n,graph);
+        if (prompt && !story.workflowLayouts?.some(([id])=>id===n)) trials.push('image');
+        if (mode !== 'table') trials.push('table');
+        branchAttempts.add(n);
+        for (const trial of trials) {
+          const remaining = deadline-Date.now();
+          if (signal.aborted || remaining < 1500) break;
+          if (trial !== 'table' && (verificationUnavailable || calls >= (options.maxCalls ?? 18))) continue;
+          if (trial === 'image' && remaining < 12000) continue;
+          const trace = (state: ReviewEvent['state'], reason: string, deck = selected) =>
+            event(deck,{actor:'renderer',state,pages:[page],reason:'diagram_'+trial+'_'+reason});
+          trace('attempted','review');
+          try {
+            const diagramTrials = new Map(selectedInput.diagramTrials);
+            const diagramImages = new Map(selectedInput.diagramImages);
+            diagramTrials.set(n,trial);
+            if (trial === 'image' && prompt && options.diagramImage) {
+              budget--;
+              // Leave time to export the text fallback if the provider stalls.
+              const window = reviewDeadline(signal,Math.min(45000,remaining-10000));
+              let raw: Buffer | undefined;
+              try {
+                raw = await bounded(options.diagramImage(prompt,window.signal),window.signal);
+              } finally {
+                window.close();
+              }
+              if (!raw?.length) throw Error('image_unavailable');
+              const png = await bounded(sharp(raw,{limitInputPixels:16_000_000}).png().toBuffer(),signal);
+              if (png.length > 10*1024*1024) throw Error('image_size');
+              diagramImages.set(n,png);
+            }
+            const draft: Story = {...selectedInput,diagramTrials,diagramImages};
+            const next = await bounded(rebuild(draft,signal),signal);
+            const ids = new Set([n]);
+            checkRevision(selected,next,ids,seen);
+            const rendered = next.plan.pages[page-1];
+            if (rendered.revisionGuide || rendered.workflowPart ||
+                rendered.workflowFallback !== (trial === 'original' ? undefined : trial))
+              throw Error('unexpected_layout');
+            if (options.validate) await bounded(options.validate(next,ids,signal),signal);
+            const ledger = history.fork();
+            const check = await inspect(draft,next,false,ledger,{prior:accepted,local:signal});
+            // A structurally checked table can still be delivered as a draft
+            // when the reviewer runs out of calls. Never waive an image check.
+            if (check.failure) verificationUnavailable = true;
+            const draftTable = trial === 'table' && !!check.failure;
+            if ((!draftTable && (check.failure || check.covered.length !== next.review.pages)) ||
+                check.findings.some(f => f.page === page) || check.issues.some(i => !accepted.issues.includes(i))) {
+              trace('rolled-back',check.failure ?? 'unresolved',next);
+              continue;
+            }
+            seen.add(next.review.digest);
+            selected = next;
+            selectedInput = draft;
+            accepted = check;
+            history = ledger;
+            retained.push('Slide '+page+(draftTable ? ' · Draft ' : ' · Retained reviewed ')+({original:'native diagram',vector:'Mermaid diagram',
+              image:'generated illustration',table:'editable connection table'})[trial]+'.');
+            trace('retained',draftTable ? 'draft' : 'verified');
+            break;
+          } catch (error) {
+            parent.throwIfAborted();
+            trace('rolled-back',signal.aborted ? 'deadline' :
+              (error as {code?:string})?.code ?? 'unavailable');
+          }
+        }
+      }
+    }
     for (let round = 0; round < limit; round++) {
-      if (signal.aborted || deadline - Date.now() < 1500) break;
+      if (accepted.failure || signal.aborted || deadline - Date.now() < 1500) break;
       const base = selected;
       const input = selectedInput;
       const ledger = history;

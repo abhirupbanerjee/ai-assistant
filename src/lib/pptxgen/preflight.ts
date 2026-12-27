@@ -208,11 +208,17 @@ export function simplifyLayout(story: Story, targets: number[], tried: Set<numbe
 // Try each affected slide at most once, before paying for images or writing
 // files. Structural errors (including missing branches) go back to the author.
 export function preflight(input: Story, autoCorrect = false, allowTextHints = false) {
+  input = { ...input, alternates: new Map() };
   const hints = new Set<number>();
   const splits = new Map<number, number>();
   // Reuse the exported partition before checking exact page counts. A
   // replacement can switch to another slide type or become a protected hold.
-  if (allowTextHints && input.revisionPageCount && !input.legacyPagination && capabilities.graphs) {
+  if (allowTextHints && (input.revisionPageCount || input.workflowLayouts?.length) && !input.legacyPagination && capabilities.graphs) {
+    for (const [n, mode] of input.workflowLayouts ?? []) {
+      const slide = input.slides[n-1];
+      if (!slide || slide.revisionGuide || slide.capture || mode === 'compact') continue;
+      input.alternates!.set(n, mode);
+    }
     for (const [n, limit] of input.workflowLimits ?? []) {
       const s = input.slides[n - 1];
       if (!s || ![4, 5, 6].includes(limit) || s.revisionGuide || s.capture || s.exhibit?.required?.length) continue;
@@ -220,6 +226,10 @@ export function preflight(input: Story, autoCorrect = false, allowTextHints = fa
           (Array.isArray(s.exhibit?.blocks) && s.exhibit.blocks.some(b => b.kind === 'graph')))
         splits.set(n, limit);
     }
+  }
+  for (const [n, mode] of input.diagramTrials ?? []) {
+    input.alternates!.set(n, mode);
+    splits.delete(n);
   }
   const repairs: string[] = [];
   const correctedIssues: string[] = [];
@@ -257,6 +267,7 @@ export function preflight(input: Story, autoCorrect = false, allowTextHints = fa
       return { story, plan, repairs, correctedIssues, hints, splits, simplified };
     } catch (error) {
       const affected = layoutTargets(error);
+      if (affected.some(n => story.diagramTrials?.has(n))) throw error;
       if (!capabilities.repair || !affected.length) throw error;
       if (splits.size && error instanceof SlideProblem && error.field === 'pagination' &&
           retryWorkflow(story, affected, splits, hints, error)) continue;
