@@ -5,9 +5,8 @@ import { clientCredentialId } from './provider-client-factory';
 import { CitationHealth } from './tools/citation-health';
 import { ResearchEvidence, ResearchTurn, readEvidenceTool } from './tools/research-turn';
 import {architectureGuidance,architectureIntent} from './pptxgen/architecture';
-import {releasable} from './pptxgen/policy';
 import { presentationSources } from './pptxgen/research-check';
-import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckSummary,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
+import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckSummary,presentationCheck,researchTool,providerCounts} from './pptxgen/turn';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
 import { callsRemaining, outputCeiling, reserveOutput, settleOutput, finishCode } from './agent-registry/output';
@@ -3373,22 +3372,7 @@ export async function generateResponseWithTools(
                     verified:parsed.review.passed===true&&parsed.review.digest===parsed.document.digest,
                     issue:parsed.review.issues?.[0] ?? parsed.review.correctedIssues?.[0] ?? parsed.review.minorNotes?.[0],reviewer:parsed.review.reviewer,corrections:parsed.review.edits
                   }}:{}),
-                  ...(toolName==='pptx_gen'&&parsed.review?{presentationCheck:{
-                    details:deckStatus(parsed),
-                    verified:releasable(parsed.review,parsed.document.digest),
-                    ...(parsed.review.receipt?{
-                      disposition:parsed.review.receipt.digest===parsed.document.digest &&
-                        (!parsed.review.receipt.disposition.startsWith('Approved')||releasable(parsed.review,parsed.document.digest))
-                        ?parsed.review.receipt.disposition:'Verification incomplete',
-                      coverage:(parsed.review.finalReview?.checkedPages?.length??0)+'/'+parsed.review.pages,
-                      unchecked:parsed.review.receipt.unchecked,exceptions:parsed.review.receipt.exceptions,
-                      backup:parsed.review.finalReview?.fallback?.reason
-                    }:{}),
-                    issue:parsed.review.issues?.[0] ?? parsed.review.correctedIssues?.[0] ?? parsed.review.finalReview?.minorNotes?.[0] ?? parsed.review.warnings?.[0],
-                    design:parsed.review.checks?.design,
-                    reviewer:parsed.review.finalReview?.model,
-                    corrections:parsed.review.finalReview?.corrections?.length
-                  }}:{}),
+                  ...(toolName === 'pptx_gen' ? {presentationCheck:presentationCheck(parsed.review,parsed.document)} : {}),
                   filename: parsed.document.filename,
                   fileType: (derivedFileType as GeneratedDocumentInfo['fileType']) || 'md',
                   fileSize: parsed.document.fileSize || 0,

@@ -1,4 +1,6 @@
 import type {prepareRecord} from '../db/compat/presentation-revisions';
+import { fingerprint } from './disposition';
+import type { RequestContext } from '../request-context';
 import { RevisionProblem } from './revisions';
 import { SlideProblem } from './problem';
 import { readFile } from 'node:fs/promises';
@@ -18,7 +20,8 @@ export async function registerDeck(
   review?: import('@/types/pptx-gen').PresentationReview,
   revision?: ReturnType<typeof prepareRecord>,
 ) {
-  const config = JSON.stringify({ requestId, finalReview, review: review && {...review,manifest:undefined} });
+  const config = JSON.stringify({ requestId, finalReview, review: review && {...review,manifest:undefined},
+    revisionAvailable: revision?.editable });
   const db = await getDb();
   const size = bytes.length;
   const workspace = ctx.isWorkspace;
@@ -149,6 +152,27 @@ export function exportFailure(error: unknown, stage: Stage, requestId: string, h
 
 // A retry may arrive after a successful registration but before the chat
 // acknowledgement. Match the scoped, server-generated operation ID only.
+// Use the same operation key for generation and chat recovery. Never recover
+// the latest file in the thread, which might belong to a different request.
+export function messageOperation(context: RequestContext, thread: string, slot: string | number) {
+  if (!context.messageId || !(context.userId || context.browserUserId)) return;
+  const key = fingerprint([context.organizationId, context.userId ?? context.browserUserId, thread, context.messageId, slot]);
+  return [key.slice(0,8), key.slice(8,12), '4'+key.slice(13,16), 'a'+key.slice(17,20), key.slice(20,32)].join('-');
+}
+
+export async function savedPresentation(thread: string, requestId?: string) {
+  if (!requestId) return;
+  const saved = await existingDeck({exists:true,isWorkspace:false}, thread, requestId);
+  if (!saved) return;
+  const {document:doc, review} = JSON.parse(saved);
+  const {presentationCheck, deckSummary} = await import('./turn');
+  const check = presentationCheck(review,doc);
+  const document: import('@/types').GeneratedDocumentInfo = {
+    ...doc, id:String(doc.id), fileSizeFormatted:Math.ceil(doc.fileSize/1024)+' KB', presentationCheck:check,
+  };
+  return {document, content:deckSummary({document:doc,review})};
+}
+
 export async function existingDeck(ctx:Context,thread:string,requestId:string){
   const db=await getDb();
   const fields=['id','filename','filepath','file_size','generation_config','expires_at'] as const;
@@ -162,12 +186,11 @@ export async function existingDeck(ctx:Context,thread:string,requestId:string){
   const row=rows[0];
   if(rows.length!==1||!row.generation_config||row.expires_at&&Date.parse(row.expires_at)<=Date.now())
     throw Error('Unable to verify a previously registered file');
-  const {review,requestId:stored}=JSON.parse(row.generation_config);
-  const {fingerprint}=await import('./disposition');
+  const {review,requestId:stored,revisionAvailable}=JSON.parse(row.generation_config);
   const bytes=await readFile(row.filepath);
-  if(stored!==requestId||bytes.length!==Number(row.file_size)||review?.receipt?.digest!==fingerprint(bytes))
+  if(stored!==requestId||bytes.length!==Number(row.file_size)||review?.receipt?.digest!==fingerprint(bytes)||review.digest!==review.receipt.digest)
     throw Error('Saved file does not match its receipt');
   return JSON.stringify({success:true,requestId,review,document:{id:Number(row.id),filename:row.filename,
-    fileSize:bytes.length,slideCount:review.pages,digest:review.digest,fileType:'pptx',
+    fileSize:bytes.length,expiresAt:row.expires_at,slideCount:review.pages,revisionAvailable,digest:review.digest,fileType:'pptx',
     downloadUrl:(ctx.isWorkspace?'/api/workspace-documents/':'/api/documents/')+row.id+'/download'}});
 }

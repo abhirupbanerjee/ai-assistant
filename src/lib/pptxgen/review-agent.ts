@@ -5,6 +5,8 @@ import { eligible, requiresNative } from './workflow-fallback';
 import { capabilities } from './features';
 import { reviewKeys, type Continuity, type PageProof } from './review-continuity';
 import { routeQuality, unclearBranches } from './routing';
+import { deckColors } from './palette';
+import { canFlag, flagged, warningIssue } from './data-warning';
 import { verificationGuide } from './text-hint';
 import { checkRevision, isolateRepairs } from './repair-validation';
 import { workflowFindings, gateContext } from './workflow-consistency';
@@ -44,6 +46,7 @@ export interface ReviewInput {
   signal: AbortSignal;
 }
 export interface ReviewOptions {
+  privateDraft?: import('./private-draft').PrivateDraft;
   diagramImageBudget?: number;
   diagramImage?: (prompt:string, signal:AbortSignal) => Promise<Buffer | undefined>;
   continuity?: Continuity;
@@ -52,6 +55,9 @@ export interface ReviewOptions {
   editorId?: string;
   requestId?: string;
   checkpoint?: (key: string, value?: string) => Promise<string | undefined>;
+  // Check citations before spending the rendering budget, then validate the exported pages again.
+  validateSources?: (story: Story, slides: Set<number>, signal: AbortSignal) => Promise<void>;
+  recoverHeld?: (story: Story, selected: Candidate, ids: number[], signal: AbortSignal) => Promise<Candidate>;
   validate?: (deck: Candidate, slides: Set<number>, signal: AbortSignal) => Promise<void>;
   timeoutMs?: number;
   callTimeoutMs?: number;
@@ -86,6 +92,7 @@ const instructions = [
   'Inspect visual hierarchy, alignment, spacing, overlap, text size, readability, chart labels, style and terminology. Compare all slides for pricing, totals, dates, units, owners, eligibility, evidence and recommendations. Recalculate from the supplied inputs. Distinguish examples from real facts.',
   'Use the physical page map for every location. The slides array is in physical order and includes the exported notes. publicEvidence holds partial untrusted source excerpts. Compare reported and planned status, scope, dates and numbers against them. Verify source support before resolving a finding. Missing text in an excerpt alone proves nothing. Check only what is visible in your assigned batch. Group related issues per page and keep reasons concise. No analysis outside the JSON.',
   'Report material defects in this image batch only. For cross-slide issues cite the affected page in this batch. Include actionable detail. Never invent facts. Return one JSON object only.',
+  'Compare the palette to explicit design instructions, supplied branding and relevant company or country context. Prefer light neutrals on white and subtle borders unless otherwise requested. Check legibility and that multiple lines use distinguishable shades and markers. Keep red review warnings. Flag material mismatches only. Do not infer official colors from a name.',
   minorInstructions,
   'The only top-level fields are checkedPages, issues, optional resolutions, optional minor, optional acceptedAlternatives and edits. Use format for issues that prevent reading or violate a requirement. If there are only cosmetic findings leave edits empty. Each issue must have exactly {"page":1,"kind":"format","message":"reason"}. Use one physical page per issue. Keep each reason under 240 characters. Report every issue. Return at most 20 edits. Kinds are format, consistency, accuracy. Use empty arrays when clean. Every material defect needs an issue even if an edit is available.',
 ].join('\n');
@@ -93,7 +100,7 @@ const editInstructions = [
   'For edits use the authored slide number from the page map (one-based). Block, claim and stat indices start at zero. Only propose corrections tied to findings. Never recalculate a value for a minor finding. Never output a replacement slide or instructions.',
   'For each fixable issue include its edit even if other issues need human review. Only alongside a material repair, for redundant .00 on whole counts next to explicit units use {"op":"wholeCounts","slide":1}. For inconsistent or misleading icons use {"op":"hideIcons","slide":1,"block":0}. To reroute a graph of four or more nodes into alternating rows use {"op":"foldGraph","slide":1,"block":0}. To reduce oversized narrative type in a statement block use {"op":"compactStatement","slide":1,"block":0}. Do not change owners, evidence or meaning.',
   'Allowed edits: {"op":"layout","slide":1,"layout":"stack"} for multi-block exhibits (columns, stack, left, top, grid or auto), {"op":"direction","slide":1,"block":0,"direction":"down"} for graphs (right or down), {"op":"columns","slide":1,"block":0,"widths":[2,1]} for relative table widths, {"op":"legend","slide":1,"block":0} to show a chart legend. Omit block for a standalone table or chart.',
-  'For headings use {"op":"typography","slide":1,"size":"standard","align":"left"} (size compact, standard or large, align left or center). For table alignment use {"op":"alignColumn","slide":1,"block":0,"column":1,"align":"right"} (zero-based column, left, center or right). Show native chart values with {"op":"labels","slide":1,"block":0}. Omit block for standalone charts and tables.',
+  'For headings use {"op":"typography","slide":1,"size":"standard","align":"left"} (size compact, standard or large, always align left and keep the same top-left position on every slide). For table alignment use {"op":"alignColumn","slide":1,"block":0,"column":1,"align":"right"} (zero-based column, left, center or right). Show native chart values with {"op":"labels","slide":1,"block":0}. Omit block for standalone charts and tables.',
   'Use {"op":"heading","slide":1,"title":"Same words"} only to normalize title casing or spaces. Use {"op":"recalculate","slide":1,"claim":0,"stat":0} only for an incorrect calculated stat with matching label, stated inputs and precision. Flag ambiguous, unsupported or linked changes without guessing.',
 ].join('\n');
 
@@ -113,6 +120,7 @@ function reviewData(story: Story, deck: Candidate, options: ReviewOptions, histo
       suppliedExample: page.mermaid ? suppliedExample(story.request ?? '', page.mermaid) : undefined,
     })),
     title: story.title,
+    design: { organization: story.organizationName, requestedPalette: story.palette, rendered: deckColors(story) },
     brief: story.brief,
     request: story.request,
     figures: protectedHold ? undefined : deck.resolvedFigures ?? story.figures,
@@ -861,6 +869,7 @@ async function reviewWithinBudget(
         });
       for (const g of pending) trace(g, 'proposed');
       let attempt = 0, committed = false;
+      let lastBuildMs = 0;
       while (pending.length && attempt < 7 && !signal.aborted) {
         stage = 'correction';
         const draftFor = (groups: RepairGroup[]) => {
@@ -871,12 +880,17 @@ async function reviewWithinBudget(
         const result = await isolateRepairs(pending, async groups => {
           attempt++;
           const ids = new Set(groups.flatMap(g => g.slides));
-          const next = await bounded(rebuild(draftFor(groups), signal), signal);
+          const draft = draftFor(groups);
+          if (options.validateSources) await bounded(options.validateSources(draft, ids, signal), signal);
+          const started = Date.now();
+          const next = await bounded(rebuild(draft, signal), signal);
+          lastBuildMs = Math.max(lastBuildMs, Date.now() - started);
           checkRevision(base, next, ids, seen, new Set([...ids].filter(id => branchEdits.has(id))));
           if (options.validate) await bounded(options.validate(next, ids, signal), signal);
           return next;
         }, (group, reason) => trace(group, 'rolled-back', signal.aborted ? 'deadline' : reason),
-        () => attempt < 7 && !signal.aborted && deadline - Date.now() > 1000);
+        // A failed edit can trigger several complete rebuilds. Leave time to verify the result.
+        () => attempt < 7 && !signal.aborted && deadline - Date.now() > 1000 + lastBuildMs);
         parent.throwIfAborted();
         pending = result.groups;
         const next = result.candidate;
@@ -937,22 +951,30 @@ async function reviewWithinBudget(
     if (!accepted.covered.length) accepted.failure = signal.aborted ? 'deadline' : stage;
   }
   parent.throwIfAborted();
-  // Material assertions specifically rejected by the independent reviewer
-  // may not survive a failed repair in notes or other invisible slide parts.
-  if (story.protectHintNotes && options.autoCorrect && options.cycles !== 0) {
+  // Keep original data visible and editable in a draft with a warning on every
+  // affected physical page. Other disputed material still uses protected holds.
+  {
+    const protectedReview = story.protectHintNotes && options.autoCorrect && options.cycles !== 0;
+    const visibleData = (id: number) => canFlag(selectedInput.slides[id-1]) &&
+      physical(selected,[id]).every(n => canFlag(selected.plan.pages[n-1]));
     const unsafe = accepted.findings.filter(
       (f) =>
-        f.kind === 'accuracy' &&
-        /\b(unsupported|unsubstantiated|incorrect|misattribut\w*|wrong|contradicts|does not support|not supported|false claim|inaccurate|misleading)\b/i.test(
+        f.kind === 'accuracy' && (visibleData(sources(selected, f.page)) ||
+        (protectedReview && /\b(unsupported|unsubstantiated|incorrect|misattribut\w*|wrong|contradicts|does not support|not supported|false claim|inaccurate|misleading)\b/i.test(
           f.message,
-        ),
+        ))),
     );
     const ids = [...new Set(unsafe.map((v) => sources(selected, v.page)))];
     if (ids.length) {
       const draft = selectedInput.slides.slice();
-      if (ids.length >= draft.length || ids.length > 8) throw Error('Cannot isolate unsupported material.');
+      const removed = ids.filter(id => !visibleData(id));
+      if (removed.length >= draft.length || removed.length > 8) throw Error('Cannot isolate unsupported material.');
       for (const id of ids) {
         const p = draft[id - 1];
+        if (visibleData(id)) {
+          draft[id-1] = flagged(p);
+          continue;
+        }
         if (
           !p ||
           p.capture ||
@@ -971,19 +993,35 @@ async function reviewWithinBudget(
         };
       }
       const heldPageCounts = new Map(selectedInput.heldPageCounts);
-      for (const id of ids) heldPageCounts.set(id, physical(selected, [id]).length);
+      for (const id of removed) heldPageCounts.set(id, physical(selected, [id]).length);
       const input = { ...selectedInput, slides: draft, heldPageCounts };
-      const hold = reviewDeadline(parent, 30000);
-      let safe: Candidate;
-      try {
-        safe = await bounded(rebuild(input, hold.signal), hold.signal);
-      } finally {
-        hold.close();
+      // A cancelled converter request may still own the single conversion slot.
+      // Rebuild against the selected layout if another conversion fails.
+      // A flagged data slide must never be served without its warning.
+      let safe: Candidate | undefined;
+      let structural = false;
+      if (!signal.aborted || !options.recoverHeld) {
+        const hold = reviewDeadline(parent, 30000);
+        try {
+          safe = await bounded(rebuild(input, hold.signal), hold.signal);
+        } catch (error) {
+          parent.throwIfAborted();
+          if (!options.recoverHeld) throw error;
+        } finally {
+          hold.close();
+        }
       }
+      if (!safe?.pdf && options.recoverHeld) {
+        parent.throwIfAborted();
+        safe = await options.recoverHeld(input, selected, ids, parent);
+        parent.throwIfAborted();
+        structural = true;
+      }
+      if (!safe) throw Error('Invalid evidence hold.');
       const safePages = physical(safe, ids);
       if (
-        !safe.pdf ||
-        !safe.review.digest ||
+        (!safe.pdf && !structural) ||
+        !safe.review.digest || safe.review.digest !== fingerprint(safe.buffer) ||
         safe.review.pages !== selected.review.pages ||
         safe.plan.pages.length !== selected.plan.pages.length ||
         safePages.length !== physical(selected, ids).length ||
@@ -994,6 +1032,12 @@ async function reviewWithinBudget(
         ) ||
         safePages.some((p) => {
           const frame = safe.plan.pages[p - 1];
+          const id = sources(safe, p);
+          if (draft[id-1]?.unverifiedData) {
+            const prior = selected.plan.pages[p-1];
+            return !frame.unverifiedData || fingerprint([frame.chartData,frame.tableData,frame.exhibit,frame.title]) !==
+              fingerprint([prior.chartData,prior.tableData,prior.exhibit,prior.title]);
+          }
           return frame.type !== 'content' || !/^Verification required(?:  \(\d+\/\d+\))?$/.test(frame.title) ||
             !!frame.speakerNotes || frame.content !== draft[sources(safe, p) - 1]?.content;
         })
@@ -1001,16 +1045,28 @@ async function reviewWithinBudget(
         throw Error('Unsafe hold mapping.');
       const residual = history.fork();
       // The storyboard reports each verification hold, including continuations.
-      const local = reviewDeadline(parent, 30000);
       let after: Check;
-      try {
-        after = await inspect(input, safe, false, residual, {prior:accepted,local:local.signal});
-      } finally { local.close(); }
+      if (structural) {
+        // PDF proofs for the old package cannot certify different bytes.
+        after = { edits: [], findings: [], covered: [], proofs: [], reused: [], minor: [], notes: [],
+          failure: 'safety_rebuild', issues: ['Render service could not verify this draft.'] };
+        if (removed.length) safe.review.recovery = 'withheld';
+      } else {
+        const local = reviewDeadline(parent, 30000);
+        try {
+          after = await inspect(input, safe, false, residual, {prior:accepted,local:local.signal});
+        } finally { local.close(); }
+      }
       parent.throwIfAborted();
       // Only matching page proofs can survive a change in file digest.
       safe.review.attempts = [...(selected.review.attempts ?? []), ...(safe.review.attempts ?? [])];
-      for (const id of ids)
-        event(safe, { pages: physical(safe, [id]), actor: 'renderer', state: 'retained', reason: 'evidence_hold' });
+      for (const id of ids) {
+        const warning = draft[id-1].unverifiedData;
+        if (warning) for (const n of physical(safe,[id]))
+          after.issues.push(warningIssue(n));
+        event(safe, { pages: physical(safe, [id]), actor: 'renderer', state: 'retained',
+          reason: warning ? 'data_warning' : 'evidence_hold' });
+      }
       for (const f of accepted.findings) {
         if (ids.includes(sources(selected, f.page))) continue;
         if (f.kind === 'format' && !after.covered.includes(f.page)) after.issues.push(describeIssue(f));
@@ -1035,6 +1091,11 @@ async function reviewWithinBudget(
         ? 'Some pages could not be verified. Reviewed ' + covered + ' of ' + selected.review.pages + ' pages.'
         : 'Final presentation review unavailable (' + accepted.failure + '). Check the draft before sharing.',
     );
+  if (!selected.review.recovery && !selected.review.dataWarnings?.length && events.some(e => e.state === 'rolled-back' &&
+      (e.reason === 'deadline' || e.reason === 'repair_budget'))) {
+    selected.review.recovery = 'retained';
+    issues.push('Some pages could not be verified. The last saved layout was retained after repairs stopped.');
+  }
   const result = finish(
     selected,
     accepted.failure && issues.length <= 1 ? 'unavailable' : issues.length ? 'failed' : 'passed',

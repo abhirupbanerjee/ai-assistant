@@ -11,7 +11,7 @@ import { produce } from './produce';
 
 import type { SlideDefinition, PptxResult, ThemeName } from '@/types/pptx-gen';
 import type { ImageGenToolArgs } from '@/types/image-gen';
-import { getTheme, mapLegacyTheme } from './themes';
+import { getTheme, hex, mapLegacyTheme, paletteColors } from './themes';
 import { generateImageBuffer, isImageGenEnabled } from '../image-gen/provider-factory';
 import { type DisclaimerConfig } from '../disclaimer';
 
@@ -49,6 +49,12 @@ export interface PptxOptions {
   theme?: ThemeName;
   /** Accent color for highlights, chart fills, stat numbers (hex, e.g. "#3B82F6") */
   accentColor?: string;
+  /** Ordered deck colors. The first is primary unless accentColor is supplied. */
+  palette?: string[];
+  /** Reproduce unaffected pages on scoped edits of older files. */
+  legacyStyle?: boolean;
+  /** Reproduce the original artwork on scoped edits of saved presentations. */
+  styleVersion?: import('./storyboard').Story['styleVersion'];
   organizationName?: string;
   disclaimerConfig?: DisclaimerConfig | null;
 }
@@ -58,7 +64,10 @@ export class PptxBuilder {
   async generate(): Promise<PptxResult> {
     const options = this.options,
       legacy = mapLegacyTheme(options.theme as string);
-    const theme = getTheme(legacy.theme, options.accentColor || legacy.accentColor);
+    const palette = paletteColors(options.palette);
+    const style = options.legacyStyle && (!options.theme || ['light', 'dark'].includes(options.theme))
+      ? { theme: 'light' as const, accentColor: '3B82F6' } : legacy;
+    const theme = getTheme(style.theme, hex(options.accentColor) ?? palette[0] ?? style.accentColor);
     const enabled =
       !options.slides.some(s=>s.type==='exhibit') && options.slides.some((s) => s.type === 'image' && s.imagePrompt) && (await isImageGenEnabled());
     let imageSlides = 0,
@@ -66,7 +75,8 @@ export class PptxBuilder {
     const { buffer, review, plan, revisedSlides } = await produce(
       {
         ...options,
-        theme: legacy.theme,
+        theme: style.theme,
+        palette,
         accentColor: theme.accentColor,
         footer: options.disclaimerConfig?.enabled ? options.disclaimerConfig.fullText : undefined,
       },

@@ -193,7 +193,14 @@ test('validated typography, native column alignment and chart labels survive ser
   });
   const revised = applyReviewEdits(s, edit.edits);
   const zip = openPackage((await produce(revised.story)).buffer);
-  assert.match(zip.readAsText('ppt/slides/slide1.xml'), /algn="ctr"/);
+  // A reviewer may resize the title, but centering a single page would move it.
+  assert.deepEqual(revised.story.slides[0].reviewStyle?.heading, { align:'left', size:'compact' });
+  const title = zip.readAsText('ppt/slides/slide1.xml').split('name="Headline"')[1].split('</p:sp>')[0];
+  assert.match(title, /algn="l"/);
+  assert.match(title, /sz="2300"/);
+  const prior = applyReviewEdits({ ...s, legacyStyle:true }, edit.edits);
+  const legacy = openPackage((await produce(prior.story)).buffer);
+  assert.match(legacy.readAsText('ppt/slides/slide1.xml'), /algn="ctr"/);
   assert.match(zip.readAsText('ppt/slides/slide2.xml'), /algn="r"/);
   const chart = zip.getEntries().find((e) => /^ppt\/charts\/chart\d+\.xml$/.test(e.entryName))!;
   assert.match(zip.readAsText(chart.entryName), /showVal val="1"/);

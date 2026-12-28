@@ -29,9 +29,9 @@ test('Gemini SDK sends the slide schema without unsupported nested keywords or m
   assert.ok(payload.length < 1000);
   assert.deepEqual(declaration.parametersJsonSchema.required, ['title','slidesJson']);
   const slide = {type:'exhibit', title:'Test', exhibit:{version:1, blocks:[{kind:'statement',text:'Hello'}]}};
-  const args = {title:'Trial', slidesJson:[JSON.stringify(slide)], optionsJson:'{"theme":"light"}'};
+  const args = {title:'Trial', slidesJson:[JSON.stringify(slide)], optionsJson:'{"theme":"light","palette":["#483A86","#AD5914"]}'};
   const decoded = decodeGeminiDeck(args);
-  assert.deepEqual(decoded, {title:'Trial', theme:'light', slides:[slide]});
+  assert.deepEqual(decoded, {title:'Trial', theme:'light', palette:['#483A86','#AD5914'], slides:[slide]});
   validatePresentationArguments(decoded);
   assert.throws(() => decodeGeminiDeck({...args, optionsJson:'{"slides":[]}'}));
   assert.throws(() => decodeGeminiDeck({...args, slidesJson:['{']}));

@@ -9,7 +9,7 @@ export function PendingFile({kind}: {kind: string}) {
   </div>;
 }
 
-export function PhoneFileRow({doc, open}: {doc: GeneratedDocumentInfo; open: () => void}) {
+export function PhoneFileRow({doc, open, threadId}: {threadId?: string; doc: GeneratedDocumentInfo; open: () => void}) {
   const deck = doc.fileType === 'pptx' || /\.pptx$/i.test(doc.filename);
   const expiry = getExpirationVariant(doc.expiresAt);
   return <div className="min-w-0">
@@ -27,6 +27,6 @@ export function PhoneFileRow({doc, open}: {doc: GeneratedDocumentInfo; open: () 
     </span>
     <ChevronRight size={18} className="shrink-0 text-slate-500"/>
   </button>
-  <FileReview document={doc} />
+  <FileReview document={doc} threadId={expiry === 'expired' ? undefined : threadId} />
   </div>;
 }

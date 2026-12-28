@@ -467,10 +467,18 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   useEffect(()=>{chooseDeck(undefined);setCleared(false);setDeckIntent(false);submittedDeck.current=undefined;},[threadId]);
   useEffect(()=>{
     function select(e:Event){
-      const {thread,output}=(e as CustomEvent).detail;
+      const {thread,output,repair}=(e as CustomEvent).detail;
       if(thread!==threadId)return;
       const row=threadOutputs.find(o=>o.threadId===threadId&&o.id===output);
-      if(row?.presentation?.editable)chooseDeck(row.presentation);
+      if(row?.presentation?.editable) {
+        if(Array.isArray(repair)) {
+          const event = new CustomEvent('chat:prepare-corrections', {
+            cancelable:true, detail:{thread, pages:repair}
+          });
+          if(window.dispatchEvent(event)) return;
+        }
+        chooseDeck(row.presentation);
+      }
       else setError('This presentation has no editable history. Reload the chat or request a new copy.');
     }
     window.addEventListener('chat:revise-presentation',select);

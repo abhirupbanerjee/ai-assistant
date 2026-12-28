@@ -48,7 +48,7 @@ export function inspectDiagram(doc: Document, frame: Frame) {
     )
       issues.push('Diagram contains locked objects.');
   }
-  const plan = frame.exhibit ? frame.diagram! : layoutDiagram(frame, frame.diagram?.font ?? fontFor());
+  const plan = frame.exhibit ? frame.diagram! : layoutDiagram(frame, frame.diagram?.font ?? fontFor(), frame.diagram?.bodyTop);
   const objects = new Map<string, Element>(),
     ids = new Set<string>();
   for (const nv of all(doc, 'p:cNvPr')) {
@@ -93,7 +93,7 @@ export function inspectDiagram(doc: Document, frame: Frame) {
     }
     if (vector && p.kind === 'icon' && !all(el, 'a:custGeom').length)
       issues.push('Editable icon missing ' + p.name);
-    if (!frame.exhibit && (p.x < 0.49 || p.y < 1.55 || p.x + p.w > 9.51 || p.y + p.h > 5.01))
+    if (!frame.exhibit && (p.x < 0.49 || p.y < (plan.bodyTop ?? 1.56) - 0.01 || p.x + p.w > 9.51 || p.y + p.h > 5.01))
       issues.push('Diagram spillover at ' + p.name + '.');
     if (p.kind !== 'text' && p.kind !== 'icon') {
       if (attr(all(el, 'a:prstGeom')[0], 'prst') !== (p.flowStyle?'roundRect':p.kind))

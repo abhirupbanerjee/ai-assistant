@@ -1,7 +1,7 @@
 import type Pptx from 'pptxgenjs';
 import type { Frame } from './storyboard';
 import type { SlideType } from '@/types/pptx-gen';
-import { normalizeAccent } from './palette';
+import { deckColors, mix, normalizeAccent } from './palette';
 
 type Text = (
   str: string,
@@ -16,7 +16,7 @@ type Text = (
   name: string,
   target?: number,
 ) => void;
-type Palette = ReturnType<typeof normalizeAccent>;
+type Palette = ReturnType<typeof deckColors>;
 export const layouts: SlideType[] = [
   'title',
   'closing',
@@ -54,9 +54,11 @@ export function renderBody(
   pal: Palette,
   text: Text,
 ) {
-  const { ink, accent, muted, tint, background } = pal;
+  const { ink, accent, muted, tint, background, soft, band, onBand } = pal;
   const height = 5 - top;
   const color = (raw?: string) => (raw && /^#?[0-9a-f]{6}$/i.test(raw) ? raw.replace('#', '') : accent);
+  const surface = (raw?: string) => soft ? (raw ? mix(background, color(raw), 0.15) : band) : color(raw);
+  const foreground = (raw?: string) => soft ? normalizeAccent(color(raw), false).accent : color(raw);
   function rect(x: number, y: number, w: number, h: number, c: string) {
     page.addShape(deck.ShapeType.rect, { x, y, w, h, fill: { color: c }, line: { transparency: 100 } });
   }
@@ -96,7 +98,7 @@ export function renderBody(
             });
       grid(sides, 2, (p, x, y, w, h, i) => {
         if (!p?.content) throw Error('Missing comparison column ' + (i + 1));
-        const c = color(p.color);
+        const c = foreground(p.color);
         if (s.type !== 'two-column') rect(x, y, w, h, tint);
         const offset = p.label?.trim() ? 0.68 : 0.08;
         text(p.label, x + 0.14, y + 0.04, w - 0.28, 0.57, 17, 12, c, true, 'Column ' + (i + 1));
@@ -195,7 +197,7 @@ export function renderBody(
             x = (right ? 4.5 : 0.5) + ((x - 0.5) * 5) / 9;
             w *= 5 / 9;
           }
-          const c = color(v.color);
+          const c = foreground(v.color);
           rect(x, y, w, h, tint);
           text(v.value, x + 0.12, y + 0.04, w - 0.24, h * 0.44, 31, 14, c, true, 'Value ' + i);
           if (v.trend)
@@ -230,7 +232,7 @@ export function renderBody(
       const columns = s.kanbanData?.columns;
       const rows = Math.max(2, ...(columns ?? []).map(c=>c.cards.length));
       grid(columns, columns?.length ?? 1, (v, x, y, w, h, i) => {
-        text(v.header, x, y, w, 0.5, 17, 12, color(v.color), true, 'Status ' + i);
+        text(v.header, x, y, w, 0.5, 17, 12, foreground(v.color), true, 'Status ' + i);
         const pitch = (h - 0.55) / rows;
         if (pitch < 0.26) throw Error('Kanban needs more room.');
         v.cards.forEach((c, j) => {
@@ -249,7 +251,7 @@ export function renderBody(
       grid(stages, 1, (v, x, y, w, h, i) => {
         const width = 3.8 + (3 * v.value) / max;
         const left = x + (6.8 - width) / 2;
-        rect(left, y, width, h, color(v.color));
+        rect(left, y, width, h, surface(v.color));
         text(
           v.label + '  ' + (d.valuePrefix || '') + v.value.toLocaleString('en-US') + (d.valueSuffix || ''),
           left + 0.13,
@@ -258,7 +260,7 @@ export function renderBody(
           h,
           15,
           11,
-          background,
+          onBand,
           true,
           'Stage ' + i,
         );
@@ -289,8 +291,8 @@ export function renderBody(
         const width = 8.6 - (5.4 * i) / levels!.length;
         const left = (10 - width) / 2;
         const th = v.description ? h * 0.57 : h;
-        rect(left, y, width, th, color(v.color));
-        text(v.label, left + 0.12, y, width - 0.24, th, 15, 10, background, true, 'Level ' + i);
+        rect(left, y, width, th, surface(v.color));
+        text(v.label, left + 0.12, y, width - 0.24, th, 15, 10, onBand, true, 'Level ' + i);
         text(v.description || '', left, y + th, width, h - th, 12, 10, muted, false, 'Level detail ' + i);
       });
       break;
@@ -314,7 +316,7 @@ export function renderBody(
             showTitle: false,
             showValue: false,
             showPercent: false,
-            chartColors: [color(v.color), tint],
+            chartColors: [soft && !v.color ? pal.series[0] : color(v.color), tint],
             holeSize: 70,
           },
         );

@@ -1,3 +1,4 @@
+import { warningIssue } from './data-warning';
 import { createHash } from 'node:crypto';
 import type { PresentationReview, PresentationDisposition } from '@/types/pptx-gen';
 import { designPending, confirmedAlternative, alternativeNotice } from './policy';
@@ -55,7 +56,8 @@ export function sealReview(r: PresentationReview, bytes: Buffer, holds: string[]
   if (new Set(reused).size !== reused.length || reused.some(n => !checked.has(n)))
     throw Error('Invalid carried page coverage');
   const unchecked = Array.from({ length: r.pages }, (_, i) => i + 1).filter((n) => !checked.has(n));
-  const substitutions: string[] = [];
+  // A visible warning is a release blocker even if a later review call returns no findings.
+  const substitutions: string[] = (r.dataWarnings ?? []).map(warningIssue);
   for (const a of r.alternatives ?? []) {
     if (a.digest !== digest || a.source !== r.manifest?.[a.page - 1]?.source)
       throw Error('Alternative page mapping mismatch');

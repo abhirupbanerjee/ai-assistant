@@ -37,6 +37,9 @@ export interface PresentationAlternative {
 }
 
 export interface PresentationReview {
+  /** Delivery fallback only. Never grants approval. */
+  recovery?: 'withheld' | 'retained';
+  dataWarnings?: number[];
   alternatives?: PresentationAlternative[];
   teamCoverage?: Partial<Record<import('../lib/agent-registry/requirements').Topic,number>>;
   receipt?: {
@@ -106,6 +109,8 @@ export interface PptxGenToolArgs {
   theme?: ThemeName;
   /** Accent color for highlights, chart fills, stat numbers (hex, e.g. "#3B82F6") */
   accentColor?: string;
+  /** Ordered deck colors. The first is primary unless accentColor is supplied. */
+  palette?: string[];
 }
 
 // ============ Slide Layout ============

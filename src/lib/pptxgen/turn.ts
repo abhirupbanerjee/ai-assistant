@@ -378,6 +378,7 @@ export function deckSummary(data: Record<string, unknown>) {
     const other = affected.filter(n => !receipt?.evidencePages?.includes(n) && !receipt?.layoutPages?.includes(n));
     const tasks = [
       evidence && ' Verify the evidence on ' + evidence + '.',
+      review?.dataWarnings?.length && ' The original data remains visible with a red warning in the footer.',
       layout && ' Check the layout or diagram on ' + layout + '.',
       withheld && ' Verify the withheld material before restoring it.',
       other.length && ' Review ' + actionPages(other) + '.',
@@ -394,6 +395,41 @@ export function deckSummary(data: Record<string, unknown>) {
     (actions.length ? 'Before sharing, ' + actions.slice(0, 2).join(' and ') + '.' : 'Please review it before sharing.');
 }
 
+// Build the same status for direct responses, team deliverables, and reattachments.
+// Never carry approval or reviewed page numbers over to other file bytes.
+export function presentationCheck(review: import('@/types/pptx-gen').PresentationReview | undefined,
+  doc: {digest?:string; revisionAvailable?:boolean}): NonNullable<import('@/types').GeneratedDocumentInfo['presentationCheck']> {
+  // Older runs can carry partial metadata. A status formatting error must
+  // never suppress a valid attachment or promote it to Approved.
+  try {
+    return checkedPresentation(review, doc);
+  } catch {
+    return {verified:false, disposition:'Verification incomplete', issue:'Review details unavailable.'};
+  }
+}
+
+function checkedPresentation(review: import('@/types/pptx-gen').PresentationReview | undefined,
+  doc: {digest?:string; revisionAvailable?:boolean}) {
+  const r = review?.receipt;
+  if (!review || !doc.digest || review.digest !== doc.digest || (r && r.digest !== doc.digest) ||
+      (review.finalReview && review.finalReview.digest !== doc.digest))
+    return {verified:false, disposition:'Verification incomplete', issue:'No matching review record for this file.'};
+  const verified = releasable(review, doc.digest);
+  const f = review.finalReview;
+  const disposition = r && (verified || !r.disposition.startsWith('Approved'))
+    ? r.disposition : verified ? 'Approved' : 'Verification incomplete';
+  const pages = [...new Set([...(r?.evidencePages ?? []), ...(r?.layoutPages ?? []), ...(r?.exceptions ?? []),
+    ...(r?.findings ?? []).flatMap(v => v.state === 'resolved' ? [] : v.pages)])].sort((a,b)=>a-b);
+  return {
+    verified, disposition, details:deckStatus({review,document:doc}),
+    coverage:(f?.checkedPages?.length ?? 0)+'/'+review.pages,
+    unchecked:r?.unchecked, exceptions:r?.exceptions, backup:f?.fallback?.reason,
+    issue: review.issues?.[0] ?? review.correctedIssues?.[0] ?? f?.minorNotes?.[0] ?? review.warnings?.[0],
+    design:review.checks?.design, reviewer:f?.model, corrections:f?.corrections?.length,
+    recovery:review.recovery, dataWarnings:review.dataWarnings, affected:pages, revisable:doc.revisionAvailable === true,
+  };
+}
+
 export function deckStatus(data: Record<string, unknown>) {
   const review = data.review as
     import('@/types/pptx-gen').PresentationReview|undefined;
@@ -407,6 +443,9 @@ export function deckStatus(data: Record<string, unknown>) {
       (verified||!receipt.disposition.startsWith('Approved'))?receipt.disposition:'Verification incomplete';
     const lines=[
       'PowerPoint · '+status+'. '+(final?.checkedPages?.length??0)+' of '+review.pages+' pages reviewed.',
+      review.dataWarnings?.length ? 'Original data retained with a red warning on slides ' + review.dataWarnings.join(', ') + '.' : '',
+      review.recovery === 'withheld' ? 'Disputed content was removed. The replacement file needs visual review.' :
+        review.recovery === 'retained' ? 'Repairs stopped. The last checked version was kept.' : '',
       final?.reusedPages?.length ? 'Checks retained for unchanged pages · ' + final.reusedPages.join(', ') : '',
       receipt.evidencePages?.length ? 'Evidence to verify · ' + receipt.evidencePages.join(', ') : '',
       receipt.layoutPages?.length ? 'Layout or diagram to check · ' + receipt.layoutPages.join(', ') : '',

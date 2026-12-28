@@ -538,8 +538,8 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
         {message.generatedDocuments && message.generatedDocuments.length > 0 && (
           <div className="mt-2 space-y-2">
             {message.generatedDocuments.map((doc, i) => identity && onOpenCanvas && ['docx','pptx'].includes(buildDocCanvasItem(doc).artifactType) ? (
-              phone ? <PhoneFileRow key={doc.id} doc={doc} open={()=>onOpenCanvas(buildDocCanvasItem(doc))}/>
-                : <DocumentResultCard key={doc.id} compact document={doc} onOpenCanvas={onOpenCanvas}/>
+              phone ? <PhoneFileRow threadId={threadId ?? undefined} key={doc.id} doc={doc} open={()=>onOpenCanvas(buildDocCanvasItem(doc))}/>
+                : <DocumentResultCard threadId={threadId ?? undefined} key={doc.id} compact document={doc} onOpenCanvas={onOpenCanvas}/>
             ) : (
               <CollapsibleArtifactCard
                 key={doc.id}
@@ -550,7 +550,7 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
                 total={message.generatedDocuments!.length}
                 defaultCollapsed={message.generatedDocuments!.length > 1}
               >
-                <DocumentResultCard document={doc} onOpenCanvas={onOpenCanvas} />
+                <DocumentResultCard threadId={threadId ?? undefined} document={doc} onOpenCanvas={onOpenCanvas} />
               </CollapsibleArtifactCard>
             ))}
           </div>

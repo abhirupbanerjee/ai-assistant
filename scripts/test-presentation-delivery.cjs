@@ -225,8 +225,9 @@ async function teamDraft() {
   };
   const { prepareExport } = require('../src/lib/pptxgen/research-check');
   assert.deepEqual([...prepareExport({ ...request, maxSlides: 19 }, false).build().hints], [18]);
+  const actor = {threadId: 'main', userId:'test-user', messageId:'team-message'};
   const draft = await runWithContextAsync({
-    threadId: 'main', userMessage: 'Prepare exactly 19 slides.',
+    ...actor, userMessage: 'Prepare exactly 19 slides.',
     canRepairTeamDeck: true, // Reproduce the original first-attempt context on the regression control.
     teamDelivery: { requirements: () => [], issues: () => [] },
   }, async () => JSON.parse(await pptxGenTool.execute(request)));
@@ -238,11 +239,17 @@ async function teamDraft() {
   const saved = await db.selectFrom('thread_outputs').selectAll().where('id', '=', draft.document.id).executeTakeFirstOrThrow();
   const zip = openPackage(fs.readFileSync(saved.filepath));
   const guide = zip.readAsText('ppt/slides/slide18.xml');
-  for (const phrase of ['Revision needed','Presentation','Slide 18','What to show','first ten citizen','Two agencies','required documents','Licensing','resubmits','42 cases','Illustrative pilot'])
-    assert.ok(guide.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').includes(phrase), phrase);
+  // The editable fallback keeps the takeaway and navigation in the slide,
+  // and the full overlong text in the notes. Authoring prompts stay hidden.
+  assert.match(guide, /Service delivery in Suriname/);
+  assert.match(guide, /Test the proposed pilot with both agencies/);
+  assert.match(guide, /Full content is in the speaker notes/);
+  assert.match(guide, /Decision/);
+  assert.doesNotMatch(guide, /What to show|Revision needed|Draw three lanes/);
   assert.match(zip.readAsText('ppt/slides/slide19.xml'), /Service handover 19/);
   const notes = zip.readAsText('ppt/notesSlides/notesSlide18.xml');
-  assert.match(notes, /42 cases/);
+  assert.match(notes, /Proposed target of 42 cases per day/);
+  assert.equal((notes.match(/Verify owner and documents/g) || []).length, 60);
   assert.match(notes, /https:\/\/example.org\/pilot/);
   console.log('Registered team draft.', deckSummary(draft));
 
@@ -260,11 +267,25 @@ async function teamDraft() {
   const row = await db.selectFrom('thread_outputs').selectAll().where('id', '=', guarded.document.id).executeTakeFirstOrThrow();
   const protectedZip = openPackage(fs.readFileSync(row.filepath));
   const page = protectedZip.readAsText('ppt/slides/slide18.xml');
-  assert.match(page, /Slide needs review/);
-  assert.match(page, /What to show/);
+  assert.match(page, /Slide unavailable/);
+  assert.match(page, /Unverified details were withheld/);
   assert.doesNotMatch(page, /Two agencies|the first ten|Licensing|42 cases/);
   assert.doesNotMatch(page + protectedZip.readAsText('ppt/notesSlides/notesSlide18.xml'), /42 cases|example.org|Service delivery in Suriname/);
   assert.match(protectedZip.readAsText('ppt/slides/slide19.xml'), /Service handover 19/);
+  // Simulate a lost completion after another deck has already been registered.
+  // Recover only the verified file for the original operation.
+  const {messageOperation, savedPresentation} = require('../src/lib/pptxgen/delivery');
+  const op = messageOperation(actor,'main',0);
+  const recovered = await savedPresentation('main',op);
+  assert.equal(recovered.document.id, String(draft.document.id));
+  assert.equal(recovered.document.presentationCheck.disposition, 'Draft');
+  assert.ok(recovered.document.presentationCheck.affected.includes(18));
+  assert.match(recovered.content, /Verify the evidence on slide 18/);
+  assert.equal(await savedPresentation('other',op),undefined);
+  assert.equal(await savedPresentation('main',messageOperation({...actor,userId:'other'},'main',0)),undefined);
+  assert.equal(await savedPresentation('main',messageOperation(actor,'main',1)),undefined);
+  await db.updateTable('thread_outputs').set({file_size:1}).where('id','=',saved.id).execute();
+  await assert.rejects(savedPresentation('main',op), /does not match its receipt/);
   console.log('Registered protected research draft.', deckSummary(guarded));
 }
 main()

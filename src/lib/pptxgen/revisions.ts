@@ -1,6 +1,6 @@
 import type { WorkflowLayout } from '@/types/pptx-gen';
 import type { PptxGenToolArgs as Deck, PresentationReview, SlideDefinition } from '@/types/pptx-gen';
-import type { Frame } from './storyboard';
+import type { Frame, Story } from './storyboard';
 import type { DeckLabel } from './selection';
 import { selectedPages } from './selection';
 import { type Intent, plan } from './intent';
@@ -13,6 +13,8 @@ import { posix } from 'node:path';
 
 export type SavedPlan = {
   layoutVersion?: 3;
+  styleVersion?: Story['styleVersion'];
+  unverifiedScenes?: string[];
   reviewRecord?: import('./review-continuity').ReviewRecord;
   /** Authored slide number and node limit from the last successful export. */
   workflowLimits?: [number, number][];
@@ -168,6 +170,7 @@ export function merge(base: Base, edit: Deck) {
       if (fingerprint(deck.slides[i]) !== fingerprint(prior)) changed.push(old[i]);
     });
     if (!indices.length) {
+      if (edit.palette !== undefined && edit.accentColor === undefined) delete deck.accentColor;
       for (const key of [
         'decisionData',
         'brief',
@@ -175,6 +178,7 @@ export function merge(base: Base, edit: Deck) {
         'evidenceMap',
         'theme',
         'accentColor',
+        'palette',
         'font',
       ] as const)
         if (edit[key] !== undefined) Object.assign(deck, { [key]: edit[key] });
@@ -404,6 +408,7 @@ export function snapshot(
     }
     const {
       reviewStyle,
+      unverifiedData,
       diagram,
       placement,
       replaceableIcons,
@@ -419,10 +424,12 @@ export function snapshot(
     } = s;
     return safe;
   });
-  const { title, theme, accentColor, font } = args;
-  const deck = { title, theme, accentColor, font, brief: args.brief, ...inventory, slides };
+  const { title, theme, accentColor, palette, font } = args;
+  const deck = { title, theme, accentColor, palette, font, brief: args.brief, ...inventory, slides };
   return {
     layoutVersion: 3,
+    styleVersion: 4,
+    unverifiedScenes: [...new Set((review.dataWarnings ?? []).map(n => pages[n-1]))],
     deck,
     scenes,
     pages,

@@ -220,7 +220,7 @@ export function applyReviewEdits(story: Story, edits: Assessment['edits']) {
       }
       case 'typography': {
         requireEdit(s.type !== 'image');
-        s.reviewStyle = { ...s.reviewStyle, heading: { align: e.align, size: e.size } };
+        s.reviewStyle = { ...s.reviewStyle, heading: { align: story.legacyStyle ? e.align : 'left', size: e.size } };
         break;
       }
       case 'alignColumn': {

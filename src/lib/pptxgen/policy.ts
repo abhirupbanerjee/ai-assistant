@@ -22,6 +22,7 @@ export function releasable(review: PresentationReview | undefined, digest?: stri
   if (
     !review ||
     review.passed !== true ||
+    !!review.dataWarnings?.length ||
     review.verified !== 'render' ||
     !Array.isArray(review.issues) ||
     review.issues.length ||

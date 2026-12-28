@@ -14,6 +14,7 @@ const SaveToCloudButtons = dynamic(() => import('./SaveToDriveButton').then((m) 
 interface DocumentResultCardProps {
   document: GeneratedDocumentInfo;
   compact?: boolean;
+  threadId?: string;
   /**
    * Which outputs table the document id belongs to. Currently always
    * 'thread' — this card is only rendered by MessageBubble (main chat).
@@ -89,7 +90,7 @@ function formatExpiration(expiresAt: string | null): { text: string | null; vari
   return { text: `Expires ${expDate.toLocaleDateString()}`, variant: 'none' };
 }
 
-export default function DocumentResultCard({ document, context = 'thread', onOpenCanvas, compact }: DocumentResultCardProps) {
+export default function DocumentResultCard({ document, threadId, context = 'thread', onOpenCanvas, compact }: DocumentResultCardProps) {
   const [details, setDetails] = useState(false);
   const { text: expirationText, variant: expirationVariant } = formatExpiration(document.expiresAt);
   const isExpired = expirationVariant === 'expired';
@@ -139,7 +140,7 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
             onClick={()=>setDetails(value=>!value)}><Ellipsis size={18}/></button>}
         </div>
         {(isExpired || isWarning) && <p className="px-1 text-xs text-amber-800">{expirationText}</p>}
-        <FileReview document={document} />
+        <FileReview document={document} threadId={isExpired ? undefined : threadId} />
         {details && !isExpired && <div className="mt-2 space-y-2 border-t p-2 text-xs text-slate-700 [overflow-wrap:anywhere]">
           {!isWarning && expirationText && <p>{expirationText}</p>}
           <div className="flex flex-wrap items-center gap-2">
@@ -172,7 +173,7 @@ export default function DocumentResultCard({ document, context = 'thread', onOpe
               <span className={isExpired ? 'text-gray-300' : 'text-green-400'}>•</span>
               <span>{document.fileSizeFormatted}</span>
             </div>
-            <FileReview document={document} />
+            <FileReview document={document} threadId={isExpired ? undefined : threadId} />
             {expirationText && (
               <div className={`flex items-center gap-1 text-xs mt-1 ${
                 isExpired ? 'text-red-500' : isWarning ? 'text-amber-600' : 'text-green-600'

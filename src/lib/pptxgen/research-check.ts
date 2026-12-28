@@ -1,3 +1,4 @@
+import { canFlag, flagged } from './data-warning';
 import { verificationGuide } from './text-hint';
 import type { Frame, Story } from './storyboard';
 import type { Message } from '@/types';
@@ -12,7 +13,17 @@ type Sources = Map<string,string>;
 // URL proposed by an author or one copied from a private document.
 export function publicKey(value: string) {
   const u = probeUrl(value);
-  if (!u || u.search || u.hostname.startsWith('preview--')) return;
+  if (!u || u.hostname.startsWith('preview--')) return;
+  // Public record identifiers are part of the source. Keep the exact query,
+  // including parameter order. Never probe uncited, signed or unknown queries.
+  if (u.search) {
+    const fields = [...u.searchParams];
+    if (!fields.length || fields.length > 4 || fields.some(([key, id]) =>
+      !/^(?:t|id|table|series|year|page|article|dataset|record|report)$/i.test(key) ||
+      !/^[a-z0-9_.-]{1,64}$/i.test(id)) ||
+      new Set(fields.map(([key]) => key.toLowerCase())).size !== fields.length) return;
+    return u.href;
+  }
   return u.href.replace(/\/$/,'');
 }
 export function presentationSources(history: Message[]) {
@@ -288,5 +299,14 @@ export function prepareExport(input: Story, auto: boolean) {
       }
     }
   }
-  return {build,held,hold};
+  // Only a data slide that already passed structural preflight can keep its
+  // values. Invalid references and malformed diagrams still use the hold path.
+  const warned = new Set<number>();
+  function flagData(index: number) {
+    if (held.has(index) || !canFlag(slides[index])) return false;
+    slides[index] = flagged({...slides[index], speakerNotes:undefined});
+    warned.add(index);
+    return true;
+  }
+  return {build,held,hold,flagData,warned};
 }

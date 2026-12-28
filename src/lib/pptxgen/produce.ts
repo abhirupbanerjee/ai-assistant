@@ -1,3 +1,5 @@
+import { flagged, warningIssue } from './data-warning';
+import { initialDraft } from './private-draft';
 import { alternatives, visualGaps } from './alternatives';
 import { eligible, requiresNative } from './workflow-fallback';
 import { retryWorkflow, graphOf } from './workflow-pages';
@@ -136,14 +138,42 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
     result.resolvedFigures=prepared.story.figures;
     return result;
   };
-  const original = await build(story);
+  const original = await initialDraft(story, options.reviewer?.privateDraft, () => build(story), {drawings, images});
+  options.signal?.throwIfAborted();
   const preparedStory = {...story,figures:original.resolvedFigures,slides:original.revisedSlides!};
-  return options.reviewer
-    ? reviewCandidate(preparedStory, original, options.reviewer, build, options.signal ?? new AbortController().signal)
-    : original;
+  if (!options.reviewer) return original;
+  // Reuse the selected physical layout. Never restart a remote converter or
+  // image generator to add a review warning or isolate a disputed statement.
+  const recoverHeld: NonNullable<ReviewOptions['recoverHeld']> = async (input, selected, ids, signal) => {
+    const parts = new Map<number,number>();
+    const issues = selected.plan.issues.filter(issue => {
+      const n = Number(/^Page (\d+)/.exec(issue)?.[1]);
+      return !n || !ids.includes((selected.plan.pages[n-1]?.sourceIndex ?? n-1) + 1);
+    });
+    const pages = selected.plan.pages.map((frame, i) => {
+      const sourceIndex = frame.sourceIndex ?? i;
+      const id = sourceIndex + 1;
+      if (!ids.includes(id)) return structuredClone(frame);
+      const held = input.slides[sourceIndex];
+      if (held.unverifiedData) return flagged(structuredClone(frame));
+      const count = input.heldPageCounts?.get(id);
+      if (!count || held.title !== 'Verification required' || !held.revisionGuide || held.speakerNotes)
+        throw Error('Invalid evidence hold.');
+      const part = (parts.get(id) ?? 0) + 1;
+      parts.set(id, part);
+      issues.push('Page ' + (i+1) + ' uses a fallback. Unverified details were withheld.');
+      return { ...held, sourceIndex, title: held.title + (count > 1 ? '  ('+part+'/'+count+')' : '') };
+    });
+    const plan = { ...selected.plan, pages, issues, repairs: [...selected.plan.repairs],
+      warnings: [...selected.plan.warnings] };
+    const result = await buildCandidate(input, { signal }, images, drawings, plan, new Set(), new Map(), true);
+    return {...result, revisedSlides:input.slides};
+  };
+  return reviewCandidate(preparedStory, original, { ...options.reviewer, recoverHeld }, build,
+    options.signal ?? new AbortController().signal);
 }
 
-async function buildCandidate(story: Story, options: ProductionOptions, images: Map<number, Buffer | undefined>, drawings: Map<string, DiagramArt>, initial:Candidate["plan"], hints: ReadonlySet<number>, splits: ReadonlyMap<number,number>) {
+async function buildCandidate(story: Story, options: ProductionOptions, images: Map<number, Buffer | undefined>, drawings: Map<string, DiagramArt>, initial:Candidate["plan"], hints: ReadonlySet<number>, splits: ReadonlyMap<number,number>, structureOnly = false) {
   const started = Date.now();
   const signal = options.signal ?? new AbortController().signal;
   const repairs: string[] = [];
@@ -176,7 +206,7 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
       }
     }
     try {
-      await renderMermaidSlides(plan.pages, drawings, signal);
+      await renderMermaidSlides(plan.pages, drawings, signal, story);
     } catch (error) {
       signal.throwIfAborted();
       const failed = plan.pages.find(p => p.workflowFallback === 'vector' &&
@@ -253,9 +283,12 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
       Buffer.from((await deck.write({ outputType: 'nodebuffer' })) as ArrayBuffer),
       assets,
       plan.pages,
+      story,
     );
     const digest = createHash('sha256').update(buffer).digest('hex');
-    const { review, pdf, structure, renderer } = await reviewExport(buffer, plan.pages, signal, options.convert);
+    const { review, pdf, structure, renderer } = await reviewExport(buffer, plan.pages, signal, options.convert, structureOnly);
+    if (structureOnly && (structure.length || renderer?.failure !== 'SAFETY_REBUILD'))
+      throw Error('Unsafe hold mapping.');
     signal.throwIfAborted();
     review.digest = digest;
     review.manifest = manifest(buffer, plan.pages);
@@ -302,6 +335,12 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
       if (score.crossings) plan.warnings.push('Page '+(i+1)+' · Inspect crossing paths for ambiguous branches and arrow endpoints.');
     });
     if (!options.reviewer) plan.issues.push(...plan.dataChecks);
+    const flaggedPages = plan.pages.flatMap((frame, i) => frame.unverifiedData ? [i+1] : []);
+    if (flaggedPages.length) {
+      review.dataWarnings = flaggedPages;
+      for (const page of flaggedPages)
+        plan.issues.push(warningIssue(page));
+    }
     if (plan.issues.length) {
       review.passed = false;
       review.verified = 'draft';
@@ -328,6 +367,7 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
   }
   // Never retry a generative image operation or a write to the document store.
 
+  if (structureOnly) return attempt(false);
   let first;
   try {
     first = await attempt(false);

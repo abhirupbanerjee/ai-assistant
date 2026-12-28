@@ -1,3 +1,4 @@
+import { dataNotice, noticeColor } from './data-warning';
 import { capabilities } from './features';
 import { inspectVisuals } from './visual-review';
 import { inspectDiagram } from './diagram-review';
@@ -50,6 +51,13 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
   for (const [i, frame] of frames.entries()) {
     const prefix = 'Slide ' + (i + 1) + ' · ';
     const doc = xml('ppt/slides/slide' + (i + 1) + '.xml');
+    if (frame.unverifiedData) {
+      const warning = all(doc, 'p:sp').find(shape => compact(content(shape)) === compact(dataNotice));
+      if (!warning || !all(warning, 'a:srgbClr').some(c =>
+        [noticeColor(false), noticeColor(true)].includes(c.getAttribute('val') ?? '')) ||
+        !all(warning, 'a:off').some(off => pt(off,'y') >= height * 0.88))
+        issues.push(prefix + 'Missing red data warning in the footer.');
+    }
     // Check every shape tree, including standalone tables and the unnamed root.
     const objectIds = all(doc, 'p:cNvPr').map((e) => Number(e.getAttribute('id')));
     if (
@@ -411,11 +419,20 @@ export async function reviewExport(
   frames: Frame[],
   signal: AbortSignal,
   converter?: (b: Buffer) => Promise<Buffer>,
+  structureOnly = false,
 ) {
   const review = await critique(bytes, frames);
   const structure = [...review.issues];
   const renderer: import('../artifact-preview/provider').RenderReceipt = { queueMs: 0, submissions: 0 };
   if (!review.passed) return { review, structure };
+  if (structureOnly) {
+    await inspect(bytes, 'pptx', signal);
+    review.passed = false;
+    review.verified = 'draft';
+    renderer.failure = 'SAFETY_REBUILD';
+    review.issues.push('Render service could not verify this draft.');
+    return { review, structure, renderer };
+  }
   if (!capabilities.render || (!converter && process.env.ARTIFACT_PREVIEW_ENABLED !== 'true')) {
     review.passed = false;
     review.verified = 'draft';

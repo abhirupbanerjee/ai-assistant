@@ -13,7 +13,7 @@ export const geminiDeckSchema = {
     },
     optionsJson: {
       type: 'string',
-      description: 'Optional JSON object with theme, accentColor, font, brief, figures, evidenceMap or decisionData. A brief requires audience, decision and purpose (pitch, review, walkthrough, training, solution or performance). Its optional mode is live, reading or workshop.',
+      description: 'Optional JSON object with theme, accentColor, palette (ordered hex colors from the brief or supported brand or country context, otherwise light neutrals on white with distinct muted series), font, brief, figures, evidenceMap or decisionData. A brief requires audience, decision and purpose (pitch, review, walkthrough, training, solution or performance). Its optional mode is live, reading or workshop.',
     },
   },
   required: ['title', 'slidesJson'],
@@ -31,7 +31,7 @@ export function decodeGeminiDeck(args: Record<string, unknown>) {
     if (Object.keys(args).some(k => !['title','slidesJson','optionsJson'].includes(k)) ||
         !Array.isArray(args.slidesJson) || !args.slidesJson.length || typeof args.title !== 'string') throw Error();
     const options = args.optionsJson === undefined ? {} : object(args.optionsJson);
-    if (Object.keys(options).some(k => !['theme','accentColor','font','brief','figures','evidenceMap','decisionData'].includes(k))) throw Error();
+    if (Object.keys(options).some(k => !['theme','accentColor','palette','font','brief','figures','evidenceMap','decisionData'].includes(k))) throw Error();
     return { ...options, title: args.title, slides: args.slidesJson.map(object) };
   } catch {
     throw Object.assign(new Error('Invalid Gemini presentation JSON. No tool in this batch ran.'),

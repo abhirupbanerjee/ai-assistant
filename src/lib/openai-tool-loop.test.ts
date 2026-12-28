@@ -14,7 +14,7 @@ import { ResearchEvidence, ResearchTurn, readEvidenceTool } from './tools/resear
 import { runWithContextAsync } from './request-context';
 import { releasable } from './pptxgen/policy';
 import { architectureGuidance, architectureIntent } from './pptxgen/architecture';
-import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckSummary,deckStatus,researchTool,providerCounts} from './pptxgen/turn';
+import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckSummary,deckStatus,presentationCheck,researchTool,providerCounts} from './pptxgen/turn';
 /**
  * Offline front-door contract tests. Compile the actual function declarations
  * from openai.ts into an injected scope, avoiding its DB/native import graph.
@@ -134,7 +134,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     formatUserMessage: (_ctx: unknown, _context: unknown, user: string) => user,
     countTokens: (text: string) => text.length,
     architectureGuidance, architectureIntent, releasable,
-    exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckSummary,deckStatus,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
+    exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckSummary,deckStatus,presentationCheck,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
     getToolDefinitions: async () => tools,
     resolveSkills: async () => ({}), resolveToolRouting: async () => ({ matches: [] }),
     presentationSources, genericChartTrigger, technicalDiagram,
@@ -805,7 +805,7 @@ test('PowerPoint corrects pre-write failures once and never repeats uncertain wr
           success: true,
           review:
             scenario === 'draft'
-              ? { verified: 'draft', issues: ['Slide 5 overlaps'] }
+              ? { verified: 'draft', pages: 5, digest:verifiedReview.digest, issues: ['Slide 5 overlaps'] }
               : verifiedReview,
           document: {
             id: 13,

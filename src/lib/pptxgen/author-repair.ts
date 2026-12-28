@@ -288,7 +288,7 @@ export function presentationEditor(model: string, sources: Map<string, string>):
 }
 
 export async function validateRevision(
-  deck: Candidate,
+  deck: {plan: {pages: Frame[]}},
   changed: Set<number>,
   sources: Map<string, string>,
   signal: AbortSignal,

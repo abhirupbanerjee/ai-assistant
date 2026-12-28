@@ -3,14 +3,68 @@ import assert from 'node:assert/strict';
 import { closeBrowser } from '../docgen/html/server-renderer';
 import { openPackage, readSlides } from '../projects/office';
 import { produce } from './produce';
+import { renderMermaidSlides, type DiagramArt } from './mermaid-art';
+import sharp from 'sharp';
 import { semanticReview } from './semantic-review';
 import { plan } from './intent';
+import { deckColors } from './palette';
 import type { Frame, Story } from './storyboard';
 import type { Graph } from './planning';
 import { workflowSource } from './workflow-fallback';
 import { exportedLimits, retryWorkflow, workflowPages } from './workflow-pages';
 import { SlideProblem } from './problem';
 after(closeBrowser);
+
+test('sequence guides are lighter than the arrows without changing layout or other diagrams', async () => {
+  const sequence = 'sequenceDiagram\nCustomer->>Desk: Request\nDesk-->>Customer: Reply';
+  const flow = 'flowchart LR\nA[Request] --> B[Review]';
+  const slides: Frame[] = [sequence, flow].map(mermaid => ({ type:'mermaid', title:'Review', mermaid }));
+  async function render(styleVersion: Story['styleVersion']) {
+    const cache = new Map<string, DiagramArt>();
+    await renderMermaidSlides(slides, cache, new AbortController().signal, {title:'Test', slides, styleVersion});
+    return cache;
+  }
+  const original = await render(2), current = await render(3);
+  const before = original.get(sequence)!, after = current.get(sequence)!;
+  assert.deepEqual([after.width, after.height], [before.width, before.height]);
+  assert.equal(after.plottedSource, sequence);
+  assert.ok(current.get(flow)!.png.equals(original.get(flow)!.png));
+  assert.ok(!after.png.equals(before.png));
+  assert.match(after.svg, /stroke-width="0\.9"/);
+  assert.match(after.svg, /stroke-width="1\.35"/);
+  assert.doesNotMatch(before.svg, /stroke-width="1\.35"/);
+  // Both themes retain dark labels. Only the current one uses the pale
+  // outline and muted arrows from the original light sequence theme.
+  const pixels = await sharp(after.png).removeAlpha().raw().toBuffer();
+  for (const rgb of [[148,170,187], [66,88,107], [29,37,47]]) assert.ok(pixels.includes(Buffer.from(rgb)));
+});
+
+test('light Mermaid flow and architecture diagrams use pale surfaces and dark labels', async () => {
+  const slides: Frame[] = [
+    'flowchart LR\nA[Request] --> B[Review]',
+    'C4Context\nSystem(a, "Store", "Orders")\nSystem_Ext(b, "Bank", "Payments")\nRel(a, b, "Bills")',
+  ].map(mermaid => ({type:'mermaid', title:'Service', mermaid}));
+  const cache = new Map<string, DiagramArt>();
+  await renderMermaidSlides(slides, cache, new AbortController().signal, {title:'Test', slides});
+  assert.equal(cache.size, 2);
+  const colors = deckColors({});
+  const tint = parseInt(colors.tint, 16), outline = parseInt(colors.outline, 16);
+  for (const art of cache.values()) {
+    const pixels = await sharp(art.png).removeAlpha().raw().toBuffer();
+    // Mermaid blends some flowchart labels with the underlying fill.
+    // Measure the rendered mix rather than requiring an exact text RGB.
+    let light = 0, border = 0, dark = 0;
+    for (let i = 0; i < pixels.length; i += 3) {
+      const rgb = pixels.readUIntBE(i, 3);
+      if (rgb === tint) light++;
+      if (rgb === outline) border++;
+      if (Math.max(pixels[i], pixels[i+1], pixels[i+2]) < 90) dark++;
+    }
+    const area = art.width * art.height;
+    assert.ok(light > area * 0.25 && border > 0 && border < area * 0.05);
+    assert.ok(dark > area * 0.005 && dark < area * 0.1);
+  }
+});
 
 function sample(): Graph {
   const labels=['Public edge','Private app zone','Restricted data','GOV-grid','Agency zone'];

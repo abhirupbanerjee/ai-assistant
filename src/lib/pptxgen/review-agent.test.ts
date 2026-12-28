@@ -753,7 +753,7 @@ test('a stalled reviewer selection cannot outrun the total deadline during colle
   }
 });
 
-test('withholding a disputed multi-page table keeps all page locations and removes its notes', async () => {
+test('a disputed multi-page table keeps its data and marks every part and the notes for review', async () => {
   const input: Story = {
     title:'Public evidence check', protectHintNotes:true,
     slides:[
@@ -777,8 +777,9 @@ test('withholding a disputed multi-page table keeps all page locations and remov
   }),render,signal);
   assert.equal(out.plan.pages.length,count);
   assert.deepEqual(out.plan.pages.at(-1),original.plan.pages.at(-1));
-  assert.ok(out.plan.pages.slice(0,-1).every(p=>p.title.startsWith('Verification required')));
-  assert.doesNotMatch(JSON.stringify(out.plan.pages),/Unverified owner|Disputed detail/);
+  assert.ok(out.plan.pages.slice(0,-1).every(p=>p.unverifiedData));
+  assert.deepEqual(out.plan.pages.slice(0,-1).flatMap(p=>p.tableData?.rows), input.slides[0].tableData?.rows);
+  assert.match(out.revisedSlides![0].speakerNotes!,/^Review required\..*\nDisputed detail/);
   assert.equal(out.review.finalReview?.reviewedPages,count);
   assert.equal(out.review.passed,false);
   const failure=exportFailure(Error('Unsafe hold mapping.'),'render','test',false);
@@ -1039,4 +1040,40 @@ test('alternative approvals require exact page coverage, an explicit verdict and
       assert.equal(sealed.receipt?.disposition,'Verification incomplete');
     }
   }
+});
+
+test('a failed conversion during an evidence hold preserves the other slides without transferring approval', async () => {
+  const { readSlides } = await import('../projects/office');
+  const { presentationCheck } = await import('./turn');
+  const input = seven();
+  input.slides[0].speakerNotes = 'Disputed note';
+  const original = await reviewFixture(input);
+  const policy = options(async (_, v) => {
+    const checkedPages = v.data.split('\n')[0].match(/\d+/g)!.map(Number);
+    return answer({
+      checkedPages, edits: [],
+      issues: checkedPages.includes(1) ? [{page:1,kind:'accuracy',message:'Unsupported date.'}] : [],
+    });
+  });
+  let holds = 0;
+  policy.recoverHeld = async (draft, selected, ids) => {
+    assert.deepEqual(ids,[1]);
+    assert.equal(selected,original);
+    holds++;
+    const rebuilt = await produce(draft);
+    return {...rebuilt,pdf:undefined};
+  };
+  const out = await reviewCandidate(input,original,policy,async () => { throw Error('converter busy'); },signal);
+  assert.equal(holds,1);
+  assert.equal(out.pdf,undefined);
+  const review = sealReview(out.review,out.buffer);
+  const check = presentationCheck(review,{digest:review.digest});
+  assert.equal(check.recovery,'withheld');
+  assert.equal(check.verified,false);
+  assert.equal(check.coverage,'0/7');
+  assert.deepEqual(check.affected,[1]);
+  const slides = readSlides(out.buffer);
+  assert.match(slides[0].text,/Verification required/);
+  assert.doesNotMatch(slides[0].text,/Disputed note/);
+  assert.deepEqual(slides.slice(1),readSlides(original.buffer).slice(1));
 });

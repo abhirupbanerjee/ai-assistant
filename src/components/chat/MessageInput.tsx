@@ -168,7 +168,26 @@ const MessageInput = memo(function MessageInput({
   const activeSlashCommands=commandKeys(message,knownCommandKeys,MAX_SLASH_COMMANDS);
 
   const triggerSpanRef = useRef<TriggerSpan | null>(null);
+  const { addToast } = useToast();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const prepare = (event:Event) => {
+      const {thread,pages} = (event as CustomEvent).detail;
+      if(thread !== threadId || !Array.isArray(pages)) return;
+      if(message.trim() || mode !== 'normal' || specialists.chosen) {
+        addToast('Use an empty normal chat draft with no agent selected to retry corrections.', 'error');
+        return;
+      }
+      const selected = pages.filter(p => Number.isSafeInteger(p) && p>0);
+      setMessage('Revise the selected presentation. Correct the unresolved issues' +
+        (selected.length ? ' on slides ' + selected.join(', ') : '') +
+        '. Reuse the existing research and sources. Preserve unaffected slides and verify the result.');
+      event.preventDefault();
+      textareaRef.current?.focus();
+    };
+    window.addEventListener('chat:prepare-corrections',prepare);
+    return () => window.removeEventListener('chat:prepare-corrections',prepare);
+  }, [threadId, message, mode, specialists.chosen, addToast, setMessage]);
   const composerRef = useRef<HTMLDivElement>(null);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMobile = useIsMobile();
@@ -195,9 +214,6 @@ const MessageInput = memo(function MessageInput({
     if (!phone || !visible || starter) setOptions(false);
     setIdeasOpen(false);
   }, [phone, desktop, visible, starter, threadId]);
-
-  // Toast notifications
-  const { addToast } = useToast();
 
   // Draft persistence
   const { clearDraft, restoredEvent, dismissRestoredEvent, draftSaveError, clearDraftSaveError } = useDraftPersistence(threadId, message, setMessage, { scope: draftScope, creating: startingThread,specialist:specialists.chosen,restoreSpecialist:specialists.restore });

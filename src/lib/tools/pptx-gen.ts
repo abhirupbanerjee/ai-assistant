@@ -23,7 +23,7 @@ import { chartLinkSchema, figureSchema } from '../pptxgen/figures';
 import { exhibitSchema, evidenceSchema, toolSchema } from '../pptxgen/planning';
 import { slideBounds } from '../pptxgen/constraints';
 import {randomUUID} from 'node:crypto';
-import { existingDeck, registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
+import { existingDeck, messageOperation, registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
 import { flowRoles } from '../pptxgen/flow-shapes';
 import { presentationWorkflow } from '../pptxgen/reviewer-model';
 import { citationConcerns, diagramConcerns, editorialReview, numericalConcerns, storyInstructions, teamSlideGuide } from '../pptxgen/editorial';
@@ -312,7 +312,7 @@ export const pptxGenTool: ToolDefinition = {
 
 Slide and image limits are configured by the administrator. If the request exceeds limits, you will receive an error with the current configured limits.
 
-Available themes: "light" (white background, best for screens/print) or "dark" (black background, best for projectors). Use accentColor for brand colors.
+Choose one palette for the deck before composing slides. Follow the user's requested colors and supplied brand or template first. Consider the audience, company and country context when relevant and supported. Never infer official branding from a name alone. Default to light neutral fills on white with fine, subtle borders. Use distinct muted shades for multiple data series. Omit palette and accentColor without a design cue. Choose dark only on explicit request. Keep review warnings red.
 
 Choose an exhibit for combined evidence and editable diagrams. Keep a single native slide type where it fits the purpose.
 - chart: Data visualization (bar, line, pie, doughnut, area). Provide chartData with categories, series, chartType. Use the full width for readable labels.
@@ -572,7 +572,7 @@ For image slides, provide an imagePrompt describing the visual.`,
                       properties: {
                         label: { type: 'string', description: 'Panel label (e.g., "Before")' },
                         content: { type: 'string', description: 'Bullet points (newline separated)' },
-                        color: { type: 'string', description: 'Panel accent color hex (default: red)' },
+                        color: { type: 'string', description: 'Optional panel accent color hex. Defaults to neutral.' },
                       },
                       required: ['label', 'content'],
                     },
@@ -581,7 +581,7 @@ For image slides, provide an imagePrompt describing the visual.`,
                       properties: {
                         label: { type: 'string', description: 'Panel label (e.g., "After")' },
                         content: { type: 'string', description: 'Bullet points (newline separated)' },
-                        color: { type: 'string', description: 'Panel accent color hex (default: green)' },
+                        color: { type: 'string', description: 'Optional panel accent color hex. Defaults to neutral.' },
                       },
                       required: ['label', 'content'],
                     },
@@ -674,11 +674,15 @@ For image slides, provide an imagePrompt describing the visual.`,
           theme: {
             type: 'string',
             enum: ['light', 'dark'],
-            description: 'Visual theme: "light" (white background) or "dark" (black background). Default: light.',
+            description: 'Visual theme: "light" (white background) or "dark" (charcoal background). Default: light.',
           },
           accentColor: {
             type: 'string',
-            description: 'Hex accent color for highlights, chart fills, and stat numbers (e.g., "#3B82F6"). Default: blue.',
+            description: 'Optional primary hex color overriding the first palette entry. Omit for light neutrals on white.',
+          },
+          palette: {
+            type: 'array', maxItems: 12, items: { type: 'string' },
+            description: 'Choose ordered, distinct hex colors (#RRGGBB) for the deck, primary first. Follow the request and supplied branding. Use relevant, supported company or country context. Prefer soft neutral colors on white, with distinct muted shades for multiple lines. Avoid dark fills and heavy borders. Do not guess official colors.',
           },
         },
         required: ['title', 'slides'],
@@ -753,11 +757,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       const policy=await getPolicy();
       const related=peers(policy.crossFile);
       const config = deckSettings((toolConfig?.config as Partial<PptxGenConfig>) || {},policy);
-      if(context.messageId&&(context.userId||context.browserUserId)){
-        const slot=context.exportIndex??(context.artifactBatch?.length?args.title:0);
-        const key=fingerprint([context.organizationId,context.userId??context.browserUserId,threadId,context.messageId,slot]);
-        requestId=[key.slice(0,8),key.slice(8,12),'4'+key.slice(13,16),'a'+key.slice(17,20),key.slice(20,32)].join('-');
-      }
+      const slot=context.exportIndex??(context.artifactBatch?.length?args.title:0);
+      requestId=messageOperation(context, threadId, slot) ?? requestId;
       const organizationName = config.branding?.organizationName || '';
 
       // Check if tool is enabled
@@ -769,7 +770,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         } as PptxGenResponse);
       }
 
-      if(run)requestId=operation(run,context.exportIndex??(context.artifactBatch?.length?args.title:0));
+      if(run)requestId=operation(run,slot);
       if(context.messageId&&(context.userId||context.browserUserId)){
         if(process.env.REDIS_URL){
           const {getRedisClient}=await import('../redis');
@@ -789,6 +790,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       // Use admin-configured limits, falling back to defaults
       const request = context.presentationRequest ?? context.userMessage ?? context.effort?.task ?? '';
       const adminMax = presentationBudget(config.maxSlides);
+      const priorStyle = base && !base.structural && base.indices.length ? base.data : undefined;
+      const legacyStyle = !!priorStyle && !priorStyle.styleVersion;
       const legacyPagination = !!base && !base.structural && base.data.layoutVersion !== 3;
       const workflowLimits = base && !base.structural ? base.data.workflowLimits : undefined;
       // Match retained artwork to its scene, even after insertions. Never
@@ -822,7 +825,7 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       // Reject partial tool calls. Dropping a page invalidates both the narrative and slide links.
       if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || typeof s.type !== 'string' || !s.type || (s.diagramPreference !== undefined && !['native','mermaid'].includes(s.diagramPreference)) ||
-          'workflowPart' in s || 'workflowFallback' in s || 'guideId' in s || 'substitution' in s || 'revisionGuide' in s || 'reviewStyle' in s || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
+          'unverifiedData' in s || 'workflowPart' in s || 'workflowFallback' in s || 'guideId' in s || 'substitution' in s || 'revisionGuide' in s || 'reviewStyle' in s || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
         return reject({success:false,stage,requestId,retryable:true,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
@@ -928,6 +931,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       // replacement slides. A replacement never inherits a hold.
       const heldPageCounts = new Map<number, number>();
       slidesToProcess = slidesToProcess.map((slide,i) => {
+        if (merged && !merged.changed.includes(merged.ids[i]) && base?.data.unverifiedScenes?.includes(merged.ids[i]))
+          return {...slide, unverifiedData:true};
         const saved = intents[i]?.recovery;
         if (!saved) return slide;
         if (saved.count > 1) heldPageCounts.set(i+1,saved.count);
@@ -956,11 +961,12 @@ For image slides, provide an imagePrompt describing the visual.`,
       const sourceIssues = new Map<number,string>();
       for (const [page,advice] of sourceChecks?.problems ?? []) {
         const index = prepared.plan.pages[page].sourceIndex ?? page;
-        if (!guard.held.has(index) && !guard.hold(index,advice)) sourceIssues.set(index,advice);
+        if (!guard.held.has(index) && !guard.flagData(index) && !guard.hold(index,advice))
+          sourceIssues.set(index,advice);
       }
       if(sourceIssues.size)throw new SlideProblem('INVALID_INPUT',[...sourceIssues.keys()][0]+1,'evidence',
         'Cannot isolate unsupported evidence without removing required content. Supply verified evidence.');
-      if (guard.held.size) prepared = guard.build();
+      if (guard.held.size || guard.warned.size) prepared = guard.build();
       slidesToProcess = prepared.story.slides;
       const initialDiagrams = diagramConcerns(prepared.plan.pages, request);
       const author = context.browserModel ?? context.projectModel;
@@ -1028,6 +1034,11 @@ For image slides, provide an imagePrompt describing the visual.`,
           };
         }
         reviewer.requestId=requestId;
+        if (!threadContext.isWorkspace && context.messageId && (context.userId || context.browserUserId)) {
+          const {privateDraft} = await import('../pptxgen/private-draft');
+          reviewer.privateDraft = privateDraft([context.organizationId,context.userId ?? context.browserUserId,
+            threadId,requestId,policy,config.reviewerModel,maxSlides,context.browserModel]);
+        }
         reviewer.checkpoint=state.checkpoint;
         reviewer.publicEvidence=sourceChecks?.excerpts;
         if(sources.size) reviewer.evidenceFor = pages => reviewerEvidence(pages,eligibleSources);
@@ -1051,6 +1062,9 @@ For image slides, provide an imagePrompt describing the visual.`,
         slides: slidesToProcess as SlideDefinition[],
         theme: args.theme??config.defaultTheme,
         accentColor: args.accentColor,
+        palette: args.palette,
+        legacyStyle,
+        styleVersion: priorStyle?.styleVersion,
         organizationName,
       });
 
@@ -1073,7 +1087,8 @@ For image slides, provide an imagePrompt describing the visual.`,
             ? base.data.evidence?.find(e=>e.page===p.page) : undefined;
           const sourceIds=[...new Set([...(inherited?.sourceIds??[]),...refs.map(u=>fingerprint([u,sources.get(u)]))])];
           return {page:p.page,sourceIds,claimIds:claims,
-            status:links.length&&refs.length!==links.length?'unverified':links.length?'cited':'no_external_claims'};
+            status:result.review?.dataWarnings?.includes(p.page) || (links.length&&refs.length!==links.length)
+              ?'unverified':links.length?'cited':'no_external_claims'};
         });
         const pages = result.review.manifest?.map(p => ({ sourceIndex: p.source - 1 })) ?? authored.map((_, sourceIndex) => ({ sourceIndex }));
         editorial.warnings = checkExcerpts(result.buffer, pages, editorial.warnings);
@@ -1092,7 +1107,8 @@ For image slides, provide an imagePrompt describing the visual.`,
         result.review.warnings.push(...editorial.warnings.filter(w=>!contentIssues.includes(w)&&
           !(result.review?.correctedIssues??[]).some(i=>i.includes(w))).map(w=>physicalReferences(w,pages)));
         const extra=[...diagramIssues,...contentIssues.map(i=>physicalReferences(i,pages))];
-        if(sources.size)for(const binding of result.review.evidence??[])if(binding.status==='unverified')
+        if(sources.size)for(const binding of result.review.evidence??[])if(binding.status==='unverified' &&
+            !result.review.dataWarnings?.includes(binding.page))
           extra.push('Page '+binding.page+' · Verify the unmatched public citation against its original source.');
         result.review.repairs.push(...prepared.repairs, ...editorial.repairs);
         const r=result.review,final=r.finalReview;
@@ -1178,6 +1194,7 @@ For image slides, provide an imagePrompt describing the visual.`,
           if(saved && result.workflowLayouts?.length) saved.workflowLayouts = result.workflowLayouts;
           if(saved && result.workflowLimits?.length) saved.workflowLimits = result.workflowLimits;
           if(saved && legacyPagination) delete saved.layoutVersion;
+          if (saved && priorStyle) saved.styleVersion = priorStyle.styleVersion;
         }catch{ failure='snapshot_failed'; }
         revision=prepareRecord(run,requestId,result.review,saved,failure);
       }
@@ -1192,15 +1209,20 @@ For image slides, provide an imagePrompt describing the visual.`,
       try {
         docId=await registerDeck(threadContext,threadId,requestId,filename,filepath,result.buffer,result.review?.finalReview,result.review,revision);
       }catch(error){
-        if(!revision)throw error;
+        // Registration may have committed even when there is no revision history.
         const winner=await existingDeck(threadContext,threadId,requestId);
         // Reconcile a lost acknowledgement or unique operation race before cleanup.
         const db=await (await import('../db/kysely')).getDb();
-        const owner=await db.selectFrom('thread_outputs').select('id').where('filepath','=',filepath).executeTakeFirst();
+        const owner=await db.selectFrom(threadContext.isWorkspace?'workspace_outputs':'thread_outputs')
+          .select('id').where('filepath','=',filepath).executeTakeFirst();
         if(!owner)await fs.promises.unlink(filepath).catch(()=>{});
-        if(winner)return winner;
+        if(winner) {
+          await reviewer?.privateDraft?.clear();
+          return winner;
+        }
         throw error;
       }
+      await reviewer?.privateDraft?.clear();
       if(revision?.reason) console.warn('[PptxGen] Revision history unavailable',requestId,revision.reason);
       const downloadUrlPrefix=threadContext.isWorkspace?'/api/workspace-documents':'/api/documents';
       const review=result.review;

@@ -2,10 +2,10 @@
 import type { ThreadOutputItem } from '@/types';
 import type { DeckLabel } from '@/lib/pptxgen/selection';
 
-export function chooseDeck(thread: string | null, output: string) {
+export function chooseDeck(thread: string | null, output: string, repair?: number[]) {
   if (thread)
     window.dispatchEvent(
-      new CustomEvent('chat:revise-presentation', { detail: { thread, output: Number(output) } }),
+      new CustomEvent('chat:revise-presentation', { detail: { thread, output: Number(output), repair } }),
     );
 }
 export function PresentationTarget({

@@ -2,7 +2,9 @@ import { slideTheme } from '../diagram-gen/mermaid-config';
 import { execFile } from 'node:child_process';
 import { drawOnPage, openDiagramPage } from '../docgen/html/server-renderer';
 import { sanitizeMermaidCode } from '../diagram-gen/sanitize';
-import type { Frame } from './storyboard';
+import type { Frame, Story } from './storyboard';
+import { deckColors, mix, normalizeAccent } from './palette';
+import { DEFAULT_ACCENT_COLOR } from './themes';
 import { SlideProblem } from './problem';
 
 export type DiagramArt = { plottedSource?: string; svg: string; png: Buffer; width: number; height: number };
@@ -31,15 +33,62 @@ async function outline(pdf: Buffer, signal: AbortSignal): Promise<string> {
   });
 }
 
+// Scope overrides to the private presentation page. Chat and document diagrams
+// share the base Mermaid configuration and must not inherit a deck's branding.
+function mermaidTheme(story: Story) {
+  if (story.legacyStyle) return slideTheme;
+  const { background, accent, ink, muted, dark, tint, series, soft, outline, connector } = deckColors(story);
+  const bg = '#' + background, text = '#' + ink, line = '#' + outline, fill = '#' + tint;
+  // Sequence participants are guides. Use the original pale blue-gray for a
+  // neutral deck and light tints of the selected accent for other palettes.
+  const original = !dark && accent === DEFAULT_ACCENT_COLOR;
+  const defaults = slideTheme.themeVariables;
+  const blend = (weight: number) => '#' + mix(background, accent, weight);
+  const border = original ? defaults.actorBorder : blend(dark ? 0.48 : 0.52);
+  const sequence = story.styleVersion === 2
+    ? { actorBkg: fill, actorBorder: line, actorLineColor: '#' + muted, signalColor: line }
+    : {
+        actorBkg: original ? defaults.actorBkg : blend(dark ? 0.1 : 0.06),
+        actorBorder: border, actorLineColor: border,
+        signalColor: original ? defaults.signalColor : blend(0.9),
+      };
+  const shade = (i: number) => '#' + mix(background, series[i % series.length], 0.17);
+  const pie = Object.fromEntries(Array.from({ length: 12 }, (_, i) => ['pie' + (i + 1), shade(i)]));
+  // C4 draws white labels regardless of the page theme.
+  const c4 = Object.fromEntries(Object.keys(slideTheme.c4).filter(k => k.endsWith('_bg_color')).map(key =>
+    [key, '#' + normalizeAccent(key.startsWith('external_') ? muted : accent, false).accent]));
+  return {
+    ...slideTheme, c4: { ...slideTheme.c4, ...c4 },
+    ...(story.styleVersion === 2 ? {} : {
+      themeCSS: 'rect.actor { stroke-width: 0.9px; } .actor-line { stroke-width: 1.35px; } ' +
+        '.messageLine0, .messageLine1 { stroke-width: 1.25px; }',
+    }),
+    themeVariables: {
+      ...slideTheme.themeVariables, darkMode: dark, background: bg, ...pie,
+      primaryColor: fill, primaryTextColor: text, primaryBorderColor: line,
+      secondaryColor: shade(1), secondaryTextColor: text, tertiaryColor: shade(2), tertiaryTextColor: text,
+      lineColor: '#' + connector, textColor: text, edgeLabelBackground: bg, clusterBkg: bg, clusterBorder: line,
+      ...(soft ? { secondaryBorderColor: line, tertiaryBorderColor: line, nodeBorder: line } : {}),
+      ...sequence, actorTextColor: text, signalTextColor: text, labelBoxBkgColor: fill, labelTextColor: text,
+      noteBkgColor: shade(1), noteTextColor: text, noteBorderColor: line, loopTextColor: text,
+      taskBkgColor: fill, taskBorderColor: line, taskTextColor: text, taskTextOutsideColor: text,
+      critBkgColor: shade(1), critBorderColor: '#' + series[1], pieStrokeColor: bg, pieOuterStrokeColor: bg,
+    },
+  };
+}
+
 export async function renderMermaidSlides(
   frames: Frame[],
   cache: Map<string, DiagramArt>,
   signal: AbortSignal,
+  story?: Story,
 ) {
   const missing = frames.filter((f) => f.type === 'mermaid' && !cache.has(drawingKey(f)));
   if (!missing.length) return;
+  const theme = story ? mermaidTheme(story) : slideTheme;
+  const colors = story && !story.legacyStyle ? deckColors(story) : undefined;
   const page = await openDiagramPage(true);
-  let workflowTheme = false;
+  let workflowTheme: boolean | undefined = theme === slideTheme ? false : undefined;
   const cancel = () => {
     void page.close().catch(() => {});
   };
@@ -54,9 +103,9 @@ export async function renderMermaidSlides(
         // slide's print viewport or let slide order change the diagram.
         await page.setViewportSize({ width: 1600, height: 900 });
         if (workflowTheme !== (frame.workflowFallback === 'vector')) {
-          workflowTheme = !workflowTheme;
-          const config = workflowTheme ? { ...slideTheme,
-            flowchart:{ ...slideTheme.flowchart, nodeSpacing:46, rankSpacing:44, padding:9 } } : slideTheme;
+          workflowTheme = frame.workflowFallback === 'vector';
+          const config = workflowTheme ? { ...theme,
+            flowchart:{ ...theme.flowchart, nodeSpacing:46, rankSpacing:44, padding:9 } } : theme;
           await page.evaluate(theme => (window as unknown as {mermaid:{initialize:(config:unknown)=>void}}).mermaid.initialize(theme),config);
         }
         const code = sanitizeMermaidCode(source);
@@ -90,13 +139,46 @@ export async function renderMermaidSlides(
         if (Math.min(width, height) < 40) throw Error('Split this long diagram into smaller figures.');
         await page.setViewportSize({ width, height });
         await page.evaluate(
-          ({ svg, width, height }) => {
+          ({ svg, width, height, colors, plainC4 }) => {
             document.body.innerHTML = svg;
             const root = document.querySelector('svg')!;
+            if (colors) {
+              const { background, ink, outline, connector, soft, tint, series } = colors;
+              document.body.style.background = '#' + background;
+              // Mermaid hardcodes white C4 text. Change the label and its
+              // background together, leaving explicitly styled diagrams alone.
+              if (soft && plainC4) {
+                for (const box of root.querySelectorAll<SVGElement>('g.person-man')) {
+                  for (const body of box.querySelectorAll<SVGElement>('rect, path, ellipse')) {
+                    if (body.getAttribute('fill') !== 'none') body.style.fill = '#' + tint;
+                    body.style.stroke = '#' + outline;
+                  }
+                  for (const label of box.querySelectorAll<SVGElement>('text, tspan')) label.style.fill = '#' + ink;
+                }
+              }
+              // The compact workflow helper paints its own SVG outside Mermaid.
+              if (root.hasAttribute('data-workflow')) {
+                root.style.fill = '#' + ink;
+                for (const edge of root.querySelectorAll<SVGElement>('g[data-from]')) edge.style.stroke = '#' + connector;
+                for (const tag of root.querySelectorAll<SVGElement>('.edgeLabel rect')) {
+                  tag.style.fill = '#' + background;
+                  tag.style.stroke = '#' + outline;
+                }
+              }
+              for (const node of root.querySelectorAll<SVGElement>('g.node[data-role]')) {
+                const shape = node.querySelector<SVGElement>(':scope > rect,:scope > polygon,:scope > path');
+                if (!shape) continue;
+                shape.style.fill = '#' + tint;
+                shape.style.stroke = '#' + (node.dataset.role === 'failure' ? series[1]
+                  : node.dataset.role === 'success' ? series[2] : outline);
+                if (soft) shape.style.strokeWidth = '0.9px';
+              }
+            }
             root.style.cssText = 'display:block;max-width:none;width:' + width + 'px;height:' + height + 'px';
             root.style.setProperty('-webkit-print-color-adjust', 'exact');
           },
-          { svg: drawing.svg, width, height },
+          { svg: drawing.svg, width, height, colors,
+            plainC4: /^C4/i.test(code) && !/UpdateElementStyle\s*\(/i.test(code) },
         );
         if (frame.workflowFallback === 'vector') {
           const clean = (s:string) => s.replace(/#(\d+);/g, (_,n) => String.fromCharCode(+n)).replace(/\s+/g,'').normalize();

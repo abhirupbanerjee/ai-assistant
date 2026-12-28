@@ -62,9 +62,9 @@ export type Part = Box & {
   color: 'accent' | 'ink' | 'background' | 'muted' | 'tint';
   center?: boolean;
   outline?: boolean;
-  flowStyle?: { fill:string; border:string; dashed:boolean };
+  flowStyle?: { role:string; fill:string; border:string; dashed:boolean };
 };
-export type Diagram = { font: string; parts: Part[]; wires: Wire[]; groups: Map<string, Box> };
+export type Diagram = { bodyTop?: number; font: string; parts: Part[]; wires: Wire[]; groups: Map<string, Box> };
 const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
 function linear(steps: ProcessStep[]): ProcessEdge[] {
   return steps.slice(1).map((s, i) => ({ from: steps[i].number, to: s.number }));
@@ -129,22 +129,22 @@ function ranks(d: ProcessSlideData, edges: ProcessEdge[]) {
 
 // The independent OOXML reviewer must reproduce the same measured
 // layout from the authored workflow, including the expanded row heights.
-export function layoutDiagram(s: SlideDefinition, font: string): Diagram {
+export function layoutDiagram(s: SlideDefinition, font: string, bodyTop?: number): Diagram {
   try {
-    return measureDiagram(s, font, false);
+    return measureDiagram(s, font, false, bodyTop);
   } catch (error) {
     const flow = s.swimlaneData ?? s.processData;
     if (!(flow?.edges || flow?.lanes) ||
         !(error instanceof Error && /needs more room|No clear route/.test(error.message))) throw error;
-    return measureDiagram(s, font, true);
+    return measureDiagram(s, font, true, bodyTop);
   }
 }
 
-function measureDiagram(s: SlideDefinition, font: string, expand: boolean): Diagram {
+function measureDiagram(s: SlideDefinition, font: string, expand: boolean, bodyTop?: number): Diagram {
   const parts: Part[] = [],
     groups = new Map<string, Box>();
-  const diagram: Diagram = { font, parts, groups, wires: [] };
-  const top = (s.description ? 2.03 : 1.56) + headerExtra(s.title, font),
+  const diagram: Diagram = { bodyTop, font, parts, groups, wires: [] };
+  const top = bodyTop ?? ((s.description ? 2.03 : 1.56) + headerExtra(s.title, font)),
     height = 5 - top;
   const add = (
     name: string,
@@ -203,7 +203,7 @@ function measureDiagram(s: SlideDefinition, font: string, expand: boolean): Diag
         name: group + ' box',
         kind: 'rect',
         color: 'tint',
-        flowStyle: { fill, border, dashed: n.question },
+        flowStyle: { role: n.role, fill, border, dashed: n.question },
       });
       text(
         group + ' title',

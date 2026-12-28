@@ -1,7 +1,6 @@
 import { diagramIntent } from '../diagram-gen/catalog';
 import { reviewNotices } from '../artifact-review/notices';
-import { releasable } from '../pptxgen/policy';
-import {providerCounts} from '../pptxgen/turn';
+import { presentationCheck, providerCounts } from '../pptxgen/turn';
 /**
  * Executor Agent
  *
@@ -1341,16 +1340,11 @@ Respond with JSON: { "brief":{"audience":"...","purpose":"pitch","decision":"...
     const parsed = JSON.parse(result);
     if (parsed.success && parsed.document) {
       const review = parsed.review as import('@/types/pptx-gen').PresentationReview | undefined;
-      const verified = releasable(review, parsed.document.digest);
-      const presentationCheck = {
-        verified, design: review?.checks?.design, reviewer: review?.finalReview?.model,
-        corrections: review?.finalReview?.corrections.length,
-        issue: reviewNotices(verified, [...(review?.issues ?? []), ...(review?.finalReview?.unresolvedIssues ?? [])],
-          review?.correctedIssues ?? [], review?.finalReview?.minorNotes ?? []),
-      };
-      callbacks?.onArtifact?.({ type: 'artifact', subtype: 'document', data: {...parsed.document, presentationCheck} });
+      callbacks?.onArtifact?.({ type: 'artifact', subtype: 'document',
+        data: {...parsed.document, presentationCheck:presentationCheck(review,parsed.document)} });
       return {
-        presentationSaved: Boolean(parsed.document.id && parsed.review?.finalReview),
+        presentationSaved: Boolean(parsed.document.id && parsed.document.digest &&
+          parsed.review?.receipt?.digest === parsed.document.digest),
         content: JSON.stringify({document:parsed.document,review:parsed.review}),
         tokens_used: response.tokens_used + (parsed.review?.critic?.tokens ?? 0) + (parsed.review?.finalReview?.tokens ?? 0),
         llm_calls: (parsed.review?.critic ? 2 : 1) + (parsed.review?.finalReview?.calls ?? 0),

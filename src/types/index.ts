@@ -164,7 +164,7 @@ export interface Message {
 export interface GeneratedDocumentInfo {
   presentation?:import('../lib/pptxgen/selection').DeckLabel;
   artifactCheck?: {verified:boolean;details?:string;issue?:string;reviewer?:string;corrections?:number};
-  presentationCheck?: {verified:boolean;details?:string;disposition?:string;coverage?:string;unchecked?:number[];exceptions?:number[];backup?:string;issue?:string;design?:string;reviewer?:string;corrections?:number};
+  presentationCheck?: {revisable?:boolean;affected?:number[];dataWarnings?:number[];recovery?:'withheld'|'retained';verified:boolean;details?:string;disposition?:string;coverage?:string;unchecked?:number[];exceptions?:number[];backup?:string;issue?:string;design?:string;reviewer?:string;corrections?:number};
   id: string;
   filename: string;
   fileType: 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'md' | 'html' | 'zip';

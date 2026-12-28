@@ -42,6 +42,8 @@ export type Frame = SlideDefinition & {
   /** Server-generated content brief for a draft page. */
   guideId?: string;
   revisionGuide?: boolean;
+  /** Trusted draft status, applied to every physical part of a data slide. */
+  unverifiedData?: boolean;
   substitution?: import('./alternatives').Substitution;
   workflowPart?: WorkflowPart;
   workflowFallback?: import('@/types/pptx-gen').WorkflowFallback;
@@ -78,6 +80,12 @@ export interface Story {
   brief?: PresentationBrief;
   organizationName?: string;
   accentColor?: string;
+  /** Ordered deck colors. The first is primary unless accentColor is supplied. */
+  palette?: string[];
+  /** Reproduce unaffected pages on scoped edits of older files. */
+  legacyStyle?: boolean;
+  /** Reproduce the original artwork on scoped edits of saved presentations. */
+  styleVersion?: 2 | 3 | 4;
   theme?: string;
   font?: string;
   maxSlides?: number;

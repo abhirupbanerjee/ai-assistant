@@ -213,6 +213,8 @@ export async function presentationWorkflow(
     const { presentationEditor, validateRevision } = await import('./author-repair');
     reviewer.editorId = editor;
     reviewer.author = presentationEditor(editor, sources);
+    reviewer.validateSources = (story, ids, signal) =>
+      validateRevision({plan: {pages: story.slides}}, ids, sources, signal);
     reviewer.validate = (deck, ids, signal) => validateRevision(deck, ids, sources, signal);
   }
   return reviewer;

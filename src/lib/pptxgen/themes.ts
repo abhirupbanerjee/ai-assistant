@@ -1,7 +1,7 @@
 /**
  * PPTX Theme Definitions
  *
- * Two universal themes: Light (white background) and Dark (black background).
+ * Two universal themes: Light (white background) and Dark (charcoal background).
  * Each accepts a configurable accent color for highlights, chart fills, and stat numbers.
  */
 
@@ -21,37 +21,35 @@ interface BaseTheme {
 const BASE_THEMES: Record<ThemeName, BaseTheme> = {
   light: {
     background: 'FFFFFF',
-    textColor: '1A1A1A',
-    bodyTextColor: '333333',
+    textColor: '1D252F',
+    bodyTextColor: '515C69',
     borderColor: 'E5E5E5',
     headerFont: 'Arial',
     bodyFont: 'Arial',
   },
   dark: {
-    background: '000000',
+    background: '191E25',
     textColor: 'FFFFFF',
-    bodyTextColor: 'CCCCCC',
+    bodyTextColor: 'CFD4DB',
     borderColor: '333333',
     headerFont: 'Arial',
     bodyFont: 'Arial',
   },
 };
 
-const DEFAULT_ACCENT_COLOR = '3B82F6'; // Blue
+export const DEFAULT_ACCENT_COLOR = '37475A';
+export const DARK_ACCENT_COLOR = 'CBD5E1';
 
-/**
- * Validate and normalize a hex color string to a 6-digit hex (without #).
- * Falls back to DEFAULT_ACCENT_COLOR if the input is malformed.
- */
-function normalizeHexColor(input?: string): string {
-  if (!input) return DEFAULT_ACCENT_COLOR;
-  const stripped = input.replace('#', '').trim();
-  // Accept 6-digit hex (e.g. "3B82F6") or 3-digit shorthand (e.g. "3B8" → "3BB888")
-  if (/^[0-9a-fA-F]{6}$/.test(stripped)) return stripped.toUpperCase();
-  if (/^[0-9a-fA-F]{3}$/.test(stripped)) {
-    return (stripped[0] + stripped[0] + stripped[1] + stripped[1] + stripped[2] + stripped[2]).toUpperCase();
-  }
-  return DEFAULT_ACCENT_COLOR;
+export function hex(input: unknown) {
+  if (typeof input !== 'string') return;
+  const raw = input.trim().replace(/^#/, '').toUpperCase();
+  if (/^[0-9A-F]{6}$/.test(raw)) return raw;
+  if (/^[0-9A-F]{3}$/.test(raw)) return raw.replace(/./g, '$&$&');
+}
+
+export function paletteColors(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  return [...new Set(input.slice(0, 12).map(hex).filter((v): v is string => !!v))];
 }
 
 // ============ Theme Utilities ============
@@ -64,7 +62,7 @@ export function getTheme(name: ThemeName, accentColor?: string): ThemeConfig {
   const base = BASE_THEMES[name] || BASE_THEMES.light;
   return {
     ...base,
-    accentColor: normalizeHexColor(accentColor),
+    accentColor: hex(accentColor) ?? (name === 'dark' ? DARK_ACCENT_COLOR : DEFAULT_ACCENT_COLOR),
   };
 }
 
@@ -82,6 +80,8 @@ export function getAvailableThemes(): ThemeName[] {
  */
 export function mapLegacyTheme(legacyName?: string): { theme: ThemeName; accentColor: string } {
   switch (legacyName) {
+    case 'dark':
+      return { theme: 'dark', accentColor: DARK_ACCENT_COLOR };
     case 'corporate':
       return { theme: 'light', accentColor: '1E2761' }; // Navy
     case 'modern':

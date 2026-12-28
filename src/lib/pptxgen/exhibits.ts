@@ -1,3 +1,4 @@
+import { dataNotice, noticeColor } from './data-warning';
 import { flowBody, type FlowShape } from './flow-shapes';
 import { SlideProblem } from './problem';
 import { capabilities } from './features';
@@ -9,7 +10,8 @@ import { fit, lines, tableWidths } from './measure';
 import type { Block } from './planning';
 import { decisionPositions, foldedPositions, graphCache, positions } from './graph-layout';
 import { geometry, concept } from './symbols';
-import { normalizeAccent } from './palette';
+import { chartColors, deckColors, mix, plotStyle } from './palette';
+import { footerItems, titleArea } from './folio';
 import { BranchLabelError, clearer, routeQuality, route, type Box } from './routing';
 import { split, candidates } from './regions';
 import type { icons } from './icons';
@@ -43,9 +45,9 @@ export function mastersFor(deck: Pptx, story: Story, font: string) {
               name: 'headline',
               type: 'title',
               ...{ objectName: 'Headline' },
-              x: 0.55 * s,
-              y: 0.42 * s,
-              w: w - 1.1 * s,
+              ...(story.legacyStyle
+                ? { x: 0.55 * s, y: 0.42 * s, w: w - 1.1 * s }
+                : titleArea(w, h)),
               h: ['cover', 'section'].includes(role) ? 1.39 * s : 0.82 * s,
             },
             text: '',
@@ -78,14 +80,18 @@ export async function compose(
       : e.blocks.length > 1
         ? 'comparison'
         : 'body');
-  const cover = role === 'cover' || role === 'section',
-    dark = cover || story.theme === 'dark';
-  const { background: bg, ink, accent, muted, tint } = normalizeAccent(story.accentColor ?? '007368', dark);
-  const line = dark ? '395361' : 'CFDDE1',
-    panel = dark ? '1B3A4B' : 'F1F6F7';
-  const margin = 0.55 * u,
-    width = W - 2 * margin,
-    header = cover ? 2.66 : frame.description ? 1.78 : 1.35;
+  const cover = role === 'cover' || role === 'section';
+  const colors = deckColors(story, cover, true);
+  const { background: bg, ink, accent, muted, tint, dark, soft, band: headerFill, onBand, outline, connector } = colors;
+  const line = story.legacyStyle ? (dark ? '395361' : 'CFDDE1') : mix(bg, accent, 0.25);
+  const panel = story.legacyStyle ? (dark ? '1B3A4B' : 'F1F6F7') : mix(bg, accent, soft ? 0.09 : 0.055);
+  const title = story.legacyStyle
+    ? { x: 0.55 * u, y: 0.42 * u, w: W - 1.1 * u }
+    : titleArea(W, H);
+  const margin = title.x, width = title.w;
+  const brand = e.section || story.organizationName;
+  const header = story.legacyStyle ? (cover ? 2.66 : frame.description ? 1.78 : 1.35)
+    : (cover ? 2.66 : frame.description ? 1.8 : 1.35);
   const area = box(margin, header * u, width, H - (header + (e.callout ? 1.27 : 0.68)) * u);
   const mode = story.brief?.mode ?? (story.brief?.purpose === 'training' ? 'workshop' : 'reading');
   const rejected: string[] = [];
@@ -202,7 +208,7 @@ export async function compose(
           ...b,
           objectName,
           fill: { color },
-          line: { color, transparency: 100 },
+          line: soft && r === 'node' ? { color: outline, width: 0.65 } : { color, transparency: 100 },
         }),
       );
     }
@@ -220,7 +226,7 @@ export async function compose(
       if(r==='headline'&&frame.reviewStyle?.heading) {
         const heading=frame.reviewStyle.heading;
         size+=heading.size==='compact'?-3:heading.size==='large'?4:0;
-        align=heading.align;
+        if (story.legacyStyle) align=heading.align;
       }
       const live =
         mode === 'live' && ['label', 'detail', 'statement', 'value', 'node title', 'node detail'].includes(r);
@@ -249,7 +255,7 @@ export async function compose(
           paraSpaceAfter: 0,
           paraSpaceBefore: 0,
           align,
-          valign: 'middle',
+          valign: r === 'headline' && !story.legacyStyle ? 'top' : 'middle',
           bold,
           fontSize: t.size,
           color,
@@ -267,7 +273,7 @@ export async function compose(
           ...b,
           objectName,
           points: geometry(key, size),
-          line: { color, width: Math.max(1, size * 5.2) },
+          line: { color, width: soft ? Math.max(0.85, size * 3.9) : Math.max(1, size * 5.2) },
           fill: { color, transparency: 100 },
         }),
       );
@@ -281,19 +287,19 @@ export async function compose(
       if (device) {
         group = prefix + ' ' + block.kind;
         d.groups.set(group, b);
-        rect(b, ink, 'bezel');
+        rect(b, soft ? outline : ink, 'bezel');
         b = pad(b, 0.062 * u);
         rect(b, bg, 'screen');
       }
       if (block.title) {
         const h = (device ? 0.57 : 0.46) * u;
-        if (device) rect({ ...b, h }, accent, 'toolbar');
+        if (device) rect({ ...b, h }, headerFill, 'toolbar');
         txt(
           box(b.x + (device ? 0.16 * u : 0), b.y, b.w - (device ? 0.32 * u : 0), h),
           block.title,
           device ? 16 : 17,
           12,
-          device ? bg : accent,
+          device ? onBand : accent,
           true,
           'left',
           'caption',
@@ -367,8 +373,9 @@ export async function compose(
                 text,
                 options: {
                   bold: i === 0 || j === 0 || block.highlight === i - 1,
-                  color: !i ? bg : ink,
-                  fill: { color: !i ? ink : block.highlight === i - 1 ? tint : i % 2 ? panel : bg },
+                  color: !i ? onBand : ink,
+                  fill: { color: !i ? (soft ? headerFill : ink)
+                    : block.highlight === i - 1 ? (soft ? headerFill : tint) : i % 2 ? panel : bg },
                   align: frame.reviewStyle?.table?.[index*16+j] ?? (numeric[j] ? ('right' as const) : ('left' as const)),
                 },
               })),
@@ -412,8 +419,7 @@ export async function compose(
               showLegend: !!legend,
               legendPos: 'b',
               showValue: block.showValues ?? (block.series.length === 1 || block.series.length * block.categories.length <= 12),
-              chartColors: [accent, dark ? '69E2D2' : '3462AA', 'C46B2C', '8557A1', '9F465B', '477151',
-                dark ? 'FFC96F' : '99771D', dark ? '7DD5FF' : '227694', 'A56186', '797567'],
+              chartColors: chartColors(colors, block, story.legacyStyle ? 'exhibit' : undefined),
               catAxisLabelColor: ink,
               valAxisLabelColor: muted,
               legendColor: ink,
@@ -428,6 +434,7 @@ export async function compose(
               valAxisTitle: block.yAxisLabel,
               valAxisTitleColor: ink,
               valGridLine: { color: line, size: 0.7 },
+              ...plotStyle(colors, block.chartType),
             },
           ),
         );
@@ -454,8 +461,8 @@ export async function compose(
           group = prefix + ' layer ' + (j + 1);
           d.groups.set(group, r);
           const [head, body] = split(r, 2, 0.06 * u, false, fits ? weights : [1, 4]);
-          rect(head, j === 0 ? accent : ink);
-          txt(pad(head, 0.11 * u, 0.03 * u), row.label, fits ? labelSize : 15, 12, bg, true);
+          rect(head, soft ? headerFill : j === 0 ? accent : ink);
+          txt(pad(head, 0.11 * u, 0.03 * u), row.label, fits ? labelSize : 15, 12, onBand, true);
           split(body, row.items.length, 0.06 * u).forEach((cell, k) => {
             rect(cell, j % 2 ? tint : panel);
             txt(pad(cell, 0.06 * u), row.items[k], fits ? labelSize : 15, 11, ink, true, 'center', 'component');
@@ -506,9 +513,9 @@ export async function compose(
           const body = !node.icon && !node.detail
             ? flowBody(node.role, r, node.label, font, Math.max(13, Math.round(15 * u)))
             : undefined;
-          rect(r, focus ? accent : panel, 'node', body?.kind);
+          rect(r, focus ? headerFill : panel, 'node', body?.kind);
           if (body) {
-            txt(body.text, node.label, 17, 12, focus ? bg : ink, true, 'center', 'node title');
+            txt(body.text, node.label, 17, 12, focus ? onBand : ink, true, 'center', 'node title');
             group = undefined;
             return;
           }
@@ -517,19 +524,19 @@ export async function compose(
           let a = pad(r, 0.095 * u, 0.065 * u);
           if (key && a.h > 0.94 * u) {
             a = below(a, 0.055 * u);
-            symbol(key, a.x + (a.w - 0.31 * u) / 2, a.y, 0.31 * u, focus ? bg : accent);
+            symbol(key, a.x + (a.w - 0.31 * u) / 2, a.y, 0.31 * u, focus ? onBand : accent);
             a = below(a, 0.36 * u);
           } else if (key) {
-            symbol(key, a.x, a.y + (a.h - 0.24 * u) / 2, 0.24 * u, focus ? bg : accent);
+            symbol(key, a.x, a.y + (a.h - 0.24 * u) / 2, 0.24 * u, focus ? onBand : accent);
             a = box(a.x + 0.31 * u, a.y, a.w - 0.31 * u, a.h);
           }
           graphField = path + '.label';
           const number = measured && frame.numberedProcess && inlineNumber(node);
           if (number && a.w > 1) {
             const offset = 0.36;
-            txt({ ...a, w: offset - 0.04 }, number, 15, 11, focus ? bg : accent, true, 'center', 'node number');
+            txt({ ...a, w: offset - 0.04 }, number, 15, 11, focus ? onBand : accent, true, 'center', 'node number');
             a = box(a.x + offset, a.y, a.w - offset, a.h);
-            txt(a, node.label, 17, 12, focus ? bg : ink, true, 'center', 'node title');
+            txt(a, node.label, 17, 12, focus ? onBand : ink, true, 'center', 'node title');
             group = undefined;
             return;
           }
@@ -546,10 +553,10 @@ export async function compose(
                     fit(node.detail!, font, a.w, a.h - height, detailMin, detailMin),
                 ) ?? h;
           }
-          txt({ ...a, h }, node.label, 17, 12, focus ? bg : ink, true, 'center', 'node title');
+          txt({ ...a, h }, node.label, 17, 12, focus ? onBand : ink, true, 'center', 'node title');
           graphField = path + '.detail';
           if (node.detail)
-            txt(below(a, h), node.detail, 14, 11, focus ? bg : muted, false, 'center', 'node detail',
+            txt(below(a, h), node.detail, 14, 11, focus ? onBand : muted, false, 'center', 'node detail',
               frame.workflowPart?.destinations?.get(node.id));
           group = undefined;
         });
@@ -570,7 +577,7 @@ export async function compose(
               w: 0.1,
               h: 0,
               objectName: wire.name,
-              line: { color: accent, width: 1.65, endArrowType: 'triangle' },
+              line: { color: connector, width: soft ? 1 : 1.65, endArrowType: 'triangle' },
             }),
           );
           if (wire.labelBox && wire.label)
@@ -628,7 +635,7 @@ export async function compose(
           if (item.progress !== undefined) {
             const track = box(c.x, c.y + c.h - 0.07 * u, c.w, 0.066 * u);
             rect(track, line, 'track');
-            if (item.progress) rect({ ...track, w: track.w * item.progress }, accent, 'progress');
+            if (item.progress) rect({ ...track, w: track.w * item.progress }, connector, 'progress');
             c = { ...c, h: c.h - 0.14 * u };
           }
           let h = item.detail ? Math.min(c.h * 0.48, 0.72 * u) : c.h;
@@ -654,22 +661,24 @@ export async function compose(
     }
     try {
       field = 'title';
-      const brand = e.section || story.organizationName;
+      const logoW = story.logo && !story.legacyStyle ? 0.72 * u : 0;
+      const navW = !story.legacyStyle && frame.jump ? 3 * u : 0;
       if (brand)
-        txt(box(margin, 0.12 * u, width - 1.2 * u, 0.29 * u), brand, 12, 10, accent, true, 'left', 'section');
+        txt(box(margin + logoW, (story.legacyStyle ? 0.12 : 0.07) * u, width - logoW - (story.legacyStyle ? 1.2 * u : navW), 0.29 * u),
+          brand, 12, 10, accent, true, 'left', 'section');
       if (story.logo)
         draws.push((p) =>
           p.addImage({
             data: 'data:image/png;base64,' + story.logo!.toString('base64'),
-            x: W - margin - 0.54 * u,
-            y: 0.08 * u,
+            x: story.legacyStyle ? W - margin - 0.54 * u : margin,
+            y: (story.legacyStyle ? 0.08 : 0.045) * u,
             w: 0.54 * u,
             h: 0.34 * u,
             objectName: 'Brand',
           }),
         );
       txt(
-        box(margin, 0.42 * u, width, (cover ? 1.39 : 0.82) * u),
+        { ...title, h: (cover ? 1.39 : 0.82) * u },
         frame.title,
         cover ? 44 : 29,
         cover ? 26 : 19,
@@ -680,7 +689,7 @@ export async function compose(
       );
       if (frame.description)
         txt(
-          box(margin, (cover ? 1.84 : 1.22) * u, width, (cover ? 0.62 : 0.46) * u),
+          box(margin, (cover ? 1.84 : story.legacyStyle ? 1.22 : 1.27) * u, width, (cover ? 0.62 : 0.46) * u),
           frame.description,
           cover ? 21 : 16,
           12,
@@ -695,35 +704,50 @@ export async function compose(
       if (e.callout) {
         const a = box(margin, H - 1.12 * u, width, 0.59 * u);
         rect(a, tint);
-        rect({ ...a, w: 0.058 * u }, accent);
+        rect({ ...a, w: (soft ? 0.025 : 0.058) * u }, soft ? outline : accent);
         txt(pad(a, 0.15 * u, 0.028 * u), e.callout, 15, 12, ink, true, 'left', 'action');
       }
-      const foot = box(margin, H - 0.415 * u, width, 0.28 * u);
       const footer = frame.evidence && !frame.evidence.includes('\n') ? frame.evidence : story.footer;
-      if (footer)
-        txt({ ...foot, w: width - (frame.jump ? 3 : 1) * u }, footer, 11, 10, muted, false, 'left', 'source');
-      if (frame.jump)
+      if (story.legacyStyle) {
+        const foot = box(margin, H - 0.415 * u, width, 0.28 * u);
+        const footerWidth = width - (frame.jump ? 3 : 1) * u;
+        if (frame.unverifiedData)
+          txt({ ...foot, w: footerWidth, ...(footer ? {y: H - 0.525 * u, h: 0.235 * u} : {}) },
+            dataNotice, 14, 10, noticeColor(dark), true, 'left', 'data review warning');
+        if (footer)
+          txt({ ...foot, w: footerWidth, ...(frame.unverifiedData ? {y:H - 0.29 * u} : {}) },
+            footer, 11, 10, muted, false, 'left', 'source');
+        if (frame.jump)
+          txt(
+            { ...foot, x: W - margin - 2.8 * u, w: 2.15 * u },
+            frame.jump.label,
+            11,
+            10,
+            accent,
+            true,
+            'right',
+            'Navigation',
+            frame.jump.slide,
+          );
         txt(
-          { ...foot, x: W - margin - 2.8 * u, w: 2.15 * u },
-          frame.jump.label,
-          11,
+          { ...foot, x: W - margin - 0.54 * u, w: 0.54 * u },
+          String(n).padStart(2, '0'),
+          12,
           10,
-          accent,
+          muted,
           true,
           'right',
-          'Navigation',
-          frame.jump.slide,
+          'page',
         );
-      txt(
-        { ...foot, x: W - margin - 0.54 * u, w: 0.54 * u },
-        String(n).padStart(2, '0'),
-        12,
-        10,
-        muted,
-        true,
-        'right',
-        'page',
-      );
+      } else {
+        if (frame.jump) txt(box(W - margin - 2.8 * u, 0.045 * u, 2.8 * u, 0.34 * u),
+          frame.jump.label, 12, 10, accent, true, 'right', 'Navigation', frame.jump.slide);
+        for (const item of footerItems(story.title, frame.title, n, count, font, margin, width, H, muted, dark,
+          footer, frame.unverifiedData, !!e.callout)) {
+          txt(box(item.x, item.y, item.w, item.h), item.label, item.size, 10, item.color, !!item.bold,
+            item.right ? 'right' : 'left', item.role);
+        }
+      }
     } catch (err) {
       const slide = (frame.sourceIndex ?? n - 1) + 1;
       signal.throwIfAborted();

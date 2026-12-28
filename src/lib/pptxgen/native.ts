@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
-import type { Frame } from './storyboard';
+import type { Frame, Story } from './storyboard';
+import { deckColors } from './palette';
 import { connectorGeometry } from './routing';
 import AdmZip from 'adm-zip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
@@ -18,13 +19,28 @@ const write = (zip: AdmZip, path: string, doc: Document) =>
 const children = (node: Element | Document, tag: string) => Array.from(node.getElementsByTagName(tag));
 const attr = (e: Element, name: string) => Number(e.getAttribute(name));
 
-export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[]) {
+export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[], story?: Story) {
   const charts = frames.map((f) =>
     f.chartData ? [f.chartData] : (f.exhibit?.blocks.filter((b) => b.kind === 'chart') ?? []),
   );
   const zero = charts.some((list) => list.some((c) => c.series.some((s) => s.values.includes(0))));
   let changed = zero;
   const zip = new AdmZip(buffer);
+  // Match PowerPoint's theme swatches and link colors to the rendered deck,
+  // including shapes the user adds after downloading.
+  const colors = story && !story.legacyStyle ? deckColors(story) : undefined;
+  if (colors) {
+    const { series, accent } = colors;
+    const path = 'ppt/theme/theme1.xml';
+    const theme = parse(zip, path);
+    const scheme = children(theme, 'a:clrScheme')[0];
+    for (const [i, slot] of ['accent1','accent2','accent3','accent4','accent5','accent6','hlink','folHlink'].entries()) {
+      const color = children(children(scheme, 'a:' + slot)[0], 'a:srgbClr')[0];
+      color.setAttribute('val', i < 6 ? series[i % series.length] : accent);
+    }
+    write(zip, path, theme);
+    changed = true;
+  }
   // PptxGenJS 4 writes numeric zero as an empty <v/> in the embedded
   // workbook. Restore only planned zeros in this writer's active sheet.
   const related = (source: string, id: string) => {
@@ -35,13 +51,29 @@ export function finishNative(buffer: Buffer, assets: Asset[][], frames: Frame[])
     if (!target) throw Error('Missing chart relationship.');
     return posix.resolve('/', posix.dirname(source), target).slice(1);
   };
-  if (zero)
+  if (zero || colors?.soft)
     charts.forEach((list, i) =>
       list.forEach((chart, j) => {
-        if (!chart.series.some((s) => s.values.includes(0))) return;
+        const hasZero = chart.series.some((s) => s.values.includes(0));
+        const multiLine = colors?.soft && chart.chartType === 'line' && chart.series.length > 1;
+        if (!hasZero && !multiLine) return;
         const slide = 'ppt/slides/slide' + (i + 1) + '.xml';
         const path = related(slide, children(parse(zip, slide), 'c:chart')[j].getAttribute('r:id')!);
-        const workbook = related(path, children(parse(zip, path), 'c:externalData')[0].getAttribute('r:id')!);
+        const chartXml = parse(zip, path);
+        if (multiLine) {
+          // PptxGenJS shares one marker option across the chart. Set each
+          // native series separately so the legend follows the same marks.
+          const marks = ['circle', 'diamond', 'square', 'triangle'];
+          const patterns = ['solid', 'dash', 'dashDot', 'lgDash'];
+          children(chartXml, 'c:ser').forEach((ser, index) => {
+            children(ser, 'c:symbol')[0]?.setAttribute('val', marks[index % marks.length]);
+            const pattern = patterns[Math.floor(index / marks.length) % patterns.length];
+            children(ser, 'a:prstDash')[0]?.setAttribute('val', pattern);
+          });
+          write(zip, path, chartXml);
+        }
+        if (!hasZero) return;
+        const workbook = related(path, children(chartXml, 'c:externalData')[0].getAttribute('r:id')!);
         const book = new AdmZip(zip.readFile(workbook)!);
         const sheet = 'xl/worksheets/sheet1.xml',
           doc = parse(book, sheet);

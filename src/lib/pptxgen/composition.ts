@@ -1,10 +1,13 @@
-import { headerExtra } from './measure';
+import { dataNotice, noticeColor } from './data-warning';
+import { headerExtra, lines } from './measure';
+import { layoutDiagram } from './diagram';
 import Pptx from 'pptxgenjs';
 import sharp from 'sharp';
 import { geometry } from './symbols';
 import { icons } from './icons';
 import { gridGeometry, fit, widths, type Story, type Frame } from './storyboard';
-import { normalizeAccent } from './palette';
+import { chartColors, deckColors, mix, plotStyle } from './palette';
+import { footerItems, titleArea } from './folio';
 
 import { layouts, renderBody } from './layouts';
 export const styled = new Set(layouts);
@@ -23,8 +26,8 @@ export function renderFrame(
 ) {
   const page = deck.addSlide();
   const cover = s.type === 'title' || s.type === 'closing';
-  const dark = story.theme === 'dark' || cover;
-  const { background, ink, accent, muted, tint } = normalizeAccent(story.accentColor ?? (s.diagram ? '007368' : undefined), dark);
+  const colors = deckColors(story, cover, !!s.diagram);
+  const { background, ink, accent, muted, tint, dark, series, soft, band, onBand, outline, connector } = colors;
   page.background = { color: background };
   function text(
     str: string,
@@ -63,10 +66,12 @@ export function renderFrame(
       ...(card ? { fill: { color: tint } } : {}),
       fontFace: font,
       fontSize: result.size,
-      ...(heading?{align:heading.align}:{}),
+      ...(name === 'Headline' && !story.legacyStyle ? {align:'left' as const} : heading ? {align:heading.align} : {}),
+      ...(!story.legacyStyle && (name === 'Navigation' || name === 'Page') ? {align: 'right' as const} : {}),
       bold,
       color,
-      valign: name?.startsWith('Column detail') || name === 'Detail' ? 'top' : 'middle',
+      valign: name?.startsWith('Column detail') || name === 'Detail' ||
+        (!story.legacyStyle && name === 'Headline') ? 'top' : 'middle',
       paraSpaceAfter: 0,
       paraSpaceBefore: 0,
       wrap: false,
@@ -93,7 +98,12 @@ export function renderFrame(
   }
   return (async () => {
     const fullImage = image && (!s.layout || s.layout === 'full');
-    if (fullImage) {
+    const nav =
+      s.jump ??
+      ((!fullImage || !story.legacyStyle) && count > 1
+        ? { slide: n === count ? 1 : n + 1, label: n === count ? 'Back to start' : 'Next' }
+        : undefined);
+    if (fullImage && story.legacyStyle) {
       page.addImage({
         data:
           'data:image/png;base64,' +
@@ -114,60 +124,74 @@ export function renderFrame(
         page.addImage({
           data: 'data:image/png;base64,' + data.toString('base64'),
           x: 0.5,
-          y: 0.13,
+          y: story.legacyStyle ? 0.13 : 0.025,
           w: 1.3,
           h: 0.3,
           altText: 'Organization logo',
         });
         start = 2;
       }
-      text(
-        story.organizationName || story.title,
-        start,
-        0.15,
-        9.05 - start,
-        0.3,
-        11,
-        9,
-        accent,
-        true,
-        'Brand',
-      );
-      text(
-        String(n).padStart(2, '0') + ' / ' + String(count).padStart(2, '0'),
-        8.86,
-        0.16,
-        0.85,
-        0.26,
-        10,
-        9,
-        muted,
-        false,
-        'Page',
-      );
-      rule(0.5, 0.56, 9, tint);
+      if (story.legacyStyle) {
+        text(
+          story.organizationName || story.title,
+          start,
+          0.15,
+          9.05 - start,
+          0.3,
+          11,
+          9,
+          accent,
+          true,
+          'Brand',
+        );
+        text(
+          String(n).padStart(2, '0') + ' / ' + String(count).padStart(2, '0'),
+          8.86,
+          0.16,
+          0.85,
+          0.26,
+          10,
+          9,
+          muted,
+          false,
+          'Page',
+        );
+      } else if (story.organizationName) {
+        text(story.organizationName, start, 0.025, 6.45 - start, 0.31, 11, 9, accent, true, 'Brand');
+      }
+      if (story.legacyStyle) rule(0.5, 0.56, 9, tint);
       const headline = s.type === 'title';
       const guide = s.revisionGuide && !s.substitution && !s.description && s.content?.split('\n').length===5 &&
         fit(s.title,font,9,0.6,23,16,true);
       const extra = headline ? 0 : headerExtra(s.title, font);
       const figureTitle = s.type === 'mermaid' && !s.description && !extra;
-      // Reserve more of the slide for the figure when the heading fits one line.
+      const size = headline ? 34 : guide ? 23 : figureTitle ? 21 : 26;
+      const measured = size + (s.reviewStyle?.heading?.size === 'large' ? 4 : 0);
+      const title = story.legacyStyle
+        ? { x: 0.49, y: headline ? 0.84 : figureTitle ? 0.59 : 0.65, w: 9 }
+        : titleArea(10, 5.625);
+      const maxHeight = headline ? 1.36 : guide ? 0.6 : figureTitle ? 0.43 : 0.86 + extra;
+      const titleH = !story.legacyStyle && lines(s.title, font, measured, title.w, true)?.length === 1
+        ? Math.min(maxHeight, measured * 1.32 / 72) : maxHeight;
       text(
         s.title,
-        0.49,
-        headline ? 0.84 : figureTitle ? 0.59 : 0.65,
-        9,
-        headline ? 1.36 : guide ? 0.6 : figureTitle ? 0.43 : 0.86 + extra,
-        headline ? 34 : guide ? 23 : figureTitle ? 21 : 26,
+        title.x,
+        title.y,
+        title.w,
+        titleH,
+        size,
         headline ? 23 : guide ? 16 : 19,
         ink,
         true,
         'Headline',
       );
       const split = s.layout && s.layout !== 'full' && (image || s.type === 'metric-cards');
-      const top = guide ? 1.27 : figureTitle ? 1.08 : (s.description && !split ? 2.03 : 1.56) + extra;
+      const oldTop = guide ? 1.27 : figureTitle ? 1.08 : (s.description && !split ? 2.03 : 1.56) + extra;
+      const contextY = story.legacyStyle ? 1.51 + extra : title.y + titleH + 0.025;
+      const top = story.legacyStyle || headline ? oldTop
+        : Math.min(oldTop, contextY + (s.description && !split ? 0.55 : 0.12));
       if (s.description && !headline && !split)
-        text(s.description, 0.51, 1.51 + extra, 8.95, 0.47, 14, 12, s.revisionGuide ? accent : muted, false, 'Context');
+        text(s.description, 0.51, contextY, 8.95, 0.47, 14, 12, s.revisionGuide ? accent : muted, false, 'Context');
       const available = 5 - top;
       if (s.workflowFallback === 'image') {
         const png = story.diagramImages?.get(s.sourceIndex! + 1);
@@ -181,7 +205,7 @@ export function renderFrame(
           objectName:'Generated diagram', altText:s.title + '. Diagram source in speaker notes.' });
       } else if (s.type === 'mermaid') {
         if (!drawing) throw Error('Missing Mermaid artwork.');
-        const room = available + 0.13;
+        const room = available + (story.footer && !story.legacyStyle ? 0 : 0.13);
         const scale = Math.min(9.36 / drawing.width, room / drawing.height);
         const w = drawing.width * scale, h = drawing.height * scale;
         const name = 'Mermaid diagram';
@@ -191,6 +215,12 @@ export function renderFrame(
           x: (10 - w) / 2, y: top + (room - h) / 2, w, h,
           objectName: name, altText: s.title + '. Mermaid source in speaker notes.',
         });
+      } else if (image && fullImage) {
+        // Keep the entire illustration clear of the shared title and footer.
+        const data = await sharp(image).resize(1600, 900, { fit: 'contain', background: '#' + background }).png().toBuffer();
+        const w = available * 16 / 9;
+        page.addImage({ data:'data:image/png;base64,' + data.toString('base64'), x:(10 - w)/2, y:top,
+          w, h:available, objectName:'Full image', altText:s.title });
       } else if (image) {
         const upper = s.layout === 'split-top',
           right = s.layout === 'split-right';
@@ -229,7 +259,7 @@ export function renderFrame(
         text(
           body,
           0.51,
-          s.hero ? 4 : 2.47,
+          s.hero ? 4 : story.legacyStyle ? 2.47 : title.y + titleH + 0.22,
           8.9,
           s.hero ? 0.95 : 2.3,
           19,
@@ -243,13 +273,15 @@ export function renderFrame(
           .resize(1280, 720, { fit: 'contain', background: '#ffffff' })
           .png()
           .toBuffer();
-        const w = (available * 16) / 9;
+        // Preserve the width reserved for the walkthrough beside a screenshot.
+        const h = Math.min(available, 5 - oldTop);
+        const w = (h * 16) / 9;
         page.addImage({
           data: 'data:image/png;base64,' + data.toString('base64'),
           x: 0.5,
-          y: top,
+          y: top + (available - h) / 2,
           w,
-          h: available,
+          h,
           altText: 'Approved dashboard view',
           objectName: 'Evidence capture',
         });
@@ -261,8 +293,8 @@ export function renderFrame(
             text: String(value),
             options: {
               bold: i === 0 || j === 0,
-              fill: { color: i === 0 ? accent : i % 2 ? tint : background },
-              color: i === 0 ? background : ink,
+              fill: { color: i === 0 ? band : i % 2 ? tint : background },
+              color: i === 0 ? onBand : ink,
               fontSize: i === 0 ? 12 : 11,
               align: s.reviewStyle?.table?.[j-16] ?? (j === 0 ? ('left' as const) : ('center' as const)),
             },
@@ -314,18 +346,32 @@ export function renderFrame(
           lineDataSymbolSize: 6,
           lineDataSymbol: 'circle',
           valGridLine: { color: tint, size: 1 },
-          chartColors: s.mermaid ? ['95B7E9', '88CFB4', 'F5C68A', 'C1AFF1', '95D4DF', 'EAA9B1', 'A7D37F', 'DBAF82'] :
-            [accent, dark ? 'FFC96F' : 'AB4C12', '6576BB', '58955D', '986D96', '8C8370',
-              dark ? 'F38A9C' : 'B82D52', dark ? '7DD5FF' : '2376A0', 'A28732', '7552A0'],
+          ...plotStyle(colors, c.chartType),
+          chartColors: chartColors(colors, c, story.legacyStyle ? (s.mermaid ? 'mermaid' : 'standard') : undefined),
           ...(c.yAxisLabel
             ? { showValAxisTitle: true, valAxisTitle: c.yAxisLabel, valAxisTitleColor: ink }
             : {}),
         });
       } else if (s.diagram) {
+        // Reflow the existing graph into the taller body. Keep the original
+        // measured route if its alternative cannot be routed safely.
+        if (top < oldTop) {
+          try { s.diagram = layoutDiagram(s, font, top); }
+          catch (err) {
+            if (!(err instanceof Error && /needs more room|No clear route/.test(err.message))) throw err;
+          }
+        }
         const palette = { accent, ink, background, muted, tint };
+        // Diagram parts use 'background' for reversed text on a colored
+        // shape. The light theme uses dark labels on pale fills instead.
+        const fills = soft ? { ...palette, accent: band } : palette;
+        const labels = soft ? { ...palette, background: onBand } : palette;
         for (const p of s.diagram.parts) {
           const { x, y, w, h, name } = p,
-            color = p.flowStyle?.fill ?? palette[p.color];
+            role = p.flowStyle?.role,
+            border = role === 'failure' ? series[1] : role === 'success' ? series[2] : role ? accent : muted,
+            color = !p.flowStyle ? (p.kind === 'text' ? labels : fills)[p.color]
+              : story.legacyStyle ? p.flowStyle.fill : mix(background, border, 0.12);
           if (p.kind === 'icon') {
             const requested = (s.processData ?? s.swimlaneData)?.steps.find(
               (step) => 'Step ' + step.number === p.group,
@@ -338,7 +384,7 @@ export function renderFrame(
                 w,
                 h,
                 points: geometry(requested, w),
-                line: { color: p.color === 'background' ? background : accent, width: 1.45 },
+                line: { color: p.color === 'background' ? onBand : accent, width: soft ? 1 : 1.45 },
                 fill: { color: background, transparency: 100 },
               });
             else await icon(p.text!, x, y, w, name);
@@ -368,7 +414,10 @@ export function renderFrame(
               h,
               objectName: name,
               fill: { color },
-              line: p.flowStyle ? {color:p.flowStyle.border,width:0.8,dashType:p.flowStyle.dashed?'dash':'solid'} : p.outline ? { color: accent, width: 1.25 } : { transparency: 100 },
+              line: p.flowStyle ? {
+                color: story.legacyStyle ? p.flowStyle.border : soft ? mix(background, border, 0.55) : border,
+                width: soft ? 0.65 : 0.8, dashType: p.flowStyle.dashed ? 'dash' : 'solid',
+              } : p.outline ? { color: outline, width: soft ? 0.7 : 1.25 } : { transparency: 100 },
             });
         }
         for (const edge of s.diagram.wires) {
@@ -378,7 +427,7 @@ export function renderFrame(
             y: top,
             w: 0.1,
             h: 0,
-            line: { color: accent, width: 1.6, endArrowType: 'triangle' },
+            line: { color: connector, width: soft ? 1 : 1.6, endArrowType: 'triangle' },
             objectName: edge.name,
           });
         }
@@ -441,15 +490,22 @@ export function renderFrame(
         if (s.icon && Object.hasOwn(icons, s.icon)) await icon(s.icon, 0.5, top + 0.14, 0.4, 'Topic');
         text(s.content, 1.12, top, 8.38, available, 16, 14, ink, false, 'Body');
       } else if (s.type !== 'content')
-        renderBody(deck, page, s, top, { background, ink, accent, muted, tint }, text);
+        renderBody(deck, page, s, top, colors, text);
     }
-    if (story.footer) text(story.footer, 0.5, 5.16, 6, 0.32, 10, 9, muted, false, 'Footer');
-    const nav =
-      s.jump ??
-      (!fullImage && count > 1
-        ? { slide: n === count ? 1 : n + 1, label: n === count ? 'Back to start' : 'Next' }
-        : undefined);
-    if (nav) text(nav.label, 6.82, 5.14, 2.8, 0.34, 11, 9, accent, true, 'Navigation', nav.slide);
+    if (story.legacyStyle) {
+      if (s.unverifiedData) {
+        text(dataNotice, 0.5, story.footer ? 5.04 : 5.14, 6.2, story.footer ? 0.21 : 0.34,
+          13, 10, noticeColor(dark), true, 'Data review warning');
+      }
+      if (story.footer) text(story.footer, 0.5, s.unverifiedData ? 5.27 : 5.16, 6, 0.32, 10, 9, muted, false, 'Footer');
+      if (nav) text(nav.label, 6.82, 5.14, 2.8, 0.34, 11, 9, accent, true, 'Navigation', nav.slide);
+    } else {
+      if (nav) text(nav.label, 6.7, 0.025, 2.8, 0.31, 11, 9, accent, true, 'Navigation', nav.slide);
+      const names = {name:'Footer name', page:'Page', source:'Footer', 'data review warning':'Data review warning'};
+      for (const item of footerItems(story.title, s.title, n, count, font, 0.5, 9, 5.625, muted, dark, story.footer, s.unverifiedData)) {
+        text(item.label, item.x, item.y, item.w, item.h, item.size, 10, item.color, !!item.bold, names[item.role]);
+      }
+    }
     page.addNotes(
       [
         s.speakerNotes,

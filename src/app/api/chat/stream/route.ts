@@ -3,7 +3,7 @@ import {enabled as revisionEnabled,loadBase,operation,startRun,type DeckRun} fro
 import {editRequest} from '@/lib/pptxgen/selection';
 import {requestedDiagrams} from '@/lib/agent-registry/requirements';
 import {editorContext,RevisionProblem} from '@/lib/pptxgen/revisions';
-import {existingDeck} from '@/lib/pptxgen/delivery';
+import {messageOperation, savedPresentation} from '@/lib/pptxgen/delivery';
 import { presentationAuthorForTurn } from '@/lib/pptxgen/author-model';
 import { watchStop, validAttempt } from '@/lib/chat-stop';
 import { publicResearch } from '@/lib/browser/routing';
@@ -274,11 +274,11 @@ export async function POST(request: NextRequest) {
           try{
             const db=await getReadyDb();
             deckRun=await startRun(db,{thread:threadId,owner:commentUser.id,org:organizationId??null},body.submissionId,requestedDiagrams(message));
-            const prior=await existingDeck({exists:true,isWorkspace:false},threadId,operation(deckRun,0));
-            if(prior){
-              const {document:doc}=JSON.parse(prior);
-              send({type:'artifact',subtype:'document',data:{...doc,id:String(doc.id),fileSizeFormatted:Math.ceil(doc.fileSize/1024)+' KB'}});
-              send({type:'done',messageId:uuidv4(),threadId,finalContent:'The saved presentation is attached again.'});return;
+            const prior = await savedPresentation(threadId, operation(deckRun,0));
+            if (prior) {
+              send({type:'artifact',subtype:'document',data:prior.document});
+              send({type:'done',messageId:uuidv4(),threadId,finalContent:prior.content});
+              return;
             }
             if(editing||bindComments){
               await loadBase(db,deckRun,message,target,commentsForEdit);
@@ -1185,8 +1185,25 @@ export async function POST(request: NextRequest) {
               usedModel = fallbackResult.usedModel;
 
             } catch (error) {
-              await saveDeckFailure(error, usedModel);
-              if (error instanceof LlmFallbackError) {
+              // A provider can fail after the tool has committed its file. Reconcile the
+              // exact export and let normal chat persistence finish before sending done.
+              const recovered = requestedDeck && !generation?.signal.aborted && !request.signal.aborted &&
+                !htmlRecovery?.state && !getRequestContext().artifactBatch?.length
+                ? await savedPresentation(threadId, deckRun ? operation(deckRun,0)
+                    : messageOperation(getRequestContext(),threadId,0)).catch(() => undefined)
+                : undefined;
+              if (recovered) {
+                await generation?.check();
+                const index = documents.findIndex(doc => doc.fileType === 'pptx' && doc.id === recovered.document.id);
+                if (index < 0) {
+                  documents.push(recovered.document);
+                  send({type:'artifact',subtype:'document',data:recovered.document});
+                } else documents[index] = recovered.document;
+                toolResult = {content:recovered.content, fullHistory:[], cacheKey:'', cacheable:false,
+                  toolExecutionResults:[], totalTokens:0};
+              } else {
+                await saveDeckFailure(error, usedModel);
+                if (!(error instanceof LlmFallbackError)) throw error;
                 send({
                   type: 'error',
                   code: error.code as 'NO_MODELS_AVAILABLE' | 'ALL_MODELS_FAILED',
@@ -1195,7 +1212,6 @@ export async function POST(request: NextRequest) {
                 });
                 return;
               }
-              throw error; // Re-throw non-fallback errors
             }
 
             const llmMs = Date.now() - llmStart;
