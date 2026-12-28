@@ -1,3 +1,4 @@
+import { alternatives, visualGaps } from './alternatives';
 import { eligible, requiresNative } from './workflow-fallback';
 import { retryWorkflow, graphOf } from './workflow-pages';
 import { spacingConcerns } from './flow-shapes';
@@ -42,9 +43,11 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
   const build = async (input: Story, revisionSignal?:AbortSignal):Promise<Candidate> => {
     revisionSignal?.throwIfAborted();
     options.signal?.throwIfAborted();
-    const prepared = preflight(input, options.reviewer?.autoCorrect, options.allowTextHints);
+    const prepared = preflight({ ...input, assessAlternatives: !!options.reviewer },
+      options.reviewer?.autoCorrect, options.allowTextHints);
     const { hints, splits } = prepared;
     let result: Candidate;
+    const summaryOnly = new Set<number>();
     const reflowed = new Set<number>();
     const rerouted = new Set<number>();
     let plan: Candidate['plan'] | undefined = prepared.plan;
@@ -78,6 +81,17 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
           continue;
         }
         if (error instanceof SlideProblem && error.field === 'geometry') {
+          const tables = targets.filter(n => hints.has(n) && !summaryOnly.has(n) &&
+            plan?.pages.some(p => p.sourceIndex === n - 1 && p.revisionGuide && p.type === 'table'));
+          if (tables.length) {
+            for (const n of tables) {
+              summaryOnly.add(n);
+              prepared.repairs.push('Slide ' + n + ' · Replaced a crowded fallback table with editable text.');
+            }
+            prepared.story = { ...prepared.story, summaryOnly };
+            plan = undefined;
+            continue;
+          }
           const slides = prepared.story.slides.slice();
           let changed = false;
           for (const n of targets) {
@@ -115,7 +129,7 @@ export async function produce(story: Story, options: ProductionOptions = {}): Pr
         plan = undefined;
       }
     }
-    for (const n of hints) prepared.repairs.push('Slide ' + n + ' · Replaced an unreadable layout with a text hint.');
+    for (const n of hints) prepared.repairs.push('Slide ' + n + ' · Used an editable fallback after layout retries.');
     result.review.correctedIssues = prepared.correctedIssues;
     result.review.repairs.unshift(...prepared.repairs);
     result.revisedSlides=prepared.story.slides;
@@ -188,7 +202,8 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
           const replacement=missingVisual(story,frame);
           plan.pages[i]=replacement;
           frame=replacement;
-          plan.issues.push('Page '+(i+1)+' uses a text hint because the illustration was unavailable.');
+          if (!replacement.substitution)
+            plan.issues.push('Page '+(i+1)+' uses a fallback. The illustration was unavailable.');
         }else{
           frame.type = 'content';
           frame.content = frame.content || (!frame.description ? frame.title : '');
@@ -244,6 +259,15 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
     signal.throwIfAborted();
     review.digest = digest;
     review.manifest = manifest(buffer, plan.pages);
+    const changes = alternatives(story, plan.pages, review);
+    if (changes.length) review.alternatives = changes;
+    if (changes.length || plan.pages.some(p => p.revisionGuide))
+      plan.issues.push(...visualGaps(story.request ?? '',plan.pages,review));
+    for (const change of changes) {
+      if (change.blocked) plan.issues.push('Page ' + change.page + ' · ' + change.blocked);
+      if (!options.reviewer || change.blocked)
+        plan.issues.push('Page ' + change.page + ' uses a fallback. Review the alternative before publication.');
+    }
     review.production = {
       version: 1,
       mode: story.brief?.mode ?? (story.brief?.purpose === 'training' ? 'workshop' : 'reading'),

@@ -84,7 +84,7 @@ export function reviewKeys(story: Story, deck: Candidate, options: ReviewOptions
     ]);
     return signatures.map((signature, i) => {
       const p = deck.plan.pages[i];
-      if (!p || p.revisionGuide || !images[i]) return '';
+      if (!p || p.revisionGuide || r.alternatives?.some(a => a.page === i+1) || !images[i]) return '';
       const source = p.sourceIndex ?? i;
       const evidence = options.evidenceFor?.([p]) ?? options.publicEvidence;
       return fingerprint([

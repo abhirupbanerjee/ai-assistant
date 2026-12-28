@@ -335,11 +335,22 @@ export function snapshot(
     args.slides.length !== intent.length
   )
     return skip('invalid_page_map');
-  if (selected.some((s) => s.capture || s.imagePrompt || s.type === 'image')) return skip('excluded_asset');
   const held = new Set((review.receipt?.exceptions ?? []).map((p) => pages[p - 1]));
+  // A verified replacement still needs the actual exported content in
+  // the snapshot. Approval and restoration are independent decisions.
+  for (const a of review.alternatives ?? []) {
+    if (!a.guide) continue;
+    if (a.digest !== review.digest || !intent[a.source - 1] || pages[a.page - 1] !== intent[a.source - 1].id)
+      return skip('invalid_page_map');
+    held.add(intent[a.source - 1].id);
+  }
   const indices = new Set(intent.flatMap((row, i) => (held.has(row.id) ? [i] : [])));
   if (indices.size !== held.size || guides.some((g) => !indices.has(g.sourceIndex ?? -1)))
     return skip('invalid_page_map');
+  // A failed illustration is saved solely as its final text replacement.
+  // Keep excluding captured and rendered assets from this revision path.
+  if (selected.some((s, i) => s.capture || ((s.imagePrompt || s.type === 'image') && !indices.has(i))))
+    return skip('excluded_asset');
   const protectedDraft =
     held.size > 0 && (protectedNotes || guides.some((g) => g.title.startsWith('Verification required')));
   const inventory = protectedDraft
@@ -356,9 +367,9 @@ export function snapshot(
       parts.some(
         (g) =>
           !g.revisionGuide ||
-          !g.content ||
+          !(g.type === 'table' ? g.tableData?.rows.length && (g.description || g.substitution) : g.content) ||
           g.content !== parts[0].content ||
-          (protectedNotes && (g.speakerNotes || g.evidence || g.claims || g.guideId)) ||
+          (protectedNotes && (g.speakerNotes || (g.evidence && !g.substitution?.sourceDigest) || g.claims || g.guideId)) ||
           (parts.length > 1 && !g.title.startsWith('Verification required  (')),
       )
     )
@@ -380,8 +391,10 @@ export function snapshot(
       const guide = parts[0];
       const title = parts.length > 1 ? 'Verification required' : guide.title;
       return {
-        type: 'content' as const,
+        type: guide.type === 'table' ? 'table' as const : 'content' as const,
         title,
+        description: guide.description,
+        tableData: guide.tableData,
         jump: guide.jump,
         content: guide.content,
         speakerNotes: guide.speakerNotes,
@@ -399,6 +412,7 @@ export function snapshot(
       hero,
       agendaColumns,
       revisionGuide,
+      substitution,
       guideId,
       capture,
       ...safe

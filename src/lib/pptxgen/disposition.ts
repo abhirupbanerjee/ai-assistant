@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { PresentationReview, PresentationDisposition } from '@/types/pptx-gen';
-import { designPending } from './policy';
+import { designPending, confirmedAlternative, alternativeNotice } from './policy';
 
 export const fingerprint = (value: unknown) =>
   createHash('sha256')
@@ -13,7 +13,7 @@ const location = (text: string) =>
       [+m[1], Number(m[2])].filter((n) => n > 0),
     ),
   );
-const hint = /^Page \d+ uses a text hint/i;
+const hint = /^Page \d+ uses a (?:text hint|fallback)/i;
 const incomplete =
   /^(?:Renderer queue busy\.|Render service (?:disabled|could not verify this draft)\.|Final presentation review unavailable|Some pages could not be verified|Independent design review requested|Slide data inspection unavailable|Independent review (?:unavailable|disabled))/i;
 const requirement =
@@ -55,8 +55,20 @@ export function sealReview(r: PresentationReview, bytes: Buffer, holds: string[]
   if (new Set(reused).size !== reused.length || reused.some(n => !checked.has(n)))
     throw Error('Invalid carried page coverage');
   const unchecked = Array.from({ length: r.pages }, (_, i) => i + 1).filter((n) => !checked.has(n));
+  const substitutions: string[] = [];
+  for (const a of r.alternatives ?? []) {
+    if (a.digest !== digest || a.source !== r.manifest?.[a.page - 1]?.source)
+      throw Error('Alternative page mapping mismatch');
+    if (a.blocked) substitutions.push('Page ' + a.page + ' · ' + a.blocked);
+    if (!confirmedAlternative(r, a.page)) {
+      if (!r.issues.some(s => s.startsWith('Page ' + a.page + ' uses a fallback.')))
+        substitutions.push('Page ' + a.page + ' uses a fallback. Independent confirmation is outstanding.');
+    } else if (a.to !== 'mermaid') {
+      r.warnings = unique([...r.warnings, alternativeNotice(a)]);
+    }
+  }
   const all = unique(
-    [...r.issues, ...(f?.unresolvedIssues ?? []), ...holds, ...extra].filter((i) => i !== designPending),
+    [...r.issues, ...(f?.unresolvedIssues ?? []), ...holds, ...extra, ...substitutions].filter((i) => i !== designPending),
   );
   const hints = all.filter((i) => hint.test(i)),
     exceptions = unique(hints.flatMap(location));
@@ -71,6 +83,10 @@ export function sealReview(r: PresentationReview, bytes: Buffer, holds: string[]
       !requirement.test(i)
     );
   });
+  for (const note of hints) {
+    if (/uses a fallback\..*(?:content withheld pending verification|unverified details were withheld)/i.test(note))
+      blockers.push('Page ' + location(note)[0] + ' · Verify the withheld content before release.');
+  }
   if (r.checks) {
     const { layout, editability, render } = r.checks;
     if ([layout, editability, render].includes('failed') && !blockers.length)
@@ -129,6 +145,8 @@ export function sealReview(r: PresentationReview, bytes: Buffer, holds: string[]
       const reason = reasons.get(n);
       if (hint.test(issue) && reason) {
         (reason === 'evidence' ? evidence : layout).add(n);
+      } else if (/^Page \d+ uses a fallback\./i.test(issue) && !/withheld|evidence|verification/i.test(issue)) {
+        layout.add(n);
       } else if (/original layout did not fit|review the layout|^(?:Page|Slide) \d+\s*·\s*(?:format|layout)\s*·/i.test(issue)) {
         // A format finding can quote a node such as "Evidence complete?".
         // Only separate evidence findings should create an evidence action.

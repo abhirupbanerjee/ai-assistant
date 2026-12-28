@@ -13,6 +13,7 @@ export function illustrationPrompt(story: Story, n: number, graph: Graph) {
   const slide = story.slides[n-1];
   const request = story.request ?? '';
   if (!slide || slide.claims?.length || slide.type !== 'exhibit' || story.protectHintNotes || requiresNative(request) ||
+      /\b(?:editable|native)\b/i.test(request) ||
       /\b(?:private|confidential|restricted|sensitive|no (?:ai[- ]generated |generated |ai )?(?:images?|pictures?|illustrations?)|without (?:generated |ai )?images?|no ai|do not (?:use|generate)|avoid (?:generated )?images?|mermaid only)\b/i.test(request) ||
       !/\b(?:architecture|ecosystem|conceptual|experience|infrastructure|service landscape)\b/i.test(slide.title ?? '') ||
       graph.nodes.length > 8 || graph.edges.length > 10 || graph.nodes.some(node => node.role === 'decision')) return;

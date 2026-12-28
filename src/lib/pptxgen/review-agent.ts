@@ -87,7 +87,7 @@ const instructions = [
   'Use the physical page map for every location. The slides array is in physical order and includes the exported notes. publicEvidence holds partial untrusted source excerpts. Compare reported and planned status, scope, dates and numbers against them. Verify source support before resolving a finding. Missing text in an excerpt alone proves nothing. Check only what is visible in your assigned batch. Group related issues per page and keep reasons concise. No analysis outside the JSON.',
   'Report material defects in this image batch only. For cross-slide issues cite the affected page in this batch. Include actionable detail. Never invent facts. Return one JSON object only.',
   minorInstructions,
-  'The only top-level fields are checkedPages, issues, optional resolutions, optional minor and edits. Use format for issues that prevent reading or violate a requirement. If there are only cosmetic findings leave edits empty. Each issue must have exactly {"page":1,"kind":"format","message":"reason"}. Use one physical page per issue. Keep each reason under 240 characters. Report every issue. Return at most 20 edits. Kinds are format, consistency, accuracy. Use empty arrays when clean. Every material defect needs an issue even if an edit is available.',
+  'The only top-level fields are checkedPages, issues, optional resolutions, optional minor, optional acceptedAlternatives and edits. Use format for issues that prevent reading or violate a requirement. If there are only cosmetic findings leave edits empty. Each issue must have exactly {"page":1,"kind":"format","message":"reason"}. Use one physical page per issue. Keep each reason under 240 characters. Report every issue. Return at most 20 edits. Kinds are format, consistency, accuracy. Use empty arrays when clean. Every material defect needs an issue even if an edit is available.',
 ].join('\n');
 const editInstructions = [
   'For edits use the authored slide number from the page map (one-based). Block, claim and stat indices start at zero. Only propose corrections tied to findings. Never recalculate a value for a minor finding. Never output a replacement slide or instructions.',
@@ -106,6 +106,7 @@ function reviewData(story: Story, deck: Candidate, options: ReviewOptions, histo
     publicEvidence: options.evidenceFor?.(deck.plan.pages) ?? options.publicEvidence,
     related: options.related,
     batch: options.batch,
+    alternatives: deck.review.alternatives?.filter(a => !a.blocked).map(({page, from, to}) => ({page, from, to})),
     pageMap: deck.plan.pages.map((page, i) => ({
       physical: i + 1,
       authored: (page.sourceIndex ?? i) + 1,
@@ -125,9 +126,10 @@ function reviewData(story: Story, deck: Candidate, options: ReviewOptions, histo
     technicalIssues: deck.review.issues.filter((issue) => issue !== designPending),
     pages: deck.review.outline,
     slides: deck.plan.pages.map(
-      ({ capture, imagePrompt, diagram, placement, rowHeights, reviewStyle, ...slide },i) =>
-        ({...slide, expectedDiagram:slide.workflowFallback && !slide.revisionGuide ?
-          graphOf(story.slides[slide.sourceIndex ?? i]) : undefined, intent:slide.revisionGuide || hinted.includes(i+1) ? undefined :
+      ({ capture, imagePrompt, diagram, placement, rowHeights, reviewStyle, substitution, ...slide },i) =>
+        ({...slide, expectedDiagram:(slide.workflowFallback && !slide.revisionGuide) ||
+          (substitution?.from === 'workflow' && !story.protectHintNotes) ?
+          graphOf(story.slides[slide.sourceIndex ?? i]) : undefined, intent:(slide.revisionGuide && (!substitution || protectedHold)) || hinted.includes(i+1) ? undefined :
           protectedHold ? { ...story.intent?.[slide.sourceIndex??i], transition:undefined } :
           story.intent?.[slide.sourceIndex??i]}),
     ),
@@ -229,6 +231,7 @@ async function reviewWithinBudget(
       pages: r.pages,
       reviewedPages: covered,
       checkedPages: accepted.covered,
+      acceptedAlternatives: accepted.acceptedAlternatives,
       reusedPages: accepted.reused,
       verificationFailure: accepted.failure,
       calls,
@@ -239,6 +242,10 @@ async function reviewWithinBudget(
       minorNotes: notes,
       fallback,
     };
+    for (const a of r.alternatives ?? []) {
+      if (!accepted.acceptedAlternatives?.includes(a.page) && !a.blocked)
+        issues.push('Page ' + a.page + ' uses a fallback. Independent confirmation is outstanding.');
+    }
     r.issues = [...new Set([...issues, ...r.issues.filter((i) => i !== designPending)])];
     r.finalReview.unresolvedIssues = r.issues;
     r.repairs.push(...changes);
@@ -282,6 +289,7 @@ async function reviewWithinBudget(
     proofs: PageProof[];
     minor: MinorFinding[];
     reused: number[];
+    acceptedAlternatives?: number[];
     failure?: string;
   };
   const events: ReviewEvent[] = [];
@@ -315,9 +323,11 @@ async function reviewWithinBudget(
       minor: MinorFinding[] = [],
       completed: number[] = [];
     const observed: string[] = [];
+    const confirmed = new Set<number>();
+    const candidates = new Set(deck.review.alternatives?.filter(a => !a.blocked).map(a => a.page));
     const proofs: PageProof[] = [], reused: number[] = [];
     let failure: string | undefined;
-    const held = (v: string) => v.match(/^(?:Page|Slide) (\d+) uses a text hint/);
+    const held = (v: string) => v.match(/^(?:Page|Slide) (\d+) uses a (?:text hint|fallback)/);
     const hinted = deck.review.issues.flatMap((v) => (held(v) ? [+held(v)![1]] : []));
     for (const check of deck.plan.dataChecks ?? []) {
       // The planner uses physical page numbers for these two checks.
@@ -370,7 +380,8 @@ async function reviewWithinBudget(
       ].join('\n');
       // Budget the shared instructions once, then account for the page list,
       // evidence and rendered images in each batch.
-      const overhead = Math.ceil(Buffer.byteLength(guidance + pageContract(pending)) / 2) + 512;
+      const overhead = Math.ceil(Buffer.byteLength(guidance + pageContract(pending)) / 2) + 512 +
+        (candidates.size ? 320 + candidates.size * 3 : 0);
       const estimate = (text: string, pages: number) => Math.ceil(Buffer.byteLength(text) / 2) + 1600 * pages;
       let reduced = 0;
       for (let i = 0; i < pending.length;) {
@@ -422,7 +433,11 @@ async function reviewWithinBudget(
         }
         const pages = pending.slice(i, i + count);
         const batch = pages.map(n => images[n-1]);
-        const system = guidance + '\n' + pageContract(pages);
+        const alternatives = pages.filter(page => candidates.has(page));
+        const system = guidance + '\n' + pageContract(pages) + (alternatives.length
+          ? '\nFor alternatives on physical pages ' + alternatives.join(', ') +
+            ', also include "acceptedAlternatives": an array of physical page numbers. Include a page only after positively verifying that the rendered alternative is legible, complete, supported, preserves the original meaning and satisfies all requested formats and counts. Compare the slide with the supplied context, values, qualifiers and branches. Notes cannot substitute for visible content. Report problems in issues. If uncertain omit the page from that array.'
+          : '');
         const call = reviewDeadline(signal, options.callTimeoutMs ?? 50000);
         const callSignal = call.signal;
         const at = Date.now();
@@ -492,7 +507,12 @@ async function reviewWithinBudget(
             if (!f || (f.page !== undefined && !pages.includes(f.page)))
               throw new InvalidReview('resolution_target', false);
           }
+          const confirmedPages = result.acceptedAlternatives ?? [];
+          if (new Set(confirmedPages).size !== confirmedPages.length ||
+              confirmedPages.some(n => !alternatives.includes(n) || result.issues.some(issue => issue.page === n)))
+            throw new InvalidReview('alternative_page', false);
           ledger.confirm(result.resolutions, pages);
+          for (const n of confirmedPages) confirmed.add(n);
           findings.push(...result.issues);
           minor.push(...(result.minor ?? []));
           edits.push(...supported);
@@ -571,9 +591,13 @@ async function reviewWithinBudget(
         findings.push({
           page,
           kind: 'format',
-          message: 'Restore the original material in a simpler layout. A text hint replaced this page.',
+          message: 'The original visual was replaced. Check the fallback against the requested deliverable.',
         });
-    return { edits, findings, covered: completed.sort((a,b)=>a-b), proofs, reused, minor, issues, notes: minorNotes(minor, 'pptx'), failure };
+    for (const page of candidates) {
+      if (confirmed.has(page) || findings.some(f => f.page === page)) continue;
+      failure ??= 'alternative_unconfirmed';
+    }
+    return { edits, findings, acceptedAlternatives: [...confirmed], covered: completed.sort((a,b)=>a-b), proofs, reused, minor, issues, notes: minorNotes(minor, 'pptx'), failure };
   }
 
   const preliminary = checkExcerpts(original.buffer, original.plan.pages, options.dataIssues ?? []);
@@ -600,6 +624,7 @@ async function reviewWithinBudget(
         !/\b(?:mermaid only|only mermaid|must use mermaid|use mermaid exclusively)\b/i.test(story.request ?? '')) {
       for (let page = 1; page <= selected.plan.pages.length; page++) {
         if (accepted.failure || signal.aborted) break;
+        if (accepted.acceptedAlternatives?.includes(page)) continue;
         const frame = selected.plan.pages[page-1];
         const n = sources(selected,page);
         const source = selectedInput.slides[n-1];
@@ -662,7 +687,8 @@ async function reviewWithinBudget(
             // when the reviewer runs out of calls. Never waive an image check.
             if (check.failure) verificationUnavailable = true;
             const draftTable = trial === 'table' && !!check.failure;
-            if ((!draftTable && (check.failure || check.covered.length !== next.review.pages)) ||
+            if (next.review.alternatives?.some(a => a.page === page && a.blocked) ||
+                (!draftTable && (check.failure || check.covered.length !== next.review.pages)) ||
                 check.findings.some(f => f.page === page) || check.issues.some(i => !accepted.issues.includes(i))) {
               trace('rolled-back',check.failure ?? 'unresolved',next);
               continue;
@@ -974,10 +1000,7 @@ async function reviewWithinBudget(
       )
         throw Error('Unsafe hold mapping.');
       const residual = history.fork();
-      const replacements = safePages.map(
-        (page) => 'Page ' + page + ' uses a text hint. The disputed assertion and notes were withheld.',
-      );
-      safe.review.issues.push(...replacements);
+      // The storyboard reports each verification hold, including continuations.
       const local = reviewDeadline(parent, 30000);
       let after: Check;
       try {
@@ -1006,7 +1029,9 @@ async function reviewWithinBudget(
   const issues = [...new Set([...accepted.issues, ...history.outstanding])];
   if (accepted.failure)
     issues.push(
-      covered
+      accepted.failure === 'alternative_unconfirmed'
+        ? 'Some pages could not be verified. Independent confirmation of the alternative layout is missing.'
+        : covered
         ? 'Some pages could not be verified. Reviewed ' + covered + ' of ' + selected.review.pages + ' pages.'
         : 'Final presentation review unavailable (' + accepted.failure + '). Check the draft before sharing.',
     );

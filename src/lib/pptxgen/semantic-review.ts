@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { gridFor } from './text-hint';
+import { confirmedAlternative } from './policy';
 import { graphOf } from './workflow-pages';
 import { workflowSource } from './workflow-fallback';
 import { clearLabel, type Point } from './routing';
@@ -158,6 +160,28 @@ export function semanticReview(
         verifiedWorkflow = JSON.stringify(rows) === JSON.stringify(expected);
       }
     }
+    // A complete, reviewed ID table represents a workflow only when the
+    // actual cells reproduce the authored owners, steps and directed links.
+    // Required diagram coverage is checked separately from content fidelity.
+    const guide = review.alternatives?.find(a => a.page === page && a.guide && a.from === 'workflow');
+    if (guide && mapped.length === 1 && source && confirmedAlternative(review, page) &&
+        review.digest === createHash('sha256').update(bytes).digest('hex')) {
+      const expected = gridFor(source);
+      const doc = new DOMParser().parseFromString(archive.readAsText('ppt/slides/slide' + page + '.xml'), 'application/xml');
+      const cells = all(doc, 'a:tr').map(r => all(r, 'a:tc').map(copy));
+      if (expected) {
+        let [headers, ...rows] = cells;
+        const n = expected.headers.length;
+        if (headers?.length === n * 2 && headers.every((v,i) => v === headers[i % n])) {
+          headers = headers.slice(0,n);
+          rows = rows.map(r => r.slice(0,n)).concat(rows.map(r => r.slice(n)));
+          if (rows.length === expected.rows.length + 1 && rows.at(-1)?.every(v => !v)) rows.pop();
+        }
+        verifiedWorkflow = JSON.stringify([headers, ...rows]) ===
+          JSON.stringify([expected.headers, ...expected.rows].map(r => r.map(norm)));
+      }
+      if (!verifiedWorkflow) flag('Check the exported workflow table against the planned connections.');
+    }
     if (row.visible?.some((label) => !contains(text, label)))
       flag('Restore the required visible evidence or qualifier.');
     const topic = row.topic;
@@ -176,7 +200,8 @@ export function semanticReview(
         !s.exhibit?.blocks?.some((b) => b.kind === 'graph'))
     )
       continue;
-    const { labels, links, decisions, owners } = relationships(s);
+    const savedWorkflow = verifiedWorkflow && guide ? row.recovery?.substitution?.workflow : undefined;
+    const { labels, links, decisions, owners } = savedWorkflow ?? relationships(s);
     if (topic && review.teamCoverage?.[topic] !== page && !row.links?.length && !labels.length) continue;
     const signature = JSON.stringify([labels.map(norm), links.map((e) => [e.from, e.to, e.label])]);
     if (topic && labels.length) {

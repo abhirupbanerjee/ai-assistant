@@ -147,7 +147,7 @@ export function renderFrame(
       );
       rule(0.5, 0.56, 9, tint);
       const headline = s.type === 'title';
-      const guide = s.revisionGuide && s.content?.split('\n').length===5 &&
+      const guide = s.revisionGuide && !s.substitution && !s.description && s.content?.split('\n').length===5 &&
         fit(s.title,font,9,0.6,23,16,true);
       const extra = headline ? 0 : headerExtra(s.title, font);
       const figureTitle = s.type === 'mermaid' && !s.description && !extra;
@@ -167,7 +167,7 @@ export function renderFrame(
       const split = s.layout && s.layout !== 'full' && (image || s.type === 'metric-cards');
       const top = guide ? 1.27 : figureTitle ? 1.08 : (s.description && !split ? 2.03 : 1.56) + extra;
       if (s.description && !headline && !split)
-        text(s.description, 0.51, 1.51 + extra, 8.95, 0.47, 14, 12, muted, false, 'Context');
+        text(s.description, 0.51, 1.51 + extra, 8.95, 0.47, 14, 12, s.revisionGuide ? accent : muted, false, 'Context');
       const available = 5 - top;
       if (s.workflowFallback === 'image') {
         const png = story.diagramImages?.get(s.sourceIndex! + 1);
@@ -314,7 +314,9 @@ export function renderFrame(
           lineDataSymbolSize: 6,
           lineDataSymbol: 'circle',
           valGridLine: { color: tint, size: 1 },
-          chartColors: s.mermaid ? ['95B7E9', '88CFB4', 'F5C68A', 'C1AFF1', '95D4DF', 'EAA9B1'] : [accent, dark ? 'FFC96F' : 'AB4C12', '6576BB', '58955D', '986D96', '8C8370'],
+          chartColors: s.mermaid ? ['95B7E9', '88CFB4', 'F5C68A', 'C1AFF1', '95D4DF', 'EAA9B1', 'A7D37F', 'DBAF82'] :
+            [accent, dark ? 'FFC96F' : 'AB4C12', '6576BB', '58955D', '986D96', '8C8370',
+              dark ? 'F38A9C' : 'B82D52', dark ? '7DD5FF' : '2376A0', 'A28732', '7552A0'],
           ...(c.yAxisLabel
             ? { showValAxisTitle: true, valAxisTitle: c.yAxisLabel, valAxisTitleColor: ink }
             : {}),
@@ -416,7 +418,10 @@ export function renderFrame(
           );
           text(v, 1.1, top + i * h, 8.38, h, 18, 13, ink, true, 'Decision');
         }
+      } else if (s.revisionGuide && (s.description || s.substitution) && s.content) {
+        text(s.content, 0.51, top, 8.98, available, 17, 14, ink, false, 'Summary');
       } else if (s.revisionGuide && s.content) {
+        // Reproduce an existing legacy page when editing a different slide.
         const rows = s.content.split('\n');
         const labels = ['Presentation', 'Slide '+n, 'What to show', 'Key details', 'Evidence'];
         const pitch=available/labels.length;

@@ -1,3 +1,4 @@
+import { requiresNative } from './workflow-fallback';
 import { connected } from './workflow-consistency';
 import { diagramBrief, diagramGallery } from '../diagram-gen/brief';
 import type { Frame } from './storyboard';
@@ -39,10 +40,11 @@ export function architectureIntent(request: string) {
   return [...views];
 }
 export const architectureGuidance =
-  'Default new solution design and architecture deliverables to pptx_gen unless the user specifies another format. Keep requested Excel catalogues separate. Preserve existing formats for edits and do not regenerate on review alone. Use a dedicated Solution architecture exhibit graph, process or swimlane slide with connected native steps, interfaces and boundaries. For performance architecture include separate Performance map and KPI tree process slides, calculation inputs, owners, comparative data and decision workflow.';
+  'Default new solution design and architecture deliverables to pptx_gen unless the user specifies another format. Keep requested Excel catalogues separate. Preserve existing formats for edits and do not regenerate on review alone. Use a dedicated Solution architecture exhibit graph, process or swimlane slide with connected steps, interfaces and boundaries. Choose native shapes or Mermaid per diagram. For performance architecture include separate Performance map and KPI tree process slides, calculation inputs, owners, comparative data and decision workflow.';
 export function architectureIssues(request: string, pages: Frame[]) {
   const required = architectureIntent(request);
-  const sourceArchitecture = !/\b(?:editable|native|attached connectors)\b/i.test(request) && pages.some(p =>
+  const sourceArchitecture = !requiresNative(request) && pages.some(p =>
+    (!/\bdedicated\b/i.test(request) || /architecture|solution design/i.test(p.title ?? '')) &&
     p.type === 'mermaid' && /^\s*(?:C4(?:Context|Container|Component|Dynamic|Deployment)|architecture-beta)\b/i.test(p.mermaid ?? ''));
   const diagrams = pages.filter(
     (p) =>

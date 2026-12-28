@@ -999,3 +999,44 @@ test('a failed checkpoint write does not discard or repeat a completed batch', a
   assert.equal(r.review.finalReview?.calls, 1);
   assert.equal(r.review.finalReview?.status, 'passed');
 });
+
+test('alternative approvals require exact page coverage, an explicit verdict and a clean technical review', async () => {
+  for (const scenario of ['approved','missing','out-of-scope','duplicate','contradiction','clipped','timeout','incomplete']) {
+    const deck = await candidate();
+    const { review } = deck;
+    review.manifest = [{ page:1,source:1,id:'s1',layout:'table',objects:[],regions:[],rejected:[] }];
+    review.alternatives = [{page:1,source:1,from:'chart',to:'table',guide:true,digest:review.digest!}];
+    if (scenario === 'clipped') {
+      review.checks!.layout='failed';
+      review.issues.push('Slide 1 · Missing or clipped content.');
+    }
+    let calls = 0;
+    const reviewer = options(async (_,input) => {
+      calls++;
+      assert.match(input.system, /acceptedAlternatives/);
+      assert.match(input.data, /"from":"chart","to":"table"/);
+      if (scenario === 'timeout') throw new Error('timeout');
+      return answer({ ...clean,
+        checkedPages: scenario === 'incomplete' ? [] : [1],
+        issues: scenario === 'contradiction' ? [{page:1,kind:'accuracy',message:'Incorrect sign'}] : [],
+        acceptedAlternatives: scenario === 'missing' ? undefined : scenario === 'out-of-scope' ? [2] :
+          scenario === 'duplicate' ? [1,1] : [1],
+      });
+    });
+    const output = await reviewCandidate(story, deck, {...reviewer,autoCorrect:false,maxCalls:1}, unexpected, signal);
+    const sealed = sealReview(output.review,output.buffer);
+    assert.equal(calls,1);
+    assert.equal(releasable(sealed,sealed.digest),scenario==='approved', scenario);
+    if (scenario==='approved') {
+      assert.equal(sealed.receipt?.disposition,'Approved with advisories');
+      assert.deepEqual(sealed.receipt?.exceptions,[]);
+      const persisted = JSON.parse(JSON.stringify({...sealed,manifest:undefined}));
+      assert.equal(releasable(persisted,sealed.digest),true);
+      persisted.finalReview.acceptedAlternatives=[];
+      assert.equal(releasable(persisted,sealed.digest),false);
+      assert.equal(releasable(sealed,'0'.repeat(64)),false);
+    } else if (scenario==='missing' || scenario==='timeout') {
+      assert.equal(sealed.receipt?.disposition,'Verification incomplete');
+    }
+  }
+});

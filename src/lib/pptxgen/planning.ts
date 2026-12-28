@@ -43,8 +43,7 @@ const chart = z.strictObject({
   categories: z.array(text).min(1).max(120),
   series: z
     .array(z.strictObject({ name: text, values: z.array(z.number()).max(120) }))
-    .min(1)
-    .max(6),
+    .min(1),
   showLegend: z.boolean().optional(),
   showValues: z.boolean().optional(),
   yAxisLabel: text.optional(),

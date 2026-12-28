@@ -42,6 +42,7 @@ export type Frame = SlideDefinition & {
   /** Server-generated content brief for a draft page. */
   guideId?: string;
   revisionGuide?: boolean;
+  substitution?: import('./alternatives').Substitution;
   workflowPart?: WorkflowPart;
   workflowFallback?: import('@/types/pptx-gen').WorkflowFallback;
 };
@@ -52,8 +53,14 @@ export interface Story {
   diagramTrials?: ReadonlyMap<number, 'original'|'vector'|'image'|'table'>;
   diagramImages?: ReadonlyMap<number, Buffer>;
   visualRecovery?: boolean;
+  assessAlternatives?: boolean;
   intent?: (import('./intent').Intent | undefined)[];
   protectHintNotes?: boolean;
+  /** Host-bound excerpts for this authored slide, never a tool parameter. */
+  fallbackSources?: ReadonlyMap<number, readonly string[]>;
+  fallbackReferences?: ReadonlyMap<number, string>;
+  /** Local to a render attempt. A rejected recovery table may fall back to text once. */
+  summaryOnly?: ReadonlySet<number>;
   // Private to a correction rebuild. Never accepted from model output.
   heldPageCounts?: ReadonlyMap<number, number>;
   /** Server-selected export size for a nonstructural revision. */
@@ -303,7 +310,10 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number, legacy
       legacy,
     );
   }
-  if (s.type === 'table' && s.tableData) return tables(s, font, compact, legacy);
+  if (s.type === 'table' && s.tableData) {
+    if (s.revisionGuide && s.rowHeights) return [s];
+    return tables(s, font, s.revisionGuide ? false : compact, legacy);
+  }
   if (s.type === 'chart' && s.chartData) {
     const { series, categories, chartType } = s.chartData;
     if (
@@ -315,14 +325,11 @@ function paginate(s: Frame, font: string, compact: boolean, pack: number, legacy
     if (
       (['pie', 'doughnut'].includes(chartType) && (series.length !== 1 || categories.length > 6)) ||
       categories.length > 14 ||
-      series.length > 5 ||
       categories.some((c) => !fit(c, font, 8.5 / categories.length, 0.43, 11, 10))
     ) {
       // Preserve native chart intent. Splitting pie categories changes their denominator.
-      if (['pie', 'doughnut'].includes(chartType) || series.length > 5)
-        throw Error(
-          'Use one series with up to six categories for parts of a whole, or at most five comparison series.',
-        );
+      if (['pie', 'doughnut'].includes(chartType))
+        throw Error('Use one series with up to six categories for parts of a whole.');
       const size = Array.from(
         { length: Math.min(12, categories.length) },
         (_, j) => Math.min(12, categories.length) - j,
@@ -519,9 +526,16 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
       }
     }
     if (hints?.has(i + 1)) {
-      s = textHint(s, font, story);
-      pageIssues.push('Page ' + (pages.length + 1) + ' uses a text hint because the original layout did not fit.'+
-        (story.protectHintNotes?' Unverified details were withheld.':' Review the speaker notes.'));
+      s = textHint(s, font, story, candidate => {
+        const grid = candidate.tableData!;
+        if (story.summaryOnly?.has(i + 1) || grid.rows.length > 9 || !grid.rows.length || grid.headers.length > 16) return;
+        try {
+          const measured = tables(candidate, font, false, false);
+          if (measured.length === 1) return measured[0];
+        } catch (err) {
+          if (!(err instanceof SlideProblem && err.code === 'SLIDE_LAYOUT')) throw err;
+        }
+      });
     }
     if (
       /__preview=|https?:\/\/preview--/i.test(
@@ -653,6 +667,10 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
     warnings.push('Review the closing decision against the brief.');
   if (story.font && story.font !== font) warnings.push('Font unavailable. Used ' + font + '.');
   for (const [index, p] of pages.entries()) {
+    if (p.revisionGuide && p.description && !p.substitution) {
+      pageIssues.push('Page ' + (index + 1) + ' uses a fallback. ' + p.description +
+        (p.content?.includes('Unverified details were withheld.') ? ' Unverified details were withheld.' : ''));
+    }
     if (
       (['stats', 'table', 'chart', 'comparison-matrix'].includes(p.type) ||
         (p.type === 'mermaid' && /^pie\b/i.test(p.mermaid?.trim() ?? ''))) &&

@@ -1,4 +1,21 @@
 import type { PresentationReview } from '@/types/pptx-gen';
+export function confirmedAlternative(review: PresentationReview, page: number) {
+  const a = review.alternatives?.find(item => item.page === page);
+  const final = review.finalReview;
+  return !!(a && !a.blocked && a.digest === review.digest && final?.digest === a.digest &&
+    final.checkedPages?.includes(page) && final.acceptedAlternatives?.includes(page) &&
+    !final.reusedPages?.includes(page) && (review.physicalMap ?? review.manifest)?.[page-1]?.source === a.source);
+}
+
+export function alternativeNotice(item: NonNullable<PresentationReview['alternatives']>[number]) {
+  const prefix = 'Slide ' + item.page;
+  if (item.to === 'text') return prefix + ' retains the full text without the optional illustration.';
+  if (item.to === 'mermaid') return prefix + ' uses a verified Mermaid diagram.';
+  return prefix + (item.from === 'chart' ? ' presents the chart values in an editable table.' :
+    item.from === 'workflow' ? ' lists the workflow connections in an editable table.' :
+      ' presents the complete data in a reformatted editable table.');
+}
+
 // Keep this predicate free of server dependencies so the same rules apply
 // when a stored result is read back from a project or an agent payload.
 export function releasable(review: PresentationReview | undefined, digest?: string) {
@@ -16,6 +33,11 @@ export function releasable(review: PresentationReview | undefined, digest?: stri
     digest !== review.digest
   )
     return false;
+  if (review.alternatives?.length) {
+    const pages = review.alternatives.map(a => a.page);
+    if (new Set(pages).size !== pages.length || pages.some(page => !confirmedAlternative(review, page)) ||
+        review.finalReview?.status !== 'passed' || review.finalReview.verificationFailure) return false;
+  }
   if (review.receipt) {
     const r = review.receipt, final = review.finalReview;
     const checked = new Set(final?.checkedPages);

@@ -45,13 +45,29 @@ test('preserve the original graph and verify the rendered Mermaid, notes and rev
   const next=await produce({...story(),revisionPageCount:1,workflowLayouts:[[1,'vector']]},{allowTextHints:true});
   assert.equal(next.plan.pages[0].mermaid,r.plan.pages[0].mermaid);
 });
+test('an editable brief permits AI-selected Mermaid and the automatic vector retry', async () => {
+  const request = 'Include editable PowerPoint charts and flowcharts, Mermaid diagrams and a validation workflow.';
+  const s = story();
+  s.request = request;
+  s.visualRecovery = true;
+  s.slides[0].diagramPreference = 'mermaid';
+  const chosen = await produce(s, {allowTextHints: true});
+  assert.equal(chosen.plan.pages[0].workflowFallback, 'vector');
+  assert.match(openPackage(chosen.buffer).readAsText('ppt/notesSlides/notesSlide1.xml'), /Mermaid source/);
+  const retry = story();
+  retry.request = 'Make editable PowerPoint slides';
+  retry.alternates = new Map();
+  assert.equal(retryWorkflow(retry, [1], new Map(), new Set(), new SlideProblem('SLIDE_LAYOUT', 1, 'geometry', 'layout')), true);
+  assert.equal(retry.alternates.get(1), 'vector');
+});
+
 test('preserve editable-only, protected and invalid diagrams',()=>{
   const g=sample();
   g.nodes[0].label='A"]\nclick C "link"';
   assert.doesNotMatch(workflowSource(g,'LR')!,/\nclick/);
   g.edges[0].from='absent';
   assert.equal(workflowSource(g,'TB'),undefined);
-  for (const request of ['Use only editable connectors','No Mermaid','Use native shapes']) {
+  for (const request of ['Use only editable connectors','No Mermaid','Use native shapes','Editable-only slides','Do not use Mermaid']) {
     const s=story();
     s.request=request;
     s.alternates=new Map();

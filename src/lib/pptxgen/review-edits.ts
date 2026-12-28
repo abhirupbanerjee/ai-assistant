@@ -55,6 +55,7 @@ const edit = z.discriminatedUnion('op', [
 export const reviewResponse = z
   .object({
     minor: minorFindings,
+    acceptedAlternatives: z.array(slide).max(MAX_SLIDES).optional(),
     resolutions,
     checkedPages: z.array(slide).min(1).max(MAX_SLIDES),
     issues: z.array(

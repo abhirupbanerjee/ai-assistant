@@ -25,7 +25,19 @@ export type WorkflowFallback = 'native' | 'vector' | 'image' | 'table';
 /** Server-only recovery mode keyed by the one-based authored slide number. */
 export type WorkflowLayout = [number, WorkflowFallback | 'compact' | 'original'];
 
+export interface PresentationAlternative {
+  page: number;
+  source: number;
+  from: 'chart' | 'table' | 'workflow' | 'image';
+  to: 'table' | 'text' | 'mermaid';
+  /** Bound to the selected PowerPoint and checked independently of the reviewer. */
+  digest: string;
+  guide: boolean;
+  blocked?: string;
+}
+
 export interface PresentationReview {
+  alternatives?: PresentationAlternative[];
   teamCoverage?: Partial<Record<import('../lib/agent-registry/requirements').Topic,number>>;
   receipt?: {
     version:2; digest:string; disposition:PresentationDisposition; unchecked:number[]; exceptions:number[];
@@ -54,6 +66,7 @@ export interface PresentationReview {
     pages: number;
     reviewedPages?: number;
     checkedPages?:number[];
+    acceptedAlternatives?:number[];
     reusedPages?:number[];
     verificationFailure?:string;
     calls: number;

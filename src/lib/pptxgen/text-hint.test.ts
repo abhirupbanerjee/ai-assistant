@@ -30,7 +30,7 @@ test('slide 9 can fail layout without costing a second chat call or changing the
   assert.deepEqual(story, before);
   assert.equal(output.slideCount, 10);
   assert.equal(output.review?.verified, 'draft');
-  assert.match(deckStatus({ review: output.review }), /Page 9 uses a text hint/);
+  assert.match(deckStatus({ review: output.review }), /Page 9 uses a fallback/);
   const zip = openPackage(output.buffer);
   const notes = zip.readAsText('ppt/notesSlides/notesSlide9.xml');
   assert.match(notes, /42 cases per day/);
@@ -38,10 +38,9 @@ test('slide 9 can fail layout without costing a second chat call or changing the
   assert.match(notes, /Verify owner and documents/);
   const slide = zip.readAsText('ppt/slides/slide9.xml');
   assert.match(slide, /Test the proposed pilot/);
-  assert.match(slide, /Presentation/);
-  assert.match(slide, /Slide 9/);
-  assert.match(slide, /What to show/);
-  assert.match(slide, /Compare like measures/);
+  assert.match(slide, /42 cases per day/);
+  assert.match(slide, /original comparison did not fit/);
+  assert.doesNotMatch(slide, /What to show|Compare like measures|Slide needs review/);
   assert.match(notes, /speaker notes/);
   assert.match(slide, /Decision/);
   for (let n = 1; n <= 10; n++) {
@@ -62,7 +61,7 @@ test('preflight retains resolved values, references and original order in oversi
         rows: [['Citizen', '42'], ['Business', '0'], ['Other', 'Unbreakable'.repeat(50)]] }] } }],
   };
   const output = await generatePptx({ ...story, allowTextHints: true });
-  assert.match(output.review!.issues.join(' '), /text hint/);
+  assert.match(output.review!.issues.join(' '), /uses a fallback/);
   const notes = openPackage(output.buffer).readAsText('ppt/notesSlides/notesSlide1.xml');
   for (const value of ['Citizen','42','Business','0','Example report','Annex A','https://example.org/annual'])
     assert.ok(notes.includes(value), value);
@@ -81,9 +80,10 @@ test('recover after pagination using authored numbers, without replaying image o
   const index = pages.findIndex(p => p.sourceIndex === 2);
   assert.ok(index > 2);
   assert.match(pages[index].speakerNotes!, /speaker notes/);
-  assert.match(pages[index].content!, /Compare like measures/);
+  assert.match(pages[index].content!, /Proposed target of 42 cases/);
   assert.ok(pages[0].revisionGuide);
-  assert.match(pages[0].content!,/labelled example/);
+  assert.equal(pages[0].content, 'Copy');
+  assert.match(pages[0].description!, /illustration was unavailable/);
   assert.doesNotMatch(JSON.stringify(pages[0]),/Private prompt/);
   assert.equal(pages.at(-1)?.content, 'Check the handoff.');
   assert.deepEqual(pageLayoutProblem(['Slide ' + (index+1) + ' · Object outside the canvas. Label'], pages)?.affected, [3]);
@@ -152,5 +152,5 @@ test('the sample generic slide 9 failure is recovered before a model correction 
     return JSON.stringify({ success: true, review: result.review });
   });
   assert.equal(calls, 1);
-  assert.match(deckStatus(JSON.parse(receipt)), /Page 9 uses a text hint/);
+  assert.match(deckStatus(JSON.parse(receipt)), /Page 9 uses a fallback/);
 });

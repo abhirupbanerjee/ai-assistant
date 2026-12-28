@@ -1,6 +1,6 @@
 import { reviewNotices } from '../artifact-review/notices';
 import { providerUsage } from '../provider-usage';
-import {releasable} from './policy';
+import { releasable, confirmedAlternative, alternativeNotice } from './policy';
 import {architectureIntent} from './architecture';
 import type { Message } from '@/types';
 // The cache belongs to one tool loop. No source content crosses turns or threads.
@@ -316,7 +316,9 @@ export function deckSummary(data: Record<string, unknown>) {
   const subject = title ? ' for “' + title + '”' : '';
   const topics = doc?.sections?.filter(t => /^[\p{L}\p{N} .,&’'-]{2,42}$/u.test(t) && t !== title).slice(0, 3);
   const notices = review?.digest && review.digest === doc?.digest ? (review.physicalMap ?? review.manifest ?? []).map((p,i) =>
-    p.workflowFallback === 'table'
+    verified && review.alternatives?.some(a => a.page === i+1 && a.to !== 'mermaid' && confirmedAlternative(review, i+1))
+      ? ' ' + alternativeNotice(review.alternatives.find(a => a.page === i+1)!)
+      : p.workflowFallback === 'table'
       ? ' The diagram on slide '+(i+1)+' could not be rendered clearly. An editable table describes each connection.'
       : p.workflowFallback === 'image'
         ? ' Slide '+(i+1)+' uses a generated image. Its elements cannot be edited separately. The diagram source is in the notes.'
@@ -329,7 +331,8 @@ export function deckSummary(data: Record<string, unknown>) {
       : ' Saved without editable revision history.') : '');
   if (verified) {
     return 'I prepared the ' + count + 'presentation' + subject + '.' + scope + ' ' +
-      (review?.finalReview?.status === 'passed' ? 'The slides passed final review.' : 'Rendering checked. Review the slides before sharing.');
+      (review?.receipt?.disposition === 'Approved with advisories' ? 'The slides passed final review with advisories.' :
+        review?.finalReview?.status === 'passed' ? 'The slides passed final review.' : 'Rendering checked. Review the slides before sharing.');
   }
   const issues = [...(review?.issues ?? []), ...(review?.receipt?.blockers ?? []),
     ...(review?.finalReview?.unresolvedIssues ?? [])].join(' ');
@@ -337,11 +340,11 @@ export function deckSummary(data: Record<string, unknown>) {
   const missing = [...new Set(Array.from(issues.matchAll(/Missing required (architecture|deployment|onboarding|workflow|timeline) diagram/g),m=>m[1]))];
   if (/illustration was unavailable/i.test(issues)) actions.push('add the missing illustration or diagram');
   if (missing.length) actions.push('restore the missing '+new Intl.ListFormat('en').format(missing)+' diagram'+(missing.length>1?'s':''));
-  const layoutHint = /uses a text hint because the original layout did not fit/i.test(issues);
+  const layoutHint = /uses a (?:fallback|text hint because the original layout did not fit)/i.test(issues);
   const withheld = layoutHint && /Unverified details were withheld/i.test(issues);
   if (layoutHint) actions.push(withheld
     ? 'verify the withheld material before restoring it'
-    : 'rebuild the flagged slides using the instructions on each page');
+    : 'review the replacements for the unavailable visuals');
   else if (/layout placeholder/i.test(issues)) actions.push('replace the unfinished slides');
   if (/country comparison|country example|international (?:comparison|benchmark)|comparisons? (?:to|with) a retrieved/i.test(issues))
     actions.push('verify the sources for the country comparison');
@@ -364,6 +367,11 @@ export function deckSummary(data: Record<string, unknown>) {
       new Intl.ListFormat('en').format(valid.slice(0, 6).map(String)) +
       (valid.length > 6 ? ' and ' + (valid.length-6) + ' more' : '');
   };
+  const status = receipt?.digest && receipt.digest === doc?.digest && review?.digest === doc.digest
+    ? receipt.disposition : undefined;
+  const intro = 'I prepared a ' + count + 'draft presentation' + subject + '.' + scope +
+    (status === 'Verification incomplete' ? ' Verification is incomplete.' :
+      status === 'Delivered with exceptions' ? ' Delivered with exceptions.' : '');
   const evidence = actionPages(receipt?.evidencePages);
   const layout = actionPages(receipt?.layoutPages);
   if (evidence || layout) {
@@ -375,14 +383,14 @@ export function deckSummary(data: Record<string, unknown>) {
       other.length && ' Review ' + actionPages(other) + '.',
       receipt?.unchecked.length && ' ' + receipt.unchecked.length + (receipt.unchecked.length === 1 ? ' slide still needs review.' : ' slides still need review.'),
     ];
-    return 'I prepared a ' + count + 'draft presentation' + subject + '.' + scope + tasks.filter(Boolean).join('');
+    return intro + tasks.filter(Boolean).join('');
   }
   const attention = affected.length
     ? ' Review ' + (affected.length === 1 ? 'slide ' : 'slides ') +
       new Intl.ListFormat('en').format(affected.slice(0, 8).map(String)) +
       (affected.length > 8 ? ' and ' + (affected.length - 8) + ' more listed in the attachment' : '') + '.'
     : '';
-  return 'I prepared a ' + count + 'draft presentation' + subject + '.' + scope + attention + ' ' +
+  return intro + attention + ' ' +
     (actions.length ? 'Before sharing, ' + actions.slice(0, 2).join(' and ') + '.' : 'Please review it before sharing.');
 }
 
@@ -407,8 +415,8 @@ export function deckStatus(data: Record<string, unknown>) {
       ...receipt.blockers.slice(0,8),
       ...(receipt.blockers.length>8?['Additional unresolved findings: '+(receipt.blockers.length-8)]:[]),
       final?.verificationFailure?'Review interrupted ('+final.verificationFailure+').':'',
-      receipt.exceptions.length?'Text hints on pages '+receipt.exceptions.join(', ')+'.':'',
-      ...review.issues.filter(i=>i.includes('uses a text hint')),
+      receipt.exceptions.length?'Fallbacks on pages '+receipt.exceptions.join(', ')+'.':'',
+      ...review.issues.filter(i=>/uses a (?:text hint|fallback)/.test(i)),
       count?'Retained and rechecked '+count+' correction'+(count===1?'':'s')+'.':'',
       ...new Set([...(final?.corrections??[]),...(review.correctedIssues??[])]),
       final?.model?'Reviewer: '+final.model+(final.fallback?' (backup after '+final.fallback.reason+')':'')+'.':'',

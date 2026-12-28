@@ -122,6 +122,48 @@ test('editable charts retain zero, check each active workbook and reject an unre
   assert.match((await critique(zip.toBuffer(), r.plan.pages)).issues.join(' '), /Embedded workbook data/);
   assert.equal(r.review.manifest![1].objects.filter((o) => o.kind === 'table').length, 2);
 });
+test('comparison charts keep eight editable series, while invalid values and multi-series pies still fail', async () => {
+  const series = Array.from({length: 8}, (_, i) => ({name: 'Fuel ' + i, values: [i, i + 10]}));
+  const data = {chartType: 'line' as const, categories: ['2015', '2025'], series};
+  const standalone: Frame = {type: 'chart', title: 'By fuel', chartData: data};
+  const r = await generate(standalone, page({kind: 'chart', ...data}));
+  const zip = openPackage(r.buffer);
+  const workbooks = zip.getEntries().filter(e => e.entryName.endsWith('.xlsx'));
+  assert.equal(workbooks.length, 2);
+  for (const book of workbooks) {
+    const sheet = (await readWorkbook(book.getData()))[0].text;
+    for (const s of series) assert.ok(sheet.includes(s.name));
+    assert.match(sheet, /2025\t10\t11\t12\t13\t14\t15\t16\t17/);
+  }
+  for (const chartType of ['pie', 'doughnut'] as const) {
+    assert.throws(() => storyboard(story({...standalone, chartData: {...data, chartType}})), /one series/);
+    assert.throws(() => storyboard(story(page({kind: 'chart', ...data, chartType}))), /one series/);
+  }
+  assert.throws(() => storyboard(story({...standalone, chartData: {...data, categories: ['2015']}})), /finite/);
+});
+
+test('a small comparison table and two layer bands use bounded heights and keep their values', async () => {
+  const r = await generate(
+    page(chart, {kind: 'table', headers: ['Gap', '2015', '2025'], rows: [
+      ['Residential', '5.74 ¢/kWh (83.1%)', '8.72 ¢/kWh (102.5%)'],
+      ['Commercial', '3.73 ¢/kWh (54.0%)', '4.86 ¢/kWh (57.1%)'],
+    ]}),
+    page({kind: 'layers', rows: [
+      {label: 'Original units', items: ['Unit 1', 'Unit 2']},
+      {label: 'Expansion units', items: ['Unit 3', 'Unit 4']},
+    ]}),
+  );
+  const xml = openPackage(r.buffer).readAsText('ppt/slides/slide1.xml');
+  const heights = Array.from(xml.matchAll(/<a:tr h="(\d+)"/g), m => Number(m[1])/914400);
+  assert.equal(heights.length, 3);
+  assert.ok(heights.every(h => h > 0 && h < 1.4));
+  assert.match(xml, /102.5%/);
+  const groups = [...r.plan.pages[1].diagram!.groups.values()];
+  assert.equal(groups.length, 2);
+  assert.ok(groups[0].h <= 1.25 && groups[0].y + groups[0].h < groups[1].y);
+  assert.ok(groups[1].y + groups[1].h < 6.82);
+});
+
 test('independent diagrams may reuse source IDs and display labels, but not endpoint IDs', async () => {
   const r = await generate(page(graph, graph));
   const zip = openPackage(r.buffer),

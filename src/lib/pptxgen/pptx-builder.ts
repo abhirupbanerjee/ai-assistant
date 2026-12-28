@@ -20,6 +20,8 @@ import { type DisclaimerConfig } from '../disclaimer';
 export interface PptxOptions {
   intent?: (import('./intent').Intent | undefined)[];
   protectHintNotes?:boolean;
+  fallbackSources?: ReadonlyMap<number, readonly string[]>;
+  fallbackReferences?: ReadonlyMap<number, string>;
   heldPageCounts?: ReadonlyMap<number, number>;
   /** Server-selected export size for a nonstructural revision. */
   revisionPageCount?: number;

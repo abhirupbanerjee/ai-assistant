@@ -5,8 +5,17 @@ import { checkMermaid } from './mermaid';
 import { connected } from './workflow-consistency';
 
 export type Alternate = WorkflowFallback | 'partition' | 'original';
-export const requiresNative = (request: string) =>
-  /\b(?:editable|native|attached connectors|no mermaid|without mermaid)\b/i.test(request);
+// Editability is a preference. Only explicit format constraints veto a
+// model-selected Mermaid diagram or a lossless vector retry.
+export function requiresNative(request: string) {
+  return (
+    /\b(?:no|without(?: using)?|avoid|exclude|never use|do not use|don't use)\s+(?:any\s+)?mermaid\b/i.test(request) ||
+    /\b(?:attached connectors|native (?:powerpoint )?(?:shapes?|connectors?|diagrams?|objects?))\b/i.test(request) ||
+    /\b(?:editable|native)[ -]only\b/i.test(request) ||
+    /\bonly (?:editable|native) (?:powerpoint )?(?:slides?|shapes?|objects?|connectors?|diagrams?|flowcharts?)\b/i.test(request) ||
+    /\b(?:editable|native) (?:powerpoint )?(?:slides?|shapes?|objects?|connectors?|diagrams?|flowcharts?) only\b/i.test(request)
+  );
+}
 
 // Labels are data. Quote structural punctuation with Mermaid's decimal entities,
 // and never use author-supplied IDs as Mermaid tokens.

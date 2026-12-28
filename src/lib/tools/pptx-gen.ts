@@ -822,7 +822,7 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       // Reject partial tool calls. Dropping a page invalidates both the narrative and slide links.
       if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || typeof s.type !== 'string' || !s.type || (s.diagramPreference !== undefined && !['native','mermaid'].includes(s.diagramPreference)) ||
-          'workflowPart' in s || 'workflowFallback' in s || 'guideId' in s || 'revisionGuide' in s || 'reviewStyle' in s || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
+          'workflowPart' in s || 'workflowFallback' in s || 'guideId' in s || 'substitution' in s || 'revisionGuide' in s || 'reviewStyle' in s || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
         return reject({success:false,stage,requestId,retryable:true,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
@@ -931,10 +931,10 @@ For image slides, provide an imagePrompt describing the visual.`,
         const saved = intents[i]?.recovery;
         if (!saved) return slide;
         if (saved.count > 1) heldPageCounts.set(i+1,saved.count);
-        return {...slide, revisionGuide:true, guideId:saved.guideId};
+        return {...slide, revisionGuide:true, guideId:saved.guideId, substitution:saved.substitution};
       });
       const diagramImages = restoredDiagrams(base, workflowLayouts, merged?.ids);
-      const guard = prepareExport({ ...args, visualRecovery:true, diagramTrials:undefined, diagramImages, intent:intents, heldPageCounts, revisionPageCount, legacyPagination, workflowLayouts, workflowLimits, slides: slidesToProcess, request, maxSlides,
+      const guard = prepareExport({ ...args, visualRecovery:true, assessAlternatives:false, fallbackSources:undefined, fallbackReferences:undefined, summaryOnly:undefined, diagramTrials:undefined, diagramImages, intent:intents, heldPageCounts, revisionPageCount, legacyPagination, workflowLayouts, workflowLimits, slides: slidesToProcess, request, maxSlides,
         protectHintNotes:!!context.presentationSources||!!base?.data.protected },
         config.reviewEnabled !== false && config.autoCorrect !== false);
       let prepared = guard.build();
@@ -945,7 +945,14 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(candidates.length&&context.presentationExtract&&config.autoCorrect&&config.reviewEnabled){
         try{await context.presentationExtract(candidates);}catch{context.generation?.signal.throwIfAborted();}
       }
-      const sourceChecks = context.presentationSources && await checkResearch(prepared.plan.pages, context.presentationSources);
+      // A preflight layout failure has already hidden the page's original references.
+      // Check the original only for fresh layout retries. Never revive a verification hold.
+      const researchPages = prepared.plan.pages.map((page, i) => {
+        const n = page.sourceIndex ?? i;
+        return prepared.hints.has(n + 1) && !guard.held.has(n)
+          ? { ...prepared.story.slides[n], sourceIndex: n } : page;
+      });
+      const sourceChecks = context.presentationSources && await checkResearch(researchPages, context.presentationSources);
       const sourceIssues = new Map<number,string>();
       for (const [page,advice] of sourceChecks?.problems ?? []) {
         const index = prepared.plan.pages[page].sourceIndex ?? page;
@@ -967,6 +974,26 @@ For image slides, provide an imagePrompt describing the visual.`,
         }, author, eligibleSources,
       );
       const protectedDraft = !!context.presentationSources || !!base?.data.protected;
+      // Only eligible evidence already matched to this physical page may
+      // support a layout replacement. Never reuse a held or revised slide's text.
+      const fallbackSources = new Map<number, string[]>();
+      const fallbackReferences = new Map<number, string>();
+      if (protectedDraft && sourceChecks) {
+        for (const [i, page] of researchPages.entries()) {
+          const n = page.sourceIndex ?? i;
+          if ((page.revisionGuide && !page.substitution?.sourceDigest) ||
+              guard.held.has(n) || sourceChecks.problems.has(i)) continue;
+          const matches = sourceChecks.matches[i];
+          if (!matches?.length || matches.length !== urls(page).length) continue;
+          const excerpts = matches.map(key => eligibleSources.get(key)).filter((v): v is string => !!v);
+          if (excerpts.length === matches.length) {
+            fallbackSources.set(n, excerpts);
+            // Only a single fully matched public reference can be carried
+            // through a protected layout change. Never copy raw author notes.
+            if (matches.length === 1) fallbackReferences.set(n, matches[0]);
+          }
+        }
+      }
       const withheld = new Map(prepared.plan.pages.flatMap(p =>
         p.revisionGuide && (protectedDraft || guard.held.has(p.sourceIndex!)) ? [[p.sourceIndex!,p] as const] : []));
       const safeIntent = intents.map((row,i) => withheld.has(i) ? undefined :
@@ -1012,7 +1039,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(reviewer&&policy.crossFile)reviewer.batch=context.artifactBatch;
       await context.generation?.check();
       const result = await generatePptx({
-        visualRecovery:true, diagramImages,
+        visualRecovery:true, diagramImages, fallbackSources, fallbackReferences,
         intent:safeIntent, heldPageCounts, revisionPageCount, legacyPagination, workflowLayouts, workflowLimits,
         signal:context.generation?.signal,
         allowTextHints: true,
@@ -1053,8 +1080,10 @@ For image slides, provide an imagePrompt describing the visual.`,
         const heldIssues = pages.flatMap((p,i)=>{
           const n = p.sourceIndex;
           const prior = intents[n]?.recovery;
-          if (prior) return ['Page ' + (i+1) + ' uses a text hint. Review the ' + prior.reason + ' before publication.'];
-          if (guard.held.has(n)) return ['Page ' + (i+1) + ' uses a text hint. ' + guard.held.get(n)];
+          if (result.review?.issues.some(issue => issue.startsWith('Page ' + (i+1) + ' uses a fallback.'))) return [];
+          if (prior?.substitution && result.review?.alternatives?.some(a => a.guide && a.page === i+1)) return [];
+          if (prior) return ['Page ' + (i+1) + ' uses a fallback. Review the ' + prior.reason + ' before publication.'];
+          if (guard.held.has(n)) return ['Page ' + (i+1) + ' uses a fallback. ' + guard.held.get(n)];
           return sourceIssues.has(n) ? ['Page ' + (i+1) + ' · ' + sourceIssues.get(n)] : [];
         });
         const contentIssues = citationConcerns([],authored);

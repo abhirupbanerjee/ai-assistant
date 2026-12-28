@@ -19,7 +19,8 @@ export const sceneSchema = z.object({
     .optional(),
 });
 export type Scene = z.infer<typeof sceneSchema>;
-export type Recovery = { reason: 'layout' | 'workflow' | 'evidence'; count: number; guideId?: string };
+export type Recovery = { reason: 'layout' | 'workflow' | 'evidence'; count: number; guideId?: string;
+  substitution?: import('./alternatives').Substitution };
 export type Intent = Scene & {
   /** Fact references before interpolation, retained only by the host. */
   figureIds?: string[];

@@ -55,6 +55,16 @@ test('exact digest and page set required across all five dispositions', () => {
   r = sealReview(example(), bytes, ['Page 2 uses a text hint.']);
   assert.equal(r.receipt?.disposition, 'Delivered with exceptions');
   assert.equal(releasable(r, digest), false);
+  r = sealReview(example(), bytes, ['Page 2 uses a fallback. The details are shown in an editable table.']);
+  assert.equal(r.receipt?.disposition, 'Delivered with exceptions');
+  assert.equal(releasable(r, digest), false);
+  r = sealReview(example(), bytes, ['Page 2 uses a fallback. Chart content withheld pending verification.']);
+  assert.deepEqual(r.receipt?.evidencePages, [2]);
+  assert.equal(releasable(r, digest), false);
+  r = sealReview(example(), bytes, ['Page 2 uses a fallback. The original workflow did not fit.'],
+    ['Missing required workflow diagram on a dedicated visible slide.']);
+  assert.equal(r.receipt?.disposition, 'Draft');
+  assert.equal(releasable(r, digest), false);
   r = example();
   r.finalReview!.checkedPages = [1];
   r.finalReview!.reviewedPages = 1;

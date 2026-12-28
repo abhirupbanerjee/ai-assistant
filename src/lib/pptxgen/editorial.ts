@@ -1,3 +1,4 @@
+import { requiresNative } from './workflow-fallback';
 import {planGuide} from './intent';
 import { hasReturn, workflowGuide } from './workflow-consistency';
 import { diagramBrief } from '../diagram-gen/brief';
@@ -16,13 +17,13 @@ export const figureInstructions = 'For repeated amounts, rates and totals, defin
 
 // Keep these rules in planner summaries, direct tool calls and delegated deck prompts.
 export const teamSlideGuide =
-  'Choose diagramPreference for each new single structured graph. Use native for editable shapes and simple flows or mermaid for branching layouts. Supply the same complete nodes and directed edges in an exhibit graph or process/swimlane data either way. Honor explicit format instructions. Keep supplied Mermaid syntax as Mermaid. ' +
+  'Choose diagramPreference for each new single structured graph. Choose native for simple flows or mermaid for complex routing. A general request for editable slides still allows Mermaid. Respect native-only and no-Mermaid instructions. Supply the same complete nodes and directed edges in an exhibit graph or process/swimlane data either way. Honor explicit format instructions. Keep supplied Mermaid syntax as Mermaid. ' +
   'For PowerPoint choose native type swimlane with swimlaneData when the question is who owns each step, especially approvals, team handoffs and returns. Choose native type kanban with kanbanData for independent tasks grouped by current status. For an ordered process without owners use process. For dated dependencies use a Gantt diagram.';
 
 export const diagramInstructions = [
   teamSlideGuide,
   workflowGuide,
-  'For a new handoff diagram or task board, especially if editable or requested without Mermaid, author native slide data directly. Omit mermaid and mermaidMode. Never generate a picture or call diagram_gen for these native slides. For example, intake by Sales then review by Legal uses lanes Sales and Legal with one assigned step each and an explicit edge. To do, Doing and Done with task cards uses status columns. Preserve the supplied owners and priorities in card text.',
+  'For a new handoff diagram or task board, when native objects are mandatory or Mermaid is excluded, author native slide data directly. Omit mermaid and mermaidMode. Never generate a picture or call diagram_gen for these native slides. For example, intake by Sales then review by Legal uses lanes Sales and Legal with one assigned step each and an explicit edge. To do, Doing and Done with task cards uses status columns. Preserve the supplied owners and priorities in card text.',
 
   'Choose the best visual per slide and follow the user’s explicit format. Use native process, swimlane, timeline, graph or chart for editable objects and data.',
   'Use type mermaid with mermaid (plain source) for technical notation, supplied Mermaid, sequence, ER, state, class, mind map, Gantt, journey, timeline, C4, quadrant, architecture, block or Git diagrams. Keep labels short. Use journey for a user journey.',
@@ -66,7 +67,7 @@ export function diagramConcerns(slides: PptxGenToolArgs['slides'], request = '')
   request = diagramBrief(request).replace(/\b(?:avoid|omit|exclude|without|no|skip|(?:do not|don't|never) (?:use|include|add|draw))\s+(?:(?:any|a|the|editable|vertical|horizontal)\s+)*(?:swim[ -]?lanes?|kanban(?: boards?)?)\b/gi, '');
   const issues: string[] = [];
   const vectorMatches = (pattern: RegExp) =>
-    !/\b(?:editable|native)\b/i.test(request) &&
+    !requiresNative(request) &&
     slides.some(s => s.type === 'mermaid' && pattern.test(s.mermaid?.trim() ?? ''));
   const flows: import('@/types/pptx-gen').ProcessSlideData[] = slides.flatMap(
     (s) => s.swimlaneData ?? s.processData ?? [],

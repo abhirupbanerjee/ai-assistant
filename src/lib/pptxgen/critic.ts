@@ -91,7 +91,7 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
       )
     )
       issues.push(prefix + 'Inactive slide link.');
-    if (frame.exhibit || frame.speakerNotes || frame.mermaid) {
+    if (frame.exhibit || frame.speakerNotes || frame.mermaid || frame.evidence) {
       const notesPath = 'ppt/notesSlides/' + notes;
       const note = zip.getEntry(notesPath) ? compact(content(xml(notesPath).documentElement)) : '';
       if ([frame.speakerNotes, frame.evidence, frame.mermaid].some((s) => s && !note.includes(compact(s))))
@@ -244,7 +244,13 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
       if (expected.length !== rows.length) issues.push(prefix + 'Missing table rows.');
       expected.forEach((r, j) => {
         const cells = rows[j] ? all(rows[j], 'a:tc') : [];
-        if (cells.length !== r.length || r.some((v, k) => compact(String(v)) !== compact(content(cells[k]))))
+        if (pdf && (frame.substitution || frame.workflowFallback === 'table'))
+          for (const cell of r) String(cell).split(/\r?\n/).forEach(expect);
+        const compare = frame.substitution || frame.workflowFallback === 'table'
+          ? (v: string) => v.replace(/\s+/g, ' ').trim() : compact;
+        if (cells.length !== r.length || r.some((v, k) => compare(String(v)) !== compare(
+          all(cells[k], 'a:p').map(content).join(' '),
+        )))
           issues.push(prefix + 'Table cells changed.');
       });
     }

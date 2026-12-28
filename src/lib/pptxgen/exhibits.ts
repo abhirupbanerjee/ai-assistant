@@ -322,7 +322,9 @@ export async function compose(
         let heights: number[] = [], colW = initial, used = Infinity;
         // A render retry must change table geometry too. Reserve a
         // wider safety margin for font substitution in the PDF renderer.
-        const padding = (compact ? 0.25 : 0.19) * u;
+        const roomy = data.length <= 4 && Math.min(...initial) >= 1.85 * u && b.h >= data.length * 0.85 * u;
+        const inset = roomy ? 0.15 : 0.084;
+        const padding = (2 * inset + (compact ? 0.08 : 0.022)) * u;
         const floor = Math.max(10, Math.round((mode === 'live' ? 14 : 11) * u));
         let pt = Math.max(floor, Math.floor(15 * u) - (compact ? 1 : 0));
         for (; pt >= floor; pt--) {
@@ -335,7 +337,7 @@ export async function compose(
             if (total < used) { used = total; colW = widths; heights = rows; }
           };
           measure(initial);
-          if (used > b.h) {
+          if (used > b.h || (!block.columnWidths && heights.some(h => h > 0.45 * u))) {
             for (const candidate of tableWidths(data, font, b.w, padding, () => pt, bold)) measure(candidate);
           }
           if (used <= b.h) break;
@@ -348,7 +350,12 @@ export async function compose(
             ' Use a full-width table and move explanations to notes. Preserve every row and value.', 'render');
           throw new Crowded('table');
         }
-        const rowH = heights.map((h) => h + (b.h - used) / data.length);
+        // Use measured lines plus bounded breathing room. Expanding a
+        // three-row comparison to match a chart makes its header enormous.
+        const extra = Math.min((b.h - used) / data.length, 0.44 * u);
+        const rowH = heights.map((h) => h + extra);
+        const height = rowH.reduce((sum, h) => sum + h, 0);
+        const y = b.y + (block.title ? 0 : (b.h - height) / 2);
         const numeric = block.headers.map(
           (_, j) => j > 0 && block.rows.every((row) => /^[^\p{L}]*[\d%]|^[A-Z]?\$[\d,]+$/u.test(row[j])),
         );
@@ -368,12 +375,14 @@ export async function compose(
             ),
             {
               ...b,
+              y,
+              h: height,
               objectName,
               autoPage: false,
               fontFace: font,
               fontSize: pt,
               valign: 'middle',
-              margin: [0.025 * u, 0.084 * u, 0.025 * u, 0.084 * u],
+              margin: [0.025 * u, inset * u, 0.025 * u, inset * u],
               rowH,
               colW,
               border: { type: 'none' },
@@ -399,10 +408,12 @@ export async function compose(
               ...b,
               objectName: prefixFor(index) + ' chart',
               barDir: 'col',
+              ...(block.chartType === 'bar' && block.series.length > 1 ? { barOverlapPct: -35 } : {}),
               showLegend: !!legend,
               legendPos: 'b',
-              showValue: block.showValues ?? true,
-              chartColors: [accent, dark ? '69E2D2' : '3462AA', 'C46B2C', '8557A1', '9F465B', '477151'],
+              showValue: block.showValues ?? (block.series.length === 1 || block.series.length * block.categories.length <= 12),
+              chartColors: [accent, dark ? '69E2D2' : '3462AA', 'C46B2C', '8557A1', '9F465B', '477151',
+                dark ? 'FFC96F' : '99771D', dark ? '7DD5FF' : '227694', 'A56186', '797567'],
               catAxisLabelColor: ink,
               valAxisLabelColor: muted,
               legendColor: ink,
@@ -421,17 +432,33 @@ export async function compose(
           ),
         );
       } else if (block.kind === 'layers') {
-        const rows = split(b, block.rows.length, 0.12 * u, true);
+        // Layer bands are editable shapes. Keep sparse rows together,
+        // but retain full height when a label or component needs it.
+        const gap = 0.12 * u;
+        const count = block.rows.length;
+        const band = Math.min((b.h - (count - 1) * gap) / count, 1.24 * u);
+        const sparse = band >= u && b.w >= 9 * u && block.rows.every(row => row.items.length <= 2);
+        const labelSize = sparse ? 17 : 15;
+        const size = Math.round(labelSize * u);
+        const weights = sparse ? [3, 7] : [1, 4];
+        const [label, body] = split(b, 2, 0.06 * u, false, weights);
+        const fits = block.rows.every(row =>
+          fit(row.label, font, label.w - 0.22 * u, band - 0.06 * u, size, size, true) &&
+          split(body, row.items.length, 0.06 * u).every((cell, k) =>
+            fit(row.items[k], font, cell.w - 0.12 * u, band - 0.12 * u, size, size, true)));
+
+        const height = fits ? count * band + (count - 1) * gap : b.h;
+        const rows = split({ ...b, y: b.y + (block.title ? 0 : (b.h - height) / 2), h: height }, count, gap, true);
         block.rows.forEach((row, j) => {
           const r = rows[j];
           group = prefix + ' layer ' + (j + 1);
           d.groups.set(group, r);
-          const [head, body] = split(r, 2, 0.06 * u, false, [1, 4]);
+          const [head, body] = split(r, 2, 0.06 * u, false, fits ? weights : [1, 4]);
           rect(head, j === 0 ? accent : ink);
-          txt(pad(head, 0.11 * u, 0.03 * u), row.label, 15, 12, bg, true);
+          txt(pad(head, 0.11 * u, 0.03 * u), row.label, fits ? labelSize : 15, 12, bg, true);
           split(body, row.items.length, 0.06 * u).forEach((cell, k) => {
             rect(cell, j % 2 ? tint : panel);
-            txt(pad(cell, 0.06 * u), row.items[k], 15, 11, ink, true, 'center', 'component');
+            txt(pad(cell, 0.06 * u), row.items[k], fits ? labelSize : 15, 11, ink, true, 'center', 'component');
           });
           group = undefined;
         });

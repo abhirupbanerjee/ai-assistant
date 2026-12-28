@@ -1,3 +1,5 @@
+import { fingerprint } from './disposition';
+import { permitsCaption, substitution } from './alternatives';
 import { relationships } from './intent';
 import type { Frame, Story } from './storyboard';
 import { fit, fontFor } from './measure';
@@ -17,6 +19,7 @@ export function addHints(story: Story, hints: Set<number>, targets: number[]) {
       s.type === 'image' ||
       s.type === 'mermaid' ||
       s.exhibit?.required?.length ||
+      s.chartLinks?.length ||
       s.agendaData?.items.some((i) => i.slide != null) ||
       s.exhibit?.blocks.some((b) => 'items' in b && b.items.some((i) => i.slide != null))
     )
@@ -82,12 +85,11 @@ function detailLines(s: Frame) {
   const table = (data: NonNullable<Frame['tableData']>) => {
     for (const row of data.rows) result.push(row.map((v, j) => data.headers[j] + ' — ' + v).join(' | '));
   };
-  const chart = (data: NonNullable<Frame['chartData']>) => {
-    result.push(data.yAxisLabel);
+  const chart = (data: NonNullable<Frame['chartData']>, title?: string) => {
     for (const [i, category] of data.categories.entries())
-      result.push(
-        [category, ...data.series.map((series) => series.name + ' — ' + series.values[i])].join(' | '),
-      );
+      result.push([title, category, ...data.series.map((series) =>
+        series.name + ' — ' + [series.values[i], data.yAxisLabel].filter(v => v != null).join(' '),
+      )].filter(Boolean).join(' | '));
   };
   if (s.tableData) table(s.tableData);
   if (s.chartData) chart(s.chartData);
@@ -95,7 +97,7 @@ function detailLines(s: Frame) {
     result.push(b.title);
     if (b.kind === 'statement') result.push(b.text, b.detail);
     else if (b.kind === 'table') table(b);
-    else if (b.kind === 'chart') chart(b);
+    else if (b.kind === 'chart') chart(b, b.title);
     else if (b.kind === 'layers') for (const r of b.rows) result.push([r.label, ...r.items].join(' · '));
     else if (b.kind === 'graph') {
       const labels = new Map(b.nodes.map((n) => [n.id, n.label]));
@@ -160,404 +162,259 @@ function detailLines(s: Frame) {
   return result.filter((v): v is string => !!v);
 }
 
-// Content briefs are native, editable text. Prefer the agreed decision and
-// slide intent. Protected holds use fixed instructions and no rejected prose.
-function briefRows(purpose: string, goal: string, proof: string): Pick<Frame, 'content' | 'revisionGuide'> {
-  return { revisionGuide: true, content: [purpose, goal, proof].join('\n') };
-}
-// Keep complete sentences. A longer handover belongs in the slide notes.
-function paragraph(font: string, choices: (string | undefined)[], fallback: string, bold = false) {
-  for (const value of choices) {
-    const copy = value?.replace(/\s+/g, ' ').trim();
-    if (copy && !/https?:|\{\{|__preview=/.test(copy) && fit(copy, font, 7.02, 1.05, 17, 14, bold))
-      return copy;
-  }
-  return fallback;
-}
-function purpose(story: Story, protectedContent = false) {
-  const topic = [story.title, story.request, story.brief?.purpose].join(' ');
-  const decision = protectedContent ? undefined : story.brief?.decision;
-  const audience = protectedContent ? undefined : story.brief?.audience;
-  const choose = (copy: string) =>
-    paragraph(
-      fontFor(story.font),
-      [audience && decision ? 'For ' + audience + ' — ' + decision : undefined, decision, copy],
-      'Identify the decision, the evidence behind it and who should act next.',
-      true,
-    );
-  if (/citizen|one.stop|digital government|public services/i.test(topic))
-    return choose(
-      'Explain how citizens could use one portal for several services. Identify what agencies must change before the first launch.',
-    );
-  if (/pilot|trial/i.test(topic))
-    return choose(
-      'Define the pilot’s scope and who will run it. Explain which results would justify extending it to more users.',
-    );
-  if (/proposal|pitch|business case/i.test(topic))
-    return choose(
-      'Describe the problem, compare the proposed change with the current approach and state what the sponsor must approve.',
-    );
-  if (/training|walkthrough/i.test(topic))
-    return choose(
-      'Teach the audience to complete the task independently. Show how to recognize a correct result and recover from a common mistake.',
-    );
-  if (!protectedContent && story.title)
-    return choose(
-      'Explain why “' +
-        story.title +
-        '” matters to the audience. Connect the evidence to the decision or action it supports.',
-    );
-  return choose(
-    'Identify the problem the audience needs to resolve. Connect the recommended action to the strongest available evidence.',
-  );
+type Grid = Pick<NonNullable<Frame['tableData']>, 'headers' | 'rows'>;
+type Chart = NonNullable<Frame['chartData']>;
+
+function subject(s?: Frame) {
+  const blocks = s?.exhibit?.blocks ?? [];
+  if (s?.chartData || blocks.some(b => b.kind === 'chart')) return 'Chart';
+  if (s?.tableData || blocks.some(b => b.kind === 'table')) return 'Table';
+  if (s?.processData || s?.swimlaneData || blocks.some(b => b.kind === 'graph')) return 'Workflow';
+  if (blocks.some(b => b.kind === 'layers')) return 'Architecture';
+  if (s?.type === 'image') return 'Illustration';
+  if (s?.timelineData) return 'Timeline';
+  if (s?.leftContent || s?.rightContent) return 'Comparison';
+  return 'Slide';
 }
 
-// Describe only the shape of a protected draft. Counts are editing instructions,
-// never claims about the underlying service or system.
+// These counts describe the omitted visual, never the truth of its claims.
+// A disputed page cannot contribute a title, label, number, URL or free text.
 function structure(s?: Frame) {
-  if (!s) return;
-  const block = s.exhibit?.blocks.find((b) => b.kind === 'graph');
+  if (!s) return '';
+  const blocks = s.exhibit?.blocks ?? [];
+  const graphs = blocks.filter(b => b.kind === 'graph');
   const flow = s.processData ?? s.swimlaneData;
-  if (block || flow) {
-    const count = block?.nodes.length ?? flow!.steps.length;
-    const edges = block?.edges.length ?? flow?.edges?.length ?? Math.max(0, count - 1);
-    return (
-      'Check the draft diagram (' +
-      count +
-      (count === 1 ? ' node, ' : ' nodes, ') +
-      edges +
-      (edges === 1 ? ' connection' : ' connections') +
-      '). Confirm each direction, owner and exception against the source.'
-    );
+  if (graphs.length || flow) {
+    const nodes = flow?.steps?.length ?? graphs.reduce((n, g) => n + (g.nodes?.length ?? 0), 0);
+    const edges = flow ? flow.edges?.length ?? (flow.showArrows === false ? 0 : Math.max(0, nodes - 1))
+      : graphs.reduce((n, g) => n + (g.edges?.length ?? 0), 0);
+    return 'The diagram contains ' + nodes + (nodes === 1 ? ' node' : ' nodes') + ', ' +
+      edges + (edges === 1 ? ' connection.' : ' connections.');
   }
-  const table = s.tableData ?? s.exhibit?.blocks.find((b) => b.kind === 'table');
-  if (table)
-    return (
-      'Verify each of the ' +
-      table.rows.length +
-      ' draft rows against the source. Confirm the units and period for each column.'
-    );
-  const chart = s.chartData ?? s.exhibit?.blocks.find((b) => b.kind === 'chart');
-  if (chart)
-    return (
-      'Verify the ' +
-      chart.series.length +
-      ' draft series across ' +
-      chart.categories.length +
-      ' categories. Check units and the time period.'
-    );
-  if (s.timelineData)
-    return (
-      'Check each of the ' + s.timelineData.events.length + ' milestone dates against the approved schedule.'
-    );
-  if (s.leftContent && s.rightContent)
-    return 'Check both sides of the comparison against the same period, population and source.';
-  if (s.content) {
-    const count = s.content.split(/\n+/).filter(Boolean).length;
-    return count > 1
-      ? 'Check the sources for all ' + count + ' draft paragraphs. Separate proposals from confirmed facts.'
-      : 'Verify the main claim against the original source. Separate the proposed action from any reported outcome.';
+  const charts = s.chartData ? [s.chartData] : blocks.filter(b => b.kind === 'chart');
+  if (charts.length) {
+    const count = charts.reduce((n, c) => n + (c.series?.length ?? 0), 0);
+    const categories = charts[0].categories?.length ?? 0;
+    return charts.length > 1 ? 'The comparison covers ' + count + ' data series in ' + charts.length + ' charts.' :
+      'The chart contains ' + count + ' data series across ' + categories + (categories === 1 ? ' category.' : ' categories.');
   }
+  const table = s.tableData ?? blocks.find(b => b.kind === 'table');
+  if (table) return 'The table contains ' + table.rows.length + ' data rows and ' + table.headers.length + ' columns.';
+  if (s.timelineData) return 'The timeline contains ' + s.timelineData.events.length + ' milestones.';
+  return '';
 }
 
-export function verificationGuide(story: Story, advice = '', source?: Frame) {
-  const diagram = /workflow|branch|lane/i.test(advice);
-  const country = /country|jurisdiction/i.test(advice);
-  const licence = /licen[cs]e/i.test(advice);
-  const copy = briefRows(
-    purpose(story, true),
-    diagram
-      ? 'Explain who starts the process, where responsibility changes and who approves it.'
-      : country
-        ? 'Compare how each country delivers the service and which practices could transfer.'
-        : licence
-          ? 'Distinguish the permitted uses, costs and obligations for each software option.'
-          : 'State the claim this decision depends on. Separate confirmed facts from assumptions.',
-    diagram
-      ? 'Draw the owner lanes and decision points. Label both branch outcomes and any return path.'
-      : country
-        ? 'Use a table with the service, result, date and primary source for each country.'
-        : licence
-          ? 'Compare licence terms by version and cite each publisher’s official record.'
-          : 'Include a primary source, date and scope for each claim. Mark any remaining gaps explicitly.',
-  );
-  const detail = diagram
-    ? 'Confirm where each branch leads, who handles exceptions and whether a return path is required.'
-    : country
-      ? 'For each example, separate the current service from the proposed adaptation. Leave unconfirmed results blank.'
-      : licence
-        ? 'List the product, version, licence and redistribution conditions. Flag any term the publisher has not confirmed.'
-        : 'Separate what is known from what still needs confirmation. Identify the decision that depends on the missing evidence.';
+export function verificationGuide(_story: Story, advice = '', source?: Frame) {
+  const reason =
+    /workflow|branch|lane/i.test(advice) ? 'The sequence of handoffs and branch outcomes could not be confirmed.' :
+    /country|jurisdiction/i.test(advice) ? 'The country comparison lacks a supporting record for each jurisdiction.' :
+    /licen[cs]e/i.test(advice) ? 'The licensing terms could not be confirmed against the publisher’s record.' :
+    /target or a reported result/i.test(advice) ? 'The source does not establish whether the figure is a target or an observed result.' :
+    /unavailable citation|full URL/i.test(advice) ? 'The citation was unavailable or did not match the retrieved source.' :
+    /reconcile the displayed/i.test(advice) ? 'The displayed figures could not be reconciled with the cited record.' :
+    'The supporting evidence did not establish the claim.';
   return {
-    ...copy,
-    content: [
-      copy.content,
-      /target or a reported result/i.test(advice)
-        ? 'Check the dated source to establish whether the figure is a target or an observed result.'
-        : /unavailable citation|full URL/i.test(advice)
-          ? 'Locate the original publication and confirm the complete address and passage supporting the claim.'
-          : /reconcile the displayed/i.test(advice)
-            ? 'Find the cited record and match the exact statement or figure to its source before restoring the exhibit.'
-            : country || licence
-              ? detail
-              : (structure(source) ?? detail),
-      'Illustrative structure only. The disputed content is withheld pending verification.',
-    ].join('\n'),
+    revisionGuide: true,
+    description: subject(source) + ' content withheld pending verification.',
+    content: [reason, structure(source)].filter(Boolean).join('\n'),
   };
 }
 
-function contentBrief(story: Story, s: Frame, font: string, protectedContent: boolean) {
-  const scene = story.intent?.[s.sourceIndex ?? -1];
-  const block = s.exhibit?.blocks[0];
-  const kind = block?.kind ?? s.type;
-  const topic = scene?.topic;
-  const service = /service|citizen|agency|agencies/i.test(
-    [story.title, story.request, protectedContent ? '' : s.title].join(' '),
-  );
-  const diagram = ['graph', 'process', 'swimlane', 'timeline', 'layers'].includes(kind);
-  const data = ['table', 'chart', 'comparison', 'two-column', 'stats'].includes(kind);
-  function instructions(): [string, string] {
-    if (topic === 'architecture')
-      return [
-        'Trace a request from the user through the application to the system of record. Explain what each component owns and how the result returns.',
-        'Label each interface with the data it carries. Use separate arrows for requests and responses and mark any trust boundary the data crosses.',
-      ];
-    if (topic === 'deployment')
-      return [
-        'Explain where the application, integrations and data run. Identify who operates each environment and which services depend on it.',
-        'Group components by hosting zone. Trace inbound traffic, mark access controls and distinguish the normal route from any confirmed backup route.',
-      ];
-    if (topic === 'onboarding')
-      return [
-        'Follow one service from selection to launch. Explain who maps the current process, agrees on eligibility rules and signs off the pilot.',
-        'Draw a lane for each owner. Show the integration test, the approval decision and where a failed check sends the service for correction.',
-      ];
-    if (topic === 'timeline' || kind === 'timeline')
-      return [
-        'Explain which milestones determine when the next phase can begin. Name the deliverable and the person who accepts it at each stage.',
-        'Place milestones on one time axis. Label dependencies, distinguish proposed dates from commitments and show what would delay the next phase.',
-      ];
-    if (diagram || topic === 'workflow')
-      return [
-        'Walk through one case from intake to completion. Identify what each participant receives, the decision they make and who acts next.',
-        'Give each owner a lane. Label the inputs and branch outcomes. Trace one successful case and show where an exception returns for correction.',
-      ];
-    if (data)
-      return [
-        'Explain the main difference between the options and why it matters to the decision. Separate measured results from assumptions.',
-        'Compare like measures side by side. Identify the period, units and source for each value. Highlight the difference that changes the recommendation.',
-      ];
-    if (kind === 'image')
-      return [
-        'Describe the activity the illustration should depict, who is involved and the detail that helps the audience understand the main point.',
-        'Use a labelled example or editable diagram. Identify the subject and its surroundings, then caption the feature that supports the conclusion.',
-      ];
-    if (service)
-      return [
-        'Trace one application from submission to decision. Explain which agency checks each document, what it shares and who approves the result.',
-        'Show the applicant and each agency in separate lanes. Follow a complete case to approval, then trace a missing document back for correction.',
-      ];
-    return [
-      'Explain the main finding and why it changes the audience’s next decision. Identify the owner, the proposed action and its intended result.',
-      'Give one concrete example. Pair the claim with its source, flag the main assumption and explain what evidence would change the recommendation.',
-    ];
-  }
-  const [goal, proof] = instructions();
-  const pick = (items: (string | undefined)[], fallback: string) =>
-    paragraph(
-      font,
-      items.filter((v) => v !== s.title),
-      fallback,
-    );
-  const slideGoal = pick([goal], 'Explain the main finding, why it matters and what happens next.');
-  const visualGoal = pick(
-    [proof],
-    'Show the supporting evidence, where it came from and how it affects the decision.',
-  );
-  const authored = !protectedContent && scene && !scene.derived ? scene : undefined;
-  const serviceExample = !protectedContent && service && !diagram && !data && !topic && kind !== 'image';
-  // Use only complete units that will fit. Never promote protected material
-  // or emit the author prompt as audience-facing copy.
-  const row = (items: (string | undefined)[], fallback: string, bold = false) => {
-    for (const item of items) {
-      const copy = item?.replace(/\s+/g, ' ').trim();
-      if (
-        copy &&
-        copy !== s.title &&
-        !/https?:|\{\{|__preview=|Bearer |file:\/\//i.test(copy) &&
-        fit(copy, font, 7.28, 0.69, 15, 13, bold)
-      )
-        return copy;
-    }
-    return fallback;
+function chartGrid(charts: (Chart & {title?: string})[]): Grid | undefined {
+  const categories = charts[0].categories;
+  if (!categories.length || charts.some(c =>
+    c.categories.length !== categories.length || c.categories.some((v, i) => v !== categories[i]) ||
+    !c.series.length || c.series.some(s => s.values.length !== categories.length || !s.values.every(Number.isFinite))
+  )) return;
+  const series = charts.flatMap(c => c.series.map(s => ({
+    name: [c.title, s.name, c.yAxisLabel].filter(Boolean).join(' · '),
+    values: s.values,
+  })));
+  if (new Set(series.map(s => s.name)).size !== series.length) return;
+  return {
+    headers: ['Category', ...series.map(s => s.name)],
+    rows: categories.map((value, i) => [value, ...series.map(s => String(s.values[i]))]),
   };
-  const first = row(
-    [
-      purpose(story, protectedContent),
-      !protectedContent ? story.brief?.decision : undefined,
-      serviceExample
-        ? 'Show how citizens could apply once while each agency remains responsible for its own decision.'
-        : undefined,
-    ],
-    'Explain the proposed approach, who owns each step and the decision the audience needs to make.',
-  );
-  const point = row(
-    [
-      protectedContent && !diagram && !data && !topic && s.content
-        ? 'The original text exceeded the available space. Recover one verified point and put supporting detail in speaker notes.'
-        : undefined,
-      authored?.narrative,
-      authored?.takeaway,
-      ...(protectedContent
-        ? []
-        : [s.takeaway, s.exhibit?.callout, s.exhibit?.question, s.description, s.content, block?.title]),
-      serviceExample
-        ? 'One application could follow the citizen through intake, review and a decision without re-entering the same information.'
-        : undefined,
-      slideGoal,
-    ],
-    serviceExample ? 'A citizen could submit one form and track the decision across agencies.' : slideGoal,
-  );
-  const labels =
-    !protectedContent && scene?.visible?.length ? new Intl.ListFormat('en').format(scene.visible) : undefined;
-  const explicitLayout = authored?.visual && authored.visual.length >= 30 ? authored.visual : undefined;
-  const visual = row(
-    [
-      explicitLayout,
-      protectedContent && !diagram && !data && !topic && s.content
-        ? 'Use one editable text box for the conclusion and a short supporting example. Keep the source and any qualifications visible.'
-        : undefined,
-      serviceExample
-        ? 'Draw three lanes from left to right. Citizen submits a form and documents. Intake checks them. The reviewer decides.'
-        : undefined,
-      labels ? 'Show ' + labels + '.' : undefined,
-      visualGoal,
-    ],
-    visualGoal,
-  );
-  const facts = protectedContent
-    ? []
-    : detailLines(s).filter((v) => v !== s.title && v !== point && v !== visual);
-  const paths: string[] = [];
-  if (!protectedContent) {
-    const graph = relationships(s);
-    for (const link of graph.links) {
-      const from = graph.labels[link.from - 1],
-        to = graph.labels[link.to - 1];
-      if (from && to) paths.push([from, link.label, to].filter(Boolean).join(' → '));
-    }
-  }
-  const examplePath =
-    'Complete → send to reviewer → notify citizen. Missing document → request correction → return to intake.';
-  const detail = row(
-    [
-      protectedContent ? structure(s) : undefined,
-      paths.join('. '),
-      authored?.detail,
-      data ? facts.filter((f) => /\d/.test(f)).join(' · ') : undefined,
-      labels,
-      ...facts.filter((f) => /\d/.test(f)),
-      serviceExample ? examplePath : undefined,
-      ...facts,
-      authored?.question,
-    ],
-    diagram
-      ? 'Show the starting input, owner and outcome. Label each decision path and connect exceptions to the step that resolves them.'
-      : data
-        ? 'Use one column per option. Mark unavailable values as unknown and separate estimates from observed results.'
-        : 'Identify the proposed action, who makes the decision and what the audience should do next.',
-  );
-  const source = row(
-    [
-      authored?.sourceLabel,
-      protectedContent ? undefined : s.evidence,
-      protectedContent
-        ? undefined
-        : s.speakerNotes?.split('\n').find((v) => /^(?:source|reference|evidence)\b/i.test(v)),
-    ],
-    protectedContent
-      ? 'Illustrative outline only. No verified claim or figure is supplied. Confirm the process before publication.'
-      : serviceExample
-        ? 'Illustrative pilot design. Confirm the proposed roles and document requirements with both agencies.'
-        : 'Draft content. Source not confirmed. Label any proposed figures as estimates pending verification.',
-  );
-  const rows = [first, point, visual, detail, source];
-  // Do not drop the data or evidence rows to make text fit. Use the
-  // measured full-width fallback in composition for unusual fonts.
-  return { revisionGuide: true, content: rows.join('\n') };
 }
 
-export function missingVisual(story: Story, s: Frame): Frame {
-  const protect = !!story.protectHintNotes;
-  const title = 'Revision needed · ' + s.title;
+function connections(s: Frame) {
+  const graph = relationships(s);
+  if ((s.swimlaneData ?? s.processData)?.showArrows === false) graph.links = [];
+  return graph;
+}
+
+export function gridFor(s: Frame): Grid | undefined {
+  if (s.chartData) return chartGrid([s.chartData]);
+  if (s.tableData) return { headers: s.tableData.headers, rows: s.tableData.rows.map(row => row.map(String)) };
+  const blocks = s.exhibit?.blocks ?? [];
+  const charts = blocks.filter(b => b.kind === 'chart');
+  if (charts.length && charts.length === blocks.length) return chartGrid(charts);
+  if (blocks.length > 1) return;
+  const b = blocks[0];
+  if (b?.kind === 'table') return b;
+  if (b?.kind === 'layers') return {
+    headers: ['Layer', 'Components'], rows: b.rows.map(r => [r.label, r.items.join(' · ')]),
+  };
+  if (s.timelineData) return {
+    headers: ['Date', 'Milestone'], rows: s.timelineData.events.map(e => [e.date, [e.title, e.description].filter(Boolean).join(' · ')]),
+  };
+  const flow = s.swimlaneData ?? s.processData;
+  if (!flow && b?.kind !== 'graph') return;
+  const {labels, links} = connections(s);
+  const owner = flow?.steps.some(step => step.lane);
+  const rows = labels.map((label, i) => {
+    const step = flow?.steps.find(v => v.number === i + 1);
+    const detail = step?.description ?? (b?.kind === 'graph' ? b.nodes[i].detail : undefined);
+    const next = links.filter(link => link.from === i + 1)
+      .map(link => [link.label, String(link.to)].filter(Boolean).join(' → ')).join('\n');
+    return [String(i+1), ...(owner ? [step?.lane ?? ''] : []), [label, detail].filter(Boolean).join(' · '),
+      ...(links.length ? [next] : [])];
+  });
   return {
-    type: 'content',
-    title:
-      protect || !fit(title, fontFor(story.font), 8.5, 0.85, 26, 19, true)
-        ? 'Illustration needs review'
-        : title,
-    sourceIndex: s.sourceIndex,
-    jump: s.jump,
-    ...contentBrief(story, s, fontFor(story.font), protect),
-    ...(!protect
-      ? {
-          speakerNotes: [
-            s.speakerNotes,
-            s.description,
-            s.content,
-            'If the illustration remains unavailable, use a labelled diagram or a captioned example.',
-          ]
-            .filter(Boolean)
-            .join('\n'),
-          evidence: s.evidence,
-          claims: s.claims,
+    headers: ['ID', ...(owner ? ['Owner'] : []), flow ? 'Activity' : 'Component',
+      ...(links.length ? [flow ? 'Next ID' : 'Linked ID'] : [])],
+    rows,
+  };
+}
+
+const presentable = (v: string) => !/https?:|__preview=|Bearer |file:\/\/|\{\{|data:image|image prompt/i.test(v);
+const concise = (v: string) => v.replace(/\s+/g, ' ').trim();
+
+// Only reproduce a complete, verbatim passage or grid in protected research
+// mode. A citation match alone never authorizes a claim or a value.
+function matchSource(excerpts: readonly string[]) {
+  const records = excerpts.map(source => '\n' + source.split(/\r?\n/).map(line =>
+    line.replace(/^\s*\|(.*)\|\s*$/, '$1').split(/[|\t]/).map(concise).join(' | '),
+  ).filter(line => !/^[ |:-]+$/.test(line)).join('\n') + '\n');
+  return (rows: string[][]) => {
+    const expected = rows.map(row => row.map(concise).join(' | ')).join('\n');
+    return expected.length > 0 && records.some(source => source.includes('\n' + expected + '\n'));
+  };
+}
+
+function gridChoices(grid: Grid) {
+  const {headers, rows} = grid;
+  const choices = [grid];
+  // Repeat column headings and put consecutive ranges next to each other.
+  // No averaging, rounding, category dropping or new totals.
+  if (rows.length > 7 && rows.length <= 14 && headers.length <= 6) {
+    const half = Math.ceil(rows.length / 2);
+    choices.push({
+      headers: [...headers, ...headers],
+      rows: rows.slice(0, half).map((row, i) => [...row, ...(rows[i+half] ?? headers.map(() => ''))]),
+    });
+  }
+  return choices;
+}
+
+type TableFit = (frame: Frame) => Frame | undefined;
+export function textHint(s: Frame, font: string, story: Story, fitTable?: TableFit): Frame {
+  const kind = subject(s);
+  const protectedPage = !!story.protectHintNotes;
+  const excerpts = story.fallbackSources?.get(s.sourceIndex ?? -1) ?? [];
+  const supported = matchSource(excerpts);
+  const title = presentable(s.title) && (!protectedPage || supported([[s.title]])) &&
+    fit(s.title, font, 9, 0.86, 26, 19, true) ? s.title : kind + ' summary';
+  const lines = protectedPage ? [] : detailLines(s);
+  const base: Frame = {
+    type: 'content', revisionGuide: true, title, sourceIndex: s.sourceIndex, jump: s.jump,
+    ...(!protectedPage ? {
+      guideId: s.exhibit?.id, claims: s.claims, evidence: s.evidence,
+      speakerNotes: [s.speakerNotes, 'Original material retained in speaker notes.', ...lines].filter(Boolean).join('\n'),
+    } : {}),
+  };
+  const grid = gridFor(s);
+  const request = story.request ?? '';
+  const reference = story.fallbackReferences?.get(s.sourceIndex ?? -1);
+  const citationOnly = (v?: string) => !v || v.trim().replace(/^sources?:\s*/i,'').replace(/\/$/, '') === reference;
+  const matched = protectedPage && !!reference && excerpts.length === 1 && !s.claims?.length &&
+    citationOnly(s.evidence) && citationOnly(s.speakerNotes) && !!(s.evidence || s.speakerNotes) &&
+    !s.exhibit && !!(s.chartData || s.tableData);
+  const complete = story.assessAlternatives && (!protectedPage || matched) && title === s.title &&
+    !s.leftContent && !s.rightContent && !s.chartLinks?.length && !s.exhibit?.required?.length;
+  const reason = s.type === 'image' ? 'The illustration was unavailable.' :
+    'The original ' + (kind === 'Slide' ? 'layout' : kind.toLowerCase()) + ' did not fit.';
+  if (grid && fitTable && [grid.headers, ...grid.rows].every(row => row.every(presentable)) &&
+      (!protectedPage || supported([grid.headers, ...grid.rows]))) {
+    const from = kind === 'Chart' ? 'chart' : kind === 'Table' ? 'table' : kind === 'Workflow' ? 'workflow' : undefined;
+    // Keep the complete interpretation visible. If it cannot fit alongside
+    // the grid, retain the original draft path and its explicit warning.
+    const context = [...new Set([s.takeaway, s.description, s.content, s.exhibit?.callout,
+      ...(s.exhibit?.blocks ?? []).filter(b => b.kind !== 'chart').map(b => b.title)]
+      .filter((v): v is string => !!v && v !== title))].join(' · ');
+    const eligible = complete && from && (!protectedPage || !context || supported([[context]])) && (!context || (presentable(context) && fit(context, font, 8.95, 0.47, 14, 12)));
+    for (const candidate of gridChoices(grid)) {
+      const table = fitTable({
+        ...base, type: 'table', description: eligible ? context || undefined : reason + ' The details are shown in an editable table.',
+        tableData: {
+          headers: candidate.headers, rows: candidate.rows,
+          ...(candidate.headers[0] === 'ID' && (kind === 'Workflow') && {
+            columnWidths: candidate.headers.map(h => h === 'ID' ? 1 : h === 'Owner' ? 3 : / ID$/.test(h) ? 3 : 5),
+          }),
+        },
+      });
+      if (table) {
+        if (eligible && from) {
+          if (matched) table.evidence = reference;
+          table.substitution = substitution(from, table, request, grid);
+          if (matched) table.substitution.sourceDigest = fingerprint(excerpts);
+          if (from === 'workflow') table.substitution.workflow = connections(s);
         }
-      : {}),
+        return table;
+      }
+    }
+  }
+
+  const flow = s.swimlaneData ?? s.processData;
+  const graph = connections(s);
+  // Present alternate outcomes together. Never drop just one side of a decision.
+  const paths = graph.labels.flatMap((name, i) => {
+    const outgoing = graph.links.filter(link => link.from === i + 1);
+    if (!outgoing.length) return [];
+    const owner = flow?.steps.find(step => step.number === i + 1)?.lane;
+    const start = [owner, name].filter(Boolean).join(' · ');
+    const branches = outgoing.map(link =>
+      [link.label, graph.labels[link.to - 1]].filter(Boolean).join(' → '));
+    return [{ count: outgoing.length, text: start + (outgoing.length > 1 ? ' — ' : ' → ') + branches.join(' | ') }];
+  }).sort((a, b) => b.count - a.count);
+  const captions = [s.takeaway, s.description, s.exhibit?.callout, s.content, s.leftContent, s.rightContent];
+  // A lone matched label or number cannot authorize part of a disputed grid.
+  const values = protectedPage ? captions : [
+    ...captions, ...paths.map(path => path.text), ...(paths.length ? [] : lines),
+  ];
+  const selected: string[] = [];
+  for (const value of values) {
+    if (selected.length >= 6) break;
+    if (!value || !presentable(value) || value === s.title) continue;
+    const row = concise(value);
+    if (!row || selected.includes(row) || (protectedPage && (row.split(/\s+/).length < 3 || !supported([[row]])))) continue;
+    if (fit([...selected, row].join('\n'), font, 8.95, 2.92, 17, 14)) selected.push(row);
+  }
+  if (complete && s.type === 'image' && permitsCaption(request) && selected.length &&
+      captions.every(v => !v || v === title || selected.includes(concise(v)))) {
+    const text: Frame = { ...base, content: selected.join('\n') };
+    text.substitution = substitution('image', text, request);
+    return text;
+  }
+  if (selected.length) return {
+    ...base,
+    description: reason + (protectedPage ? ' Only source-matched excerpts are shown.' :
+      s.type === 'image' ? ' The accompanying text is shown below.' :
+      flow || paths.length ? ' Selected steps are shown. Full paths are in the speaker notes.' :
+      ' Selected details are shown. Full content is in the speaker notes.'),
+    content: selected.join('\n'),
+  };
+  return {
+    ...base, title: kind + ' unavailable', description: reason,
+    content: [
+      protectedPage ? 'Unverified details were withheld.' :
+        s.type === 'image' ? 'No accompanying description was available.' :
+        'The full content is preserved in the speaker notes.',
+      structure(s),
+    ].filter(Boolean).join('\n'),
   };
 }
 
-export function textHint(s: Frame, font: string, story: Story): Frame {
-  const lines = detailLines(s);
-  const title = fit('Revision needed · ' + s.title, font, 8.5, 0.85, 26, 19, true)
-    ? 'Revision needed · ' + s.title
-    : 'Revision needed';
-  const guide = contentBrief(story, s, font, !!story.protectHintNotes);
-  if (story.protectHintNotes)
-    return {
-      type: 'content',
-      title: 'Slide needs review',
-      sourceIndex: s.sourceIndex,
-      jump: s.jump,
-      ...guide,
-    };
-  const intent = story.intent?.[s.sourceIndex ?? -1];
-  const notes = [
-    'Rebuild this slide around one supported point. Use the material below and preserve the sources.',
-    intent?.question,
-    intent?.takeaway,
-    intent?.narrative,
-    intent?.detail,
-    intent?.sourceLabel,
-    intent && !intent.derived ? 'Visual direction — ' + intent.visual : undefined,
-    intent?.visible?.length ? 'Keep visible — ' + intent.visible.join(', ') : undefined,
-    ...(intent?.links ?? []).map((e) => e.from + ' → ' + e.to + (e.label ? ' (' + e.label + ')' : '')),
-    intent?.transition ? 'Lead into the next slide — ' + intent.transition : undefined,
-    'If space is still limited, keep one example visible and retain supporting detail in the speaker notes.',
-    s.speakerNotes,
-    ...lines,
-  ];
-  const hint: Frame = {
-    type: 'content',
-    title,
-    ...guide,
-    sourceIndex: s.sourceIndex,
-    jump: s.jump,
-    claims: s.claims,
-    evidence: s.evidence,
-    speakerNotes: notes.filter(Boolean).join('\n'),
-  };
-  // Keep the original exhibit identity while using the same native
-  // instruction rows for charts, tables and graph exhibits.
-  if (s.exhibit?.id) hint.guideId = s.exhibit.id;
-  return hint;
+export function missingVisual(story: Story, s: Frame) {
+  return textHint(s, fontFor(story.font), story);
 }

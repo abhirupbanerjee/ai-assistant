@@ -19,7 +19,7 @@ export function recoveryIntents(
     if (guides.some((g) => g.sourceIndex === i + 1) || protectedNotes) delete scene.transition;
     const parts = guides.filter((g) => g.sourceIndex === i);
     const guide = parts[0];
-    if (!guide?.content) continue;
+    if (!guide?.content && !guide?.tableData) continue;
     const title = parts.length > 1 ? 'Verification required' : guide.title;
     const reason =
       title !== 'Verification required'
@@ -27,7 +27,12 @@ export function recoveryIntents(
         : /workflow|lane|branch/i.test(holds.get(i) ?? '') || scenes[i].recovery?.reason === 'workflow'
           ? 'workflow'
           : 'evidence';
-    const rows = guide.content.split('\n');
+    const rows = guide.content?.split('\n') ?? [];
+    const legacy = !guide.description && !guide.substitution;
+    const table = guide.tableData;
+    const detail = table
+      ? [table.headers, ...table.rows].map(row => row.join(' | ')).join('\n')
+      : guide.content;
     const previous = scenes[i];
     scenes[i] = {
       id: previous.id,
@@ -43,11 +48,11 @@ export function recoveryIntents(
             : protectedNotes
               ? 'How should the verified material fit on this page?'
               : previous.question,
-      takeaway: rows[1] ?? title,
-      visual: rows[2] ?? 'content',
-      detail: rows[3],
-      sourceLabel: rows[4],
-      recovery: { reason, count: parts.length, guideId: guide.guideId },
+      takeaway: legacy ? rows[1] ?? title : title,
+      visual: legacy ? rows[2] ?? 'content' : table ? 'Editable table' : 'Editable text',
+      detail: legacy ? rows[3] : detail,
+      sourceLabel: legacy ? rows[4] : guide.description,
+      recovery: { reason, count: parts.length, guideId: guide.guideId, substitution: guide.substitution },
     };
   }
   return scenes;

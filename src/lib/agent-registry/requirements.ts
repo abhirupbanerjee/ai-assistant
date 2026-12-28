@@ -71,6 +71,8 @@ export function deckChecks(
   const candidates = pages.map(({ text }, index) => {
     const visible = text;
     const page = review.manifest?.[index];
+    // A recovered table or summary is useful, but cannot satisfy a required diagram.
+    if (review.issues.some(s => s.startsWith('Page ' + (index + 1) + ' uses a fallback.'))) return;
     if (
       placeholder.test(visible) ||
       review.issues.some((s) => s.startsWith('Page ' + (index + 1) + ' uses a text hint'))

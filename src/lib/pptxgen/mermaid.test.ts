@@ -59,7 +59,8 @@ test('vector and native choices do not silently flatten unsupported source', () 
     assert.equal(vector[0].type, 'mermaid');
     const name = source === lanes ? 'swimlane' : 'kanban';
     assert.deepEqual(diagramConcerns(vector, 'Mermaid ' + name + ' slide'), []);
-    assert.ok(diagramConcerns(vector, 'Editable ' + name + ' slide').length);
+    assert.deepEqual(diagramConcerns(vector, 'Editable ' + name + ' slide'), []);
+    assert.ok(diagramConcerns(vector, 'Editable ' + name + ' slide with native shapes only').length);
   }
   for (const source of [
     lanes.replace('TD', 'RL'),
@@ -118,6 +119,10 @@ test('diagram review applies the engine contract without imposing a solution or 
   assert.ok(
     architectureIssues('Include a dedicated editable solution architecture slide.', prepared.pages).length,
   );
+  const architecture = prepared.pages.find(p => p.mermaid?.startsWith('architecture-beta'));
+  assert.ok(architecture);
+  assert.deepEqual(architectureIssues('Include a dedicated editable solution architecture slide.',
+    [{...architecture, title: 'Solution architecture'}]), []);
   const changed = storyboard({ title: 'Samples', slides, request: request.replace('45', '44') });
   assert.ok(changed.dataChecks.length);
   const sourced = storyboard({ title: 'Samples', slides, request: 'Cite real-world figures. ' + request });
