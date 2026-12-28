@@ -8,7 +8,7 @@ import { ResearchTurn, bounded, gapReasons, requiresFresh, searchKey } from './r
 import { getCachedQuery, cacheQuery } from '../redis';
 import { validateUrlIsPublic } from '../ssrf-guard';
 import type { ToolDefinition, ValidationResult, ToolExecutionOptions } from '../tools';
-import { numInRange } from '../tools';
+import { numInRange } from '../tool-number';
 import {
   resolveProviderCredentialForRequest,
   type ResolvedProviderCredential,

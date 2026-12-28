@@ -97,8 +97,11 @@ export function useDraftPersistence(
 
   useEffect(() => {
     const flush = () => pending.current?.();
+    const hide=()=>{if(document.hidden)flush();};
+    document.addEventListener('visibilitychange',hide);
     window.addEventListener('pagehide', flush);
     return () => {
+      document.removeEventListener('visibilitychange',hide);
       window.removeEventListener('pagehide', flush);
       flush();
     };

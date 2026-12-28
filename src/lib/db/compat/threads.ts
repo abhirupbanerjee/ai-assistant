@@ -418,6 +418,7 @@ export async function addMessage(
   content: string,
   options?: {
     messageId?: string;
+    commitTurn?: import('../../chat-runs/store').CommitTurn;
     sources?: Source[];
     attachments?: string[];
     toolCalls?: ToolCall[];
@@ -457,12 +458,17 @@ export async function addMessage(
 
   const ctx = getRequestContext();
   const recovery = ctx.htmlRecovery?.state ? ctx.htmlRecovery : undefined;
-  if (role === 'assistant' && ctx.threadId === threadId && (recovery || ctx.projectEvidence?.definitions?.length)) {
-    const { recordAnswer } = await import('../../projects/provenance');
+  const recordProject = role === 'assistant' && ctx.threadId === threadId && !!ctx.projectEvidence?.definitions?.length;
+  const finishExport = role === 'assistant' && ctx.threadId === threadId && recovery;
+  if (options?.commitTurn || recordProject || finishExport) {
     await db.transaction().execute(async tx => {
       await insert(tx);
-      if (ctx.projectEvidence?.definitions?.length) await recordAnswer(tx, ctx, messageId, threadId);
-      if (recovery) {
+      await options?.commitTurn?.(tx, messageId);
+      if (recordProject) {
+        const { recordAnswer } = await import('../../projects/provenance');
+        await recordAnswer(tx, ctx, messageId, threadId);
+      }
+      if (finishExport && recovery) {
         const urls = [...(options?.generatedImages ?? []).map(img => img.url),
           ...(options?.generatedPodcasts ?? []).map(p => p.downloadUrl)];
         await recovery.finish(tx, messageId, [

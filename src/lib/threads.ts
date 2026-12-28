@@ -404,7 +404,8 @@ export async function toggleThreadPin(
 export async function addMessage(
   userId: string,
   threadId: string,
-  message: Message
+  message: Message,
+  commitTurn?: import('./chat-runs/store').CommitTurn,
 ): Promise<void> {
   const numericUserId = await getUserId(userId);
   if (!numericUserId) {
@@ -423,6 +424,7 @@ export async function addMessage(
   // Add the message
   await dbAddMessage(threadId, message.role, message.content, {
     messageId: message.id,
+    commitTurn,
     sources: message.sources,
     attachments: message.attachments,
     toolCalls: message.tool_calls,

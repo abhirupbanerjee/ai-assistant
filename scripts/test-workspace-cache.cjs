@@ -42,7 +42,11 @@ async function test() {
     assert.equal(await page.locator('main').innerText(),release);
     await page.context().setOffline(true);
     await page.reload();
-    assert.equal(await page.locator('main').innerText(),'Offline');
+    assert.equal(await page.locator('h1').innerText(),"You're offline");
+    assert.equal(await page.evaluate(async()=>!!await caches.match(location.href)),false);
+    await page.context().setOffline(false);
+    await page.getByText(release,{exact:true}).waitFor({timeout:5000});
+    assert.equal(page.url(),origin+'/chat?files=1');
     console.log('Old shell evicted, current Chat served after reload, public offline fallback verified');
   } finally {
     await browser?.close();

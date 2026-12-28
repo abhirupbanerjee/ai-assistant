@@ -100,6 +100,8 @@ export interface ThreadUploadItem {
 }
 
 export interface ThreadWithMessages extends Thread {
+  chatRun?: import('../lib/chat-runs/types').ChatRunSnapshot|null;
+  htmlResume?: { messageId:string; kind:'book'|'report'|'artifact'; label?:string; completed:number; total:number; model:string; busy:boolean }|null;
   messages: Message[];
   uploads: ThreadUploadItem[];
   categories?: ThreadCategory[];

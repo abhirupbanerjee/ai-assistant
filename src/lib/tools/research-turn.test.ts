@@ -9,6 +9,7 @@ import * as ranking from './search-ranking';
 import * as turn from './research-turn';
 import * as searchConfig from './search-limits';
 import * as extraction from './extraction-limits';
+import { numInRange } from '../tool-number';
 
 // Run the actual executor with deterministic network/DB adapters. Redis uses
 // cacheQuery's automatic write prefix and getCachedQuery's explicit read key.
@@ -38,7 +39,7 @@ function fixture(config: Record<string, unknown> = {},
       cacheQuery: async (key: string, value: string) => cache.set('query:' + key, value),
     },
     '../ssrf-guard': {},
-    '../tools': { numInRange: (x: number, min: number, max: number) => x >= min && x <= max },
+    '../tool-number': { numInRange },
   };
   const fetch = async (url: string, init: { body: string; signal?: AbortSignal }) => {
     const payload = JSON.parse(init.body);

@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {readChatRun} from '@/lib/chat-runs/store';
+import {getReadyDb} from '@/lib/db/kysely';
+import {getUserId} from '@/lib/users';
 import { pendingHtml } from '@/lib/docgen/html/recovery';
 import { resolveUserOrganizationId } from '@/lib/org-membership';
 import { getCurrentUser } from '@/lib/auth';
@@ -37,13 +40,18 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     );
 
     const last = thread.messages.at(-1);
+    const org = await resolveUserOrganizationId(user);
+    const owner = await getUserId(user.id);
+    const chatRun = owner ? await readChatRun(await getReadyDb(), {thread:threadId,user:owner,org},
+      undefined,last?.role==='user'?last.id:undefined) : null;
     const htmlResume = last?.role === 'user'
-      ? await pendingHtml(threadId,last.id,await resolveUserOrganizationId(user)) : null;
+      ? await pendingHtml(threadId,last.id,org) : null;
     return NextResponse.json({
       ...thread,
       htmlResume,
+      chatRun,
       taskPlan: completedPlan || null,
-    });
+    }, {headers:{'Cache-Control':'private, no-store'}});
   } catch (error) {
     console.error('Get thread error:', error);
     return NextResponse.json<ApiError>(

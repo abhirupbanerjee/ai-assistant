@@ -1086,6 +1086,7 @@ async function run() {
     assert.equal(selected.maxTokens, 64000 * t.members.length);
   }
   console.log('Admin-only writes and effective team budgets in Chat, Champ, Dev and Sites passed');
+  await require('./test-chat-runs.cjs')(db,query);
   await workspaceCases();
   const agent = (await inventory(db)).agents.find((a) => a.id === 'tpl-researcher');
   const settings = {

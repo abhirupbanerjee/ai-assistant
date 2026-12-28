@@ -14,6 +14,7 @@ import VoiceInput from './VoiceInput';
 import PlusMenu from './PlusMenu';
 import FileUpload from './FileUpload';
 import SlashCommandMenu from './SlashCommandMenu';
+import {pendingPrompt,forgetPrompt} from '@/lib/chat-runs/draft';
 import {useSpecialists,CommandChips,commandKeys} from '@/components/chat/SpecialistPicker';
 import AgentMentionMenu from './AgentMentionMenu';
 import ModelSelector from './ModelSelector';
@@ -215,6 +216,11 @@ const MessageInput = memo(function MessageInput({
     setIdeasOpen(false);
   }, [phone, desktop, visible, starter, threadId]);
 
+  const [unsent,setUnsent]=useState<ReturnType<typeof pendingPrompt>>();
+  useEffect(()=>{
+    if(disabled||isStreaming) {setUnsent(undefined);return;}
+    setUnsent(pendingPrompt(draftScope,threadId));
+  },[threadId,disabled,isStreaming,draftScope]);
   // Draft persistence
   const { clearDraft, restoredEvent, dismissRestoredEvent, draftSaveError, clearDraftSaveError } = useDraftPersistence(threadId, message, setMessage, { scope: draftScope, creating: startingThread,specialist:specialists.chosen,restoreSpecialist:specialists.restore });
   useEffect(() => {
@@ -769,6 +775,19 @@ const MessageInput = memo(function MessageInput({
         sharing.setShare(undefined);
         onPreferencesChange({...preferences,desktopGrant:undefined});
       }}/>}
+      {unsent && unsent.thread===threadId && !disabled && !isStreaming &&
+        <div className="flex items-center gap-3 px-2 pb-1 text-xs text-slate-700">
+          <span>Unconfirmed prompt</span>
+          <button type="button" disabled={!!message.trim()} className="underline disabled:opacity-50" onClick={()=>{
+            setMessage(unsent.text);
+            specialists.restore(unsent.specialist);
+            forgetPrompt(draftScope,threadId,unsent.id);
+            setUnsent(undefined);
+          }}>Restore draft</button>
+          <button type="button" className="underline" onClick={()=>{
+            forgetPrompt(draftScope,threadId,unsent.id);setUnsent(undefined);
+          }}>Dismiss</button>
+        </div>}
       {/* Screen reader state announcements */}
       <span role="status" aria-live="polite" className="sr-only">
         {stateAnnouncement}

@@ -163,7 +163,7 @@ async function smoke() {
       await page.getByText('Revision 2 / 2').waitFor();
       await page.getByText('Calls 11 / 12 · 1 left (3 this step)').waitFor();
       await page.getByText('The team reached its revision limit.').waitFor();
-      await page.getByText('Review findings').click();
+      await page.getByText('Review step details').click();
       await page.getByText('Verify evidence').waitFor();
       await page.getByText('Earlier draft retained').waitFor();
       await page.getByText('Run history').click();

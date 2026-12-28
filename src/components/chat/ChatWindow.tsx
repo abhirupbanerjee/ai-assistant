@@ -1,7 +1,8 @@
 'use client';
 import {PresentationTarget} from './PresentationTarget';
 import {type DeckLabel} from '@/lib/pptxgen/selection';
-import { savedTurn } from '@/lib/saved-turn';
+import {useChatRun,rememberThread} from '@/hooks/useChatRun';
+import {keepPrompt,forgetPrompt} from '@/lib/chat-runs/draft';
 import { readEffort } from '@/lib/effort';
 
 import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, forwardRef, useImperativeHandle } from 'react';
@@ -336,6 +337,8 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     agentResponses?: AgentResponseInfo[],
     userMessageId?: string
   ) => {
+    acknowledgePrompt();
+    clearRun();
     if(documents.some(doc=>doc.fileType==='pptx')){
       const submitted=submittedDeck.current;
       chooseDeck(old=>old===submitted?undefined:old);
@@ -379,9 +382,12 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     setLoading(false);
   }, []);
 
-  const lostStream = useRef<string | undefined>(undefined);
   const handleStreamError = useCallback((code: string, message: string) => {
-    lostStream.current = code === 'FETCH_ERROR' ? messagesRef.current.at(-1)?.id : undefined;
+    if ((code==='FETCH_ERROR' || code==='ALREADY_SUBMITTED') && reconnect()) {
+      setLoading(false);
+      return;
+    }
+    clearRun();
     setError(message);
     setLoading(false);
   }, []);
@@ -391,6 +397,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   // before generation starts, so stop/error paths are covered too — the 'done'
   // reconciliation in handleStreamComplete then becomes a no-op backup.
   const handleUserMessageSaved = useCallback((serverMessageId: string) => {
+    acknowledgePrompt();
     setMessages(prev => {
       for (let i = prev.length - 1; i >= 0; i--) {
         const m = prev[i];
@@ -420,6 +427,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     toggleProcessingDetails,
     reset: resetStreaming,
     stopGeneration,
+    restoreProgress,
     flushNow,
     isStreamAlive,
     pausePlan,
@@ -438,14 +446,6 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   // Always-current streaming flag for scroll handler (avoids recreating callback)
   const isStreamingRef = useRef(streamingState.isStreaming);
   isStreamingRef.current = streamingState.isStreaming;
-
-  // Refs for visibility-change recovery — RAF is throttled while hidden,
-  // so buffered content may not have been flushed. When the tab returns,
-  // we flush immediately if the stream is still alive.
-  const flushNowRef = useRef(flushNow);
-  flushNowRef.current = flushNow;
-  const streamAliveRef = useRef(isStreamAlive);
-  streamAliveRef.current = isStreamAlive;
 
   // Determine if we're in autonomous mode
   const runningFileTool = identity && streamingState.isStreaming
@@ -533,35 +533,63 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   // Ref to track if a send is in progress (prevents race condition with activeThread change)
   const isSendingRef = useRef(false);
 
-  const loadThread = useCallback(async (id: string) => {
-    try {
-      const response = await fetch(`/api/threads/${id}`);
-      if (response.ok) {
-        const data = await response.json();
-        if (threadIdRef.current !== id) return;
-        setHtmlResume(data.htmlResume ?? null);
-        setMessages(data.messages.map((m: Message) => ({
-          ...m,
-          timestamp: new Date(m.timestamp),
-        })));
-        prevMessageCountRef.current = data.messages.length;
-        setUnreadTurns(0);
-        setUploads(Array.isArray(data.uploads) ? data.uploads : []);
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
+  const loadVersion = useRef(0);
+  const {view:runView,follow,restore,clear:clearRun,reconnect,current:watched}=useChatRun({
+    scope:draftScope, thread:threadId, visible, flush:flushNow, alive:isStreamAlive,
+    onAccepted:handleUserMessageSaved,
+    onProgress:restoreProgress,
+    onFinished(data,run) {
+      loadVersion.current++;
+      isSendingRef.current=false;
+      resetStreaming();
+      setLoading(false);
+      setMessages(data.messages.map(m=>({...m,timestamp:new Date(m.timestamp)})));
+      setHtmlResume(data.htmlResume??null);
+      refreshDecks(n=>n+1);
+      setError(run.state==='completed'?null:run.status);
+    },
+    onLost(reason) {
+      isSendingRef.current=false;
+      resetStreaming();
+      setLoading(false);
+      setError(reason);
+    },
+  });
+  function acknowledgePrompt() {
+    const target=watched.current;
+    if(target) forgetPrompt(draftScope,target.threadId,target.submissionId);
+  }
 
-        // Task plan info is now shown via per-task progressive updates in the chat (Phase 1.4)
+  const loadThread = useCallback(async (id: string, initial?:import('@/types').ThreadWithMessages) => {
+    const version=++loadVersion.current;
+    const current=()=>loadVersion.current===version && (initial?.id===id || threadIdRef.current===id);
+    try {
+      let data=initial;
+      if (!data) {
+        const response = await fetch('/api/threads/'+encodeURIComponent(id),{cache:'no-store'});
+        if (!response.ok) throw Error();
+        data = await response.json() as import('@/types').ThreadWithMessages;
       }
-    } catch (err) {
-      console.error('Failed to load thread:', err);
+      if (!current()) return;
+      setHtmlResume(data.htmlResume ?? null);
+      setMessages(data.messages.map((m: Message) => ({...m,timestamp:new Date(m.timestamp)})));
+      prevMessageCountRef.current = data.messages.length;
+      setUnreadTurns(0);
+      setUploads(Array.isArray(data.uploads) ? data.uploads : []);
+      setError(null);
+      restore(id,data);
+    } catch {
+      if(current()) setError('Could not load this conversation. Check your connection.');
     }
-  }, []);
+  }, [restore]);
 
   // Load thread messages when active thread changes
   useEffect(() => {
-    // CRITICAL: If a send is in progress (e.g. starter prompt on new thread),
-    // do NOT reset streaming — this would abort the in-flight SSE connection.
-    // The activeThread change is a side effect of createThread() calling
-    // onThreadCreated() during sendMessage(), and resetting would kill the stream.
-    if (isSendingRef.current) return;
+    // Creating the current thread also fires this effect. Detach the
+    // reader only on a real navigation. The server continues independently.
+    if (isSendingRef.current && !threadId && activeThread) return;
 
     // Guard: skip the re-run triggered by setThreadId() below. When threadId
     // already matches activeThread.id, the effect has already done its work.
@@ -574,6 +602,11 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       saveScroll(threadId);
     }
 
+    loadVersion.current++;
+    isSendingRef.current=false;
+    clearRun(false);
+    setLoading(false);
+    setError(null);
     resetStreaming();
     // Reset scroll-up flag so auto-scroll isn't skipped on the new thread
     setIsScrolledUp(false);
@@ -585,8 +618,13 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
 
     if (activeThread) {
       setPendingModelId(null);
+      setMessages([]);
       setThreadId(activeThread.id);
-      loadThread(activeThread.id).then(() => {
+      // The cold-return lookup already loaded this thread, including messages.
+      const initial = 'chatRun' in activeThread && 'messages' in activeThread
+        ? activeThread as import('@/types').ThreadWithMessages : undefined;
+      loadThread(activeThread.id,initial).then(() => {
+        if(threadIdRef.current!==activeThread.id) return;
         // After messages load, scroll to the END (bottom) of the thread by default.
         // restoreScroll() will override with a saved position if one exists.
         const container = messagesContainerRef.current;
@@ -617,63 +655,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       setSummaryData(null);
       setArchivedMessages([]);
     }
-  }, [activeThread, resetStreaming, loadThread, saveScroll, restoreScroll, threadId]);
-
-  // Recover from backgrounding on mobile: reload thread state when returning to tab
-  const errorRef = useRef(error);
-  errorRef.current = error;
-  const streamingStateRef = useRef(streamingState);
-  streamingStateRef.current = streamingState;
-  const loadingRef = useRef(loading);
-  loadingRef.current = loading;
-  const threadIdRef = useRef(threadId);
-  threadIdRef.current = threadId;
-
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState !== 'visible') return;
-      const currentThreadId = threadIdRef.current;
-      if (!currentThreadId) return;
-
-      const state = streamingStateRef.current;
-      const stillAlive = streamAliveRef.current();
-
-      // Case 1: Stream connection is still alive and streaming.
-      // RAF was throttled while the tab was hidden, so buffered content
-      // accumulated in contentBufferRef but never reached React state.
-      // Flush it now — the backend is still sending, no reload needed.
-      if (stillAlive && state.isStreaming) {
-        flushNowRef.current();
-        return;
-      }
-
-      // Case 2: Stream was active but the fetch connection died while hidden
-      // (browsers may deprioritize or disconnect long-lived fetch streams in
-      // background tabs). Reload from DB — if the backend completed the stream
-      // while we were away, the message will be there.
-      const hadError = errorRef.current || state.error;
-      const wasStreaming = state.isStreaming;
-      const seemsStuck = loadingRef.current && !state.isStreaming && !errorRef.current && !state.error;
-
-      if (hadError || wasStreaming || seemsStuck) {
-        loadThread(currentThreadId)
-          .then(() => {
-            setError(null);
-            resetStreaming();
-          })
-          .catch(() => {})
-          .finally(() => {
-            setLoading(false);
-          });
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [loadThread, resetStreaming]);
-
+  }, [activeThread, resetStreaming, loadThread, saveScroll, restoreScroll, threadId,clearRun]);
 
   // Load starter prompts and category welcome for single-category threads
   useEffect(() => {
@@ -946,6 +928,11 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   const sendMessage = useCallback(async (content: string, mode?: ChatMode, preferences?: ChatPreferences, options?: { resumeHtmlMessageId?: string; truncateFromMessageId?: string; artifactComments?: ArtifactComment[] }) => {
     setError(null);
     if (sourceControls.blocked) { setError('Select valid sources and wait for this conversation’s source settings to finish loading.'); return; }
+    if(watched.current||isSendingRef.current) return;
+    const submissionId=crypto.randomUUID();
+    const pending={id:submissionId,text:content,specialist:preferences?.specialist};
+    if(!options?.resumeHtmlMessageId) keepPrompt(draftScope,{...pending,thread:threadId});
+    const sendVersion=++loadVersion.current;
     // Snapshot before thread creation can trigger a parent thread switch.
     const prepareSources = sourceControls.prepareSubmission;
 
@@ -964,6 +951,8 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
         return;
       }
       currentThreadId = createdThread.id;
+      rememberThread(draftScope,currentThreadId);
+      if(keepPrompt(draftScope,{...pending,thread:currentThreadId})) forgetPrompt(draftScope,null,submissionId);
     }
 
     let sourceSubmission;
@@ -971,6 +960,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     catch (e) { isSendingRef.current = false; setError(e instanceof Error ? e.message : 'Source settings failed'); return; }
     finally { setPreparing(false); }
 
+    if(sendVersion!==loadVersion.current) return;
     const userMessage: Message = {
       id: `user-${Date.now()}`,
       role: 'user',
@@ -1008,6 +998,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     };
     submittedDeck.current=currentChoice;
     const sendOptions = {
+      submissionId,
       presentationTarget:currentChoice?{output:currentChoice.output,digest:currentChoice.digest,revision:currentChoice.revision,head:currentChoice.head}:undefined,
       browserSessionId: prefsToUse.browserMode === 'off' ? undefined : browserSessionId ?? undefined,
       resumeHtmlMessageId: options?.resumeHtmlMessageId,
@@ -1022,48 +1013,18 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     setPendingUrlSources([]);
     onClearArtifactComments?.();
     try {
+      follow({threadId:currentThreadId,submissionId});
       await sendStreamingMessage(content, currentThreadId, mode, prefsToUse, sendOptions);
     } finally {
-      isSendingRef.current = false;
+      if (sendVersion===loadVersion.current) isSendingRef.current = false;
     }
-  }, [currentChoice,browserSessionId, threadId, createThread, sendStreamingMessage, chatPreferences, activeThread, artifactComments, onClearArtifactComments, sourceControls, pendingUploads.length, pendingUrlSources.length]);
+  }, [draftScope,follow,watched,currentChoice,browserSessionId, threadId, createThread, sendStreamingMessage, chatPreferences, activeThread, artifactComments, onClearArtifactComments, sourceControls, pendingUploads.length, pendingUrlSources.length]);
 
 
 
 
   const lastTurn = messages.at(-1);
-  // A long export can finish after a browser disconnect. Read the existing
-  // thread only. Never resend the request or replace a newer turn or draft.
-  useEffect(() => {
-    if (!threadId || !error || !streamingState.error || streamingState.isStreaming ||
-        loading || lastTurn?.role !== 'user' || lastTurn.id !== lostStream.current ||
-        lastTurn.id.startsWith('user-')) return;
-    const id = lastTurn.id;
-    const ctl = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    let tries = 0;
-    const current = () => !ctl.signal.aborted && threadIdRef.current === threadId &&
-      messagesRef.current.at(-1)?.id === id && !isSendingRef.current && !isStreamingRef.current;
-    async function reconcile() {
-      if (!current()) return;
-      try {
-        const response = await fetch('/api/threads/' + threadId, {cache:'no-store', signal:ctl.signal});
-        if (response.status === 401 || response.status === 403 || response.status === 404) return;
-        const answer = response.ok && savedTurn<Message>((await response.json()).messages,id);
-        if (answer && current()) {
-          lostStream.current = undefined;
-          setMessages(prev => prev.at(-1)?.id === id ? [...prev, {...answer,timestamp:new Date(answer.timestamp)}] : prev);
-          setError(null);
-          resetStreaming();
-          return;
-        }
-      } catch { /* Network may still be offline. */ }
-      if (current() && ++tries < 20) timer = setTimeout(reconcile,Math.min(15000,tries*2500));
-    }
-    timer = setTimeout(reconcile,1200);
-    return () => { ctl.abort(); clearTimeout(timer); };
-  }, [threadId,lastTurn,error,streamingState.error,streamingState.isStreaming,loading,resetStreaming]);
-  const pendingExport = htmlResume && lastTurn?.role === 'user' && lastTurn.id === htmlResume.messageId ? htmlResume : null;
+  const pendingExport = !runView && htmlResume && lastTurn?.role === 'user' && lastTurn.id === htmlResume.messageId ? htmlResume : null;
   useEffect(() => {
     if (!pendingExport?.busy || !threadId || loading || streamingState.isStreaming) return;
     const timer = setTimeout(() => { void loadThread(threadId); }, 5000);
@@ -1107,12 +1068,12 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   }), [threadId, loading, pendingUploads, pendingUrlSources, artifactComments, sourceControls.blocked, sendMessage]);
 
   // Combined error from local state or streaming state
-  const displayError = error || streamingState.error;
+  const displayError = error || (!runView && streamingState.error);
 
   const [starter, setStarter] = useState<{ prompt: string }>();
 
   const handleRegenerate = useCallback((messageId: string) => {
-    if (streamingState.isStreaming) return;
+    if (watched.current || streamingState.isStreaming) return;
     const currentMessages = messagesRef.current;
     const index = currentMessages.findIndex(m => m.id === messageId);
     if (index < 0) return;
@@ -1145,7 +1106,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   // the original user message and all subsequent assistant replies), then
   // sends the edited content as a new message — same pattern as handleRegenerate.
   const handleEditMessage = useCallback((messageId: string, newContent: string) => {
-    if (streamingState.isStreaming) return;
+    if (watched.current || streamingState.isStreaming) return;
     const currentMessages = messagesRef.current;
     const index = currentMessages.findIndex(m => m.id === messageId);
     if (index < 0) return;
@@ -1240,11 +1201,17 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     const partialImages = streamingState.images;
 
     const stoppedThread = threadId;
-    void stopGeneration().then(async accepted => {
-      if (!stoppedThread || threadIdRef.current !== stoppedThread || isStreamingRef.current) return;
+    const target=watched.current;
+    void stopGeneration(target??undefined).then(async accepted => {
+      if (!stoppedThread || threadIdRef.current !== stoppedThread || watched.current!==target) return;
+      if (accepted==='delivered' && reconnect()) return;
       if (!accepted) {
         setError('Could not confirm Stop. Generation may still be running. Reopen the conversation to check.');
         return;
+      }
+      if(target && watched.current===target) {
+        clearRun();
+        setError('Stopped');
       }
       // Preserve a partial text reply unless the server has a resumable plan.
       const res = await fetch('/api/threads/' + stoppedThread).catch(() => null);
@@ -1273,7 +1240,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
       };
       setMessages(prev => [...prev, stoppedMessage]);
     }
-  }, [stopGeneration, streamingState, threadId, loadThread]);
+  }, [stopGeneration, streamingState, threadId, loadThread,watched,clearRun,reconnect]);
 
   const categoryChipSlot = useMemo(() => {
     if (threadId) {
@@ -1302,8 +1269,13 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     />
   ), [uploads, urlSources, pendingUploads, pendingUrlSources, handleRemoveUpload, handleRemoveUrlSource]);
 
-  const responding = loading || streamingState.isStreaming;
-  const hasFirstContent = !!(preparing || messages.length || archivedMessages.length || loading || displayError || streamingState.isStreaming);
+  const responding = !!runView || loading || streamingState.isStreaming;
+  const recoveredStatus = runView?.notice ?? runView?.snapshot?.status;
+  // An open reader may be stalled even when the page never lost focus.
+  // Keep the richer live indicator whenever it has caught up to the poll.
+  const newerStage = runView?.snapshot && runView.snapshot.version > streamingState.progressVersion
+    ? runView.snapshot.status : undefined;
+  const hasFirstContent = !!(runView || preparing || messages.length || archivedMessages.length || loading || displayError || streamingState.isStreaming);
   const ideas = <ChatWelcome
          title={welcomeContent.title} message={welcomeContent.message}
          starterPrompts={starterPrompts} globalStarterPrompts={globalStarterPrompts || []}
@@ -1396,10 +1368,10 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
               threadId={threadId}
               showSources={effectiveShowSources}
               showCitationTrajectory={effectiveShowCitationTrajectory}
-              onRegenerate={message.role === 'assistant' ? handleRegenerate : undefined}
-              onEdit={message.role === 'user' ? handleEditMessage : undefined}
+              onRegenerate={!responding && message.role === 'assistant' ? handleRegenerate : undefined}
+              onEdit={!responding && message.role === 'user' ? handleEditMessage : undefined}
               onFork={message.role === 'assistant' && threadId ? handleFork : undefined}
-              onRegenerateWithModel={message.role === 'assistant' && threadId ? handleRegenerateWithModel : undefined}
+              onRegenerateWithModel={!responding && message.role === 'assistant' && threadId ? handleRegenerateWithModel : undefined}
               query={query}
               onOpenCanvas={onOpenCanvas}
             />
@@ -1447,7 +1419,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
           </div>
         )}
 
-        {pendingExport && !loading && !streamingState.isStreaming && (
+        {pendingExport && !responding && (
           <div className="mx-auto mb-4 max-w-2xl rounded-lg border p-4 text-sm" role="status">
             <p>{pendingExport.kind === 'artifact'
               ? pendingExport.completed === pendingExport.total
@@ -1516,9 +1488,18 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
           so the user can scroll freely during streaming (single-container model). */}
       <div className="mx-auto max-h-[45%] w-full max-w-5xl shrink-0 overflow-y-auto px-2 md:px-4">
         {/* Processing Indicator - shows detailed status during all phases */}
-        {(streamingState.isStreaming || (loading && streamingState.processingDetails.phase !== 'complete')) && (
+        {runView && (!streamingState.isStreaming || runView.notice) ? (
+          <div className="flex items-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-900" role="status" aria-live="polite">
+            <RefreshCw className="size-4 shrink-0 motion-safe:animate-spin" />
+            <span>{recoveredStatus ?? 'Checking progress…'}
+              {runView.notice && runView.snapshot?.state==='running' &&
+                <span className="block text-xs">Last update · {runView.snapshot.status} · {new Date(runView.snapshot.updatedAt).toLocaleTimeString()}</span>}
+            </span>
+          </div>
+        ) : (streamingState.isStreaming || (loading && streamingState.processingDetails.phase !== 'complete')) && (
           <ProcessingIndicator
             details={streamingState.processingDetails}
+            serverStatus={newerStage}
             onToggleExpand={toggleProcessingDetails}
             isAutonomous={isAutonomousMode}
             isPaused={streamingState.isPaused}

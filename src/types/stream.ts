@@ -375,6 +375,7 @@ export type StreamEvent =
 export type StreamErrorCode =
   | 'AUTH_ERROR'
   | 'VALIDATION_ERROR'
+  | 'ALREADY_SUBMITTED'
   | 'RAG_ERROR'
   | 'TOOL_ERROR'
   | 'LLM_ERROR'

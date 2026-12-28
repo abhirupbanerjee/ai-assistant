@@ -155,7 +155,8 @@ async function desktop({page,hasTouch,message,click,comments,docComments,preview
   assert.equal(await message.inputValue(),'Keep this draft.');
   await click('File actions for Team workshop.pptx');
   await page.getByText('Draft · review before sharing',{exact:true}).waitFor();
-  await page.getByText('Corrections rechecked (2)',{exact:true}).waitFor();
+  await page.getByText('Review details',{exact:true}).filter({visible:true}).first().click();
+  await page.getByText(/Corrections · 2/).filter({visible:true}).first().waitFor();
   assert.equal(await page.getByRole('link',{name:'Download original'}).getAttribute('href'),'/download');
   await click('File actions for Team workshop.pptx');
   const mode = name=>page.getByRole('button',{name,exact:true}).getAttribute('aria-pressed');
@@ -230,7 +231,7 @@ async function desktop({page,hasTouch,message,click,comments,docComments,preview
   await page.getByText('Add Content',{exact:true}).waitFor({state:'hidden'});
   await files.waitFor();
   await click('Chat options');
-  for (const [trigger,empty] of [['/','No commands found'],['@','No agents found']]) {
+  for (const [trigger,empty] of [['/','No commands found'],['@','No matching agents or teams.']]) {
     await message.fill(trigger);
     await page.getByText(empty,{exact:true}).waitFor();
     await message.press('Escape');

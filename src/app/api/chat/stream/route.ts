@@ -5,6 +5,8 @@ import {requestedDiagrams} from '@/lib/agent-registry/requirements';
 import {editorContext,RevisionProblem} from '@/lib/pptxgen/revisions';
 import {messageOperation, savedPresentation} from '@/lib/pptxgen/delivery';
 import { presentationAuthorForTurn } from '@/lib/pptxgen/author-model';
+import { observe } from '@/lib/chat-runs/observer';
+import { claimChatRun, type ChatRun } from '@/lib/chat-runs/store';
 import { watchStop, validAttempt } from '@/lib/chat-stop';
 import { publicResearch } from '@/lib/browser/routing';
 import { webRows, ResearchTurn } from '@/lib/tools/research-turn';
@@ -94,66 +96,31 @@ export async function POST(request: NextRequest) {
   try { parsedBody = await request.json() as StreamChatRequest; }
   catch { return Response.json({ error: 'INVALID_JSON', code: 'INVALID_JSON' }, { status: 400 }); }
   if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) return Response.json({ error: 'INVALID_JSON', code: 'INVALID_JSON' }, { status: 400 });
-  const strictResponse = await strictChatGate(request, parsedBody as unknown as Record<string, unknown>, true);
+  const strictResponse = await strictChatGate(request, parsedBody as unknown as Record<string, unknown>, true, {}, true);
   if (strictResponse) return strictResponse;
 
   const encoder = createSSEEncoder();
-  let keepAliveInterval: NodeJS.Timeout | null = null;
 
   // Get streaming config from database (with fallback defaults)
   const streamingConfig = await getStreamingConfigMs();
 
-  const stream = new ReadableStream({
-    async start(controller) {
+  const stream = observe<Uint8Array>(request.signal, async write => {
+      let run: ChatRun | undefined;
       let generation: ReturnType<typeof watchStop> | undefined;
       let htmlRecovery: HtmlRecovery | undefined;
       let workspace: TeamWorkspace | undefined;
       let deckRun: DeckRun|undefined;
       let revisionPrompt='';
-      let controllerClosed = false;
-      const safeClose = () => {
-        if (!controllerClosed) {
-          controllerClosed = true;
-          try { controller.close(); } catch { /* already closed */ }
-        }
-      };
-
-      // Helper to send SSE events
       const send = (event: StreamEvent) => {
-        if (controllerClosed) return;
-        try {
-          controller.enqueue(encoder.encode(event));
-        } catch {
-          // Controller closed, ignore
-        }
+        const update = run ? run.progress(event) : event;
+        if (!request.signal.aborted) write(encoder.encode(update));
       };
-
-      // Setup keep-alive ping (interval from admin config)
-      keepAliveInterval = setInterval(() => {
-        try {
-          controller.enqueue(encoder.keepAlive());
-        } catch {
-          // Controller closed
-        }
-      }, streamingConfig.KEEPALIVE_INTERVAL_MS);
-
-      // Handle client abort
-      const cleanup = () => {
-        if (keepAliveInterval) {
-          clearInterval(keepAliveInterval);
-          keepAliveInterval = null;
-        }
-      };
-
-      request.signal.addEventListener('abort', cleanup);
 
       try {
         // ============ Phase 1: Authentication & Validation ============
         const user = await getCurrentUser();
         if (!user) {
           send({ type: 'error', code: 'AUTH_ERROR', message: 'Unauthorized', recoverable: false });
-          cleanup();
-          safeClose();
           return;
         }
 
@@ -166,8 +133,6 @@ export async function POST(request: NextRequest) {
         const {webSearchEnabled, selectedBrowser, desktopGrant, browserSessionId, error: browserError} = await chatBrowser(body);
         if (browserError) {
           send({type:'error',code:'FEATURE_DISABLED',message:browserError,recoverable:false});
-          cleanup();
-          safeClose();
           return;
         }
         const {
@@ -194,21 +159,17 @@ export async function POST(request: NextRequest) {
         // A client may reference a published version, never supply executable steps.
         if (body.pipeline != null || body.pipelineMode != null) {
           send({type:'error',code:'VALIDATION_ERROR',message:'Choose a published team instead of custom steps.',recoverable:false});
-          cleanup(); safeClose(); return;
+          return;
         }
 
         if (!message || !threadId) {
           send({ type: 'error', code: 'VALIDATION_ERROR', message: 'Missing required fields', recoverable: false });
-          cleanup();
-          safeClose();
           return;
         }
 
         // Validate mode
         if (mode !== 'normal' && mode !== 'autonomous') {
           send({ type: 'error', code: 'VALIDATION_ERROR', message: 'Invalid mode', recoverable: false });
-          cleanup();
-          safeClose();
           return;
         }
 
@@ -216,12 +177,10 @@ export async function POST(request: NextRequest) {
         const thread = await getThread(user.id, threadId);
         if (!thread) {
           send({ type: 'error', code: 'VALIDATION_ERROR', message: 'Thread not found', recoverable: false });
-          cleanup();
-          safeClose();
           return;
         }
 
-        if (mode === 'normal' && validAttempt(body.submissionId)) {
+        if (validAttempt(body.submissionId)) {
           generation = watchStop(threadId, body.submissionId);
           await generation.check();
         }
@@ -253,10 +212,22 @@ export async function POST(request: NextRequest) {
           } : undefined;
           console.error('[Stream] Artifact comment validation failed', { code, ...csrfDetails });
           send({ type: 'error', code: 'VALIDATION_ERROR', message: 'Artifact comments are unavailable or invalid. Reload the source and try again.', recoverable: false });
-          cleanup(); safeClose(); return;
+          return;
         }
         const artifactComments = validatedComments.comments;
         const artifactCommentImages = validatedComments.images;
+
+        if (!commentUser) throw Error('User unavailable.');
+        const submission = validAttempt(body.submissionId) ? body.submissionId : uuidv4();
+        const claim = await claimChatRun(await getReadyDb(), {
+          user:commentUser.id, org:organizationId, thread:threadId, submission,
+        }, body);
+        if (!claim) {
+          send({type:'error',code:'ALREADY_SUBMITTED',message:'This request was already submitted. Checking its status.',recoverable:false});
+          return;
+        }
+        run=claim;
+        await run.check();
 
         const target=body.presentationTarget;
         const editing=!!target||(!requestsNoTools(message)&&editRequest(message));
@@ -307,7 +278,7 @@ export async function POST(request: NextRequest) {
             }
           }catch(error){
             send({type:'error',code:'VALIDATION_ERROR',message:error instanceof RegistryError?error.message:'Choose an available agent or published team and refresh the selection.',recoverable:false});
-            cleanup();safeClose();return;
+            return;
           }
         }
         const resumeId = body.resumeHtmlMessageId;
@@ -347,8 +318,6 @@ export async function POST(request: NextRequest) {
         let effectiveModel = await getEffectiveModelForThread(threadId);
         if (!effectiveModel) {
           send({ type: 'error', code: 'NO_MODELS_AVAILABLE', message: 'Choose a model on an enabled route.', recoverable: false });
-          cleanup();
-          safeClose();
           return;
         }
         const requestStart = Date.now();
@@ -427,14 +396,17 @@ export async function POST(request: NextRequest) {
             : undefined,
         };
         if (!resumeId) {
-          await addMessage(user.id, threadId, userMessage);
-          await updateThreadTokenCount(threadId, countTokens(message));
+          await addMessage(user.id, threadId, userMessage, run.accept);
+        } else {
+          await run.accept(await getReadyDb(),userMessageId);
         }
 
         // Emit the persisted user message id immediately so the client can
         // reconcile its optimistic id even if the stream is later stopped or
         // errors out (regenerate/edit truncation needs a real DB anchor).
         send({ type: 'user_message_saved', messageId: userMessageId, threadId });
+        if (!resumeId) await updateThreadTokenCount(threadId, countTokens(message));
+        const turn=run;
 
         const requested = readEffort('effortMode' in body ? body.effortMode : undefined, 'thinkingEnabled' in body ? body.thinkingEnabled : undefined);
         const inherited = await (await import('@/lib/db/compat/threads')).projectDefaults(threadId);
@@ -455,8 +427,6 @@ export async function POST(request: NextRequest) {
           const autonomousEnabled = await getAutonomousModeEnabled();
           if (!autonomousEnabled) {
             send({ type: 'error', code: 'FEATURE_DISABLED', message: 'Autonomous mode has been disabled by admin', recoverable: false });
-            cleanup();
-            safeClose();
             return;
           }
 
@@ -483,6 +453,7 @@ export async function POST(request: NextRequest) {
               threadId,
               messageId: assistantMessageId,
               effort,
+              generation: turn,
               projectOwner: dbUser?.id,
               categoryIds: categoryIds,
               userId: user.id,
@@ -522,7 +493,7 @@ export async function POST(request: NextRequest) {
                   timestamp: new Date(),
                 };
 
-                await addMessage(user.id, threadId, assistantMessage);
+                await addMessage(user.id, threadId, assistantMessage, turn.publish);
                 await updateThreadTokenCount(threadId, countTokens(result.summary));
 
                 // Link generated outputs to message
@@ -569,8 +540,6 @@ export async function POST(request: NextRequest) {
           );
 
           // Autonomous mode complete - cleanup and return
-          cleanup();
-          safeClose();
           return;
         }
 
@@ -618,8 +587,6 @@ export async function POST(request: NextRequest) {
             effectiveModel = defaultModel?.id || null;
             if (!effectiveModel) {
               send({ type: 'error', code: 'NO_MODELS_AVAILABLE', message: 'No models available for Auto selection.', recoverable: false });
-              cleanup();
-              safeClose();
               return;
             }
           }
@@ -732,7 +699,10 @@ export async function POST(request: NextRequest) {
             threadId,
             messageId: assistantMessageId,
             deckRun,
-            generation,
+            generation: generation ? {
+              signal: AbortSignal.any([generation.signal,turn.signal]),
+              check: async () => { await generation?.check(); await turn.check(); },
+            } : turn,
             htmlRecovery,
             effort,
             projectModel,
@@ -834,7 +804,7 @@ export async function POST(request: NextRequest) {
             const modelSwitches = capabilitySwitch ? [capabilitySwitch] : [];
             // Persist an actionable outcome even when no provider returned a final message.
             const saveDeckFailure = async (error: unknown, model?: string) => {
-              if (generation?.signal.aborted || !requestedDeck || htmlRecovery?.state || request.signal.aborted) return;
+              if (generation?.signal.aborted || !requestedDeck || htmlRecovery?.state) return;
               const truncated = error instanceof Error && 'finishReason' in error &&
                 (error.finishReason === 'length' || error.finishReason === 'MAX_TOKENS');
               const reason = !model ? 'No eligible model was available.' : truncated
@@ -844,7 +814,7 @@ export async function POST(request: NextRequest) {
               await addMessage(user.id, threadId, {
                 id: assistantMessageId, role: 'assistant', content, timestamp: new Date(),
                 metadata: { ...(specialistRunId?{specialistRunId}:{}), model, requestedModel: effectiveModel ?? undefined, modelSwitches },
-              });
+              }, turn.publish);
             };
 
             // Handle edge case: no models available
@@ -889,8 +859,7 @@ export async function POST(request: NextRequest) {
                       if (generation?.signal.aborted) throw new RegistryError('Generation was stopped.', 'cancelled');
                       throw error;
                     }
-                    if (request.signal.aborted)
-                      throw new RegistryError('Chat disconnected before the step finished.', 'disconnected');
+                    await turn.check();
                   },
                   // Send progress only. Run history retains team change records or standalone findings.
                   event:send,
@@ -1127,7 +1096,8 @@ export async function POST(request: NextRequest) {
                 send({ type: 'status', phase: 'clarifying_question', content: 'Waiting for your input...' });
                 send({ type: 'hitl_preflight', data: event });
 
-                const result = await createPreflightResolver(assistantMessageId, clarificationTimeoutMs, request.signal);
+                const result = await createPreflightResolver(assistantMessageId, clarificationTimeoutMs, generation ? AbortSignal.any([generation.signal,turn.signal]) : turn.signal);
+                turn.progress({type:'status',phase:'generating',content:'Writing the response…'});
 
                 if (!result?.enrichedContext) return null;
                 return result.enrichedContext;
@@ -1187,7 +1157,7 @@ export async function POST(request: NextRequest) {
             } catch (error) {
               // A provider can fail after the tool has committed its file. Reconcile the
               // exact export and let normal chat persistence finish before sending done.
-              const recovered = requestedDeck && !generation?.signal.aborted && !request.signal.aborted &&
+              const recovered = requestedDeck && !generation?.signal.aborted &&
                 !htmlRecovery?.state && !getRequestContext().artifactBatch?.length
                 ? await savedPresentation(threadId, deckRun ? operation(deckRun,0)
                     : messageOperation(getRequestContext(),threadId,0)).catch(() => undefined)
@@ -1429,7 +1399,7 @@ export async function POST(request: NextRequest) {
                 message:'HTML export paused. Reload this chat to resume from the last saved chapter.'});
               return;
             }
-            if (!requestedDeck && !checkpointed) acknowledge();
+
             let saved = false;
             try {
               const assistantMessage: Message = {
@@ -1454,9 +1424,9 @@ export async function POST(request: NextRequest) {
                 },
               };
 
-              await addMessage(user.id, threadId, assistantMessage);
+              await addMessage(user.id, threadId, assistantMessage, turn.publish);
               saved = true;
-              if (requestedDeck || checkpointed) acknowledge();
+              acknowledge();
               await updateThreadTokenCount(threadId, countTokens(fullContent));
 
               // Save trajectory data after message is persisted (FK: citation_trajectories.message_id → messages.id)
@@ -1520,6 +1490,8 @@ export async function POST(request: NextRequest) {
                 send({type: 'error', code: 'UNKNOWN_ERROR', recoverable: false,
                   message: 'Could not save the presentation result. Check existing attachments before retrying.'});
               }
+              else if (!saved) send({ type:'error', code:'UNKNOWN_ERROR', recoverable:false,
+                message:'The response could not be saved. Reopen this conversation to check.' });
               console.error('[Stream] Failed to save message/cleanup:', saveError);
             }
           }
@@ -1532,12 +1504,11 @@ export async function POST(request: NextRequest) {
         revisionPrompt='';
         workspace?.close();
         generation?.close();
+        await run?.close().catch(()=>console.warn('[Chat] Could not release turn.'));
         await htmlRecovery?.close().catch(() => console.warn('[HTML] Checkpoint release deferred.'));
-        cleanup();
-        safeClose();
+
       }
-    },
-  });
+  }, () => encoder.keepAlive(), streamingConfig.KEEPALIVE_INTERVAL_MS);
 
   return new Response(stream, { headers: getSSEHeaders() });
 }

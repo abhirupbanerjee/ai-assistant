@@ -11,6 +11,7 @@
 'use client';
 
 import { specialistStatus } from '@/lib/agent-registry/progress';
+import type { ChatStreamEvent } from '@/lib/chat-runs/types';
 import { updateToolExecutions } from './tool-executions';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type {
@@ -73,6 +74,8 @@ export interface AutonomousPlanState {
 }
 
 export interface StreamingState {
+  /** Latest stage actually received by this submission's stream reader. */
+  progressVersion: number;
   /** Whether streaming is in progress */
   isStreaming: boolean;
   /** Current phase of streaming */
@@ -149,6 +152,7 @@ export interface UseStreamingChatOptions {
 
 /** Per-send options (not part of persisted chat preferences) */
 export interface SendMessageOptions {
+  submissionId?:string;
   presentationTarget?:import('@/lib/pptxgen/selection').DeckTarget;
   browserSessionId?: string;
   /**
@@ -169,7 +173,8 @@ export interface UseStreamingChatReturn {
   sendMessage: (message: string, threadId: string, mode?: 'normal' | 'autonomous' | 'swarm', preferences?: ChatPreferences, options?: SendMessageOptions) => Promise<void>;
   /** Abort current streaming */
   abort: () => void;
-  stopGeneration: () => Promise<boolean>;
+  stopGeneration: (target?:{threadId:string;submissionId:string}) => Promise<boolean | 'delivered'>;
+  restoreProgress:(run:import('@/lib/chat-runs/types').ChatRunSnapshot)=>void;
   /** Toggle processing details expansion */
   toggleProcessingDetails: () => void;
   /** Reset state for new conversation */
@@ -205,6 +210,7 @@ const initialProcessingDetails: ProcessingDetails = {
 };
 
 const initialState: StreamingState = {
+  progressVersion: 0,
   isStreaming: false,
   phase: null,
   currentContent: '',
@@ -1024,6 +1030,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
       }
 
       case 'error':
+        completedRef.current = true;
         setState(prev => ({
           ...prev,
           isStreaming: false,
@@ -1061,6 +1068,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
     backpressureTrippedRef.current = false; // P1.7 — re-arm guard for new stream
     resetArtifactRefs();
     completedRef.current = false;
+    streamAliveRef.current = false;
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = undefined;
@@ -1078,8 +1086,8 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
 
     // Create new abort controller
     abortControllerRef.current = new AbortController();
-    const submissionId = crypto.randomUUID();
-    attemptRef.current = mode === 'normal' ? {threadId, submissionId} : null;
+    const submissionId = options?.submissionId ?? crypto.randomUUID();
+    attemptRef.current = {threadId, submissionId};
 
     try {
       const response = await fetch('/api/chat/stream', {
@@ -1126,9 +1134,14 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         signal: abortControllerRef.current.signal,
       });
 
+      if (currentVersion !== messageVersionRef.current) return;
       if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(errorText || `HTTP ${response.status}`);
+        if (response.status >= 500) throw Error('Checking the request…');
+        const message = 'Request rejected (HTTP ' + response.status + '). Check your settings and try again.';
+        if (currentVersion !== messageVersionRef.current) return;
+        setState(prev=>({...prev,isStreaming:false,error:message}));
+        onError?.('VALIDATION_ERROR',message,false);
+        return;
       }
 
       if (!response.body) {
@@ -1163,8 +1176,17 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
           }
           if (line.startsWith('data: ')) {
             try {
-              const eventData = JSON.parse(line.slice(6)) as StreamEvent;
+              const eventData = JSON.parse(line.slice(6)) as ChatStreamEvent;
+              const { progressVersion } = eventData;
+              if (progressVersion !== undefined) {
+                setState(prev => progressVersion > prev.progressVersion ? { ...prev, progressVersion } : prev);
+              }
               processEvent(eventData);
+              if (completedRef.current) {
+                streamAliveRef.current = false;
+                void reader.cancel().catch(() => {});
+                return;
+              }
             } catch {
               // Ignore malformed JSON
               console.warn('Failed to parse SSE event:', line);
@@ -1175,36 +1197,14 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
       }
 
       if (currentVersion !== messageVersionRef.current) return;
-      // Safety: if stream closed without explicit 'done' event, finalize with
-      // buffered content so ChatWindow can reset loading instead of being stuck.
       streamAliveRef.current = false;
       if (completedRef.current) return;
-      const wasStreaming = stateRef.current.isStreaming;
-      setState(prev => prev.isStreaming ? {
-        ...prev,
-        isStreaming: false,
-        phase: 'complete',
-        processingDetails: { ...prev.processingDetails, phase: 'complete' },
-      } : prev);
-      if (wasStreaming && (contentBufferRef.current || thinkingBufferRef.current)) {
-        onComplete?.(
-          `partial-${Date.now()}`,
-          contentBufferRef.current,
-          sourcesRef.current,
-          visualizationsRef.current,
-          documentsRef.current,
-          imagesRef.current,
-          diagramsRef.current,
-          podcastsRef.current,
-          undefined,
-          thinkingBufferRef.current || undefined,
-          agentResponsesRef.current,
-        );
-      }
+      // EOF is a transport event. Only the server can confirm delivery.
+      throw new Error('Connection closed. Checking progress…');
     } catch (error) {
-      if (currentVersion !== messageVersionRef.current) return;
+      if (currentVersion !== messageVersionRef.current || completedRef.current) return;
       streamAliveRef.current = false;
-      if (error instanceof Error && error.name === 'AbortError') {
+      if (error instanceof Error && error.name === 'AbortError' && abortControllerRef.current?.signal.aborted) {
         // User aborted, reset state
         setState(prev => ({
           ...prev,
@@ -1258,8 +1258,8 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
   }, []);
 
   // Navigation and transport errors must not cancel server work.
-  const stopGeneration = useCallback(async () => {
-    const attempt = attemptRef.current;
+  const stopGeneration = useCallback(async (target?:{threadId:string;submissionId:string}) => {
+    const attempt = target ?? attemptRef.current;
     attemptRef.current = null;
     messageVersionRef.current++;
     abort();
@@ -1269,7 +1269,8 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(attempt), keepalive: true,
       });
-      return res.ok;
+      if(res.headers.get('X-Chat-Run-State')==='completed') return 'delivered' as const;
+      return res.ok && !res.redirected;
     } catch { return false; }
   }, [abort]);
 
@@ -1290,6 +1291,8 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
    * Reset state for new conversation
    */
   const reset = useCallback(() => {
+    messageVersionRef.current++;
+    attemptRef.current=null;
     abort();
     contentBufferRef.current = '';
     thinkingBufferRef.current = '';
@@ -1471,12 +1474,26 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
     }
   }, []);
 
+  const restoreProgress = useCallback((run:import('@/lib/chat-runs/types').ChatRunSnapshot)=>{
+    if (streamAliveRef.current && run.version < stateRef.current.progressVersion) return;
+    const action=run.decision;
+    if(action) processEvent(action);
+    if (!streamAliveRef.current) {
+      setState(prev=>({...prev,activePlanId:run.planId,
+        planApprovalEvent:action?.type==='hitl_plan_approval'?action.data:null,
+        preflightEvent:action?.type==='hitl_preflight'?action.data:null,
+        subagentApprovalEvent:action?.type==='subagent_human_approval_needed'?prev.subagentApprovalEvent:null,
+      }));
+    }
+  },[processEvent]);
+
   const isStreamAlive = useCallback(() => streamAliveRef.current, []);
 
   return {
     state,
     sendMessage,
     stopGeneration,
+    restoreProgress,
     abort,
     toggleProcessingDetails,
     reset,

@@ -1,3 +1,6 @@
+import {observe} from '../chat-runs/observer';
+import {claimChatRun, type ChatRun} from '../chat-runs/store';
+import {getReadyDb} from '../db/kysely';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
@@ -30,7 +33,7 @@ export type StrictChatServices = typeof strictChatServices;
 const providerNames: Record<ConnectorSource, string> = { notion: 'Notion', google_drive: 'Google Drive', onedrive: 'OneDrive' };
 
 /** No shared tool loop, tool schema, history, RAG, memory, uploads, global MCP or web dispatch. */
-export async function strictChatGate(request: NextRequest, body: Record<string, unknown>, streaming: boolean, overrides: Partial<StrictChatServices> = {}): Promise<Response | null> {
+export async function strictChatGate(request: NextRequest, body: Record<string, unknown>, streaming: boolean, overrides: Partial<StrictChatServices> = {}, track=false): Promise<Response | null> {
   const services = { ...strictChatServices, ...overrides };
   try {
     const supplied = sourcePolicyFromRequest(body.sourcePolicy); // Validate even Auto/unsupported requests before branching.
@@ -73,12 +76,14 @@ export async function strictChatGate(request: NextRequest, body: Record<string, 
     if (!model || !supportsInternalCompletionModel(model)) {
       throw new HostedConnectorError('STRICT_MODEL_UNSUPPORTED', 422);
     }
-    const execute = async (send: (e: StreamEvent) => void) => await runWithContextAsync({ organizationId: p.organizationId, userId: user.id }, async () => {
+    let turn: ChatRun | undefined;
+    const execute = async (emit: (e: StreamEvent) => void) => await runWithContextAsync({ organizationId: p.organizationId, userId: user.id }, async () => {
       const threadId = body.threadId as string;
       const submissionId = body.submissionId as string;
+      const send = (event: StreamEvent) => emit(turn ? turn.progress(event) : event);
       const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
         const assertLive = async () => {
-          request.signal.throwIfAborted();
+          (turn?.signal ?? request.signal).throwIfAborted();
           if (Date.now() >= Date.parse(expiresAt)) throw new HostedConnectorError('KNOWLEDGE_RUN_EXPIRED');
           if (!hostedCapabilities().authoritativeReads) throw new HostedConnectorError('AUTHORITY_DISABLED', 503);
           const saved = await services.getThreadSourcePolicy(p, threadId);
@@ -102,7 +107,7 @@ export async function strictChatGate(request: NextRequest, body: Record<string, 
         await assertLive();
         if (!claim.output) {
           send({ type: 'status', phase: 'init', content: `Attempt ${turnId} is incomplete; it was not rerun. No durable resume lease is available.` });
-          send({ type: 'error', code: 'VALIDATION_ERROR', message: 'SOURCE_SUBMISSION_INCOMPLETE_NO_RERUN', recoverable: false });
+          send({ type: 'error', code: track ? 'ALREADY_SUBMITTED' : 'VALIDATION_ERROR', message: 'SOURCE_SUBMISSION_INCOMPLETE_NO_RERUN', recoverable: false });
           return { attemptId: turnId, status: 'incomplete' as const, resumable: false, code: 'SOURCE_SUBMISSION_INCOMPLETE_NO_RERUN' };
         }
         const { message, userMessageId, model: savedModel } = claim.output;
@@ -118,6 +123,13 @@ export async function strictChatGate(request: NextRequest, body: Record<string, 
         send({ type: 'chunk', content: message.content });
         send({ type: 'done', messageId: message.id, userMessageId, threadId, model: savedModel });
         return { message, threadId, model: savedModel, replayed: true };
+      }
+      if (track) {
+        const claimed=await claimChatRun(await getReadyDb(),{
+          user:p.userId,org:p.organizationId,thread:threadId,submission:submissionId,
+        }, body);
+        if (!claimed) throw new HostedConnectorError('SOURCE_SUBMISSION_INCOMPLETE_NO_RERUN');
+        turn=claimed;
       }
       const runId = drives.length ? await services.createStrictReadRun(p, { version: 1, turnId, submissionId,
         policy: snapshot.policy, bindings: Object.fromEntries([...(notion ? [['notion', { id: notion.id, revision: notion.revision }]] : []),
@@ -139,8 +151,10 @@ export async function strictChatGate(request: NextRequest, body: Record<string, 
           await assertLive();
         }
         const userMessageId = randomUUID();
-        await services.addMessage(user.id, threadId, { id: userMessageId, role: 'user', content: body.message as string,
-          timestamp: new Date(), metadata: { sourceTurnId: turnId, sourcePolicy: snapshot.policy } });
+        const prompt:Message={ id: userMessageId, role: 'user', content: body.message as string,
+          timestamp: new Date(), metadata: { sourceTurnId: turnId, sourcePolicy: snapshot.policy } };
+        if (turn) await addMessage(user.id,threadId,prompt,turn.accept);
+        else await services.addMessage(user.id,threadId,prompt);
         send({ type: 'user_message_saved', messageId: userMessageId, threadId });
         send({ type: 'status', phase: 'init', content: 'Reading explicitly approved resources from your selected providers only. Web and other sources are disabled.' });
         const evidence: SourceEvidence[] = [];
@@ -171,7 +185,7 @@ export async function strictChatGate(request: NextRequest, body: Record<string, 
             const callId = randomUUID();
             send({ type: 'tool_start', callId, name: 'notion_scoped_read', displayName: 'Read approved Notion page' });
             try {
-              const page = await services.readExplicitNotionPage(handle, entry, id, async resourceId => { await assertLive(); assertReadResource(notion.contract, resourceId); }, request.signal);
+              const page = await services.readExplicitNotionPage(handle, entry, id, async resourceId => { await assertLive(); assertReadResource(notion.contract, resourceId); }, (turn?.signal ?? request.signal));
               await record({ version: 1, turnId, scope: notion.contract.scope, provider: 'notion',
                 transport: 'notion_mcp', resourceId: id, contentHash: page.contentHash, fetchedAt: new Date().toISOString(),
                 location: page.location, coverage: page.partial ? 'partial' : 'body', excerpt: page.body });
@@ -181,7 +195,7 @@ export async function strictChatGate(request: NextRequest, body: Record<string, 
               send({ type: 'tool_end', callId, name: 'notion_scoped_read', success: false, error: failure('notion', e) });
             }
           }
-        }, request.signal);
+        }, (turn?.signal ?? request.signal));
         for (const binding of drives) {
           for (const id of binding.resourceIds) {
             await assertLive();
@@ -243,9 +257,10 @@ export async function strictChatGate(request: NextRequest, body: Record<string, 
         });
         const assistant: Message = { id: randomUUID(), role: 'assistant', content, timestamp: new Date(), sources,
           metadata: { sourceTurnId: turnId, sourcePolicy: snapshot.policy } };
-        request.signal.throwIfAborted();
+        (turn?.signal ?? request.signal).throwIfAborted();
         await services.addMessage(user.id, threadId, assistant,
           { principal: p, revision: snapshot.revision, policy: snapshot.policy, providerBindings: selected, assertLive,
+            commitTurn:turn?.publish,
             checkpoint: { turnId, requestDigest, output: { message: assistant, userMessageId, model } } });
         await assertLive();
         await settle(p, runId, 'succeeded', { bodyReads: evidence.length, failedReads: failed });
@@ -255,22 +270,22 @@ export async function strictChatGate(request: NextRequest, body: Record<string, 
         send({ type: 'done', messageId: assistant.id, userMessageId, threadId, model });
         return { message: assistant, threadId, model };
       } catch (error) {
-        await settle(p, runId, request.signal.aborted ? 'canceled' : 'failed', { bodyReads: recordedBodies, failedReads: recordedFailures }).catch(() => undefined);
+        await settle(p, runId, (turn?.signal ?? request.signal).aborted ? 'canceled' : 'failed', { bodyReads: recordedBodies, failedReads: recordedFailures }).catch(() => undefined);
         throw error;
       }
     });
+    const release = () => turn?.close().catch(()=>console.warn('[Chat] Could not release source turn.'));
     if (!streaming) {
-      const result = await execute(() => undefined);
+      const result = await execute(() => undefined).finally(release);
       return NextResponse.json(result, { status: 'attemptId' in result ? 202 : 200, headers: { 'Cache-Control': 'private, no-store' } });
     }
     const encoder = createSSEEncoder();
-    const stream = new ReadableStream<Uint8Array>({ async start(controller) {
-      const send = (e: StreamEvent) => { try { controller.enqueue(encoder.encode(e)); } catch { /* disconnected */ } };
-      const keepAlive = setInterval(() => { try { controller.enqueue(encoder.keepAlive()); } catch { /* disconnected */ } }, 15_000);
+    const stream = observe<Uint8Array>(request.signal,async write=>{
+      const send = (e: StreamEvent) => write(encoder.encode(e));
       try { await execute(send); }
       catch (e) { send({ type: 'error', code: 'VALIDATION_ERROR', message: e instanceof HostedConnectorError ? e.code : 'STRICT_READ_FAILED', recoverable: false }); }
-      finally { clearInterval(keepAlive); try { controller.close(); } catch { /* disconnected */ } }
-    } });
+      finally { await release(); }
+    },()=>encoder.keepAlive(),15000);
     return new Response(stream, { headers: getSSEHeaders() });
   } catch (e) { return knowledgeRouteError(e); }
 }

@@ -112,6 +112,7 @@ async function run(desktopScenario, options = {}) {
       const models = [{ id: 'local', displayName: 'Local', enabled: true, isDefault: true }];
       const responses = {
         ...(desktopScenario ? {'/api/admin/settings':{uploadLimits:{allowedTypes:['text/plain'],maxFileSizeMB:2}}} : {}),
+        '/api/chat/agents': { options: [], rules: {} },
         '/api/chat/languages': { languages: [{ code: 'en', name: 'English', nativeName: 'English' }] },
         '/api/auth/me': { role: 'user', membershipRole: 'org_admin' },
         '/api/branding': { botName: 'ABAI' },
@@ -219,6 +220,9 @@ async function run(desktopScenario, options = {}) {
             start(controller) {
               const send = (event) =>
                 controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(event) + '\n\n'));
+              window.streamEvent = send;
+              window.closeStream = () => controller.close();
+              window.dropStream = () => controller.error(new TypeError('Connection lost'));
               window.chunk = (text) => send({ type: 'chunk', content: text });
               window.deck = (extra = {}) =>
                 send({
@@ -256,7 +260,7 @@ async function run(desktopScenario, options = {}) {
         };
       }, {filename, initialText:options.initialText ?? 'I’ll put together a facilitator guide and slides for a 45-minute workshop.'});
       if (desktopScenario) {
-        await desktopScenario({page, hasTouch, message, click, comments, docComments, previewRequests:()=>previewRequests});
+        await desktopScenario({page, open, responses, hasTouch, message, click, comments, docComments, previewRequests:()=>previewRequests});
         assert.deepEqual(errors,[]);
         await page.close();
         continue;

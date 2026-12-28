@@ -39,6 +39,8 @@ import TaskCard from './TaskCard';
 
 interface ProcessingIndicatorProps {
   details: ProcessingDetails;
+  // A suspended stream may still report an earlier tool after the phone wakes.
+  serverStatus?: string;
   onToggleExpand: () => void;
   // Agent mode control
   isAutonomous?: boolean;
@@ -196,6 +198,7 @@ function formatContentLength(length?: number): string {
 
 export default function ProcessingIndicator({
   details,
+  serverStatus,
   onToggleExpand,
   isAutonomous = false,
   isPaused = false,
@@ -232,6 +235,7 @@ export default function ProcessingIndicator({
 
   // Build collapsed label
   const collapsedLabel = useMemo(() => {
+    if (serverStatus) return serverStatus;
     if (isPaused && details.phase !== 'complete') return 'Pausing after current task...';
     if (isAgentPhase && agentProgress) {
       if (details.phase === 'agent_executing' && agentProgress.current) {
@@ -240,7 +244,7 @@ export default function ProcessingIndicator({
     }
     if (details.phase === 'tools' && runningTool) return runningTool.action ?? `Running ${runningTool.displayName}...`;
     return details.statusMessage || phaseInfo.label;
-  }, [isPaused, isAgentPhase, agentProgress, details.phase, details.statusMessage, runningTool, phaseInfo.label]);
+  }, [serverStatus, isPaused, isAgentPhase, agentProgress, details.phase, details.statusMessage, runningTool, phaseInfo.label]);
 
   return (
     <div className="bg-gray-50 border border-gray-200 rounded-xl overflow-hidden relative">
@@ -257,7 +261,7 @@ export default function ProcessingIndicator({
         </div>
       )}
 
-      {details.handover && details.phase !== 'complete' && details.phase !== 'error' && (
+      {!serverStatus && details.handover && details.phase !== 'complete' && details.phase !== 'error' && (
         <div role="status" aria-atomic="true" className="border-b border-slate-200 bg-white px-3 py-2 [overflow-wrap:anywhere]">
           <div className="flex flex-wrap items-center gap-x-1.5 text-xs font-medium text-slate-700">
             <span>{details.handover.from}</span>

@@ -6,6 +6,7 @@ import { migrateProjects } from './projects-migration';
 import {migrateDevReviews} from './dev-review-migration';
 import { migrateRetentionCleanup } from './retention-cleanup-migration';
 import { startCleanupWorker } from '../retention-cleanup';
+import { migrateChatRuns, expireChatRuns } from '../chat-runs/store';
 import { migrateChatRetention, runRetention } from '../chat-retention';
 import { migrateHtmlRecovery, migrateArtifactRecovery, migrateChatStops } from './html-recovery-migration';
 import { migrateTaskRuns } from './task-run-migration';
@@ -51,6 +52,7 @@ pgTypes.setTypeParser(1184, (val: string) => val); // timestamptz
 let stopAnalysis: (() => void) | undefined;
 let stopCleanupWorker: (() => void) | undefined;
 let stopProjectIndex: (() => void) | undefined;
+let chatSweep: ReturnType<typeof setInterval> | undefined;
 let browserCleanup: ReturnType<typeof setInterval> | undefined;
 let db: Kysely<DB> | null = null;
 let initialization: Promise<void> | null = null;
@@ -103,6 +105,11 @@ export async function getDb(): Promise<Kysely<DB>> {
         .finally(() => { sweeping = false; });
     };
     void cleanup();
+    const sweepRuns = setInterval(() => {
+      void expireChatRuns(candidate).catch(() => console.warn('[Chat] Could not expire abandoned runs.'));
+    }, 30000);
+    sweepRuns.unref();
+    chatSweep = sweepRuns;
     browserCleanup = setInterval(cleanup, 3600000);
     browserCleanup.unref();
     // Even after disabling execution, reconcile interrupted runs and pending files.
@@ -118,6 +125,7 @@ export async function getDb(): Promise<Kysely<DB>> {
       stopProjectIndex = startProjectIndex(candidate);
     }
   } catch (error) {
+    clearInterval(chatSweep);
     clearInterval(browserCleanup);
     stopAnalysis?.();
     stopCleanupWorker?.();
@@ -1734,6 +1742,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await runMigration(database, '2026-12-23-html-recovery-v1', migrateHtmlRecovery);
   await runMigration(database, '2026-12-23-artifact-recovery-v1', migrateArtifactRecovery);
   await runMigration(database, '2026-12-23-chat-stops', migrateChatStops);
+  await runMigration(database, '2026-12-28-chat-runs-v1', migrateChatRuns);
   await migrateBrowserSessions(database);
   console.log('[Kysely] Ensured browser_sessions table + indexes exist');
 
@@ -2808,6 +2817,7 @@ export function isDatabaseInitialized(): boolean {
 export async function closeDb(): Promise<void> {
   if (initialization) await initialization;
   if (db) {
+    clearInterval(chatSweep);
     clearInterval(browserCleanup);
     stopAnalysis?.();
     stopCleanupWorker?.();

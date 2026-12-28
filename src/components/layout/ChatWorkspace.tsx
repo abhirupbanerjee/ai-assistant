@@ -1,4 +1,5 @@
 'use client';
+import {rememberThread,returningThread} from '@/hooks/useChatRun';
 import {Layout as SiteLayout} from '@/app/sites/VisualReview';
 
 import { useDesktopChat } from '@/components/chat/DesktopChat';
@@ -195,31 +196,75 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
     setChooseFiles(false);
     closeThreads?.();
   }, [closeThreads]);
+  const [restoring,setRestoring]=useState<string>();
+  const navigation=useRef(0);
   const handleThreadSelect = useCallback((thread: Thread | null) => {
+    navigation.current++;
+    setRestoring(undefined);
+    rememberThread(scope,thread?.id??null);
     if (chooseFiles && thread) setShowFiles(true);
     setActiveThread(thread);
     closeHistory();
-  }, [chooseFiles, closeHistory]);
+  }, [chooseFiles, closeHistory,scope]);
 
   useEffect(() => {
     onThreadChange?.(activeThread?.id);
   }, [activeThread?.id, onThreadChange]);
 
   const requestedThread = searchParams.get('thread');
+  const opened = useRef(false);
+  const specialLink=!!(shareDraft || searchParams.get('siteEdit') || searchParams.get('devReview') || searchParams.get('files'));
+  useEffect(()=>{
+    if (!visible || opened.current) return;
+    opened.current=true;
+    if (!requestedThread && !specialLink) setRestoring(returningThread(scope)??undefined);
+  },[visible,requestedThread,specialLink,scope]);
+
   useEffect(() => {
-    if (!visible || !requestedThread) return;
-    const controller = new AbortController();
-    fetch('/api/threads/'+encodeURIComponent(requestedThread), { signal: controller.signal, cache: 'no-store' })
-      .then(async response => {
-        if (!response.ok) throw new Error();
-        const next = await response.json();
-        if (controller.signal.aborted || next.id !== requestedThread) return;
+    if (requestedThread && new URL(window.location.href).searchParams.get('thread')!==requestedThread) return;
+    const id=requestedThread || restoring;
+    if (!visible || !id || id===activeThread?.id) return;
+    const epoch=navigation.current;
+    let pending=false;
+    let controller:AbortController|undefined;
+    let retry: ReturnType<typeof setTimeout>;
+    let disposed=false;
+    const current=()=>!disposed && epoch===navigation.current;
+    const load=async()=>{
+      if(!current()||pending)return;
+      pending=true;
+      clearTimeout(retry);
+      controller=new AbortController();
+      const timeout=setTimeout(()=>controller?.abort(),8000);
+      try {
+        const response=await fetch('/api/threads/'+encodeURIComponent(id),{signal:controller.signal,cache:'no-store'});
+        if(!current())return;
+        if(response.redirected || response.status===401) {
+          window.location.assign('/auth/signin?callbackUrl='+encodeURIComponent('/chat?thread='+encodeURIComponent(id)));
+          return;
+        }
+        if([403,404].includes(response.status)) {
+          rememberThread(scope,null);
+          setRestoring(undefined);
+          if(requestedThread)window.alert('This conversation is unavailable.');
+          return;
+        }
+        if(!response.ok)throw Error();
+        const next=await response.json();
+        if(!current()||next.id!==id)return;
+        navigation.current++;
         setActiveThread(next);
-        window.history.replaceState(null, '', '/chat');
-      })
-      .catch(() => { if (!controller.signal.aborted) window.alert('This conversation is unavailable.'); });
-    return () => controller.abort();
-  }, [visible, requestedThread]);
+        setRestoring(undefined);
+        rememberThread(scope,id);
+        if(requestedThread && next.chatRun?.state!=='running')window.history.replaceState(window.history.state,'','/chat');
+      } catch {
+        if(current())retry=setTimeout(load,3000);
+      } finally { clearTimeout(timeout);pending=false; }
+    };
+    void load();
+    window.addEventListener('online',load);
+    return () => { disposed=true;controller?.abort();clearTimeout(retry);window.removeEventListener('online',load); };
+  }, [visible, requestedThread, restoring,scope,activeThread?.id]);
 
   const filesRequested = searchParams.get('files') === '1';
   const openThreads = mobileMenu?.openThreadsMenu;
@@ -429,6 +474,7 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
       {/* Content area */}
       <div ref={desktopLayoutRef} className="flex flex-1 min-h-0 overflow-hidden">
         <main data-panel-id="chat-main" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
+          {restoring && !activeThread && <p role="status" className="px-4 py-2 text-sm text-blue-700">Checking progress…</p>}
           <ReviewAccess><ErrorBoundary moduleName="ChatWindow">
             <ChatWindow
               ref={chatWindowRef}

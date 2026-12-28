@@ -9,6 +9,7 @@ import { assertCurrentHostedActor, assertHostedCategoryAccess } from './hosted-a
 
 export interface StrictSourceMessageGuard {
   principal: ConnectorPrincipal;
+  commitTurn?: import('../../chat-runs/store').CommitTurn;
   checkpoint?: { turnId: string; requestDigest: string; output: import('./knowledge-read').StrictTurnOutput };
   revision: number;
   policy: SourcePolicy;
@@ -106,6 +107,7 @@ export function createStrictSourceMessageRepository(database: () => Promise<Kyse
       await trx.insertInto('messages').values({ id: message.id, thread_id: threadId, role: 'assistant', content: message.content,
         sources_json: message.sources ? JSON.stringify(message.sources) : null,
         metadata_json: message.metadata ? JSON.stringify(message.metadata) : null }).execute();
+      await guard.commitTurn?.(trx,message.id);
       if (guard.checkpoint) {
         const c = guard.checkpoint;
         const updated = await trx.updateTable('chat_source_turns').set({ output_checkpoint: JSON.stringify(c.output) })

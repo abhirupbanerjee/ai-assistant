@@ -24,19 +24,14 @@
 // stale action IDs that 404 ("Failed to find Server Action") on the new
 // server. Bump required with every deploy that changes build output.
 // v16 retires cached signed-in HTML after the workspace redesign.
-const CACHE_VERSION = 'v16';
+// v17 restores the original navigation after a cold offline return.
+const CACHE_VERSION = 'v17';
 const STATIC_CACHE = `static-${CACHE_VERSION}`;
-const APP_SHELL_CACHE = `app-shell-${CACHE_VERSION}`;
 
 // Force immediate activation - critical for fixing broken SWs
 self.addEventListener('install', (event) => {
   console.log('[SW] Installing ' + CACHE_VERSION);
-  // Only the public offline page is safe to reuse between accounts.
-  event.waitUntil((async () => {
-    const shell = await caches.open(APP_SHELL_CACHE);
-    await shell.add(new Request('/offline', { cache: 'reload' })).catch(() => {});
-    await self.skipWaiting();
-  })());
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {
@@ -102,9 +97,19 @@ async function handleNavigation(request) {
   try {
     return await fetch(request, { cache: 'no-store' });
   } catch {
-    const cache = await caches.open(APP_SHELL_CACHE);
-    return (await cache.match('/offline')) ||
-      new Response('You are offline. Reconnect to open your workspace.', { status: 503 });
+    // Self-contained public fallback. No session, messages, API responses
+    // or signed-in HTML ever enter the service worker's cache.
+    return new Response(`<!doctype html>
+      <html lang="en"><meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>Waiting for connection</title>
+      <main style="font:1rem/1.5 system-ui;color:#334155;max-width:26rem;margin:18vh auto;padding:1.5rem">
+        <h1>You're offline</h1>
+        <p>This page will reopen when you reconnect. You don't need to resend your message.</p>
+        <a href="">Try again</a>
+      </main>
+      <script>window.addEventListener('online', () => location.reload(), {once:true})</script></html>`,
+      {status: 503, headers: {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});
   }
 }
 
@@ -117,7 +122,7 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/_next/data/')) return;
 
   // Serve public offline content only if the navigation request fails.
-  if (event.request.mode === 'navigate') {
+  if (event.request.mode === 'navigate' && event.request.method === 'GET') {
     event.respondWith(handleNavigation(event.request));
     return;
   }

@@ -1,3 +1,6 @@
+import {validAttempt} from '@/lib/chat-stop';
+import {claimChatRun, type ChatRun} from '@/lib/chat-runs/store';
+import {getReadyDb} from '@/lib/db/kysely';
 import { presentationAuthorForTurn } from '@/lib/pptxgen/author-model';
 import {deckTask} from '@/lib/pptxgen/turn';
 import { readEffort } from '@/lib/effort';
@@ -37,6 +40,7 @@ import { selectBestModel, isAutoSentinel } from '@/lib/auto-model-selector';
 import type { Message, ChatRequest, ChatResponse, ApiError } from '@/types';
 
 export async function POST(request: NextRequest) {
+  let run:ChatRun | undefined;
   try {
     // Rate limit: 30 requests per 60 seconds per IP
     const rateLimitResponse = rateLimitMiddleware(request, { maxRequests: 30, windowMs: 60_000 });
@@ -54,7 +58,7 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json() as ChatRequest;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ error: 'INVALID_JSON', code: 'INVALID_JSON' }, { status: 400 });
-    const strictResponse = await strictChatGate(request, body as unknown as Record<string, unknown>, false);
+    const strictResponse = await strictChatGate(request, body as unknown as Record<string, unknown>, false, {}, true);
     if (strictResponse) return strictResponse;
     const { message, threadId, activeCategoryId } = body;
     const {webSearchEnabled, selectedBrowser, desktopGrant, browserSessionId, error: browserError} = await chatBrowser(body);
@@ -87,6 +91,12 @@ export async function POST(request: NextRequest) {
     const dbUser = await getUserByEmail(user.email);
     // Resolve the session user's organization server-side for tenancy.
     const organizationId = await resolveUserOrganizationId(user);
+    if (!dbUser) return new Response(null,{status:403});
+    const claimed = await claimChatRun(await getReadyDb(),{
+      thread:threadId,user:dbUser.id,org:organizationId,submission:validAttempt(body.submissionId) ? body.submissionId : uuidv4(),
+    },body);
+    if (!claimed) return new Response(null,{status:409});
+    run=claimed;
     const memorySettings = await getMemorySettings();
     const summarizationSettings = await getSummarizationSettings();
 
@@ -99,7 +109,7 @@ export async function POST(request: NextRequest) {
     };
 
     // Save user message
-    await addMessage(user.id, threadId, userMessage);
+    await addMessage(user.id, threadId, userMessage, run.accept);
 
     // Track user message tokens
     const userTokens = countTokens(message);
@@ -213,12 +223,13 @@ export async function POST(request: NextRequest) {
     try {
       const fallbackResult = await runWithContextAsync(scope, () => withModelFallback({
         modelsToTry, refreshBackups: true,
-        canFallback: () => fallbackSafe,
+        canFallback: () => fallbackSafe && !run?.signal.aborted,
         execute: (model) =>
           runWithContextAsync(
             {
               threadId,
               messageId: assistantMessageId,
+              generation: run,
               effort: { mode: readEffort('effortMode' in body ? body.effortMode : undefined, 'thinkingEnabled' in body ? body.thinkingEnabled : undefined), task: message },
               browserMode: selectedBrowser,
               webSearchEnabled,
@@ -292,7 +303,7 @@ export async function POST(request: NextRequest) {
     };
 
     // Save assistant message
-    await addMessage(user.id, threadId, assistantMessage);
+    await addMessage(user.id, threadId, assistantMessage, run.publish);
 
     // Track assistant message tokens
     const assistantTokens = countTokens(answer);
@@ -351,5 +362,7 @@ export async function POST(request: NextRequest) {
       },
       { status: 500 }
     );
+  } finally {
+    await run?.close().catch(()=>console.warn('[Chat] Could not release turn.'));
   }
 }

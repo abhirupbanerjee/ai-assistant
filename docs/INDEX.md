@@ -40,6 +40,7 @@ Start with the [README](../README.md) to run the application locally. These guid
 
 ## Historical evidence and proposals
 
+- [Mobile Chat continuity](tech/chat-agent-background-recovery.md) covers screen lock, app switching and automatic progress recovery for prompts, agents and teams.
 - [BFIU implementation plan](tech/bfiu-implementation-plan.md) covers shared project context, editable architecture presentations, iterative file reviews, Site verification and exports to ZIP, GitHub, Google Drive and OneDrive.
 - [May 2026 security audit](tech/Security-Audit.md) records findings for the audited version.
 - [Champ monitoring redesign](tech/champ-monitoring-redesign.md) describes proposed work and acceptance criteria.
