@@ -25,7 +25,8 @@
 // server. Bump required with every deploy that changes build output.
 // v16 retires cached signed-in HTML after the workspace redesign.
 // v17 restores the original navigation after a cold offline return.
-const CACHE_VERSION = 'v17';
+// v18 restores the expandable Operations panel after a disconnect.
+const CACHE_VERSION = 'v18';
 const STATIC_CACHE = `static-${CACHE_VERSION}`;
 
 // Force immediate activation - critical for fixing broken SWs

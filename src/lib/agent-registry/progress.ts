@@ -28,3 +28,13 @@ export function specialistStatus(event: RunEvent) {
     case 'failed': return event.name + ' stopped';
   }
 }
+
+// Capture transitions in Operations as well as the current step in the header.
+// The handover text may quote an intermediate draft. Only log the routing.
+export function specialistOperation(event: RunEvent, timestamp: number) {
+  const h = event.handover;
+  const message = h
+    ? h.from + ' → ' + h.to + (h.revising ? ' · Revision ' + h.revision + ' requested' : '')
+    : specialistStatus(event);
+  return { category: 'agent' as const, message, timestamp };
+}

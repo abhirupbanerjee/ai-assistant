@@ -10,7 +10,7 @@
 
 'use client';
 
-import { specialistStatus } from '@/lib/agent-registry/progress';
+import { specialistOperation, specialistStatus } from '@/lib/agent-registry/progress';
 import type { ChatStreamEvent } from '@/lib/chat-runs/types';
 import { updateToolExecutions } from './tool-executions';
 import { useState, useCallback, useRef, useEffect } from 'react';
@@ -347,15 +347,18 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         onUserMessageSaved?.(event.messageId);
         break;
 
-      case 'specialist':
+      case 'specialist': {
+        const operation = specialistOperation(event, operationTime());
         setState(prev => ({ ...prev, processingDetails: {
           ...prev.processingDetails,
           // Keep the latest handover visible when the next step starts in the same SSE batch.
           handover: ['started', 'blocked', 'failed'].includes(event.state)
             ? undefined : event.handover ?? prev.processingDetails.handover,
           statusMessage: specialistStatus(event),
+          operationLog: [...prev.processingDetails.operationLog, operation],
         }}));
         break;
+      }
       case 'status':
         setState(prev => ({
           ...prev,

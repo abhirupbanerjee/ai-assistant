@@ -50,6 +50,13 @@ module.exports = async function chatRuns(db, query) {
   let visits = 0;
   const saved = turn.progress({type:'user_message_saved', messageId:prompt, threadId:scope.thread});
   assert.equal(saved.progressVersion, (await status(s)).version);
+  turn.progress({type:'context_loaded', skills:[{name:'Research', triggerReason:'category'}], toolsAvailable:[]});
+  turn.progress({type:'operation_log', category:'style', message:'customInstruction=private style'});
+  turn.progress({type:'operation_log', category:'rag', message:'Searching vector database'});
+  turn.progress({type:'tool_start', callId:'a', name:'web_search', displayName:'Search one'});
+  turn.progress({type:'tool_start', callId:'b', name:'web_search', displayName:'Search two'});
+  turn.progress({type:'tool_end', callId:'b', name:'web_search', success:false, error:'private failure'});
+  turn.progress({type:'tool_end', callId:'a', name:'web_search', success:true, duration:120});
   let liveVersion = saved.progressVersion;
   const output = observe(
     source.signal,
@@ -85,6 +92,27 @@ module.exports = async function chatRuns(db, query) {
               const snapshot = await status(s);
               assert.match(snapshot.status, /Step 2 of 3 .*Revision 1/);
               assert.equal(snapshot.version, liveVersion);
+              const { activity } = snapshot;
+              assert.equal(activity.handover.revision, 1);
+              assert.equal(activity.handover.revising, true);
+              assert.equal(activity.skills[0].name, 'Research');
+              assert.deepEqual(activity.toolsExecuted.map(t=>t.status), ['success','error']);
+              assert.equal(activity.toolsExecuted[0].duration, 120);
+              assert.equal(activity.operationLog.filter(e=>e.message==='Searching vector database').length, 1);
+              assert.match(activity.operationLog.at(-1).message, /Step 2 of 3 .*Revision 1/);
+              assert.doesNotMatch(JSON.stringify(snapshot), /Private research|private style|private failure/);
+              assert.deepEqual((await readChatRun(db, scope)).activity, activity);
+              assert.equal(await status({ ...s, user: 2 }), undefined);
+              assert.equal(await status({ ...s, org: 8 }), undefined);
+              const update = turn.progress({type:'operation_log',category:'llm',message:'Reviewing evidence'});
+              assert(update.progressVersion > liveVersion);
+              liveVersion = update.progressVersion;
+              for (let i = 0; i < 60 && (await status(s)).version < liveVersion; i++)
+                await new Promise(r=>setTimeout(r,20));
+              const sameStep = await status(s);
+              assert.equal(sameStep.status, snapshot.status);
+              assert.equal(sameStep.activity.operationLog.at(-1).message, 'Reviewing evidence');
+              assert.equal(activity.operationLog.length+1, sameStep.activity.operationLog.length);
             }
             if (visits > 4) assert(source.signal.aborted);
             return {
@@ -120,6 +148,7 @@ module.exports = async function chatRuns(db, query) {
   const reader = output.getReader();
   const answer = await finished;
   assert.equal((await status(s)).answerId, answer);
+  assert.equal((await status(s)).activity, undefined);
   assert.equal(await cancelRun(db, s), 'delivered');
   assert.equal((await status(s)).state, 'completed');
   await assert.rejects(store(turn.publish, 'assistant'));

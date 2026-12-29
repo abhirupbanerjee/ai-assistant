@@ -1,8 +1,13 @@
-import type { StreamEvent } from '@/types';
+import type { ProcessingDetails, StreamEvent } from '@/types';
 
-// Only events that advance the saved stage need a version. Content and
-// keep-alives must never be taken as evidence that a stage was received.
+// The stage and its expandable activity share a version. Content and
+// keep-alives must never be taken as evidence that an update was received.
 export type ChatStreamEvent = StreamEvent & { progressVersion?: number };
+
+// Only display fields from the active turn. Expansion belongs to the viewer.
+export type ChatActivity = Pick<ProcessingDetails,
+  'phase' | 'skills' | 'operationLog' | 'toolsExecuted' | 'handover'
+>;
 
 export type Decision = Extract<
   StreamEvent,
@@ -19,5 +24,6 @@ export interface ChatRunSnapshot {
   version: number;
   updatedAt: string;
   planId: string | null;
+  activity?: ChatActivity;
   decision?: Decision;
 }

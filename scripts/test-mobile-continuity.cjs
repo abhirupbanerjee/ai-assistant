@@ -27,6 +27,15 @@ run(
   async ({ page, open, click, message, responses }) => {
     const scenario = scenarios[n++];
     const silent = scenario.startsWith('silent-');
+    const revision = scenario === 'lock' || scenario === 'discard';
+    const panel = label => page.getByRole('button', {name: label}).first();
+    const operations = page.getByRole('heading', {name:'Operations', exact:true});
+    const activity = {
+      phase: 'tools',
+      skills: [{name:'Policy analysis',triggerReason:'category'}],
+      operationLog: [{timestamp:1,category:'rag',message:'Searching vector database'}],
+      toolsExecuted: [{callId:'one',name:'web_search',startTime:2,displayName:'Search evidence',status:'running'}],
+    };
     const thread = responses['/api/threads/one'];
     const text = 'Review implementations worldwide';
     let checks = 0,
@@ -131,9 +140,13 @@ run(
       // Keep the reader open, with no focus, visibility, resume or online events.
       // Only the existing background status check can reveal this new step.
       const before = checks;
-      Object.assign(thread.chatRun, {version: 4, status: 'Consulting · Step 5 of 7'});
+      Object.assign(thread.chatRun, {version: 4, status: 'Consulting · Step 5 of 7', activity});
       await page.getByText(thread.chatRun.status, {exact:true}).first().waitFor({timeout: 4600});
       assert(checks > before);
+      await panel(thread.chatRun.status).click();
+      await operations.waitFor();
+      assert.equal(await page.getByText('Search evidence', {exact:true}).count(), 1);
+      await panel(thread.chatRun.status).click();
       // A fresh live update must immediately supersede the poll. A subsequent
       // read of the older snapshot must not move the UI back to step 5.
       await page.evaluate(() => window.streamEvent({
@@ -155,6 +168,10 @@ run(
       assert.equal(stops, 0);
       console.log('PASS', scenario, checks, 'status reads, live update and stale poll');
       return;
+    }
+    if (scenario === 'lock') {
+      await panel(thread.chatRun.status).click();
+      await operations.waitFor();
     }
     await hide(true);
     const client = await page.context().newCDPSession(page);
@@ -201,8 +218,10 @@ run(
     else if (!scenario.startsWith('stalled'))
       await page.evaluate((s) => (s === 'switch' ? window.closeStream() : window.dropStream()), scenario);
     await page.waitForTimeout(80);
-    const stage = scenario === 'switch' ? 'Writing the report' : 'Consulting · Step 5 of 7';
+    const stage = revision ? 'Business Analyst · Step 1 of 3' :
+      scenario === 'switch' ? 'Writing the report' : 'Consulting · Step 5 of 7';
     Object.assign(thread.chatRun, { version: 4, status: stage });
+    if (revision) thread.chatRun.activity = activity;
     if (scenario === 'offline') online = false;
     if (scenario === 'lost-storage') {
       const url = new URL(page.url());
@@ -220,6 +239,33 @@ run(
     assert.equal(stops, 0);
     assert.equal(await page.getByText('A partial response', { exact: true }).count(), 0);
     await page.getByText(text, { exact: true }).first().waitFor();
+    if (revision) {
+      // A frozen reader keeps its open panel. A discarded page can reopen it.
+      if (scenario === 'discard') await panel(stage).click();
+      await operations.waitFor({timeout:2000});
+      await page.getByText('Policy analysis', {exact:true}).waitFor();
+      assert.equal(await page.getByText('Search evidence', {exact:true}).count(), 1);
+      const revised = stage + ' · Revision 1';
+      activity.handover = {from:'Reviewer',to:'Business Analyst',revision:1,revising:true,summary:''};
+      activity.operationLog.push({timestamp:3,category:'agent',message:'Reviewer requested another pass'});
+      Object.assign(activity.toolsExecuted[0], {status:'success',duration:120});
+      Object.assign(thread.chatRun, {version:5, status:revised});
+      await panel(revised).waitFor({timeout:4800});
+      await page.getByText('Revision 1 requested', {exact:true}).waitFor();
+      await page.getByText('Reviewer requested another pass', {exact:true}).waitFor();
+      assert.equal(await panel(revised).getAttribute('aria-expanded'), 'true');
+      assert.equal(await page.getByText('Search evidence', {exact:true}).count(), 1);
+      assert.equal(await page.getByText('Searching vector database', {exact:true}).count(), 1);
+      assert.equal(await page.getByText('No additional processing details').count(), 0);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth > innerWidth), false);
+      // Operation-only changes during a long step must be visible too.
+      activity.operationLog.push({timestamp:4,category:'llm',message:'Verifying evidence'});
+      thread.chatRun.version = 6;
+      await page.getByText('Verifying evidence', {exact:true}).waitFor({timeout:4800});
+      assert.equal(await page.getByText('Searching vector database', {exact:true}).count(), 1);
+      await panel(revised).click();
+      await operations.waitFor({state:'hidden'});
+    }
     if (scenario === 'late-stop') {
       await click('Stop generation');
       await page.getByText('Saved before Stop', { exact: true }).waitFor();
@@ -242,7 +288,7 @@ run(
         content: 'The verified final report',
         timestamp: clock(),
       });
-      Object.assign(thread.chatRun, { version: 5, status: 'Completed', state: 'completed', answerId: 'final' });
+      Object.assign(thread.chatRun, { version: 7, status: 'Completed', state: 'completed', answerId: 'final' });
       if (scenario === 'final-read-retry')
         await page.getByText('Reconnecting…', { exact: false }).first().waitFor({ timeout: 5000 });
       await page.getByText('The verified final report', { exact: true }).waitFor({ timeout: 5200 });

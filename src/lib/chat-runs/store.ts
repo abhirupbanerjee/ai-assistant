@@ -4,7 +4,8 @@ import type { DB } from '../db/db-types';
 import { activeOrganization } from '../active-membership';
 import type { StreamEvent } from '@/types';
 import { specialistStatus } from '../agent-registry/progress';
-import type { ChatRunSnapshot, ChatStreamEvent, Decision } from './types';
+import { nextActivity } from './activity';
+import type { ChatActivity, ChatRunSnapshot, ChatStreamEvent, Decision } from './types';
 
 type Store = Kysely<DB>;
 type Scope = { user: number; org: number | null; thread: string };
@@ -64,8 +65,15 @@ async function permitted(db: Store, s: Scope, lock = false) {
 
 // Approval payloads can contain sensitive arguments. Keep them with the live
 // resolver in the app process, never in the history table or a public event log.
-const root = globalThis as typeof globalThis & { chatDecisions?: Map<string, Decision> };
+type ActivityUpdate = { version: number; activity: ChatActivity };
+const root = globalThis as typeof globalThis & {
+  chatDecisions?: Map<string, Decision>;
+  chatActivity?: Map<string, ActivityUpdate>;
+};
 const decisions = (root.chatDecisions ??= new Map<string, Decision>());
+// The same long-lived process owns the producer and the live approvals.
+// Keep display details out of persistent history, including after completion.
+const activityByRun = (root.chatActivity ??= new Map<string, ActivityUpdate>());
 const key = (s: Attempt) => s.user + '/' + s.submission;
 
 export async function readChatRun(db: Store, scope: Scope, submission?: string, message?: string) {
@@ -87,8 +95,12 @@ export async function readChatRun(db: Store, scope: Scope, submission?: string, 
     // even before the sweeper or the next submission records its failure.
     const { expired, ...snapshot } = row;
     if (expired) return { ...snapshot, state: 'failed' as const, status: interrupted };
-    if (snapshot.state === 'running')
-      snapshot.decision = decisions.get(key({ ...scope, submission: snapshot.submissionId }));
+    if (snapshot.state === 'running') {
+      const id = key({ ...scope, submission: snapshot.submissionId });
+      snapshot.decision = decisions.get(id);
+      const update = activityByRun.get(id);
+      if (update?.version === snapshot.version) snapshot.activity = update.activity;
+    }
     return snapshot;
   }
   // Older Consulting failures have only a registry receipt. Never infer a
@@ -139,6 +151,8 @@ export class ChatRun {
   private readonly timer: ReturnType<typeof setInterval>;
   private pending = Promise.resolve();
   private progressVersion = 0;
+  private activity?: ChatActivity;
+  private activityTime = 0;
   private label = '';
   private failure = 'The response could not be completed. Check saved files before trying again.';
   private busy = false;
@@ -187,6 +201,7 @@ export class ChatRun {
       RETURNING version`.execute(tx);
     if (!rows.length) throw Error('This request is no longer active.');
     this.progressVersion = rows[0].version;
+    this.label = 'Reading sources…';
   };
 
   publish: CommitTurn = async (tx, id) => {
@@ -249,19 +264,27 @@ export class ChatRun {
         label = 'Writing the response…';
         break;
     }
-    if (!label || label === this.label) return event;
-    if (label !== 'Waiting for your input') decisions.delete(key(this.s));
-    this.label = label;
-    const status = label.slice(0, 160);
+    // A tool finishing, skill loading or operation arriving can change the
+    // expanded panel even if the specialist stays on the same step.
+    const time = Math.max(Date.now(), this.activityTime + 0.01);
+    const activity = this.progressVersion ? nextActivity(this.activity, event, time) : undefined;
+    if ((!label || label === this.label) && activity === this.activity) return event;
+    if (label && label !== 'Waiting for your input') decisions.delete(key(this.s));
+    this.activity = activity;
+    this.activityTime = time;
+    this.label = label ?? this.label;
+    const status = this.label.slice(0, 160);
     const plan = this.plan;
     // This turn has one producer. Stamp the live event and the queued write
     // together, so even a delayed or skipped write cannot reverse their order.
     const progressVersion = ++this.progressVersion;
     this.pending = this.pending
       .then(async () => {
-        await sql`UPDATE chat_runs SET status=${status},plan_id=${plan},
+        const result = await sql`UPDATE chat_runs SET status=${status},plan_id=${plan},
           version=${progressVersion},updated_at=clock_timestamp()
           WHERE ${live(this.s)} AND version<${progressVersion}`.execute(this.db);
+        if (activity && result.numAffectedRows && !this.ended)
+          activityByRun.set(key(this.s), { version: progressVersion, activity });
       })
       .catch(() => console.warn('[Chat] Could not update progress.'));
     return { ...event, progressVersion };
@@ -271,6 +294,7 @@ export class ChatRun {
     this.ended = true;
     clearInterval(this.timer);
     decisions.delete(key(this.s));
+    activityByRun.delete(key(this.s));
     await this.pending;
     // Completion and explicit Stop already committed their terminal states.
     await sql`UPDATE chat_runs SET state='failed',status=${this.failure},${changed}

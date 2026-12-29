@@ -1270,11 +1270,19 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
   ), [uploads, urlSources, pendingUploads, pendingUrlSources, handleRemoveUpload, handleRemoveUrlSource]);
 
   const responding = !!runView || loading || streamingState.isStreaming;
-  const recoveredStatus = runView?.notice ?? runView?.snapshot?.status;
-  // An open reader may be stalled even when the page never lost focus.
-  // Keep the richer live indicator whenever it has caught up to the poll.
-  const newerStage = runView?.snapshot && runView.snapshot.version > streamingState.progressVersion
-    ? runView.snapshot.status : undefined;
+  // Select a whole version of the panel. Appending snapshots would duplicate
+  // tool calls on every poll. Expansion stays local across disconnects.
+  const snapshot = runView?.snapshot;
+  const recovered = snapshot?.state === 'running' &&
+    (snapshot.version > streamingState.progressVersion ||
+      (!streamingState.isStreaming && snapshot.version === streamingState.progressVersion))
+    ? snapshot : undefined;
+  const liveDetails = streamingState.processingDetails;
+  const panelDetails = recovered?.activity
+    ? { ...liveDetails, ...recovered.activity, handover: recovered.activity.handover }
+    : recovered ? { ...liveDetails, handover: undefined } : liveDetails;
+  const showPanel = streamingState.isStreaming || snapshot?.state === 'running' ||
+    (loading && liveDetails.phase !== 'complete');
   const hasFirstContent = !!(runView || preparing || messages.length || archivedMessages.length || loading || displayError || streamingState.isStreaming);
   const ideas = <ChatWelcome
          title={welcomeContent.title} message={welcomeContent.message}
@@ -1488,18 +1496,19 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
           so the user can scroll freely during streaming (single-container model). */}
       <div className="mx-auto max-h-[45%] w-full max-w-5xl shrink-0 overflow-y-auto px-2 md:px-4">
         {/* Processing Indicator - shows detailed status during all phases */}
-        {runView && (!streamingState.isStreaming || runView.notice) ? (
+        {runView && (runView.notice || !showPanel) && (
           <div className="flex items-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-900" role="status" aria-live="polite">
             <RefreshCw className="size-4 shrink-0 motion-safe:animate-spin" />
-            <span>{recoveredStatus ?? 'Checking progress…'}
-              {runView.notice && runView.snapshot?.state==='running' &&
-                <span className="block text-xs">Last update · {runView.snapshot.status} · {new Date(runView.snapshot.updatedAt).toLocaleTimeString()}</span>}
+            <span>{runView.notice ?? 'Checking progress…'}
+              {runView.notice && snapshot?.state==='running' &&
+                <span className="block text-xs">Last update · {new Date(snapshot.updatedAt).toLocaleTimeString()}</span>}
             </span>
           </div>
-        ) : (streamingState.isStreaming || (loading && streamingState.processingDetails.phase !== 'complete')) && (
+        )}
+        {showPanel && (
           <ProcessingIndicator
-            details={streamingState.processingDetails}
-            serverStatus={newerStage}
+            details={panelDetails}
+            serverStatus={recovered?.status}
             onToggleExpand={toggleProcessingDetails}
             isAutonomous={isAutonomousMode}
             isPaused={streamingState.isPaused}

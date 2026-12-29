@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 
-const SERVICE_WORKER_VERSION = 'v17';
+const SERVICE_WORKER_VERSION = 'v18';
 
 export function RegisterSW() {
   useEffect(() => {

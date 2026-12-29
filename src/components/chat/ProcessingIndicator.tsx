@@ -10,7 +10,7 @@
 
 'use client';
 
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -211,6 +211,15 @@ export default function ProcessingIndicator({
 }: ProcessingIndicatorProps) {
   const phaseInfo = getPhaseInfo(details.phase);
   const isAgentPhase = details.phase.startsWith('agent_');
+  const operations = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  // Keep the latest activity visible without moving the conversation or
+  // pulling someone away from an earlier operation they scrolled back to.
+  useLayoutEffect(() => {
+    const list = operations.current;
+    if (!list) followLatest.current = true;
+    else if (followLatest.current) list.scrollTop = list.scrollHeight;
+  }, [details.isExpanded, details.operationLog, details.toolsExecuted]);
 
   // Find currently running tool for collapsed view
   const runningTool = useMemo(() => {
@@ -261,7 +270,7 @@ export default function ProcessingIndicator({
         </div>
       )}
 
-      {!serverStatus && details.handover && details.phase !== 'complete' && details.phase !== 'error' && (
+      {details.handover && details.phase !== 'complete' && details.phase !== 'error' && (
         <div role="status" aria-atomic="true" className="border-b border-slate-200 bg-white px-3 py-2 [overflow-wrap:anywhere]">
           <div className="flex flex-wrap items-center gap-x-1.5 text-xs font-medium text-slate-700">
             <span>{details.handover.from}</span>
@@ -272,7 +281,7 @@ export default function ProcessingIndicator({
               <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-900">Revision {details.handover.revision} requested</span>
             )}
           </div>
-          <p className="mt-1 text-sm leading-5 text-slate-700">{details.handover.summary}</p>
+          {details.handover.summary && <p className="mt-1 text-sm leading-5 text-slate-700">{details.handover.summary}</p>}
         </div>
       )}
 
@@ -287,7 +296,7 @@ export default function ProcessingIndicator({
             <div className={`${phaseInfo.color}`}>
               {phaseInfo.icon}
             </div>
-            <span title={collapsedLabel} className={`truncate text-sm font-medium ${phaseInfo.color}`}>
+            <span title={collapsedLabel} className={`line-clamp-2 text-left text-sm font-medium [overflow-wrap:anywhere] ${phaseInfo.color}`}>
               {collapsedLabel}
             </span>
             {/* Phase badge */}
@@ -390,7 +399,15 @@ export default function ProcessingIndicator({
               <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
                 Operations
               </h4>
-              <div className="space-y-1.5">
+              <div
+                ref={operations}
+                role="log"
+                aria-label="Operations"
+                className="max-h-[16dvh] space-y-1.5 overflow-y-auto md:max-h-[20dvh]"
+                onScroll={({ currentTarget: list }) => {
+                  followLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight < 12;
+                }}
+              >
                 {[
                   ...(details.operationLog ?? []).map(e => ({ ...e, _kind: 'log' as const, category: (e as any).category || 'system' })),
                   ...details.toolsExecuted.map(t => ({
@@ -542,7 +559,7 @@ export default function ProcessingIndicator({
           )}
 
           {/* Empty state */}
-          {!autonomousPlan && details.skills.length === 0 && details.toolsAvailable.length === 0 && details.toolsExecuted.length === 0 && (!details.userUploads || details.userUploads.length === 0) && (!details.truncationWarnings || details.truncationWarnings.length === 0) && (
+          {!autonomousPlan && !details.operationLog?.length && details.skills.length === 0 && details.toolsAvailable.length === 0 && details.toolsExecuted.length === 0 && (!details.userUploads || details.userUploads.length === 0) && (!details.truncationWarnings || details.truncationWarnings.length === 0) && (
             <p className="text-sm text-gray-500 text-center py-2">
               No additional processing details
             </p>
