@@ -3261,7 +3261,10 @@ export async function generateResponseWithTools(
                   'Call pptx_gen now, exactly once, with the repaired presentation. Do not answer in prose. ' +
                   (parsed.slide && (parsed.affected?.length ?? 1) === 1
                     ? 'Return the deck title and just the corrected slide in slides. Keep its title and ID. The server restores the other slides.'
-                    : 'Return the full pptx_gen payload in original order. Copy unaffected slides verbatim.') +
+                    : parsed.affected?.length > 1
+                      ? 'Return the deck title and corrected slides for positions ' + parsed.affected.join(', ') +
+                        ' in that order. Keep titles and IDs. For repeated titles return the full payload in original order.'
+                      : 'Return the full pptx_gen payload in original order. Copy unaffected slides verbatim.') +
                   ' Use numeric exhibit.version 1. For layout fixes keep every number, time, unit, source, ID, claim and citation. Omit unchanged notes and claims. Use a single full-width block for a table or graph. Keep all outcomes, label branches briefly and put explanations in notes. Do not research again.',
               });
             } else {

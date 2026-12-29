@@ -35,7 +35,8 @@ function preservesFigures(original: unknown, corrected: unknown) {
   // Geometry, links to other slides and schema versions are not business data.
   const figures = (slide: unknown): string[] => {
     const copy = JSON.stringify(slide, (key, value) => {
-      if (['columnWidths', 'weights', 'highlight', 'version', 'jump', 'slide', 'id', 'from', 'to', 'refs'].includes(key))
+      if (['columnWidths', 'weights', 'highlight', 'version', 'jump', 'slide', 'id', 'from', 'to', 'refs'].includes(key) ||
+          (key === 'columns' && typeof value === 'number'))
         return undefined;
       return value && typeof value === 'object' && !Array.isArray(value)
         ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value;
@@ -45,6 +46,23 @@ function preservesFigures(original: unknown, corrected: unknown) {
   // Reordering values can silently swap two rows while leaving the same
   // multiset. Check their authored order as well as counts.
   return canonical(figures(original)) === canonical(figures(corrected));
+}
+
+// Ordered cell and series labels carry meaning even if the numbers do not
+// change. Allow moving a table or chart into a full-width native exhibit.
+function businessData(slide: import('./storyboard').Frame) {
+  const blocks = Array.isArray(slide.exhibit?.blocks) ? slide.exhibit.blocks : [];
+  const tables = [slide.tableData, ...blocks.filter(b => b?.kind === 'table')];
+  const charts = [slide.chartData, ...blocks.filter(b => b?.kind === 'chart')];
+  return canonical({
+    tables: tables.flatMap(t => t ? [[t.headers, t.rows]] : []),
+    charts: charts.flatMap(c => c ? [[c.categories, c.series]] : []),
+    cards: slide.metricCardsData?.cards,
+    board: slide.kanbanData?.columns,
+    members: slide.teamData?.members,
+    stats: slide.stats,
+    milestones: slide.timelineData?.events,
+  });
 }
 
 // If a proposed layout edit corrupts values, discard the entire edit.
@@ -115,28 +133,30 @@ export function deckResearch() {
       if (layout && ['evidenceMap', 'decisionData','figures'].some(key =>
         key in args && canonical(prior[key]) !== canonical(args[key]))) return reject('Protected evidence changed.');
       if (affected.length && Array.isArray(before)) {
-        const single = Array.isArray(after) && after.length === 1 && affected.length === 1 && before.length > 1;
-        if (!Array.isArray(after) || (!single && before.length !== after.length) ||
+        // A compact repair lists the requested positions in the exact order
+        // reported. Bind it to the prior titles and IDs before merging.
+        const partial = Array.isArray(after) && after.length === affected.length && after.length < before.length;
+        if (!Array.isArray(after) || (!partial && before.length !== after.length) ||
+            new Set(affected).size !== affected.length ||
             affected.some(n => !Number.isInteger(n) || n < 1 || n > before.length)) {
           return reject('The correction changed the slide count or positions.');
         }
         // Never forward a regenerated deck wholesale. Retain the server copy
         // of every unaffected slide and all deck metadata, including sources.
         const slides = before.slice();
-        for (const number of affected) {
+        for (const [offset,number] of affected.entries()) {
           const i = number - 1;
-          let candidate = after[single ? 0 : i];
+          let candidate = after[partial ? offset : i];
           if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate) ||
               before[i]?.id !== candidate.id ||
-              (single && before[i]?.title && candidate.title !== before[i].title) ||
+              (partial && (!before[i]?.title || candidate.title !== before[i].title ||
+                (after.length > 1 && !candidate.id && before.filter(s => s?.title === candidate.title).length !== 1))) ||
               before.some((slide,j) => i !== j && slide?.title && slide.title === candidate.title && candidate.title !== before[i]?.title))
             return reject('The correction moved or omitted an affected slide.');
           // A layout-only response may omit protected metadata. Restore it
           // from the authored slide before comparing numbers, never accept
           // a replacement source or a change to the numeric content.
-          // A one-slide schema correction can omit metadata too. The prior
-          // title and position bind it to the affected authored page.
-          if (layout || single) {
+          if (layout || partial) {
             for (const field of ['evidence', 'claims', 'chartLinks', 'source', 'jump', 'speakerNotes']) {
               if (!(field in candidate) && Object.hasOwn(before[i] ?? {}, field)) candidate[field] = before[i][field];
             }
@@ -145,6 +165,7 @@ export function deckResearch() {
             const references = (v: typeof candidate) => Array.isArray(v.exhibit?.blocks)
               ? v.exhibit.blocks.flatMap((b: { refs?: string[] }) => b?.refs ?? []) : [];
             const changed = !preservesFigures(before[i], candidate) ||
+              businessData(before[i]) !== businessData(candidate) ||
               canonical(references(before[i])) !== canonical(references(candidate)) ||
               canonical(before[i].exhibit?.required) !== canonical(candidate.exhibit?.required) ||
               ['evidence', 'claims', 'chartLinks', 'source', 'jump'].some(k => canonical(before[i]?.[k]) !== canonical(candidate[k])) ||

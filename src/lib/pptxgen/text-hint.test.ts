@@ -137,9 +137,14 @@ test('the sample generic slide 9 failure is recovered before a model correction 
     title: 'Proposed rollout', type: 'kanban', speakerNotes: 'Source: https://example.org/plan',
     kanbanData: { columns: [{ header: 'Intake', cards: Array.from({ length: 20 }, (_, i) => 'Case ' + i) }] },
   };
-  const request = { title: 'Pilot', slides };
+  // A flexible brief can now retain every editable task across pages.
+  const expanded = await generatePptx({title:'Pilot',slides});
+  assert.ok(expanded.slideCount > 10);
+  assert.equal(expanded.review!.manifest!.filter(p=>p.source===9).every(p=>p.layout==='kanban'),true);
+  // A strict limit still exercises the original one-page fallback.
+  const request = { title: 'Pilot', slides, maxSlides:10 };
   await assert.rejects(generatePptx(request), error =>
-    exportFailure(error, 'render', 'ref', false).error === 'Slide 9. Shorten the slide or split the content within the slide limit.');
+    exportFailure(error, 'render', 'ref', false).affected?.includes(9) === true);
   let calls = 0;
   const receipt = await deckResearch().run('pptx_gen', JSON.stringify(request), async raw => {
     calls++;

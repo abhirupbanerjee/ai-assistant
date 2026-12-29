@@ -2,12 +2,14 @@ import type { WorkflowLayout } from '@/types/pptx-gen';
 import type { PptxGenToolArgs as Deck, PresentationReview, SlideDefinition } from '@/types/pptx-gen';
 import type { Frame, Story } from './storyboard';
 import type { DeckLabel } from './selection';
-import { completeExhibits, correctionPrompt, selectedPages } from './selection';
+import { completeExhibits, correctionPrompt, pageSelection } from './selection';
 import { type Intent, plan } from './intent';
 import type { Topic } from '../agent-registry/requirements';
 import { openPackage, readSlides } from '../projects/office';
+import { MAX_SLIDES } from './budget';
+import { slideBounds } from './constraints';
 import { balancedLimit } from './workflow-pages';
-import { diagramChoice } from './diagram-choice';
+import { diagramChoice, mixedPreference } from './diagram-choice';
 import { mapLegacyTheme, paletteColors } from './themes';
 import { fingerprint } from './disposition';
 import { recoveryIntents } from './workspace';
@@ -16,7 +18,10 @@ import { posix } from 'node:path';
 
 export type SavedPlan = {
   layoutVersion?: 3;
+  mixedDiagrams?: boolean;
+  pageBounds?: { min: number; max: number };
   legacyFlows?: number[];
+  legacyContinuations?: number[];
   styleVersion?: Story['styleVersion'];
   unverifiedScenes?: string[];
   reviewRecord?: import('./review-continuity').ReviewRecord;
@@ -56,7 +61,7 @@ export function baseFor(
     /\b(?:insert|add|move|remove|delete|reorder|rearrange|split)\s+(?:(?:the|a|an|new|another|last|first|\d+)\s+){0,3}(?:slide|page)s?\b/i.test(
       task,
     ) && !/\b(?:to|on|from|in)\s+(?:slide|page)s?\s*#?\d/i.test(task);
-  const requested = selectedPages(task);
+  const {requested, excluded} = pageSelection(task, data.pages.length);
   // Old attachments and restored mobile drafts may still contain just the
   // flagged pages. Only the generated retry may include sibling pages implicitly.
   const retry = !comments.length && task.trim() === correctionPrompt(requested);
@@ -64,8 +69,13 @@ export function baseFor(
   if (numbers.length && comments.some((page) => !numbers.includes(page)))
     needs('The comment and requested slide numbers differ. Confirm the slides to revise.');
   const pages = [...new Set([...numbers, ...comments])];
-  if (pages.some((p) => !data.pages[p - 1]))
+  if ([...pages, ...excluded].some((p) => !data.pages[p - 1]))
     needs('That slide number is outside this presentation. Check the selected version.');
+  const protectedIds = new Set(excluded.map(n => data.pages[n-1]));
+  if (pages.some(n => protectedIds.has(data.pages[n-1])))
+    needs('The requested changes include a slide or exhibit you asked to preserve.');
+  if (excluded.length && structural)
+    needs('Specify the slides to move, add or delete separately from the slides to preserve.');
   // Converting the existing Mermaid diagrams should not rewrite the tables,
   // title or other exhibits. An explicit page selection always takes priority.
   if (!pages.length && !structural && /\bmermaid\b/i.test(task) &&
@@ -74,7 +84,13 @@ export function baseFor(
     const vectors = new Set(data.workflowLayouts?.filter(([,mode]) => mode === 'vector').map(([n]) => n));
     const ids = new Set(data.scenes.flatMap((scene,i) =>
       data.deck.slides[i].type === 'mermaid' || vectors.has(i+1) ? [scene.id] : []));
-    if (ids.size) pages.push(...data.pages.flatMap((id,i) => ids.has(id) ? [i+1] : []));
+    if (!ids.size) needs('This version has no Mermaid diagrams to convert.');
+    pages.push(...data.pages.flatMap((id,i) => ids.has(id) && !protectedIds.has(id) ? [i+1] : []));
+    if (!pages.length) needs('All Mermaid diagrams are on slides you asked to preserve.');
+  }
+  if (!pages.length && excluded.length) {
+    pages.push(...data.pages.flatMap((id,i) => protectedIds.has(id) ? [] : [i+1]));
+    if (!pages.length) needs('Every slide or exhibit is protected. Specify which slides to edit.');
   }
   const indices = pages.map((p) => data.scenes.findIndex((s) => s.id === data.pages[p - 1]));
   if (indices.some((i) => i < 0)) needs('The page map is unavailable. Select a different version.');
@@ -82,6 +98,44 @@ export function baseFor(
     needs('That slide belongs to a multi-page exhibit. Select the entire exhibit to preserve its rows.');
   return { label, data, bytes, task, structural, indices: [...new Set(indices)].sort((a, b) => a - b) };
 }
+// Older versions predate saved bounds. Match the exact attachment in the
+// authorized thread, never a later unsuccessful request or another deck.
+export function inheritPageBounds(base: Base, messages: import('@/types').Message[]) {
+  if (base.data.pageBounds || base.label.ordinal !== 1) return;
+  const index = messages.findIndex(m => m.role === 'assistant' &&
+    m.generatedDocuments?.some(d => d.fileType === 'pptx' && Number(d.id) === base.label.output));
+  if (index < 1) return;
+  const brief = messages.slice(0,index).reverse().find(m => m.role === 'user');
+  if (!brief) return;
+  const {min,max} = slideBounds(brief.content);
+  base.data.mixedDiagrams = mixedPreference(brief.content);
+  if (min <= base.data.pages.length && base.data.pages.length <= max)
+    base.data.pageBounds = {min,max};
+}
+
+export function pageBudget(base: Base | undefined, request: string, adminMax: number) {
+  const current = slideBounds(base && !base.structural ? base.task : request);
+  const prior = base?.data.pageBounds;
+  const scoped = base && !base.structural && base.indices.length > 0;
+  const full = base && !base.structural && !scoped;
+  const sameCount = full && /\b(?:same|unchanged|preserve|keep|maintain|do not change|don['’]t change)(?: the)? (?:number of (?:slides|pages)|slide count|page count|pagination)\b(?! (?:under|below|to|at (?:most|\d)))/i.test(base.task);
+  const explicit = current.min !== 1 || current.max !== MAX_SLIDES;
+  const original = {min:current.min,max:current.max};
+  const pageBounds = sameCount ? {min:base.data.pages.length,max:base.data.pages.length}
+    : (scoped || (full && !explicit)) && prior ? prior : original;
+  const revisionPageCount = scoped || sameCount ? base.data.pages.length : undefined;
+  const min = revisionPageCount ?? pageBounds.min;
+  const max = Math.min(adminMax,revisionPageCount ?? pageBounds.max);
+  return {min,max,pageBounds,revisionPageCount,revisionRange: full && !sameCount ? {min,max} : undefined};
+}
+
+// Correction payloads contain the selected replacements in target order.
+// The renderer reports positions in the merged deck, which may be different.
+export function correctionPositions(base: Base | undefined, count: number, affected: number[]) {
+  if (!base || base.structural || !base.indices.length || count === base.data.scenes.length) return affected;
+  return affected.map(n => base.indices.indexOf(n-1)+1);
+}
+
 export function revisionParts(base?: Base) {
   if (!base || base.structural) return;
   const { scenes, pages } = base.data;
@@ -97,13 +151,23 @@ export function revisionLayout(base: Base | undefined, slides: Frame[]) {
   const selected = (i: number) => !base.indices.length || base.indices.includes(i);
   const legacyFlows = new Set(slides.flatMap((s,i) =>
     !selected(i) && s.type === 'mermaid' && (base.data.legacyFlows?.includes(i+1) ?? true) ? [i+1] : []));
+  // Retain older axis ranges, navigation and card geometry only on
+  // unselected pages. New and revised sources use current layouts.
+  const legacyContinuations = new Set(slides.flatMap((_,i) =>
+    !selected(i) && (base.data.legacyContinuations?.includes(i+1) ?? true) ? [i+1] : []));
   const workflowLimits = base.data.workflowLimits?.map(([n,limit]): [number,number] => {
     const s = slides[n-1];
     if (!s || !selected(n-1) || !Array.isArray(s.exhibit?.blocks) || !s.exhibit.blocks.some(b => b?.kind === 'graph' && Array.isArray(b.nodes) && Array.isArray(b.edges))) return [n,limit];
     const retain = !base.data.workflowLayouts?.some(([source,mode]) => n === source && mode === 'compact');
     return [n,balancedLimit(s,limit,revisionPartCounts[n-1],retain)];
   });
-  return {revisionPartCounts,legacyFlows,workflowLimits};
+  // Only page-scoped edits have an untouched-page contract. Whole-deck
+  // edits retain authored IDs and order, then resolve links after reflow.
+  return {
+    revisionPartCounts: base.indices.length ? revisionPartCounts : undefined,
+    preferredPartCounts: base.indices.length ? undefined : revisionPartCounts,
+    legacyFlows, legacyContinuations, workflowLimits,
+  };
 }
 
 export function editorContext(base: Base) {
@@ -128,6 +192,7 @@ export function editorContext(base: Base) {
     figures: data.deck.figures,
     evidence: data.deck.evidenceMap,
     reviewPages: data.issues,
+    pageBounds: data.pageBounds,
   };
   const packet = JSON.stringify(value);
   if (packet.length > 150000) needs('This edit needs a smaller selection. Name the slide numbers to revise.');
@@ -137,7 +202,9 @@ export function editorContext(base: Base) {
       ? 'Supply revisionOrder as the complete ordered list of existing slide IDs. Omit only the requested deletions. For each inserted slide include "new" at its position and provide only the new slides in slides. If none, send a copy of the first slide, which will be ignored.'
       : 'Return only the ' +
         targets.length +
-        ' complete replacement slides in target order, with the original title of the presentation. Each target is ONE authored slide even if exportedPages lists several pages. Keep each table complete and preserve its rows, workflow edges and pagination. Omit theme unless requested (light or dark only). No unrelated changes. Keep prior source notes, editable objects and navigation unless explicitly changed.') +
+        ' complete replacement slides in target order, with the original title of the presentation. Each target is ONE authored slide even if exportedPages lists several pages. Keep every table row, series and category, milestone, task, owner and workflow edge. ' +
+        (indices.length ? 'Preserve each target’s page allocation. ' : 'Tables, charts, timelines, processes and cards may continue on additional pages within the slide limit. ') +
+        'Omit theme unless requested (light or dark only). No unrelated changes. Keep prior source notes, editable objects and navigation unless explicitly changed.') +
     '\n' +
     packet +
     '\n'
@@ -218,7 +285,7 @@ export function merge(base: Base, edit: Deck) {
           (data.scenes[i].recovery && incoming.type === 'exhibit' && old.length > 1
             ? i + 1 < old.length ? { label: 'Next', slide: i + 2 } : { label: 'Back to start', slide: 1 }
             : undefined),
-      }, base.task);
+      }, base.task, !indices.length && data.mixedDiagrams);
       if (fingerprint(deck.slides[i]) !== fingerprint(prior)) changed.push(old[i]);
     });
     if (!indices.length) {
@@ -483,6 +550,7 @@ export function snapshot(
   return {
     layoutVersion: 3,
     legacyFlows: [],
+    legacyContinuations: [],
     styleVersion: 4,
     unverifiedScenes: [...new Set((review.dataWarnings ?? []).map(n => pages[n-1]))],
     deck,

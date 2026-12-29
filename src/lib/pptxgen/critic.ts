@@ -2,6 +2,7 @@ import { dataNotice, noticeColor } from './data-warning';
 import { capabilities } from './features';
 import { inspectVisuals } from './visual-review';
 import { inspectDiagram } from './diagram-review';
+import { linksTo } from './slide-links';
 import { posix } from 'node:path';
 import { DOMParser } from '@xmldom/xmldom';
 import { extractPdfPages, inspect } from '../artifact-preview/validation';
@@ -158,6 +159,20 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
       if (frame.hero) {
         expect(frame.hero.value);
         expect(frame.hero.label);
+      }
+      for (const card of frame.metricCardsData?.cards ?? []) {
+        expect(card.value);
+        expect(card.label);
+        if (card.trendValue && card.trend) expect(card.trendValue);
+      }
+      for (const member of frame.teamData?.members ?? []) {
+        expect(member.name);
+        expect(member.role);
+        if (member.bio) expect(member.bio);
+      }
+      for (const column of frame.kanbanData?.columns ?? []) {
+        expect(column.header);
+        column.cards.forEach(expect);
       }
       for (const item of frame.stats ?? []) {
         expect(item.value);
@@ -350,14 +365,7 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
     for (const { target, name } of destinations) {
       if (!target) continue;
       const rel = xml('ppt/slides/_rels/slide' + (i + 1) + '.xml.rels');
-      const shape = all(doc, 'p:sp').find((o) => all(o, 'p:cNvPr')[0]?.getAttribute('name') === name);
-      const links = shape ? all(shape, 'a:hlinkClick').map((e) => e.getAttribute('r:id')) : [];
-      if (
-        !all(rel, 'Relationship').some(
-          (r) =>
-            links.includes(r.getAttribute('Id')) && r.getAttribute('Target') === 'slide' + target + '.xml',
-        )
-      )
+      if (!linksTo(doc, rel, name, target))
         issues.push(prefix + 'Broken navigation.');
     }
     if (

@@ -28,27 +28,58 @@ export function illustrationPrompt(story: Story, n: number, graph: Graph) {
     JSON.stringify({nodes,edges});
 }
 
-// Restore only the named graphic from a verified revision, never from author
-// arguments or a URL. A missing graphic must fail the preservation check.
+// Only read explicitly named, embedded pictures from the verified output.
+// A model-supplied path, URL, or external relationship cannot supply artwork.
+function pictureReader(bytes: Buffer) {
+  const zip = openPackage(bytes);
+  const read = (path: string) => new DOMParser().parseFromString(zip.readAsText(path),'application/xml');
+  return (page: number, name: string) => {
+    const slide = 'slide'+page+'.xml';
+    const picture = Array.from(read('ppt/slides/'+slide).getElementsByTagName('p:pic'))
+      .find(pic=>pic.getElementsByTagName('p:cNvPr')[0]?.getAttribute('name') === name);
+    if (!picture) return;
+    const rels = Array.from(read('ppt/slides/_rels/'+slide+'.rels').getElementsByTagName('Relationship'));
+    return (format: 'svg' | 'png') => {
+      const tag = format === 'svg' ? 'asvg:svgBlip' : 'a:blip';
+      const id = picture.getElementsByTagName(tag)[0]?.getAttribute('r:embed');
+      const rel = rels.find(r=>id && r.getAttribute('Id') === id && !r.hasAttribute('TargetMode'));
+      const target = posix.join('ppt/slides',rel?.getAttribute('Target') ?? '');
+      const file = /^ppt\/media\/[^/]+\.(png|svg)$/i.test(target) &&
+        target.toLowerCase().endsWith('.'+format) && zip.getEntry(target);
+      if (!file || !file.header.size || file.header.size > 10*1024*1024)
+        throw Error('Cannot restore the generated diagram on slide '+page+'.');
+      return file.getData();
+    };
+  };
+}
+
 export function restoredDiagrams(base?: Base, layouts?: WorkflowLayout[], order?: string[]) {
   const images = new Map<number, Buffer>();
   const retained = layouts?.filter(([,mode]) => mode === 'image');
   if (!base || !retained?.length) return images;
-  const zip = openPackage(base.bytes);
-  const read = (path: string) => new DOMParser().parseFromString(zip.readAsText(path),'application/xml');
+  const picture = pictureReader(base.bytes);
   for (const [n] of retained) {
     const page = base.data.pages.indexOf(order ? order[n-1] : base.data.scenes[n-1].id)+1;
-    const name = 'slide'+page+'.xml';
-    const picture = Array.from(read('ppt/slides/'+name).getElementsByTagName('p:pic'))
-      .find(pic=>pic.getElementsByTagName('p:cNvPr')[0]?.getAttribute('name') === 'Generated diagram');
-    const id = picture?.getElementsByTagName('a:blip')[0]?.getAttribute('r:embed');
-    const rel = Array.from(read('ppt/slides/_rels/'+name+'.rels').getElementsByTagName('Relationship'))
-      .find(r=>id && r.getAttribute('Id') === id && !r.hasAttribute('TargetMode'));
-    const target = posix.join('ppt/slides',rel?.getAttribute('Target') ?? '');
-    const file = /^ppt\/media\/[^/]+\.png$/i.test(target) && zip.getEntry(target);
-    if (!file || !file.header.size || file.header.size > 10*1024*1024)
-      throw Error('Cannot restore the generated diagram on slide '+page+'.');
-    images.set(n,file.getData());
+    const read = picture(page,'Generated diagram');
+    if (!read) throw Error('Cannot restore the generated diagram on slide '+page+'.');
+    images.set(n,read('png'));
+  }
+  return images;
+}
+
+// Mermaid can randomize curve control points between renders. Keep the
+// original pair on unselected slides so byte-level verification stays strict.
+export function restoredMermaid(base?: Base) {
+  const images = new Map<number,{png:Buffer;svg:string}>();
+  if (!base?.indices.length || base.structural) return images;
+  const picture = pictureReader(base.bytes);
+  for (const [i,scene] of base.data.scenes.entries()) {
+    if (base.indices.includes(i)) continue;
+    if (base.data.deck.slides[i].type !== 'mermaid' &&
+        !base.data.workflowLayouts?.some(([n,mode])=>n === i+1 && mode === 'vector')) continue;
+    const page = base.data.pages.indexOf(scene.id)+1;
+    const read = picture(page,'Mermaid diagram');
+    if (read) images.set(i+1,{png:read('png'),svg:read('svg').toString('utf8')});
   }
   return images;
 }
@@ -56,9 +87,21 @@ export function restoredDiagrams(base?: Base, layouts?: WorkflowLayout[], order?
 // The author may have chosen a vector for every slide. In a mixed brief
 // prefer native business flows when we can preserve every outcome. Exact
 // artwork, technical notation and supplied examples remain under user control.
-export function diagramChoice(slide: Frame, request: string): Frame {
+function mixedDiagrams(request: string) {
+  return /\bmermaid\b/i.test(request) && /\b(?:native|editable)\b/i.test(request);
+}
+
+// Persist only the format preference, never the original chat text. Avoid
+// converting supplied source or explicitly requested artwork on a later edit.
+export function mixedPreference(request: string, prior = false) {
+  if (!/\b(?:mermaid|native|editable|vector)\b/i.test(request)) return prior;
+  return mixedDiagrams(request) && !requiresNative(request) &&
+    !/\b(?:vector|exact|only mermaid|mermaid only)\b|(?:graph|flowchart)\s+(?:TD|TB|LR)\b/i.test(request);
+}
+
+export function diagramChoice(slide: Frame, request: string, inheritMixed = false): Frame {
   if (slide.type !== 'mermaid' && slide.diagramPreference !== 'mermaid') return slide;
-  const mixed = /\bmermaid\b/i.test(request) && /\b(?:native|editable)\b/i.test(request);
+  const mixed = mixedDiagrams(request) || (inheritMixed && !/\b(?:mermaid|vector|native|editable)\b/i.test(request));
   const native = requiresNative(request);
   // "I see only Mermaid" describes the current deck. Treat exclusivity as
   // a direction only when it is requested, especially in a mixed brief.
@@ -69,8 +112,11 @@ export function diagramChoice(slide: Frame, request: string): Frame {
   const exact = mermaidOnly || supplied || /\b(?:exact mermaid|mermaid vector|vector (?:diagram|mermaid)|exact layout)\b/i.test(request);
   if (!native && exact) return slide.type === 'mermaid' ? {...slide,mermaidMode:'vector'} : slide;
   if (slide.type === 'mermaid') {
-    if (!/^\s*(?:graph|flowchart)\s+(?:TD|TB|LR)\b/i.test(slide.mermaid ?? '')) return slide;
+    // A native-only request must surface unsupported notation for repair
+    // instead of silently exporting an image.
     if (native) return {...slide, mermaidMode:'native'};
+    // Restrict conversion to the lossless grammars supported by nativeEquivalent.
+    if (!/^\s*(?:(?:graph|flowchart)\s+(?:TD|TB|LR)|swimlane(?:-beta)?|timeline|pie|kanban)\b/i.test(slide.mermaid ?? '')) return slide;
     return (mixed || retry) && (slide.mermaidMode === 'vector' || slide.mermaidMode === undefined)
       ? {...slide,mermaidMode:'auto'} : slide;
   }

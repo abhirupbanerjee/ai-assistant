@@ -6,6 +6,7 @@ import { workflowSource } from './workflow-fallback';
 import { clearLabel, type Point } from './routing';
 import { DOMParser } from '@xmldom/xmldom';
 import { nativeEquivalent } from './mermaid';
+import { linksTo } from './slide-links';
 import { openPackage } from '../projects/office';
 import { relationships, type Intent } from './intent';
 import type { PresentationReview, SlideDefinition } from '@/types/pptx-gen';
@@ -66,8 +67,7 @@ function routeFromXml(c: Element): Point[] {
   });
 }
 
-function endpoints(xml: string) {
-  const d = new DOMParser().parseFromString(xml, 'application/xml') as unknown as Document;
+function endpoints(d: Document) {
   const points = new Map<string, string>();
   for (const g of all(d, 'p:grpSp')) {
     const id = all(g, 'p:cNvPr')[0]?.getAttribute('id');
@@ -105,6 +105,15 @@ function endpoints(xml: string) {
       label: attached && label ? copy(label) : undefined,
     };
   });
+}
+// A connector cannot cross a slide boundary. Only an implicit linear
+// sequence can continue via Next, and only between adjacent authored steps.
+function boundaryStep(doc: Document, index: 0 | -1) {
+  const group = all(doc, 'p:grpSp').filter(g => /^Step \d+$/.test(nameOf(g))).at(index);
+  if (!group || /^(1|true)$/.test(all(group, 'p:cNvPr')[0].getAttribute('hidden') ?? '')) return;
+  const title = all(group, 'p:sp').find(p => nameOf(p) === nameOf(group) + ' title');
+  if (!title || /^(1|true)$/.test(all(title, 'p:cNvPr')[0].getAttribute('hidden') ?? '')) return;
+  return { number: Number(nameOf(group).slice(5)), title: copy(title) };
 }
 // Advisory to the delivery path, blocking for approval. Never infer correctness
 // from the heading, a graphic elsewhere or material hidden in speaker notes.
@@ -188,7 +197,7 @@ export function semanticReview(
     // Use the authored source, never the connectors being tested. Auto can
     // fall back to vector output, so first check the committed page layout.
     const nativeFlow = source?.type === 'mermaid' && source.mermaid && source.mermaidMode !== 'vector' &&
-      mapped.length === 1 && ['process', 'swimlane'].includes(mapped[0].layout);
+      mapped.every(p => ['process', 'swimlane', 'timeline'].includes(p.layout));
     const s = nativeFlow ? nativeEquivalent(source) ?? source : source;
     const reconcile = /inspector/i.test(brief) && /converg|both records|two records/i.test(brief);
     if (
@@ -218,7 +227,20 @@ export function semanticReview(
       }
       signatures.set(signature, { page, topic });
     }
-    const actual = mapped.flatMap((p) => endpoints(archive.readAsText('ppt/slides/slide' + p.page + '.xml')));
+    const xml = (path: string) => new DOMParser().parseFromString(archive.readAsText(path), 'application/xml') as unknown as Document;
+    const docs = mapped.map(p => xml('ppt/slides/slide' + p.page + '.xml'));
+    const actual = docs.flatMap(endpoints);
+    if (s.type === 'process' && s.processData && !s.processData.edges && !s.processData.lanes &&
+        mapped.every(p => p.layout === 'process')) {
+      for (let j = 1; j < mapped.length; j++) {
+        const prev = mapped[j-1].page;
+        const a = boundaryStep(docs[j-1], -1), b = boundaryStep(docs[j], 0);
+        if (mapped[j].page === prev+1 && a && b && a.number+1 === b.number &&
+            a.title === norm(labels[a.number-1] ?? '') && b.title === norm(labels[b.number-1] ?? '') &&
+            linksTo(docs[j-1], xml('ppt/slides/_rels/slide' + prev + '.xml.rels'), 'Navigation', prev+1))
+          actual.push({from:a.title, to:b.title, directed:true, label:undefined});
+      }
+    }
     const expected = links.map((e) => ({ from: labels[e.from - 1], to: labels[e.to - 1], label: e.label }));
     for (const edge of row.links ?? []) {
       if (

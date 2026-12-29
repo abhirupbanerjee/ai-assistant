@@ -23,10 +23,14 @@ export interface PptxOptions {
   fallbackSources?: ReadonlyMap<number, readonly string[]>;
   fallbackReferences?: ReadonlyMap<number, string>;
   heldPageCounts?: ReadonlyMap<number, number>;
-  /** Server-selected export size for a nonstructural revision. */
+  /** Whole-deck revisions may reflow within the original brief's bounds. */
+  revisionRange?: { min: number; max: number };
+  /** Fixed export size for page-scoped revisions. */
   revisionPageCount?: number;
   /** Trusted physical page allocation, indexed by authored slide. */
   revisionPartCounts?: readonly number[];
+  preferredPartCounts?: readonly number[];
+  legacyContinuations?: ReadonlySet<number>;
   legacyFlows?: ReadonlySet<number>;
   /** Reproduce existing exports before measured table packing was introduced. */
   legacyPagination?: boolean;
@@ -35,6 +39,7 @@ export interface PptxOptions {
   workflowLayouts?: WorkflowLayout[];
   visualRecovery?: boolean;
   diagramImages?: ReadonlyMap<number, Buffer>;
+  retainedMermaid?: ReadonlyMap<number, {png: Buffer; svg: string}>;
   signal?:AbortSignal;
   allowTextHints?: boolean;
   figures?: import('./figures').Figure[];

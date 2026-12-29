@@ -2,7 +2,7 @@ import {authorBrief} from '@/lib/pptxgen/workspace';
 import {enabled as revisionEnabled,loadBase,operation,startRun,type DeckRun} from '@/lib/db/compat/presentation-revisions';
 import {editRequest} from '@/lib/pptxgen/selection';
 import {requestedDiagrams} from '@/lib/agent-registry/requirements';
-import {editorContext,RevisionProblem} from '@/lib/pptxgen/revisions';
+import {editorContext,inheritPageBounds,RevisionProblem} from '@/lib/pptxgen/revisions';
 import {messageOperation, savedPresentation} from '@/lib/pptxgen/delivery';
 import { presentationAuthorForTurn } from '@/lib/pptxgen/author-model';
 import { observe } from '@/lib/chat-runs/observer';
@@ -253,7 +253,10 @@ export async function POST(request: NextRequest) {
             }
             if(editing||bindComments){
               await loadBase(db,deckRun,message,target,commentsForEdit);
-              if(deckRun.base)revisionPrompt=editorContext(deckRun.base);
+              if(deckRun.base){
+                inheritPageBounds(deckRun.base,thread.messages);
+                revisionPrompt=editorContext(deckRun.base);
+              }
             }
           }catch(error){
             deckRun=undefined;

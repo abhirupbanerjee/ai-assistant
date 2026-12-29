@@ -14,7 +14,21 @@ The maximum includes the cover, closing and continuation pages. A smaller count 
 
 In **Admin → Tools → Presentation Generator**, **Maximum reviewer output tokens per call** sets the output ceiling for visual review of rendered slides. The default is 64,000 tokens, including for existing configurations with no saved value. Enter a whole number from 1 to 128,000. Each call respects the selected primary or backup model's output limit and the context remaining after the slide images, instructions and evidence. The Consulting team's Independent Quality Reviewer has a separate budget.
 
-For a revision, the author must deliver a complete PowerPoint. A targeted correction can send one slide after an export error. The server merges it into the original deck for that turn. An outline alone cannot confirm delivery. If a preliminary reviewer flags a shortened excerpt, the exporter checks the quoted fragment against the actual PowerPoint text and notes. Unresolved source issues still require review.
+## Revising an existing PowerPoint
+
+Choose the PowerPoint version in Chat. Slide numbers refer to the pages in that file. One table, roadmap or chart can span several pages.
+
+| Request | What the exporter does |
+| --- | --- |
+| “Revise the deck. Keep it to 50 slides.” | Reflows content within that ceiling and the administrator limit. A whole-deck revision with no new count inherits the saved limit when available. |
+| “Revise the deck. Keep the same slide count.” | Keeps the total and can reuse earlier page breaks if shorter content would reduce it. |
+| “Update slides #2, #4–#6, and #8.” | Keeps each target’s page allocation and checks the other pages against the saved file, including notes, embedded charts and artwork. Select all pages of each exhibit for a manual edit. |
+| “Revise the deck except slide 3.” | Protects slide 3 and every continuation of the same exhibit. An overlapping edit or comment requires clarification. |
+| **Retry corrections** | Expands the reviewer’s page list to complete exhibits, including when a saved retry names just one continuation. |
+
+After a recoverable export error, the author can return the affected slides in the reported order. The server restores the remaining slides and deck metadata. A compact repair must keep the affected titles and IDs. For ambiguous duplicate titles, return the full payload in the original order. A layout repair that changes protected data is discarded. The exporter can still try to reflow the original content.
+
+Delivery requires a complete PowerPoint file. If a preliminary reviewer flags a shortened excerpt, the exporter checks the quoted fragment against the actual PowerPoint text and notes. Unresolved source issues still require review.
 
 ## When a slide does not fit
 
@@ -78,6 +92,8 @@ Set any of the following environment variables to `false` to disable the capabil
 * `PRESENTATION_AUTO_REPAIR` controls the extra export attempt. `PRESENTATION_RENDER_REVIEW` controls conversion and rendered checks. Disabling rendering leaves a draft.
 
 ## Editable diagrams
+
+For a mixed deck, ask for “editable PowerPoint diagrams and Mermaid where the content calls for it.” Supported flows, owner lanes, timelines, Kanban boards and pie charts can become native objects. Sequence diagrams and specialized notation can stay in Mermaid. The choice depends on the content and whether the conversion preserves its meaning. There is no fixed ratio.
 
 Choose the diagram by the audience's question. For ownership, approval paths and transfers between teams, author a native `swimlane` with `swimlaneData`. For the current status of independent work items, author a native `kanban` with `kanbanData.columns`. Include supplied assignees and priority in the card text. For a sequence with no owner lanes use `process`. For dated dependencies use a Gantt chart.
 
@@ -150,7 +166,9 @@ Deep review stages with at least 16,000 output tokens may select xhigh or, on sp
 
 ## Composition and release checks
 
-The [storyboard](../src/lib/pptxgen/storyboard.ts) measures fonts, paginates text and tables, preserves headers, splits crowded collections and remaps slide destinations. Long comparison charts split by category. An overloaded parts-of-a-whole chart requires a smaller input to preserve its denominator. The [renderer](../src/lib/pptxgen/composition.ts) uses contrasting brand colors, locally supplied PNG or JPEG logo data, offline Lucide SVG icons with PNG fallbacks, native editable charts, tables, and grouped process steps with attached connectors. Specialized slide types continue to use the existing builders.
+The [storyboard](../src/lib/pptxgen/storyboard.ts) measures fonts, paginates text and tables, preserves headers and remaps slide destinations. It measures KPI cards and team profiles before splitting them. Kanban continuations repeat the status columns and retain each task under its original status. Review checks the **Next** link between successive pages of a linear process and the step labels on either side of the break.
+
+Long comparison charts split by category. The pages share one value scale and each has an editable workbook with the corresponding series values. Pie and doughnut charts must fit on a single page to preserve their denominator. The [renderer](../src/lib/pptxgen/composition.ts) uses contrasting brand colors, locally supplied PNG or JPEG logo data, offline Lucide SVG icons with PNG fallbacks, native editable charts, tables and grouped process steps with attached connectors.
 
 The [critic](../src/lib/pptxgen/critic.ts) compares planned content with PPTX objects and rendered PDF text and geometry. It checks page count, chart caches and cells in the active embedded workbook, cells, diagram connections, internal destinations, missing content, page bounds and text collisions. The [production pass](../src/lib/pptxgen/produce.ts) permits one compact reflow for supported layouts. Unsupported or impossible inputs can require rewriting. Projects store the review with the workbook, screenshot, Site revision and deck digest. Drafts have a separate filename and do not advance the verified revision. An autonomous task with unresolved warnings requires review.
 

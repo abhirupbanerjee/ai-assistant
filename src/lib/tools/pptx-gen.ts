@@ -3,7 +3,7 @@ import {requestedDiagrams} from '../agent-registry/requirements';
 import {DeckWorkspace,recoveryIntents} from '../pptxgen/workspace';
 import {semanticReview} from '../pptxgen/semantic-review';
 import {plan,sceneSchema} from '../pptxgen/intent';
-import {merge,pageMap,revisionLayout,snapshot as revisionSnapshot,verifyUntouched,RevisionProblem,needs} from '../pptxgen/revisions';
+import {merge,pageMap,pageBudget,correctionPositions,revisionLayout,snapshot as revisionSnapshot,verifyUntouched,RevisionProblem,needs} from '../pptxgen/revisions';
 import { reviewContinuity, retainChecks } from '../pptxgen/review-continuity';
 import { sealReview,fingerprint } from '../pptxgen/disposition';
 import { runState } from '../pptxgen/run-state';
@@ -17,11 +17,10 @@ import { inReviewTurn } from '../artifact-review/turn';
 import Ajv, { type ValidateFunction } from 'ajv';
 import { SlideProblem } from '../pptxgen/problem';
 import { failureInfo,saveReplay } from '../pptxgen/diagnostics';
-import { diagramChoice, restoredDiagrams } from '../pptxgen/diagram-choice';
+import { diagramChoice, mixedPreference, restoredDiagrams, restoredMermaid } from '../pptxgen/diagram-choice';
 import { prepareExport, checkResearch, textOnlyFallback } from '../pptxgen/research-check';
 import { chartLinkSchema, figureSchema } from '../pptxgen/figures';
 import { exhibitSchema, evidenceSchema, toolSchema } from '../pptxgen/planning';
-import { slideBounds } from '../pptxgen/constraints';
 import {randomUUID} from 'node:crypto';
 import { existingDeck, messageOperation, registerDeck, exportFailure, type Stage } from '../pptxgen/delivery';
 import { flowRoles } from '../pptxgen/flow-shapes';
@@ -316,6 +315,7 @@ Slide and image limits are configured by the administrator. If the request excee
 Choose one palette for the deck before composing slides. Follow the user's requested colors and supplied brand or template first. Consider the audience, company and country context when relevant and supported. Never infer official branding from a name alone. Default to light neutral fills on white with fine, subtle borders. Use distinct muted shades for multiple data series. Omit palette and accentColor without a design cue. Choose dark only on explicit request. Keep review warnings red.
 
 Choose an exhibit for combined evidence and editable diagrams. Keep a single native slide type where it fits the purpose.
+Choose editable PowerPoint charts, timelines, boards and labeled processes when they preserve the content. Use Mermaid for sequence diagrams, specialized notation or connections that need complex routing. Follow explicit format requests. Give the complete dataset once per authored slide. The exporter can paginate long tables, category charts, roadmaps, linear processes, team profiles, KPI cards and boards. Keep pie and doughnut charts whole.
 - chart: Data visualization (bar, line, pie, doughnut, area). Provide chartData with categories, series, chartType. Use the full width for readable labels.
 - table: Structured data with headers and rows. Provide tableData. Long tables continue with repeated headers.
 - timeline: Roadmap or milestone events. Provide timelineData with events array (date, title, description). Supports horizontal or vertical orientation.
@@ -698,6 +698,7 @@ For image slides, provide an imagePrompt describing the visual.`,
   execute: async (args: PptxGenToolArgs): Promise<string> => inReviewTurn(async () => {
     let requestId:string=randomUUID();
     let release:(()=>Promise<void>)|undefined;
+    const submittedCount = args?.slides?.length;
     let stage:Stage="plan";
     let hasImages=false;
     let workspace: DeckWorkspace|undefined;
@@ -794,8 +795,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       const priorStyle = base && !base.structural && base.indices.length ? base.data : undefined;
       const legacyStyle = !!priorStyle && !priorStyle.styleVersion;
       const legacyPagination = !!base && !base.structural && base.data.layoutVersion !== 3;
-      const revisionPageCount = base && !base.structural ? base.data.pages.length : undefined;
-      const {max:maxSlides,min:minSlides} = slideBounds(revisionPageCount ? 'Exactly '+revisionPageCount+' slides' : request,adminMax);
+      const {max:maxSlides,min:minSlides,pageBounds,revisionPageCount,revisionRange} = pageBudget(base,request,adminMax);
       if(minSlides>adminMax)return reject({success:false,stage,requestId,retryable:false,errorCode:'INVALID_INPUT',
         error:'The request exceeds the slide limit of '+adminMax+' including pagination.'});
       const maxImageSlides = config.maxImageSlides ?? PPTX_GEN_DEFAULTS.maxImageSlides;
@@ -819,7 +819,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         return reject({success:false,stage,requestId,retryable:true,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
-      const {revisionPartCounts,legacyFlows,workflowLimits} = revisionLayout(base,args.slides);
+      const {revisionPartCounts,preferredPartCounts,legacyContinuations,legacyFlows,workflowLimits} = revisionLayout(base,args.slides);
       // Match retained artwork to its scene, even after insertions. Never
       // restore old pixels over a rewritten graph in a full-deck revision.
       const workflowLayouts = base && merged
@@ -942,7 +942,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         return {...slide, revisionGuide:true, guideId:saved.guideId, substitution:saved.substitution};
       });
       const diagramImages = restoredDiagrams(base, workflowLayouts, merged?.ids);
-      const guard = prepareExport({ ...args, visualRecovery:true, assessAlternatives:false, fallbackSources:undefined, fallbackReferences:undefined, summaryOnly:undefined, diagramTrials:undefined, diagramImages, intent:intents, heldPageCounts, revisionPageCount, revisionPartCounts, legacyFlows, legacyPagination, workflowLayouts, workflowLimits, slides: slidesToProcess, request, maxSlides,
+      const guard = prepareExport({ ...args, visualRecovery:true, assessAlternatives:false, fallbackSources:undefined, fallbackReferences:undefined, summaryOnly:undefined, diagramTrials:undefined, diagramImages, intent:intents, heldPageCounts, revisionPageCount, revisionRange, revisionPartCounts, preferredPartCounts, legacyContinuations, legacyFlows, legacyPagination, workflowLayouts, workflowLimits, slides: slidesToProcess, request, maxSlides,
         protectHintNotes:!!context.presentationSources||!!base?.data.protected },
         config.reviewEnabled !== false && config.autoCorrect !== false);
       let prepared = guard.build();
@@ -1053,8 +1053,8 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(reviewer&&policy.crossFile)reviewer.batch=context.artifactBatch;
       await context.generation?.check();
       const result = await generatePptx({
-        visualRecovery:true, diagramImages, fallbackSources, fallbackReferences,
-        intent:safeIntent, heldPageCounts, revisionPageCount, revisionPartCounts, legacyFlows, legacyPagination, workflowLayouts, workflowLimits,
+        visualRecovery:true, diagramImages, retainedMermaid:restoredMermaid(base), fallbackSources, fallbackReferences,
+        intent:safeIntent, heldPageCounts, revisionPageCount, revisionRange, revisionPartCounts, preferredPartCounts, legacyContinuations, legacyFlows, legacyPagination, workflowLayouts, workflowLimits,
         signal:context.generation?.signal,
         allowTextHints: true,
         protectHintNotes:!!context.presentationSources||!!base?.data.protected,
@@ -1194,6 +1194,11 @@ For image slides, provide an imagePrompt describing the visual.`,
             intents,result.review,topics,result.buffer,!!context.presentationSources||!!base?.data.protected,changedPages??[],
             result.guides,guard.held,reason=>{ failure=reason; });
           if(saved) saved.reviewRecord = retainChecks(reviewer?.continuity?.current,result.review);
+          if(saved) {
+            saved.pageBounds = pageBounds;
+            saved.mixedDiagrams = mixedPreference(base?.task ?? request,base?.data.mixedDiagrams);
+          }
+          if(saved && legacyContinuations) saved.legacyContinuations = [...legacyContinuations];
           if(saved && legacyFlows) saved.legacyFlows = [...legacyFlows];
           if(saved && result.workflowLayouts?.length) saved.workflowLayouts = result.workflowLayouts;
           if(saved && result.workflowLimits?.length) saved.workflowLimits = result.workflowLimits;
@@ -1291,6 +1296,12 @@ For image slides, provide an imagePrompt describing the visual.`,
         ? error.stack?.split('\n').find(line => /^\s+at /.test(line))
           ?.match(/[\w.-]+\.[jt]s:\d+:\d+/)?.[0] : undefined;
       await record(failure,location);
+      if (error instanceof SlideProblem && failure.retryable && error.affected.length) {
+        const positions = correctionPositions(context.deckRun?.base,submittedCount,error.affected);
+        if (positions.includes(0)) return JSON.stringify({...failure,retryable:false});
+        if (positions !== error.affected) return JSON.stringify({...failure,slide:positions[0],affected:positions,
+          error:failure.error+' Correct positions '+positions.join(', ')+' in the submitted replacement list.'});
+      }
       return JSON.stringify(failure);
     } finally {
       workspace?.close();

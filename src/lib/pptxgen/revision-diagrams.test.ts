@@ -1,12 +1,25 @@
+import { closeBrowser } from '../docgen/html/server-renderer';
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { openPackage, readSlides } from '../projects/office';
-import { diagramChoice } from './diagram-choice';
+import { diagramChoice, restoredMermaid } from './diagram-choice';
 import { sealReview } from './disposition';
 import { plan } from './intent';
 import { nativeEquivalent } from './mermaid';
+import { preflight } from './preflight';
+import { SlideProblem } from './problem';
 import { produce } from './produce';
-import { baseFor, editorContext, merge, revisionLayout, type SavedPlan } from './revisions';
+import {
+  baseFor,
+  correctionPositions,
+  editorContext,
+  inheritPageBounds,
+  merge,
+  pageBudget,
+  revisionLayout,
+  type SavedPlan,
+  verifyUntouched,
+} from './revisions';
 import { completeExhibits, correctionPrompt, type DeckLabel } from './selection';
 import { semanticReview } from './semantic-review';
 import { storyboard, type Frame } from './storyboard';
@@ -223,3 +236,99 @@ test('rebalance reciprocal exchanges without changing page count or dropping lin
   );
   assert.deepEqual(new Set(lists.flat()), new Set(edges));
 });
+
+test('whole-deck edits reflow two crowded tables within the original brief and update links', async () => {
+  const rows = Array.from({ length: 3 }, (_, i) => [
+    String(i),
+    'Request received\nAssign a specialist\nReview eligibility\nConfirm the decision',
+  ]);
+  const slides: Frame[] = Array.from({ length: 7 }, (_, i) =>
+    i === 3 || i === 5
+      ? { type: 'table', title: 'Applications ' + i, tableData: { headers: ['ID', 'Status'], rows } }
+      : { type: 'content', title: 'Section ' + i, content: 'Details' },
+  );
+  slides[0].jump = { label: 'Summary', slide: 7 };
+  const data = saved(slides, [1, 2, 3, 4, 5, 6, 7]);
+  const select = (task: string) => baseFor(label, data, Buffer.alloc(0), task, []);
+  const full = select('Try to revise the slides');
+  inheritPageBounds(full, [
+    {
+      role: 'user',
+      content:
+        'Restrict total slides to 50 or less. Use native PowerPoint mermaid charts images as required.',
+    },
+    { role: 'assistant', generatedDocuments: [{ id: '1', fileType: 'pptx' }] },
+    { role: 'user', content: 'Prepare exactly 8 slides' },
+    { role: 'assistant', generatedDocuments: [{ id: '2', fileType: 'pptx' }] },
+  ] as import('@/types').Message[]);
+  assert.deepEqual(data.pageBounds, { min: 1, max: 50 });
+  assert.equal(data.mixedDiagrams, true);
+  assert.equal(
+    merge(full, { title: 'Revised', slides: [journey, ...slides.slice(1)] }).deck.slides[0].mermaidMode,
+    'auto',
+  );
+  const edited = slides.map((s) =>
+    s.type === 'table' ? { ...s, description: 'Follow the service standard.' } : s,
+  );
+  const build = (base: typeof full, limit = 100) => {
+    const { revisionPageCount, revisionRange, max } = pageBudget(base, base.task, limit);
+    return {
+      title: data.deck.title,
+      request: base.task,
+      slides: edited,
+      revisionPageCount,
+      revisionRange,
+      maxSlides: max,
+      ...revisionLayout(base, edited),
+    };
+  };
+  const result = await produce(build(full));
+  assert.equal(result.review.pages, 9);
+  assert.equal(result.plan.pages[0].jump?.slide, 9);
+  for (const i of [3, 5])
+    assert.deepEqual(
+      result.plan.pages.filter((p) => p.sourceIndex === i).flatMap((p) => p.tableData!.rows),
+      rows,
+    );
+  assert.throws(() => storyboard(build(full, 8)), /slide limit/);
+  assert.throws(() => storyboard(build(select('Revise to exactly 7 slides'))), /slide limit/);
+  assert.equal(build(select('Keep the same slide count')).revisionPageCount, 7);
+  const scoped = select(correctionPrompt([4, 6]));
+  const input = build(scoped);
+  assert.throws(
+    () => storyboard(input),
+    (e: unknown) => {
+      assert.ok(e instanceof SlideProblem);
+      assert.deepEqual(e.affected, [4, 6]);
+      assert.deepEqual(correctionPositions(scoped, 2, e.affected), [1, 2]);
+      assert.deepEqual(correctionPositions(scoped, 7, e.affected), [4, 6]);
+      return true;
+    },
+  );
+  const fixed = preflight(input, true, true);
+  assert.equal(fixed.plan.pages.length, 7);
+  assert.equal(fixed.hints.size, 0);
+  for (const i of [3, 5]) {
+    assert.deepEqual(fixed.plan.pages[i].tableData!.rows, rows);
+    assert.match(fixed.plan.pages[i].speakerNotes!, /service standard/);
+  }
+});
+
+test('a scoped revision keeps both embedded Mermaid assets byte-identical', async () => {
+  const data = saved([journey, { type: 'closing', title: 'Next steps' }], [1, 2]);
+  const original = await produce(data.deck);
+  const zip = openPackage(original.buffer);
+  const svg = zip.getEntries().find((e) => e.entryName.endsWith('.svg'))!.entryName;
+  // Make a second rendering observably different even on deterministic builds.
+  zip.updateFile(svg, Buffer.from(zip.readAsText(svg).replace('</svg>', '<!-- saved -->\n</svg>')));
+  const bytes = zip.toBuffer();
+  const base = baseFor(label, data, bytes, 'Edit slide 2', []);
+  const retainedMermaid = restoredMermaid(base);
+  assert.deepEqual([...retainedMermaid.keys()], [1]);
+  assert.equal(restoredMermaid(baseFor(label, data, bytes, 'Edit slide 1', [])).size, 0);
+  const { deck } = merge(base, { title: data.deck.title, slides: [{ type: 'closing', title: 'Decision' }] });
+  const changed = await produce({ ...deck, retainedMermaid });
+  verifyUntouched(base, changed.buffer, data.pages);
+  assert.match(openPackage(changed.buffer).readAsText(svg), /<!-- saved -->/);
+});
+after(closeBrowser);

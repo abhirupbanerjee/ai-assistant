@@ -1,3 +1,4 @@
+import { cardLayout, cellGrid } from './card-pages';
 import type Pptx from 'pptxgenjs';
 import type { Frame } from './storyboard';
 import type { SlideType } from '@/types/pptx-gen';
@@ -62,19 +63,7 @@ export function renderBody(
   function rect(x: number, y: number, w: number, h: number, c: string) {
     page.addShape(deck.ShapeType.rect, { x, y, w, h, fill: { color: c }, line: { transparency: 100 } });
   }
-  function grid<T>(
-    items: T[] | undefined,
-    cols: number,
-    draw: (v: T, x: number, y: number, w: number, h: number, i: number) => void,
-  ) {
-    if (!items?.length || !Number.isInteger(cols) || cols < 1 || cols > 6)
-      throw Error('Missing or invalid data for ' + s.type);
-    const pitch = 9.24 / cols,
-      row = height / Math.ceil(items.length / cols);
-    items.forEach((v, i) =>
-      draw(v, 0.5 + (i % cols) * pitch, top + Math.floor(i / cols) * row, pitch - 0.24, row - 0.06, i),
-    );
-  }
+  const grid = cellGrid(s,top);
   switch (s.type) {
     case 'comparison':
     case 'two-column':
@@ -168,78 +157,17 @@ export function renderBody(
       });
       break;
     }
-    case 'metric-cards': {
-      const d = s.metricCardsData;
-      const split = s.layout && s.layout !== 'full',
-        upper = s.layout === 'split-top',
-        right = s.layout === 'split-right';
-      if (split)
-        text(
-          s.description || s.content || '',
-          upper || right ? 0.5 : 5.8,
-          top,
-          upper ? 9 : 3.7,
-          upper ? 0.94 : height,
-          16,
-          11,
-          ink,
-          false,
-          'Context',
-        );
-      grid(
-        d?.cards,
-        d?.columns ?? Math.min(split && !upper ? 2 : 4, d?.cards.length || 1),
-        (v, x, y, w, h, i) => {
-          if (split && upper) {
-            y = top + 1 + ((y - top) * (height - 1)) / height;
-            h *= (height - 1) / height;
-          } else if (split) {
-            x = (right ? 4.5 : 0.5) + ((x - 0.5) * 5) / 9;
-            w *= 5 / 9;
-          }
-          const c = foreground(v.color);
-          rect(x, y, w, h, tint);
-          text(v.value, x + 0.12, y + 0.04, w - 0.24, h * 0.44, 31, 14, c, true, 'Value ' + i);
-          if (v.trend)
-            text(
-              [{ up: '↑', flat: '→', down: '↓' }[v.trend], v.trendValue].join(' '),
-              x + 0.12,
-              y + h * 0.48,
-              w - 0.24,
-              h * 0.19,
-              14,
-              10,
-              c,
-              true,
-              'Trend ' + i,
-            );
-          text(v.label, x + 0.12, y + h * 0.68, w - 0.24, h * 0.3, 15, 11, ink, false, 'Metric ' + i);
-        },
-      );
-      break;
-    }
-    case 'team': {
-      const d = s.teamData;
-      grid(d?.members, d?.columns ?? Math.min(4, d?.members.length || 1), (m, x, y, w, h, i) => {
-        rect(x, y, w, h, tint);
-        text(m.name, x + 0.12, y + 0.04, w - 0.24, h * 0.32, 18, 11, ink, true, 'Name ' + i);
-        text(m.role, x + 0.12, y + h * 0.36, w - 0.24, h * 0.22, 14, 10, accent, true, 'Role ' + i);
-        text(m.bio || '', x + 0.12, y + h * 0.6, w - 0.24, h * 0.37, 13, 10, muted, false, 'Bio ' + i);
-      });
-      break;
-    }
+    case 'metric-cards':
+    case 'team':
     case 'kanban': {
-      const columns = s.kanbanData?.columns;
-      const rows = Math.max(2, ...(columns ?? []).map(c=>c.cards.length));
-      grid(columns, columns?.length ?? 1, (v, x, y, w, h, i) => {
-        text(v.header, x, y, w, 0.5, 17, 12, foreground(v.color), true, 'Status ' + i);
-        const pitch = (h - 0.55) / rows;
-        if (pitch < 0.26) throw Error('Kanban needs more room.');
-        v.cards.forEach((c, j) => {
-          const cy = y + 0.53 + j * pitch;
-          text(c, x, cy, w, pitch - 0.05, 14, 10, ink, false, 'Task ' + i + '-' + j);
-        });
-      });
+      const { fields, backgrounds } = cardLayout(s, top);
+      for (const [i, f] of fields.entries()) {
+        const b = backgrounds.get(i);
+        if (b) rect(b.x, b.y, b.w, b.h, tint);
+        const color = f.name.startsWith('Bio ') ? muted : f.name.startsWith('Role ') ? accent
+          : f.accent === undefined ? ink : foreground(f.accent);
+        text(f.text, f.x, f.y, f.w, f.h, f.size, f.min, color, f.bold, f.name);
+      }
       break;
     }
     case 'funnel': {

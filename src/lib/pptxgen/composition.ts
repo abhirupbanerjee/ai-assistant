@@ -211,9 +211,10 @@ export function renderFrame(
         const w = drawing.width * scale, h = drawing.height * scale;
         if (drawing.flowFont) flowPoints = drawing.flowFont * scale;
         const name = 'Mermaid diagram';
-        assets.push({ name, svg: drawing.svg });
+        const artwork = story.retainedMermaid?.get(s.sourceIndex! + 1) ?? drawing;
+        assets.push({ name, svg: artwork.svg });
         page.addImage({
-          data: 'data:image/png;base64,' + drawing.png.toString('base64'),
+          data: 'data:image/png;base64,' + artwork.png.toString('base64'),
           x: (10 - w) / 2, y: top + (room - h) / 2, w, h,
           objectName: name, altText: s.title + '. Mermaid source in speaker notes.',
         });
@@ -348,6 +349,7 @@ export function renderFrame(
           lineDataSymbolSize: 6,
           lineDataSymbol: 'circle',
           valGridLine: { color: tint, size: 1 },
+          ...s.chartAxis,
           ...plotStyle(colors, c.chartType),
           chartColors: chartColors(colors, c, story.legacyStyle ? (s.mermaid ? 'mermaid' : 'standard') : undefined),
           ...(c.yAxisLabel

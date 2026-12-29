@@ -434,6 +434,7 @@ export async function compose(
               valAxisTitle: block.yAxisLabel,
               valAxisTitleColor: ink,
               valGridLine: { color: line, size: 0.7 },
+              ...frame.chartAxis,
               ...plotStyle(colors, block.chartType),
             },
           ),

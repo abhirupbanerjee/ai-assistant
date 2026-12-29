@@ -213,7 +213,7 @@ export function preflight(input: Story, autoCorrect = false, allowTextHints = fa
   const splits = new Map<number, number>();
   // Reuse the exported partition before checking exact page counts. A
   // replacement can switch to another slide type or become a protected hold.
-  if (allowTextHints && (input.revisionPageCount || input.workflowLayouts?.length) && !input.legacyPagination && capabilities.graphs) {
+  if (allowTextHints && (input.revisionPageCount || input.revisionRange || input.workflowLayouts?.length) && !input.legacyPagination && capabilities.graphs) {
     for (const [n, mode] of input.workflowLayouts ?? []) {
       const slide = input.slides[n-1];
       if (!slide || slide.revisionGuide || slide.capture || mode === 'compact') continue;
@@ -269,6 +269,18 @@ export function preflight(input: Story, autoCorrect = false, allowTextHints = fa
       const affected = layoutTargets(error);
       if (affected.some(n => story.diagramTrials?.has(n))) throw error;
       if (!capabilities.repair || !affected.length) throw error;
+      // Keep scoped edits native. Reflow all affected sources before the
+      // correction turn, without discarding saved splits or using text hints.
+      if (story.revisionPartCounts && error instanceof SlideProblem && error.field === 'pagination') {
+        const targets = affected.filter(n => !tried.has(n) &&
+          ['table', 'icon-grid', 'process'].includes(story.slides[n-1]?.type));
+        targets.forEach(n => tried.add(n));
+        const revised = (targets.length && recoverLayout(story, targets, repairs)) ||
+          simplifyLayout(story, affected.filter(n => story.slides[n-1]?.type === 'content'), simplified, repairs);
+        if (!revised) throw error;
+        story = revised;
+        continue;
+      }
       if (splits.size && error instanceof SlideProblem && error.field === 'pagination' &&
           retryWorkflow(story, affected, splits, hints, error)) continue;
       const targets = affected.filter((n) => !tried.has(n));

@@ -528,7 +528,7 @@ export function validatedWorkflow(s: Frame) {
   return d;
 }
 
-export function diagramPages(s: Frame, font: string, compact: boolean, pack = false): Frame[] {
+export function diagramPages(s: Frame, font: string, compact: boolean, pack = false, expected = 1): Frame[] {
   const t = s.type === 'timeline' ? events.parse(s.timelineData) : undefined;
   const d = t ? undefined : validatedWorkflow(s);
   const pages: Frame[] = [];
@@ -537,7 +537,11 @@ export function diagramPages(s: Frame, font: string, compact: boolean, pack = fa
   const cap = graph ? total : pack ? 6 : compact ? 3 : 4;
   for (let i = 0; i < total;) {
     let length = Math.min(cap, total - i);
-    if (!graph && total - i > length) length = Math.ceil((total - i) / Math.ceil((total - i) / length));
+    if (!graph) {
+      const remaining = total-i;
+      const parts = Math.max(Math.ceil(remaining/cap),Math.min(remaining,expected-pages.length));
+      length = Math.ceil(remaining/parts);
+    }
     for (;;) {
       const frame = { ...s };
       if (t) frame.timelineData = { ...t, events: t.events.slice(i, i + length) };

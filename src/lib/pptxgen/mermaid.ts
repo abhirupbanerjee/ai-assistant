@@ -141,7 +141,7 @@ export function nativeEquivalent(s: Frame, legacy = false): Frame | undefined {
     .filter(Boolean);
   if (header === 'kanban') {
     const board = readBoard(s.mermaid!);
-    if (!board || board.length > 6 || board.some((c) => c.cards.length > 6)) return;
+    if (!board || board.length > 6 || (legacy && board.some((c) => c.cards.length > 6))) return;
     const columns = board.map((c) => ({
       header: c.title,
       cards: c.cards.map((task) => [task.title, task.detail].filter(Boolean).join('\n')),
@@ -214,7 +214,10 @@ export function nativeEquivalent(s: Frame, legacy = false): Frame | undefined {
       if (!event) return;
       event.description = [event.description, ...labels].filter(Boolean).join('\n');
     }
-    if (events.length && events.length <= 4)
-      return { ...s, type: 'timeline', timelineData: { events, orientation: 'horizontal' } };
+    if (events.length && events.length <= (legacy ? 4 : 10)) {
+      if (!legacy && title && title !== s.title && s.description && s.description !== title) return;
+      return { ...s, type: 'timeline', description: s.description ?? (!legacy && title !== s.title ? title : undefined),
+        timelineData: { events, orientation: 'horizontal' } };
+    }
   }
 }
