@@ -1,3 +1,4 @@
+import { completeExhibits } from './selection';
 import { reviewNotices } from '../artifact-review/notices';
 import { providerUsage } from '../provider-usage';
 import { releasable, confirmedAlternative, alternativeNotice } from './policy';
@@ -421,6 +422,8 @@ function checkedPresentation(review: import('@/types/pptx-gen').PresentationRevi
   const pages = [...new Set([...(r?.evidencePages ?? []), ...(r?.layoutPages ?? []), ...(r?.exceptions ?? []),
     ...(r?.findings ?? []).flatMap(v => v.state === 'resolved' ? [] : v.pages)])].sort((a,b)=>a-b);
   return {
+    retryPages: completeExhibits(pages.length ? pages : r?.unchecked ?? [],
+      (review.physicalMap ?? review.manifest ?? []).map(p => p.source)),
     verified, disposition, details:deckStatus({review,document:doc}),
     coverage:(f?.checkedPages?.length ?? 0)+'/'+review.pages,
     unchecked:r?.unchecked, exceptions:r?.exceptions, backup:f?.fallback?.reason,

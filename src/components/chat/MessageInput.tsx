@@ -1,5 +1,5 @@
 'use client';
-import {editRequest} from '@/lib/pptxgen/selection';
+import {correctionPrompt, editRequest} from '@/lib/pptxgen/selection';
 
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo } from 'react';
 
@@ -180,9 +180,7 @@ const MessageInput = memo(function MessageInput({
         return;
       }
       const selected = pages.filter(p => Number.isSafeInteger(p) && p>0);
-      setMessage('Revise the selected presentation. Correct the unresolved issues' +
-        (selected.length ? ' on slides ' + selected.join(', ') : '') +
-        '. Reuse the existing research and sources. Preserve unaffected slides and verify the result.');
+      setMessage(correctionPrompt(selected));
       event.preventDefault();
       textareaRef.current?.focus();
     };

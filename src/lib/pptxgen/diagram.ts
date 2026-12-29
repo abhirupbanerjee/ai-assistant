@@ -1,3 +1,4 @@
+import { decisionPaths } from './decision-paths';
 import { flowBody, flowRoles, type FlowShape } from './flow-shapes';
 import { workflowLayout } from '../diagram-gen/workflow';
 import { concept } from './symbols';
@@ -130,6 +131,11 @@ function ranks(d: ProcessSlideData, edges: ProcessEdge[]) {
 // The independent OOXML reviewer must reproduce the same measured
 // layout from the authored workflow, including the expanded row heights.
 export function layoutDiagram(s: SlideDefinition, font: string, bodyTop?: number): Diagram {
+  if (s.mermaidMode === 'native' && s.mermaid && s.processData &&
+      (s.processData.edges?.length ?? 0) > s.processData.steps.length) {
+    const paths = decisionPaths(s.processData, font, bodyTop ?? ((s.description ? 2.03 : 1.56) + headerExtra(s.title,font)));
+    if (paths) return paths;
+  }
   try {
     return measureDiagram(s, font, false, bodyTop);
   } catch (error) {
@@ -185,7 +191,11 @@ function measureDiagram(s: SlideDefinition, font: string, expand: boolean, bodyT
   }
   if (s.mermaid && s.processData && (s.processData.steps.length > 8 || /%%\s+role\s/m.test(s.mermaid))) {
     const scene = workflowLayout(s.mermaid, 1100, (t) => t.length * 8, true);
-    if (!scene) throw Error('This workflow needs more room. Split at a phase boundary.');
+    if (!scene) {
+      const paths = decisionPaths(s.processData, font, top);
+      if (paths) return paths;
+      throw Error('This workflow needs more room. Split at a phase boundary.');
+    }
     const margin = scene.edges.some((e) => e.to.x < e.from.x) ? 0.22 : 0;
     const sx = 9 / scene.width,
       sy = (height - 2 * margin) / scene.height;

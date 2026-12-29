@@ -7,10 +7,11 @@ import { deckColors, mix, normalizeAccent } from './palette';
 import { DEFAULT_ACCENT_COLOR } from './themes';
 import { SlideProblem } from './problem';
 
-export type DiagramArt = { plottedSource?: string; svg: string; png: Buffer; width: number; height: number };
+export type DiagramArt = { flowFont?: number; plottedSource?: string; svg: string; png: Buffer; width: number; height: number };
 
 // Authored diagrams must not prime the cache for a generated, checked graph.
-export const drawingKey = (f:Frame) => f.workflowFallback === 'vector' ? '\0workflow:' + f.mermaid : f.mermaid!;
+export const drawingKey = (f:Frame) => f.workflowFallback === 'vector' ? '\0workflow:' + f.mermaid :
+  (f.legacyFlow ? '\0legacy:' : '') + (f.mermaidMode === 'vector' ? '\0exact:' : '') + f.mermaid!;
 
 // Office SVG readers cannot reliably display foreignObject, CSS, markers or
 // web fonts. Print the isolated drawing in Chromium, then outline the result.
@@ -119,10 +120,20 @@ export async function renderMermaidSlides(
           const fit = (d: typeof drawing) => Math.min(9.36 / d.width, 4.05 / d.height);
           if (fit(wide) > fit(drawing)) drawing = wide;
         }
+        // Dense authored flows previously skipped the workflow readability
+        // check. Try a tighter same-direction layout, without changing source.
+        const flow = /^(?:flowchart|graph)\b/i.test(code) && !drawing.svg.includes('data-workflow=');
+        const points = (d: typeof drawing) => 19 * 72 * Math.min(9.36/d.width, (frame.description ? 3.1 : 4.05)/d.height);
+        if (flow && !exact && points(drawing) < 12 && !frame.legacyFlow) {
+          const compact = {...theme, flowchart: {...theme.flowchart, nodeSpacing:24, rankSpacing:18, padding:3, wrappingWidth:72}};
+          await page.evaluate(t => (window as unknown as {mermaid:{initialize:(config:unknown)=>void}}).mermaid.initialize(t),compact);
+          workflowTheme = undefined;
+          const second = await drawOnPage(page, code, 'ppt-compact');
+          if (points(second) > points(drawing)) drawing = second;
+        }
         let plottedSource = source;
         if (frame.workflowFallback === 'vector') {
           // Use the configured slide font and actual available slide area.
-          const points = (d: typeof drawing) => 19 * 72 * Math.min(9.36/d.width, (frame.description ? 3.1 : 4.05)/d.height);
           if (points(drawing) < 13) {
             const reversed = code.replace(/^flowchart (LR|TB)/, (_,dir) => 'flowchart '+(dir === 'LR'?'TB':'LR'));
             const second = await drawOnPage(page, reversed + '\n%% layout original', 'ppt-alternate');
@@ -199,7 +210,7 @@ export async function renderMermaidSlides(
         }
         const png = await page.screenshot({ type: 'png' });
         const pdf = await page.pdf({ width, height, printBackground: true, pageRanges: '1' });
-        cache.set(drawingKey(frame), { plottedSource, svg: await outline(pdf, signal), png, width, height });
+        cache.set(drawingKey(frame), { flowFont:flow ? 19 * 72 * scale : undefined, plottedSource, svg: await outline(pdf, signal), png, width, height });
       } catch (err) {
         signal.throwIfAborted();
         const message =

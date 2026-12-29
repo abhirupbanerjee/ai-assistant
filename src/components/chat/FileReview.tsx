@@ -33,7 +33,7 @@ export function FileReview({ document, threadId }: { document: GeneratedDocument
       {!check.verified && affected.length > 0 && <span className="text-slate-700">Check slides {affected.join(', ')}</span>}
       {!check.verified && deck?.revisable && threadId && <button type="button"
         className="min-h-8 font-medium text-blue-700 hover:underline"
-        onClick={() => chooseDeck(threadId, document.id, affected.length ? affected : deck.unchecked ?? [])}>
+        onClick={() => chooseDeck(threadId, document.id, deck.retryPages ?? (affected.length ? affected : deck.unchecked ?? []))}>
         Retry corrections
       </button>}
       {details && (

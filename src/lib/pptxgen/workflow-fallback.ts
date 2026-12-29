@@ -8,9 +8,12 @@ export type Alternate = WorkflowFallback | 'partition' | 'original';
 // Editability is a preference. Only explicit format constraints veto a
 // model-selected Mermaid diagram or a lossless vector retry.
 export function requiresNative(request: string) {
+  const mixed = /\bmermaid\b/i.test(request) &&
+    /\b(?:mix|both|spread|combination|blend|instead of all mermaid|native (?:powerpoint )?diagrams? and mermaid)\b/i.test(request);
   return (
     /\b(?:no|without(?: using)?|avoid|exclude|never use|do not use|don't use)\s+(?:any\s+)?mermaid\b/i.test(request) ||
-    /\b(?:attached connectors|native (?:powerpoint )?(?:shapes?|connectors?|diagrams?|objects?))\b/i.test(request) ||
+    /\b(?:attached connectors|native (?:powerpoint )?(?:shapes?|connectors?|objects?))\b/i.test(request) ||
+    (!mixed && /\bnative (?:powerpoint )?diagrams?\b/i.test(request)) ||
     /\b(?:editable|native)[ -]only\b/i.test(request) ||
     /\bonly (?:editable|native) (?:powerpoint )?(?:slides?|shapes?|objects?|connectors?|diagrams?|flowcharts?)\b/i.test(request) ||
     /\b(?:editable|native) (?:powerpoint )?(?:slides?|shapes?|objects?|connectors?|diagrams?|flowcharts?) only\b/i.test(request)

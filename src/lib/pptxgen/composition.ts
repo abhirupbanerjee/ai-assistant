@@ -97,6 +97,7 @@ export function renderFrame(
     page.addShape(deck.ShapeType.rect, { x, y, w, h: 0.018, fill: { color }, line: { transparency: 100 } });
   }
   return (async () => {
+    let flowPoints: number | undefined;
     const fullImage = image && (!s.layout || s.layout === 'full');
     const nav =
       s.jump ??
@@ -208,6 +209,7 @@ export function renderFrame(
         const room = available + (story.footer && !story.legacyStyle ? 0 : 0.13);
         const scale = Math.min(9.36 / drawing.width, room / drawing.height);
         const w = drawing.width * scale, h = drawing.height * scale;
+        if (drawing.flowFont) flowPoints = drawing.flowFont * scale;
         const name = 'Mermaid diagram';
         assets.push({ name, svg: drawing.svg });
         page.addImage({
@@ -520,5 +522,6 @@ export function renderFrame(
         .filter(Boolean)
         .join('\n') || s.title,
     );
+    return flowPoints;
   })();
 }

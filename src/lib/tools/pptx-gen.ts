@@ -3,7 +3,7 @@ import {requestedDiagrams} from '../agent-registry/requirements';
 import {DeckWorkspace,recoveryIntents} from '../pptxgen/workspace';
 import {semanticReview} from '../pptxgen/semantic-review';
 import {plan,sceneSchema} from '../pptxgen/intent';
-import {merge,pageMap,snapshot as revisionSnapshot,verifyUntouched,RevisionProblem,needs} from '../pptxgen/revisions';
+import {merge,pageMap,revisionLayout,snapshot as revisionSnapshot,verifyUntouched,RevisionProblem,needs} from '../pptxgen/revisions';
 import { reviewContinuity, retainChecks } from '../pptxgen/review-continuity';
 import { sealReview,fingerprint } from '../pptxgen/disposition';
 import { runState } from '../pptxgen/run-state';
@@ -17,7 +17,7 @@ import { inReviewTurn } from '../artifact-review/turn';
 import Ajv, { type ValidateFunction } from 'ajv';
 import { SlideProblem } from '../pptxgen/problem';
 import { failureInfo,saveReplay } from '../pptxgen/diagnostics';
-import { restoredDiagrams } from '../pptxgen/diagram-choice';
+import { diagramChoice, restoredDiagrams } from '../pptxgen/diagram-choice';
 import { prepareExport, checkResearch, textOnlyFallback } from '../pptxgen/research-check';
 import { chartLinkSchema, figureSchema } from '../pptxgen/figures';
 import { exhibitSchema, evidenceSchema, toolSchema } from '../pptxgen/planning';
@@ -293,6 +293,7 @@ export function validatePresentationArguments(args: unknown) {
   if (issue.keyword === 'required') path.push(issue.params.missingProperty);
   const field = path.map(v => /^\d+$/.test(v) ? '[' + v + ']' : '.' + v).join('').replace(/^\./, '');
   throw new SlideProblem('INVALID_INPUT', slide, field || 'presentation',
+    field === 'theme' ? 'Use light or dark, or omit theme to retain the current style.' :
     field === 'brief.mode' ? 'Use live, reading or workshop for mode. Set the audience and purpose separately.' :
     'Check the ' + issue.keyword + ' constraint in the PowerPoint tool schema.');
 }
@@ -793,17 +794,6 @@ For image slides, provide an imagePrompt describing the visual.`,
       const priorStyle = base && !base.structural && base.indices.length ? base.data : undefined;
       const legacyStyle = !!priorStyle && !priorStyle.styleVersion;
       const legacyPagination = !!base && !base.structural && base.data.layoutVersion !== 3;
-      const workflowLimits = base && !base.structural ? base.data.workflowLimits : undefined;
-      // Match retained artwork to its scene, even after insertions. Never
-      // restore old pixels over a rewritten graph in a full-deck revision.
-      const workflowLayouts = base && merged
-        ? base.data.workflowLayouts?.flatMap(([n,mode]): import('@/types/pptx-gen').WorkflowLayout[] => {
-            const id = base.data.scenes[n-1]?.id;
-            const target = merged.ids.indexOf(id)+1;
-            if (!target || (base.structural && mode === 'compact')) return [];
-            return !merged.changed.includes(id) || workflowLimits?.some(([source]) => source === n)
-              ? [[target,mode]] : [];
-          }) : undefined;
       const revisionPageCount = base && !base.structural ? base.data.pages.length : undefined;
       const {max:maxSlides,min:minSlides} = slideBounds(revisionPageCount ? 'Exactly '+revisionPageCount+' slides' : request,adminMax);
       if(minSlides>adminMax)return reject({success:false,stage,requestId,retryable:false,errorCode:'INVALID_INPUT',
@@ -825,10 +815,21 @@ For image slides, provide an imagePrompt describing the visual.`,
 
       // Reject partial tool calls. Dropping a page invalidates both the narrative and slide links.
       if (!Array.isArray(args.slides) || args.slides.some(s=>typeof s?.title!=='string' || !s.title.trim() || typeof s.type !== 'string' || !s.type || (s.diagramPreference !== undefined && !['native','mermaid'].includes(s.diagramPreference)) ||
-          'unverifiedData' in s || 'workflowPart' in s || 'workflowFallback' in s || 'guideId' in s || 'substitution' in s || 'revisionGuide' in s || 'reviewStyle' in s || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
+          'legacyFlow' in s || 'unverifiedData' in s || 'workflowPart' in s || 'workflowFallback' in s || 'guideId' in s || 'substitution' in s || 'revisionGuide' in s || 'reviewStyle' in s || 'replaceableIcons' in s || 'placement' in s || 'capture' in s || 'hero' in s || 'rowHeights' in s || 'diagram' in s || 'sourceIndex' in s)) {
         return reject({success:false,stage,requestId,retryable:true,error:'Incomplete slide. Re-emit the entire presentation with titles and types.',errorCode:'INVALID_INPUT'});
       }
 
+      const {revisionPartCounts,legacyFlows,workflowLimits} = revisionLayout(base,args.slides);
+      // Match retained artwork to its scene, even after insertions. Never
+      // restore old pixels over a rewritten graph in a full-deck revision.
+      const workflowLayouts = base && merged
+        ? base.data.workflowLayouts?.flatMap(([n,mode]): import('@/types/pptx-gen').WorkflowLayout[] => {
+            const id = base.data.scenes[n-1]?.id;
+            const target = merged.ids.indexOf(id)+1;
+            if (!target || (base.structural && mode === 'compact')) return [];
+            return !merged.changed.includes(id) || workflowLimits?.some(([source]) => source === n)
+              ? [[target,mode]] : [];
+          }) : undefined;
       // Validate slide limit
       if (args.slides.length > maxSlides) {
         return reject({
@@ -884,7 +885,9 @@ For image slides, provide an imagePrompt describing the visual.`,
       // icon so they are not bare text walls. If the LLM omitted an icon we
       // auto-assign one via the keyword-to-icon heuristic.
       slidesToProcess = slidesToProcess.map((slide,i) => {
+        if (base?.indices.length && !base.indices.includes(i) && !base.structural) return slide;
         if (merged && !merged.changed.includes(merged.ids[i])) return slide;
+        if (!base || base.structural) slide = diagramChoice(slide,base?.task ?? request);
         if (omitIcons && TEXT_FALLBACK_TYPES.has(slide.type)) return { ...slide, icon: undefined };
         if (TEXT_FALLBACK_TYPES.has(slide.type) && !slide.icon) {
           const inferred = autoIcon(slide.title, slide.content || slide.description || '');
@@ -939,7 +942,7 @@ For image slides, provide an imagePrompt describing the visual.`,
         return {...slide, revisionGuide:true, guideId:saved.guideId, substitution:saved.substitution};
       });
       const diagramImages = restoredDiagrams(base, workflowLayouts, merged?.ids);
-      const guard = prepareExport({ ...args, visualRecovery:true, assessAlternatives:false, fallbackSources:undefined, fallbackReferences:undefined, summaryOnly:undefined, diagramTrials:undefined, diagramImages, intent:intents, heldPageCounts, revisionPageCount, legacyPagination, workflowLayouts, workflowLimits, slides: slidesToProcess, request, maxSlides,
+      const guard = prepareExport({ ...args, visualRecovery:true, assessAlternatives:false, fallbackSources:undefined, fallbackReferences:undefined, summaryOnly:undefined, diagramTrials:undefined, diagramImages, intent:intents, heldPageCounts, revisionPageCount, revisionPartCounts, legacyFlows, legacyPagination, workflowLayouts, workflowLimits, slides: slidesToProcess, request, maxSlides,
         protectHintNotes:!!context.presentationSources||!!base?.data.protected },
         config.reviewEnabled !== false && config.autoCorrect !== false);
       let prepared = guard.build();
@@ -1051,7 +1054,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       await context.generation?.check();
       const result = await generatePptx({
         visualRecovery:true, diagramImages, fallbackSources, fallbackReferences,
-        intent:safeIntent, heldPageCounts, revisionPageCount, legacyPagination, workflowLayouts, workflowLimits,
+        intent:safeIntent, heldPageCounts, revisionPageCount, revisionPartCounts, legacyFlows, legacyPagination, workflowLayouts, workflowLimits,
         signal:context.generation?.signal,
         allowTextHints: true,
         protectHintNotes:!!context.presentationSources||!!base?.data.protected,
@@ -1191,6 +1194,7 @@ For image slides, provide an imagePrompt describing the visual.`,
             intents,result.review,topics,result.buffer,!!context.presentationSources||!!base?.data.protected,changedPages??[],
             result.guides,guard.held,reason=>{ failure=reason; });
           if(saved) saved.reviewRecord = retainChecks(reviewer?.continuity?.current,result.review);
+          if(saved && legacyFlows) saved.legacyFlows = [...legacyFlows];
           if(saved && result.workflowLayouts?.length) saved.workflowLayouts = result.workflowLayouts;
           if(saved && result.workflowLimits?.length) saved.workflowLimits = result.workflowLimits;
           if(saved && legacyPagination) delete saved.layoutVersion;

@@ -25,6 +25,9 @@ export interface PptxOptions {
   heldPageCounts?: ReadonlyMap<number, number>;
   /** Server-selected export size for a nonstructural revision. */
   revisionPageCount?: number;
+  /** Trusted physical page allocation, indexed by authored slide. */
+  revisionPartCounts?: readonly number[];
+  legacyFlows?: ReadonlySet<number>;
   /** Reproduce existing exports before measured table packing was introduced. */
   legacyPagination?: boolean;
   /** Authored slide number and node limit from the last successful export. */

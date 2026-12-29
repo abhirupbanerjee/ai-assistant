@@ -38,3 +38,17 @@ export function selectedPages(task: string) {
   }
   return [...pages].sort((a, b) => a - b);
 }
+
+// Review findings reference physical pages. Replacements operate on an entire
+// authored slide, including its continuations. Preserve unknown pages for the
+// normal validation path rather than silently dropping an invalid selection.
+export function completeExhibits<T extends string | number>(selected: number[], sources: T[]) {
+  const ids = new Set(selected.map(p => sources[p - 1]).filter(id => id != null));
+  return [...new Set([...selected, ...sources.flatMap((id,i) => ids.has(id) ? [i+1] : [])])].sort((a,b) => a-b);
+}
+
+export function correctionPrompt(pages: number[]) {
+  return 'Revise the selected presentation. Correct the unresolved issues' +
+    (pages.length ? ' on slides ' + pages.join(', ') : '') +
+    '. Reuse the existing research and sources. Preserve unaffected slides and verify the result.';
+}

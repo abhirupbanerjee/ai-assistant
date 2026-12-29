@@ -45,19 +45,19 @@ function workflow(lines: string[], orientation: 'vertical' | 'horizontal') {
   const nodes = new Map<string, ProcessStep>();
   const edges: ProcessEdge[] = [];
   function node(input: string) {
-    const match = /^([A-Za-z_]\w*)(?:\[([^\[\]]+)\]|\{([^{}]+)\})?$/.exec(input.trim());
+    const match = /^([A-Za-z_]\w*)(?:\[([^\[\]]+)\]|\{([^{}]+)\}|\(\[([^\[\]]+)\]\))?$/.exec(input.trim());
     if (!match || match[1] === 'end') return;
-    const [, id, box, choice] = match;
+    const [, id, box, choice, terminal] = match;
     if (box && /^[(/\\]/.test(box)) return;
     const previous = nodes.get(id);
-    const label = choice ?? box;
+    const label = choice ?? box ?? terminal;
     if (previous && !label) return previous.number;
     const title = label ? label.replace(/^"([^"]+)"$/, '$1').trim() : id;
     if (!title || /["<>`]|&(?:#\d+|\w+);/.test(title)) return;
     const step: ProcessStep = {
       number: previous?.number ?? nodes.size + 1,
       title,
-      kind: choice ? 'decision' : 'task',
+      kind: choice ? 'decision' : terminal ? 'end' : 'task',
     };
     nodes.set(id, step);
     return step.number;
@@ -75,7 +75,12 @@ function workflow(lines: string[], orientation: 'vertical' | 'horizontal') {
       from = to;
     }
   }
-  if (nodes.size > 8 || !edges.length) return;
+  if (nodes.size > 24 || edges.length > 24 || !edges.length) return;
+  for (const step of nodes.values()) {
+    if (step.kind !== 'end') continue;
+    if (!edges.some(e => e.to === step.number)) step.kind = 'start';
+    else if (edges.some(e => e.from === step.number)) return;
+  }
   return { orientation, steps: [...nodes.values()], edges, showNumbers: false };
 }
 
@@ -128,7 +133,7 @@ function ownerLanes(header: string, lines: string[]) {
   return { lanes, steps, edges, orientation, showNumbers: false };
 }
 
-export function nativeEquivalent(s: Frame): Frame | undefined {
+export function nativeEquivalent(s: Frame, legacy = false): Frame | undefined {
   const [header, ...lines] = s
     .mermaid!.trim()
     .split(/\r?\n/)
@@ -163,6 +168,7 @@ export function nativeEquivalent(s: Frame): Frame | undefined {
       return { ...s, type: 'process', processData: { steps, edges, showNumbers: false } };
     }
     const processData = workflow(lines, header.endsWith('LR') ? 'horizontal' : 'vertical');
+    if (legacy && processData && (processData.steps.length > 8 || processData.steps.some(step => step.kind === 'start' || step.kind === 'end'))) return;
     if (processData) return { ...s, type: 'process', processData };
   }
   const pie = /^pie(?:\s+showData)?(?:\s+title\s+(.+))?$/i.exec(header);

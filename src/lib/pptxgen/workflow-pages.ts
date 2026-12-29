@@ -76,6 +76,22 @@ function partition(graph: Graph, cap: number) {
   return groups.length > 1 ? groups : undefined;
 }
 
+// Revisions keep the same page count and navigation structure. A denser
+// split can hide nearly every connection on one page. Prefer a partition
+// that reduces the busiest page without removing any edges or changing
+// their owners. Only use this on a selected exhibit.
+export function balancedLimit(s: Frame, saved: number, expected: number, retainIndex: boolean) {
+  let best = saved, peak = Infinity;
+  for (const limit of new Set([saved,6,5,4])) {
+    const parts = workflowPages(s,limit,1,retainIndex);
+    if (parts?.length !== expected || (parts[0].workflowPart?.section === 0) !== retainIndex) continue;
+    const load = Math.max(...parts.map(part =>
+      part.exhibit!.blocks.reduce((n,b) => b.kind === 'graph' ? n+b.edges.length : n,0)));
+    if (load < peak) { peak = load; best = limit; }
+  }
+  return best;
+}
+
 export type WorkflowPart = { section: number; firstDetail?: boolean; limit: number; destinations?: Map<string, number> };
 export function workflowPages(s: Frame, cap: number, first: number, retainIndex = false): Frame[] | undefined {
   const graph = graphOf(s);

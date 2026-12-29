@@ -252,8 +252,8 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
             compact && (!affected || affected.has(key)),
             signal,
           );
-        else
-          await renderFrame(
+        else {
+          const flowPoints = await renderFrame(
             deck,
             story,
             frame,
@@ -265,6 +265,9 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
             images.get(key),
             frame.type === 'mermaid' ? drawings.get(drawingKey(frame)) : undefined,
           );
+          if (flowPoints !== undefined && flowPoints < 10)
+            plan.issues.push('Page '+(i+1)+' · Flowchart labels are too small. Split the workflow or use editable decision paths.');
+        }
         if (frame.workflowFallback === 'vector') {
           const plotted = drawings.get(drawingKey(frame))?.plottedSource;
           if (plotted) plan.pages[i] = {...frame, mermaid:plotted};
