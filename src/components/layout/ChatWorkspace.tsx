@@ -469,7 +469,8 @@ function HomeContent({scope, visible, onThreadChange, defaultPanelArea}: Props) 
       </div>}
       {!phone && visible && <ChatCleanup noticeOnly current={activeThread?.id} onDeleted={()=>handleThreadSelect(null)}/>}
       {mobileMenu?.isThreadsMenuOpen && visible && <Portal><MobileMenuDrawer isOpen historyDrawer onClose={closeHistory} title={chooseFiles?"Choose a chat to see its files":"Recent chats"} side="left">
-        <ThreadSidebar historyOnly onThreadSelect={handleThreadSelect} selectedThreadId={activeThread?.id}/>
+        <ThreadSidebar historyOnly onThreadSelect={handleThreadSelect} selectedThreadId={activeThread?.id}
+          onThreadEdited={chat => setActiveThread(current => current?.id === chat.id ? { ...current, ...chat } : current)} />
       </MobileMenuDrawer></Portal>}
       {/* Content area */}
       <div ref={desktopLayoutRef} className="flex flex-1 min-h-0 overflow-hidden">

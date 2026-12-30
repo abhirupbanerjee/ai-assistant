@@ -8,7 +8,8 @@ import { getRequestContext } from '../../request-context';
 import { activeOrganization } from '../../active-membership';
 import { getDb, transaction } from '../kysely';
 import { v4 as uuidv4 } from 'uuid';
-import { sql } from 'kysely';
+import { sql, type Kysely } from 'kysely';
+import type { DB } from '../db-types';
 import type { Source, ToolCall, GeneratedDocumentInfo, MessageVisualization, GeneratedImageInfo, PodcastHint, DiagramHint } from '@/types';
 
 // Re-export types
@@ -328,8 +329,8 @@ export async function getThreadOwner(threadId: string): Promise<{ user_id: numbe
 
 // ============ Thread Categories ============
 
-export async function getThreadCategories(threadId: string): Promise<number[]> {
-  const db = await getDb();
+export async function getThreadCategories(threadId: string, connection?: Kysely<DB>): Promise<number[]> {
+  const db = connection ?? await getDb();
   const results = await db
     .selectFrom('thread_categories')
     .select('category_id')

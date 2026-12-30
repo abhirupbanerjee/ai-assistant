@@ -416,7 +416,7 @@ export async function POST(request: NextRequest) {
         const inherited = await (await import('@/lib/db/compat/threads')).projectDefaults(threadId);
         const projectModel = inherited?.model && !isAutoSentinel(effectiveModel) ? effectiveModel : undefined;
         const effort = { mode: requested==='auto' ? inherited?.effort ?? requested : requested, task: message };
-        const researchTurn = new ResearchTurn(message);
+        const researchTurn = new ResearchTurn(message, { chat: mode !== 'autonomous' });
         if (webSearchEnabled && (specialist || publicResearch(message))) {
           const { getWebSearchConfig } = await import('@/lib/db/compat/tool-config');
           researchTurn.configure((await getWebSearchConfig()).config);

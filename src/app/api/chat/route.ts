@@ -28,6 +28,8 @@ import {
 } from '@/lib/summarization';
 import { getMemorySettings, getSummarizationSettings } from '@/lib/db/compat';
 import { chatBrowser } from '@/lib/browser/policy';
+import { ResearchTurn } from '@/lib/tools/research-turn';
+import { publicResearch } from '@/lib/browser/routing';
 import { runWithContextAsync } from '@/lib/request-context';
 import { resolveUserOrganizationId } from '@/lib/org-membership';
 import {
@@ -191,7 +193,12 @@ export async function POST(request: NextRequest) {
 
     // Build models to try based on capabilities
     // Non-streaming route doesn't handle images, so no vision requirement
-    const scope = { userMessage: message, organizationId: organizationId ?? undefined, modelCredentialTags: new Map<string, string>() };
+    const researchTurn = new ResearchTurn(message, { chat: true });
+    if (webSearchEnabled && publicResearch(message)) {
+      const { getWebSearchConfig } = await import('@/lib/db/compat/tool-config');
+      researchTurn.configure((await getWebSearchConfig()).config);
+    }
+    const scope = { userMessage: message, researchTurn, organizationId: organizationId ?? undefined, modelCredentialTags: new Map<string, string>() };
     const deckAuthor = await runWithContextAsync(scope,
       () => presentationAuthorForTurn(message, conversationHistory.slice(0, -1), categoryIds,
         !!modelChoice?.selectedModel && !autoDeckModel));

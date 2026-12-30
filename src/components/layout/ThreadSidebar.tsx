@@ -2,13 +2,15 @@
 
 import { useState, useEffect, useCallback, useRef, forwardRef, useImperativeHandle } from 'react';
 import {
-  Plus, MessageSquare, Trash2, Settings, LogOut, User, Users, BookOpen, Star,
+  Plus, MessageSquare, Pencil, Trash2, Settings, LogOut, User, Users, BookOpen, Star,
   PanelLeftClose, PanelLeftOpen, Download, ChevronDown, ChevronRight, Search, X, FolderOpen,
   HelpCircle
 } from 'lucide-react';
 import { useSession, signOut } from 'next-auth/react';
 import Link from 'next/link';
 import type { Thread } from '@/types';
+import { useToast } from '@/contexts/ToastContext';
+import EditChatDialog from '@/components/chat/EditChatDialog';
 import ChatCleanup from '@/components/chat/ChatCleanup';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
@@ -44,6 +46,7 @@ const getCategoryColor = (categoryId: number) => {
 interface ThreadSidebarProps {
   onThreadSelect?: (thread: Thread | null) => void;
   onThreadCreated?: (thread: Thread) => void;
+  onThreadEdited?: (chat: Pick<Thread, 'id' | 'title' | 'categories' | 'updatedAt'>) => void;
   onThreadDeleted?: () => void;
   selectedThreadId?: string | null;
   hidden?: boolean; // For mobile: hide when input is focused
@@ -62,6 +65,7 @@ export interface ThreadSidebarRef {
 const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function ThreadSidebar({
   onThreadSelect,
   onThreadCreated,
+  onThreadEdited,
   onThreadDeleted,
   selectedThreadId,
   hidden = false,
@@ -73,9 +77,11 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
   onHomeClick,
 }, ref) {
   const { data: session } = useSession();
+  const { addToast } = useToast();
   const [threads, setThreads] = useState<Thread[]>([]);
   const [threadTotal, setThreadTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [editingId, setEditingId] = useState<string>();
   const [deleteThread, setDeleteThread] = useState<Thread | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [showNewThreadModal, setShowNewThreadModal] = useState(false);
@@ -597,7 +603,7 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
                     <MessageSquare size={16} className="shrink-0 opacity-50" />
                     <div className="flex-1 min-w-0">
                       <button type="button" className="block w-full truncate text-left text-sm font-medium" onClick={e=>{e.stopPropagation();onThreadSelect?.(thread);}}>{thread.title}</button>
-                      <div className="flex items-center gap-1.5 mt-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                         <span className="text-xs text-gray-500">{formatDate(thread.updatedAt)}</span>
                         {thread.isPinned && (
                           <Star size={10} className="fill-yellow-400 text-yellow-400" />
@@ -632,6 +638,11 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
                         </div>
                       )}
                     </div>
+                    <button type="button" aria-label={`Edit chat: ${thread.title}`} title="Edit chat"
+                      className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-blue-100 hover:text-blue-700 focus-visible:ring-2"
+                      onClick={event => { event.stopPropagation(); setEditingId(thread.id); }}>
+                      <Pencil size={15} />
+                    </button>
                     <div className="flex shrink-0 items-center gap-1 sm:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                       <button
                         onClick={(e) => handleTogglePin(thread, e)}
@@ -807,6 +818,15 @@ const ThreadSidebar = forwardRef<ThreadSidebarRef, ThreadSidebarProps>(function 
           )}
         </div>)}
       </aside>
+
+      {editingId && <EditChatDialog key={editingId} threadId={editingId} onClose={() => setEditingId(undefined)}
+        onSaved={chat => {
+          setThreads(previous => previous.map(t => t.id === chat.id ? { ...t, ...chat } : t));
+          onThreadEdited?.(chat);
+          addToast('Chat updated', 'success');
+          setEditingId(undefined);
+          window.dispatchEvent(new Event('retention-change'));
+        }} />}
 
       {/* Delete confirmation modal */}
       <Modal

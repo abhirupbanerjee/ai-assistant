@@ -5,12 +5,20 @@ export const searchFields = {
   comparative: 'searchComparativeLimit',
 } as const;
 export const searchDefaults = {
-  searchQuickLimit: 3,
-  searchStandardLimit: 10,
-  searchComparativeLimit: 24,
+  searchQuickLimit: 10,
+  searchStandardLimit: 15,
+  searchComparativeLimit: 25,
 };
 export const maxSearchLimit = 50;
-export type SearchSettings = Partial<typeof searchDefaults> & { searchTurnLimit?: number };
+export const chatSearchCeiling = 100;
+export type SearchSettings = Partial<typeof searchDefaults> & { searchTurnLimit?: number; allowSearchExtensions?: boolean };
+
+// Preserve custom hard limits unless the administrator explicitly enables extensions.
+export function searchExtensions(settings: SearchSettings) {
+  if (settings.allowSearchExtensions !== undefined) return settings.allowSearchExtensions === true;
+  const limits = searchLimits(settings);
+  return Object.values(searchFields).every(field => limits[field] === searchDefaults[field]);
+}
 
 export function searchLimits(config: SearchSettings) {
   // The old maximum (12) was the shipped default. Preserve tighter legacy policies
@@ -24,6 +32,7 @@ export function searchLimits(config: SearchSettings) {
     return legacy ? Math.min(previous, legacy) : searchDefaults[key];
   };
   return {
+    ...(typeof config.allowSearchExtensions === 'boolean' ? { allowSearchExtensions: config.allowSearchExtensions } : {}),
     searchQuickLimit: read('searchQuickLimit', 3),
     searchStandardLimit: read('searchStandardLimit', 7),
     searchComparativeLimit: read('searchComparativeLimit', 12),

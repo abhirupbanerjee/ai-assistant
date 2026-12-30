@@ -2936,6 +2936,7 @@ export async function generateResponseWithTools(
   // Load tool call limits from DB (defaults: 50 total, 10 per tool)
   const { maxTotalToolCalls, maxPerToolCalls } = await getLimitsSettings();
 
+  const perToolLimit = (name: string) => research?.callLimit(name, maxPerToolCalls) ?? maxPerToolCalls;
   let iterations = 0;
   let totalToolCalls = 0;
   const toolCallCounts = new Map<string, number>();
@@ -3777,8 +3778,8 @@ export async function generateResponseWithTools(
         // Per-tool and total call limit checks (skip meta-tools)
         if (toolName !== 'request_clarification') {
           const toolCount = toolCallCounts.get(toolName) ?? 0;
-          if (toolCount >= maxPerToolCalls) {
-            const limitMsg = `Tool limit reached: ${toolName} has been called ${toolCount} times (max ${maxPerToolCalls} per session). Use a different approach.`;
+          if (toolCount >= perToolLimit(toolName)) {
+            const limitMsg = `Tool limit reached: ${toolName} has been called ${toolCount} times (max ${perToolLimit(toolName)} per session). Use a different approach.`;
             messages.push({ role: 'tool', tool_call_id: toolCall.id, content: limitMsg });
             if (useAnthropicDirect) {
               anthropicToolResults.push({ type: 'tool_result', tool_use_id: toolCall.id, content: limitMsg });
@@ -3840,8 +3841,8 @@ export async function generateResponseWithTools(
         const toolName = tc.function.name;
         const toolCount = toolCallCounts.get(toolName) ?? 0;
 
-        if (toolCount >= maxPerToolCalls) {
-          const limitMsg = `Tool limit reached: ${toolName} has been called ${toolCount} times (max ${maxPerToolCalls} per session). Use a different approach.`;
+        if (toolCount >= perToolLimit(toolName)) {
+          const limitMsg = `Tool limit reached: ${toolName} has been called ${toolCount} times (max ${perToolLimit(toolName)} per session). Use a different approach.`;
           messages.push({ role: 'tool', tool_call_id: tc.id, content: limitMsg });
           if (useAnthropicDirect) {
             anthropicToolResults.push({ type: 'tool_result', tool_use_id: tc.id, content: limitMsg });
@@ -4247,10 +4248,12 @@ export async function generateResponseWithTools(
       messageId: browserContext.messageId,
       kind: research.kind,
       searches: research.used,
+      baseline: research.baseline,
+      additionalSearches: Math.max(0, research.used - research.baseline),
       limit: research.limit,
       elapsedMs: Date.now() - started,
       totalTokens: accumulatedTokens,
-      stop: toolLimitReached ? 'tool_limit' : research.used >= research.limit ? 'search_limit' : 'model',
+      stop: research.used >= research.limit ? 'search_limit' : toolLimitReached ? 'tool_limit' : 'model',
       ...webEvidence.summary(responseMessage.content ?? ''),
     });
 

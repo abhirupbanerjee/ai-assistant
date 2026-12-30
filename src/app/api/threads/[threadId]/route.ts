@@ -5,9 +5,10 @@ import {getUserId} from '@/lib/users';
 import { pendingHtml } from '@/lib/docgen/html/recovery';
 import { resolveUserOrganizationId } from '@/lib/org-membership';
 import { getCurrentUser } from '@/lib/auth';
-import { getThread, deleteThread, updateThreadTitle, setThreadCategories } from '@/lib/threads';
+import { getThread, deleteThread } from '@/lib/threads';
 import { getTaskPlansByThread } from '@/lib/db/compat/task-plans';
-import type { ThreadWithMessages, DeleteThreadResponse, UpdateThreadRequest, ApiError } from '@/types';
+import type { DeleteThreadResponse, ApiError } from '@/types';
+import { editThread, parseThreadEdit, threadEditor, ThreadEditError } from '@/lib/db/compat/thread-edit';
 
 interface RouteParams {
   params: Promise<{ threadId: string }>;
@@ -24,6 +25,12 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     }
 
     const { threadId } = await params;
+    if (request.nextUrl.searchParams.get('edit') === '1') {
+      const owner = await getUserId(user.id);
+      if (!owner) return NextResponse.json({ error: 'Chat not found.' }, { status: 404 });
+      const data = await threadEditor(await getReadyDb(), owner, threadId);
+      return NextResponse.json(data, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
     const thread = await getThread(user.id, threadId);
 
     if (!thread) {
@@ -53,6 +60,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       taskPlan: completedPlan || null,
     }, {headers:{'Cache-Control':'private, no-store'}});
   } catch (error) {
+    if (error instanceof ThreadEditError) return editError(error);
     console.error('Get thread error:', error);
     return NextResponse.json<ApiError>(
       { error: 'Failed to get thread', code: 'SERVICE_ERROR' },
@@ -110,54 +118,21 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     }
 
     const { threadId } = await params;
-    const body = await request.json() as UpdateThreadRequest;
-
-    // Need at least one field to update
-    if (!body.title && !body.categoryIds) {
-      return NextResponse.json<ApiError>(
-        { error: 'Title or categoryIds required', code: 'VALIDATION_ERROR' },
-        { status: 400 }
-      );
-    }
-
-    // Verify thread exists and belongs to user
-    let thread = await getThread(user.id, threadId);
-    if (!thread) {
-      return NextResponse.json<ApiError>(
-        { error: 'Thread not found', code: 'NOT_FOUND' },
-        { status: 404 }
-      );
-    }
-
-    // Update title if provided
-    if (body.title) {
-      const updatedThread = await updateThreadTitle(user.id, threadId, body.title);
-      if (updatedThread) {
-        thread = { ...thread, title: updatedThread.title, updatedAt: updatedThread.updatedAt };
-      }
-    }
-
-    // Update categories if provided
-    if (body.categoryIds !== undefined) {
-      await setThreadCategories(user.id, threadId, body.categoryIds);
-      // Refresh thread to get updated categories
-      const refreshedThread = await getThread(user.id, threadId);
-      if (refreshedThread) {
-        thread = refreshedThread;
-      }
-    }
-
-    return NextResponse.json({
-      id: thread.id,
-      title: thread.title,
-      updatedAt: thread.updatedAt,
-      categories: thread.categories,
-    });
+    const input = parseThreadEdit(await request.json().catch(() => null));
+    const owner = await getUserId(user.id);
+    if (!owner) return NextResponse.json({ error: 'Chat not found.' }, { status: 404 });
+    return NextResponse.json(await editThread(await getReadyDb(), owner, threadId, input));
   } catch (error) {
+    if (error instanceof ThreadEditError) return editError(error);
     console.error('Update thread error:', error);
     return NextResponse.json<ApiError>(
       { error: 'Failed to update thread', code: 'SERVICE_ERROR' },
       { status: 500 }
     );
   }
+}
+
+function editError(error: ThreadEditError) {
+  const codes = { 400: 'VALIDATION_ERROR', 403: 'ACCESS_DENIED', 404: 'NOT_FOUND', 409: 'CONFLICT' };
+  return NextResponse.json({ error: error.message, code: codes[error.status] }, { status: error.status });
 }

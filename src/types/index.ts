@@ -315,7 +315,14 @@ export interface CreateThreadRequest {
   selectedModel?: string | null;
 }
 
+export interface ThreadEditorData extends Pick<Thread, 'id' | 'title' | 'updatedAt'> {
+  categories: ThreadCategory[];
+  version: string;
+  selection: { single: boolean; options: ThreadCategory[] } | null;
+}
+
 export interface UpdateThreadRequest {
+  version?: string;
   title?: string;
   categoryIds?: number[];
 }

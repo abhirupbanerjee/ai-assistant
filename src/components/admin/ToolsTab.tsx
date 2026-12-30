@@ -41,7 +41,7 @@ import {
   X,
 } from 'lucide-react';
 import Button from '@/components/ui/Button';
-import { searchDefaults, searchLimits, maxSearchLimit } from '@/lib/tools/search-limits';
+import { chatSearchCeiling, searchExtensions, searchDefaults, searchLimits, maxSearchLimit } from '@/lib/tools/search-limits';
 import { extractionDefaults, maxExtractionLimit } from '@/lib/tools/extraction-limits';
 import Spinner from '@/components/ui/Spinner';
 import Modal from '@/components/ui/Modal';
@@ -594,12 +594,18 @@ function WebSearchConfig({
                   value={value} onChange={e => handleChange(key, e.target.value === '' ? '' : Number(e.target.value))}
                   onBlur={e => { if (!e.target.value) handleChange(key, searchDefaults[key]); }}
                   className="mt-1 w-full rounded-lg border px-3 py-2" />
-                {value > callCeiling && <p className="mt-1 text-xs text-amber-700">Tool Call Limits cap this at {callCeiling} calls.</p>}
+                {!searchExtensions(config) && value > callCeiling && <p className="mt-1 text-xs text-amber-700">Tool Call Limits cap this at {callCeiling} calls.</p>}
               </div>
             );
           })}
         </div>
-        <p className="text-xs text-gray-500">Enter 1–{maxSearchLimit} searches per profile. Defaults are 3, 10 and 24.</p>
+        <p className="text-xs text-gray-500">Enter 1–{maxSearchLimit} searches per profile. Defaults are {searchDefaults.searchQuickLimit}, {searchDefaults.searchStandardLimit} and {searchDefaults.searchComparativeLimit}.</p>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={searchExtensions(config)}
+            onChange={e => handleChange('allowSearchExtensions', e.target.checked)} />
+          Allow Chat to search beyond the profile budget for unresolved evidence, up to {chatSearchCeiling} searches total per message.
+        </label>
+        <p className="text-xs text-gray-500">Extra searches require a reason and a specific evidence gap. Chat can request two at a time. The overall tool call limit still applies.</p>
       </fieldset>
       <fieldset className="space-y-2 border-t pt-4" disabled={disabled}>
         <legend className="text-sm font-medium text-gray-800">Web Extract batches per message</legend>
@@ -2645,7 +2651,7 @@ export default function ToolsTab({ readOnly = false, isSuperuser = false }: Tool
                     onChange={e => setLimitsSettings(prev => ({ ...prev, maxPerToolCalls: Number(e.target.value) }))}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   />
-                  <p className="text-xs text-gray-500 mt-1">e.g. web_search can be called max N times per chat</p>
+                  <p className="text-xs text-gray-500 mt-1">Applies per message. Extended Chat web searches use their separate ceiling.</p>
                 </div>
               </div>
               <div className="flex justify-end">

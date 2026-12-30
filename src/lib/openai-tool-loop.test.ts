@@ -1860,3 +1860,24 @@ test('draft summary names only unresolved physical slides in the matching attach
   data.document.digest = 'b'.repeat(64);
   assert.doesNotMatch(deckSummary(data), /12|18/);
 });
+
+test('Chat keeps web_search available for justified calls past 50 and closes at the shared total', async () => {
+  const userMessage = 'Research public records';
+  const researchTurn = new ResearchTurn(userMessage, { chat: true });
+  researchTurn.configure({});
+  const mock = responsesMock(100);
+  for (const output of mock.outputs) output[2].name = 'web_search';
+  const api = harness({
+    getLimitsSettings: async () => ({ maxTotalToolCalls: 100, maxPerToolCalls: 50 }),
+    getRequestContext: () => ({ userMessage, researchTurn, webSearchEnabled: true }),
+    getToolDefinitions: async () => retrievalTools,
+    streamOpenAICompletion: mock.stream,
+    executeTool: async () => researchTurn.search('q' + researchTurn.used, researchTurn.batch(),
+      'missing_coverage', async () => '{"results":[]}', undefined, 'Public filing fee'),
+  });
+  const result = await api.generateResponseWithTools('system', [], '', userMessage, true, [], {},
+    undefined, undefined, undefined, undefined, undefined, undefined, 'gpt-6.2-sol');
+  assert.equal(researchTurn.used, 100);
+  assert.match(JSON.stringify(mock.requests[99].tools), /web_search/);
+  assert.equal(result.content, 'done');
+});

@@ -1728,7 +1728,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
            welcome={!hasFirstContent}
            onStartThread={createThread}
            requireSources={requireSources}
-           sourceControls={<SourcePolicyControls controls={sourceControls} disabled={loading} categoryId={resolveChatCategoryId(null, activeThread) ?? pendingCategoryId} />}
+           sourceControls={<SourcePolicyControls controls={sourceControls} disabled={loading} categoryId={threadId ? resolveChatCategoryId(null, activeThread) ?? null : pendingCategoryId} />}
            onSend={sendMessage}
            disabled={preparing || responding || sourceControls.blocked}
            isStreaming={responding}

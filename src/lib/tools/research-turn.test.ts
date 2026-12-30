@@ -162,8 +162,8 @@ test('quick lookup gets its own lower ceiling and a failed fetch can be retried'
   const next = await quick.search('a', quick.batch(), null, async () => '{"results":[]}');
   assert.equal(JSON.parse(next).error, undefined);
   assert.equal(quick.used, 2);
-  assert.equal(quick.limit, 3);
-  assert.equal(new turn.ResearchTurn('compare conflicting sources').limit, 10);
+  assert.equal(quick.limit, 10);
+  assert.equal(new turn.ResearchTurn('compare conflicting sources').limit, 15);
 });
 test('parallel focused extraction deduplicates, limits time and allows a complete source', async () => {
   const { tools, requests } = fixture();
@@ -431,10 +431,10 @@ test('an RFC title stub can match the query while omitting the actual section', 
 test('OECD and multi-nation benchmarks select comparative with admin profile limits', async () => {
   const { tools } = fixture();
   for (const [message, expected, field] of [
-    ['look up a fact', 3, 'searchQuickLimit'],
-    ['research service delivery', 10, 'searchStandardLimit'],
-    ['Review oecd and top developed nations one stop shop platforms', 24, 'searchComparativeLimit'],
-    ['multi-nation benchmarking', 24, 'searchComparativeLimit'],
+    ['look up a fact', 10, 'searchQuickLimit'],
+    ['research service delivery', 15, 'searchStandardLimit'],
+    ['Review oecd and top developed nations one stop shop platforms', 25, 'searchComparativeLimit'],
+    ['multi-nation benchmarking', 25, 'searchComparativeLimit'],
   ] as const) {
     const research = new turn.ResearchTurn(message);
     assert.equal(research.limit, expected);
@@ -457,7 +457,7 @@ test('one turn reserves searches for revisions and final verification without re
   const { search, requests } = fixture();
   await runWithContextAsync(scope, async () => {
     const t = getRequestContext().researchTurn!;
-    for (const [revision, cap] of [[0,12],[1,16],[2,20],[3,24]]) {
+    for (const [revision, cap] of [[0,13],[1,17],[2,21],[3,25]]) {
       const specialist = revision === 3 ? undefined :
         { searchStage: { revision, maxRevisions: 2 } } as RequestContext['specialist'];
       await runWithContextAsync({ specialist }, async () => {
@@ -517,4 +517,55 @@ test('advertise retrieval only for accessible source types', async () => {
   assert.equal(knowledgeTools({...empty,uploaded:true}).size,0);
   assert.deepEqual([...knowledgeTools({...empty,uploaded:true,extraction:false})],['knowledge_extract']);
   assert.equal(knowledgeTools({...empty,uploaded:true,onDemand:false}).has('kb_search'),true);
+});
+
+test('Chat extends only for named gaps and shares exactly 100 reservations across nested retries', async () => {
+  for (const [message, base] of [['Find permit fees',10],['Compare permits',15],['Research across countries',25]] as const) {
+    const { search, requests } = fixture();
+    const t = new turn.ResearchTurn(message, { chat: true });
+    t.configure(searchConfig.searchDefaults);
+    assert.equal(t.baseline, base);
+    assert.equal(t.limit, 100);
+    assert.equal(t.callLimit('web_extract', 50), 50);
+    assert.equal(t.ceiling({ revision: 0, maxRevisions: 2 }), searchConfig.stageCeiling(base, { revision: 0, maxRevisions: 2 }));
+    const query = (i: number, evidence_gap?: string, gap_reason = 'missing_coverage') =>
+      search({ query: 'public permit ' + i, gap_reason, evidence_gap });
+    await runWithContextAsync({ ...scope, userMessage: message, researchTurn: t }, async () => {
+      for (let i=0; i<base; i++) assert.equal((await query(i)).errorCode, undefined);
+      assert.match((await query(base)).error, /evidence_gap/);
+      assert.equal((await query(base, ' ', 'weak_source')).errorCode, 'SEARCH_BUDGET');
+      assert.equal((await query(base, 'fee', 'unknown')).errorCode, 'SEARCH_BUDGET');
+      assert.equal(requests.length, base);
+      const gap = 'Fee for an assisted renewal';
+      await runWithContextAsync({ researchBatch: t.batch() }, async () => {
+        const results = await Promise.all([base,base+1,base+2].map(i => query(i,gap)));
+        assert.equal(results.filter(r => !r.errorCode).length, 2);
+      });
+      for (let i=base+2; i<99; i++) assert.equal((await query(i,gap)).errorCode, undefined);
+      const last = await Promise.all([query(99,gap),query(100,gap)]);
+      assert.equal(last.filter(r => !r.errorCode).length, 1);
+      assert.match((await query(101,gap)).error, /Search limit reached/);
+      assert.equal((await query(0))._toolOutcome.cache, 'turn');
+      assert.equal(t.used, 100);
+      assert.equal(requests.length, 100);
+      assert.doesNotMatch(JSON.stringify(requests), /Fee for an assisted/);
+    });
+  }
+});
+
+test('custom limits, opt-out, route-only requests and non-Chat calls stay bounded', () => {
+  const t = new turn.ResearchTurn('Compare local fees', { chat: true });
+  t.configure({ searchStandardLimit: 8 });
+  assert.equal(t.limit, 8);
+  t.configure({ allowSearchExtensions: true });
+  assert.equal(t.limit, 8);
+  const disabled = new turn.ResearchTurn('fees', { chat: true });
+  disabled.configure(searchConfig.searchLimits({ allowSearchExtensions: false }));
+  assert.equal(disabled.limit, 10);
+  const route = new turn.ResearchTurn('use web search', { chat: true });
+  route.configure({ allowSearchExtensions: true });
+  assert.equal(route.limit, 2);
+  const other = new turn.ResearchTurn('Compare fees');
+  other.configure({ allowSearchExtensions: true });
+  assert.equal(other.limit, 15);
 });

@@ -719,6 +719,7 @@ const webSearchConfigSchema = {
     resultCeiling: {
       type:'number', title:'Maximum results per query', minimum:1, maximum:20, default:6,
     },
+    allowSearchExtensions: { type: 'boolean', title: 'Allow additional Chat searches for evidence gaps' },
     ...Object.fromEntries(Object.entries(searchDefaults).map(([field, value]) => [
       field, { type: 'number', title: field, minimum: 1, maximum: maxSearchLimit, default: value },
     ])),
@@ -913,6 +914,9 @@ function validateWebSearchConfig(config: Record<string, unknown>): ValidationRes
     errors.push('defaultSearchDepth must be one of: basic, advanced, fast, ultra-fast');
   }
 
+  if (config.allowSearchExtensions !== undefined && typeof config.allowSearchExtensions !== 'boolean') {
+    errors.push('allowSearchExtensions must be a boolean');
+  }
   for (const field of ['maxResults', 'resultCeiling', 'searchTurnLimit', ...Object.keys(searchDefaults), ...Object.keys(extractionDefaults)]) {
     const max = field in extractionDefaults ? maxExtractionLimit : field in searchDefaults ? maxSearchLimit : field === 'searchTurnLimit' ? 12 : 20;
     if (config[field] !== undefined && (!Number.isInteger(config[field]) || !numInRange(config[field], 1, max))) {
@@ -971,6 +975,9 @@ export const tavilyWebSearch: ToolDefinition = {
           max_results: {
             type: 'number',
             description: 'Omit for the default. Request extra results only for broad discovery or weak coverage. Server caps apply.',
+          },
+          evidence_gap: {
+            type: 'string', description: 'For searches beyond the normal Chat budget, name the unresolved fact or conflicting claim. Public terms only.',
           },
           gap_reason: {
             type:'string', enum:[...gapReasons], description:'Required after coverage review for each additional focused query.',
@@ -1098,6 +1105,7 @@ export const tavilyWebSearch: ToolDefinition = {
       query: string;
       max_results?: number;
       gap_reason?: string;
+      evidence_gap?: string;
       search_depth?: 'basic' | 'advanced' | 'fast' | 'ultra-fast';
       include_answer?: 'none' | 'basic' | 'advanced';
       topic?: 'general' | 'news' | 'finance';
@@ -1165,6 +1173,7 @@ export const tavilyWebSearch: ToolDefinition = {
       defaultRows,
       ceiling,
       allowed: maxResults,
+      baseline: turn?.baseline,
       limit: turn?.ceiling(stage),
       reason: gapReasons.find((r) => r === args.gap_reason),
     };
@@ -1318,7 +1327,7 @@ export const tavilyWebSearch: ToolDefinition = {
         });
       }
     };
-    const raw = turn && batch ? await turn.search(key, batch, args.gap_reason, retrieve, stage) : await retrieve();
+    const raw = turn && batch ? await turn.search(key, batch, args.gap_reason, retrieve, stage, args.evidence_gap) : await retrieve();
     const data = JSON.parse(raw);
     data._toolOutcome = {
       cache: data.errorCode === 'SEARCH_BUDGET' ? 'blocked' : cacheable ? 'miss' : 'bypass',

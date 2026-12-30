@@ -1,4 +1,4 @@
-import { searchDefaults, searchFields, searchLimits, stageCeiling, type SearchSettings, type SearchStage } from './search-limits';
+import { chatSearchCeiling, searchExtensions, searchDefaults, searchFields, searchLimits, stageCeiling, type SearchSettings, type SearchStage } from './search-limits';
 import { FullTextRecovery, focusedPassage } from './extraction-evidence';
 import { extractionFields, extractionLimits, type ExtractionSettings } from './extraction-limits';
 import type { CitationHealth } from './citation-health';
@@ -64,19 +64,30 @@ export class ResearchTurn {
     });
   }
   used = 0;
+  baseline: number;
   limit: number;
+  get extended() { return this.limit > this.baseline; }
+
+  // A dedicated Chat search allowance replaces only the generic per-tool count.
+  // The shared all-tools cap, provider quota and specialist budgets still apply.
+  callLimit(name: string, fallback: number) {
+    return name === 'web_search' && this.extended ? this.limit : fallback;
+  }
   private configured = false;
   private readonly routeOnly: boolean;
 
   configure(settings: SearchSettings) {
     const cap = searchLimits(settings)[searchFields[this.kind]];
     // During a turn an admin reduction takes effect immediately. Never refill on a retry.
-    this.limit = Math.min(this.routeOnly ? 2 : Infinity, cap, this.configured ? this.limit : Infinity);
+    const baseline = this.routeOnly ? Math.min(2, cap) : cap;
+    const ceiling = this.options.chat && !this.routeOnly && searchExtensions(settings) ? chatSearchCeiling : baseline;
+    this.baseline = Math.min(baseline, this.configured ? this.baseline : Infinity);
+    this.limit = Math.min(ceiling, this.configured ? this.limit : Infinity);
     this.configured = true;
   }
 
   ceiling(stage?: SearchStage) {
-    return stageCeiling(this.limit, stage);
+    return stageCeiling(stage ? this.baseline : this.limit, stage);
   }
   // Only public, query-free URLs from successful searches can help recover a
   // failed site map. Never present these as discoveries from the failed call.
@@ -111,7 +122,7 @@ export class ResearchTurn {
   }
   private nextBatch = 0;
 
-  constructor(private readonly message: string) {
+  constructor(private readonly message: string, private readonly options: { chat?: boolean } = {}) {
     this.kind =
       /\b(?:comparative|comprehensive|in[- ]depth|deep|oecd|countries|nations|jurisdictions|international|global benchmarking|multi[- ]nation|cross[- ]country|multi[- ]country|detailed research)\b/i.test(
         message,
@@ -132,7 +143,8 @@ export class ResearchTurn {
       '',
     );
     this.routeOnly = this.kind === 'quick' && !/[\p{L}\d]/u.test(topic);
-    this.limit = this.routeOnly ? 2 : this.profile.limit;
+    this.baseline = this.routeOnly ? 2 : this.profile.limit;
+    this.limit = options.chat && !this.routeOnly ? chatSearchCeiling : this.baseline;
   }
 
   batch() {
@@ -161,6 +173,9 @@ export class ResearchTurn {
       this.kind === 'comparative'
         ? 'Review evidence after the first ' + review + ' searches. Use any remaining slots only for missing primary evidence or contradictions.'
         : '',
+      limit > this.baseline
+        ? 'Normal search budget: ' + this.baseline + '. Go beyond it only if a material part of the request is unresolved. For EACH extra search include gap_reason and evidence_gap naming the specific missing fact or conflict in public terms. Reassess after each pair. Never aim to exhaust the ceiling.'
+        : '',
       'Stop as soon as material claims have support. Review after ' +
         review +
         ' searches. Use gap_reason only after this review, at most two targeted queries per additional round. Aim to finish at review. Hard ceiling ' +
@@ -179,6 +194,7 @@ export class ResearchTurn {
     reason: unknown,
     run: () => Promise<string>,
     stage?: SearchStage,
+    evidenceGap?: unknown,
   ) {
     const prior = this.calls.get(key);
     if (prior) {
@@ -190,16 +206,19 @@ export class ResearchTurn {
     }
     if (this.quotaExceeded) return this.quotaFailure();
     const gap = gapReasons.includes(reason as Reason) ? (reason as Reason) : undefined;
+    const missingGap = !gap || typeof evidenceGap !== 'string' || !evidenceGap.trim();
     const error =
       this.used >= this.limit
         ? 'Search limit reached. Synthesize now and flag gaps.'
         : this.used >= this.ceiling(stage)
           ? 'Remaining searches reserved for later stages. Use the collected evidence and report gaps.'
           : batch.remaining <= 0 || (!batch.review && this.used >= this.profile.review)
-          ? 'Review existing coverage before searching again.'
-          : batch.review && !gap
-            ? 'Specify gap_reason for a targeted follow-up or synthesize now.'
-            : '';
+            ? 'Review existing coverage before searching again.'
+            : this.used >= this.baseline && missingGap
+              ? 'Normal search budget reached. Only continue for a material unresolved fact with gap_reason and a specific evidence_gap. Otherwise synthesize now.'
+              : batch.review && !gap
+                ? 'Specify gap_reason for a targeted follow-up or synthesize now.'
+                : '';
     if (error) return JSON.stringify({ error, errorCode: 'SEARCH_BUDGET', results: [] });
     batch.remaining--;
     this.used++;

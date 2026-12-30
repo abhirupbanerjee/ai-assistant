@@ -271,7 +271,10 @@ const mainChat: HelpTab = {
         {
           type: 'list',
           items: [
-            'Regular users select a permitted category when creating a thread.',
+            'In Recent chats, choose the pencil beside a chat to edit its name or categories. Select Save changes to update the same conversation.',
+            'Regular users choose one permitted category. Users who can select multiple categories can clear the selection to return a chat to Chats.',
+            'Saving an edit leaves existing memories in their original categories. After your next prompt, recent messages from before the edit can contribute to a suggestion for review in the active category. Private project chats are excluded from automatic learning.',
+            'Categorized chats may expire under the workspace retention policy. If a selected source becomes unavailable, choose an approved source for the new category.',
             'Superusers can use subscribed categories and manage the categories assigned to them.',
             'Admins and Super Admins can access categories across the deployment.',
             'The selected category also influences category prompts, skills, available agents, starter prompts, and retrieval scope.',

@@ -67,6 +67,14 @@ tags:
 
 components:
   schemas:
+    ChatCategory:
+      type: object
+      required: [id, name, slug]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        slug: { type: string }
+
     Thread:
       type: object
       properties:
@@ -1669,7 +1677,14 @@ paths:
       tags:
         - Threads
       summary: Get thread
-      description: Get a specific thread with all messages
+      description: Return the chat with messages or just the editable metadata and permitted categories.
+      parameters:
+        - name: edit
+          in: query
+          description: Set to 1 to open the editor without fetching messages. A null selection permits only a rename.
+          schema:
+            type: string
+            enum: ['1']
       operationId: getThread
       responses:
         '200':
@@ -1677,18 +1692,39 @@ paths:
           content:
             application/json:
               schema:
-                allOf:
-                  - $ref: '#/components/schemas/Thread'
+                oneOf:
                   - type: object
+                    required: [id, title, updatedAt, categories, version, selection]
                     properties:
-                      messages:
+                      id: { type: string }
+                      title: { type: string }
+                      updatedAt: { type: string, format: date-time }
+                      version: { type: string }
+                      categories:
                         type: array
                         items:
-                          $ref: '#/components/schemas/Message'
-                      uploads:
-                        type: array
-                        items:
-                          type: string
+                          $ref: '#/components/schemas/ChatCategory'
+                      selection:
+                        type: object
+                        nullable: true
+                        properties:
+                          single: { type: boolean }
+                          options:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/ChatCategory'
+                  - allOf:
+                      - $ref: '#/components/schemas/Thread'
+                      - type: object
+                        properties:
+                          messages:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Message'
+                          uploads:
+                            type: array
+                            items:
+                              type: string
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -1698,19 +1734,31 @@ paths:
       tags:
         - Threads
       summary: Update thread
-      description: Update thread title or categories
+      description: |
+        Save a name, category selection, or both in one transaction. The owner can choose existing
+        categories in the active chat organization. Regular users select exactly one when changing
+        categories. Others may clear the list. Memory extraction waits for the next eligible chat reply.
       operationId: updateThread
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              anyOf:
+                - required: [title]
+                - required: [categoryIds]
               properties:
+                version:
+                  type: string
+                  description: Send the version returned by the editor to detect conflicting changes.
                 title:
+                  minLength: 1
                   type: string
                   maxLength: 100
                 categoryIds:
                   type: array
+                  uniqueItems: true
                   items:
                     type: integer
       responses:
@@ -1729,6 +1777,12 @@ paths:
                     type: array
                     items:
                       type: integer
+                  categories:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ChatCategory'
+                  version:
+                    type: string
                   updatedAt:
                     type: string
                     format: date-time
@@ -1736,6 +1790,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Chat changed since opening the editor or a reply is in progress.
 
     delete:
       tags:
