@@ -115,8 +115,10 @@ export function selectChatTools(
     )
   )
     return;
-  const selected = allowed.filter(t => names.includes(t.function.name));
-  if (names.length && !selected.some(t => t.function.name !== 'request_clarification')) return;
+  // Keep authorized public search immediately available even on a short
+  // first turn. It cannot replace a missing task tool or grant new access.
+  if (names.length && !allowed.some(t => names.includes(t.function.name) && t.function.name !== 'request_clarification')) return;
+  const selected = allowed.filter(t => t.function.name === 'web_search' || names.includes(t.function.name));
   if (selected.length + 1 >= allowed.length) return;
   return { profile, tools: [...selected, expand] };
 }

@@ -1,3 +1,4 @@
+import {gap as layoutGap,ratio} from '../design-library/catalog';
 import { dataNotice, noticeColor } from './data-warning';
 import { flowBody, type FlowShape } from './flow-shapes';
 import { SlideProblem } from './problem';
@@ -81,7 +82,9 @@ export async function compose(
         ? 'comparison'
         : 'body');
   const cover = role === 'cover' || role === 'section';
+  const d=story.designLibrary && frame.design;
   const colors = deckColors(story, cover, true);
+  if(d && !colors.dark) colors.ink=story.designLibrary!.pack.tokens.ink;
   const { background: bg, ink, accent, muted, tint, dark, soft, band: headerFill, onBand, outline, connector } = colors;
   const line = story.legacyStyle ? (dark ? '395361' : 'CFDDE1') : mix(bg, accent, 0.25);
   const panel = story.legacyStyle ? (dark ? '1B3A4B' : 'F1F6F7') : mix(bg, accent, soft ? 0.09 : 0.055);
@@ -98,8 +101,10 @@ export async function compose(
   let tableFailure: SlideProblem | undefined;
   let graphFailure: SlideProblem | undefined;
   let graphField = '';
-  const gap = (mode === 'workshop' ? 0.4 : 0.31) * u;
-  const options = candidates(e, area, gap);
+  const gap = (d ? .18+layoutGap(d) : mode === 'workshop' ? 0.4 : 0.31) * u;
+  const automatic=d && !e.weights && (!e.layout || e.layout==='auto') && e.blocks.length===2;
+  const options = candidates(automatic?{...e,layout:d.recipe==='architecture'?'stack':'columns',weights:[ratio(d),1-ratio(d)]}:e, area, gap);
+  if(automatic) options.push(...candidates(e,area,gap));
   const cache = graphCache();
   // A six-column table or a long graph often cannot share the canvas
   // equally. Try measured asymmetric splits before requesting new data.
@@ -681,7 +686,7 @@ export async function compose(
       txt(
         { ...title, h: (cover ? 1.39 : 0.82) * u },
         frame.title,
-        cover ? 44 : 29,
+        cover ? 44 : frame.design ? frame.design.heading+3 : 29,
         cover ? 26 : 19,
         ink,
         true,

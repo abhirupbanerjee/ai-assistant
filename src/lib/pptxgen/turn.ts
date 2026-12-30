@@ -62,6 +62,7 @@ function businessData(slide: import('./storyboard').Frame) {
     members: slide.teamData?.members,
     stats: slide.stats,
     milestones: slide.timelineData?.events,
+    gantt: slide.timelineData?.gantt,
   });
 }
 

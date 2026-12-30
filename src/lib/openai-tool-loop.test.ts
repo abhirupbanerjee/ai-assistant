@@ -1276,6 +1276,47 @@ const chatTurn = (
     { category: 'chat', stableSystem: 'policy' },
   );
 
+test('GLM receives authorized web search on the first chat call, with or without a research trigger', async () => {
+  const visitor = 'What are the best places to visit in straw market in nassau';
+  for (const prompt of [visitor, 'How do I navigate to the market?', 'What is a good day to visit Nassau?',
+    'Explain gravity', 'Use only the knowledge base', 'Visit https://example.org']) {
+    const blocked = prompt === 'Use only the knowledge base' || prompt.startsWith('Visit https:');
+    const dispatched: string[] = [];
+    const requests: OpenAI.Chat.ChatCompletionCreateParamsStreaming[] = [];
+    const api = harness({
+      isFireworksModel: () => true, getFireworksClient: async () => ({}),
+      getFireworksModelId: () => 'accounts/fireworks/models/glm-5p3-flash',
+      getRequestContext: () => ({userMessage:prompt, browserMode:'auto', webSearchEnabled:true}),
+      getToolDefinitions: async () => [...selectionTools, ...retrievalTools.slice(1)],
+      REQUEST_CLARIFICATION_TOOL: clarification,
+      streamOneCompletionWithThinkingRetry: async (_client:unknown, request:OpenAI.Chat.ChatCompletionCreateParamsStreaming) => {
+        requests.push({...request});
+        if (prompt === visitor && requests.length === 1)
+          return {content:null, totalTokens:5, tool_calls:[{type:'function', id:'search-1',
+            function:{name:'web_search', arguments:'{"query":"Nassau Straw Market"}'}}]};
+        return {content:'done', totalTokens:5};
+      },
+      executeTool: async (name:string) => {
+        dispatched.push(name);
+        return JSON.stringify({results:[{url:'https://example.org/nassau',content:'Straw Market'}]});
+      },
+    });
+    await api.generateResponseWithTools('system', [], '', prompt, true, [], undefined, undefined, undefined,
+      undefined, undefined, [], undefined, 'fireworks/glm-5p3-flash', false, 'user', 'thread', false,
+      undefined, {category:'chat'});
+    const names = requests[0].tools?.map(t => t.type === 'function' && t.function.name);
+    assert.equal(names?.includes('web_search'), !blocked, prompt);
+    if (prompt === visitor) {
+      assert.deepEqual(requests[0].tool_choice, {type:'function', function:{name:'web_search'}});
+      assert.ok(!names?.includes('browser_task_start'));
+    } else if (!blocked) {
+      assert.ok(names?.includes(EXPAND_CHAT_TOOLS), prompt);
+      assert.ok(!requests[0].tool_choice || requests[0].tool_choice === 'auto');
+    }
+    assert.deepEqual(dispatched, prompt === visitor ? ['web_search'] : []);
+  }
+});
+
 test('no tools retains the Claude first-turn cache, stable prefix and actual grounding', async () => {
   const mock = claudeMock([claudeMessage(1, 'end_turn'), claudeMessage(2, 'end_turn')]);
   const api = harness({

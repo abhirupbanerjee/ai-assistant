@@ -1,3 +1,4 @@
+import { ganttDiagram, orderedRows } from './gantt';
 import { decisionPaths } from './decision-paths';
 import { flowBody, flowRoles, type FlowShape } from './flow-shapes';
 import { workflowLayout } from '../diagram-gen/workflow';
@@ -20,8 +21,13 @@ const number = z.number().int().positive().safe();
 const orientation = z.enum(['horizontal', 'vertical']).default('horizontal');
 const events = z.object({
   orientation,
+  gantt: z.object({
+    unit: z.enum(['week', 'month']),
+    periods: z.number().int().min(1).max(26),
+    startMonth: z.number().int().min(1).max(12).optional(),
+  }).strict().refine(g => g.unit === 'week' || g.periods <= 12, 'Use at most 12 monthly columns.').optional(),
   events: z
-    .array(z.object({ date: label, title: label, description: optionalText }))
+    .array(z.object({ phase: label.optional(), date: label, title: label, description: optionalText, kind: z.enum(['work','meeting','delivery','milestone']).optional() }))
     .min(1)
     .max(200),
 });
@@ -271,6 +277,7 @@ function measureDiagram(s: SlideDefinition, font: string, expand: boolean, bodyT
     return diagram;
   }
   if (s.type === 'timeline') {
+    if (s.timelineData?.gantt) return ganttDiagram(s.timelineData, font, top);
     const t = s.timelineData!,
       vertical = t.orientation === 'vertical',
       count = t.events.length;
@@ -530,11 +537,12 @@ export function validatedWorkflow(s: Frame) {
 
 export function diagramPages(s: Frame, font: string, compact: boolean, pack = false, expected = 1): Frame[] {
   const t = s.type === 'timeline' ? events.parse(s.timelineData) : undefined;
+  if (t?.gantt) t.events = orderedRows(t.events, t.gantt.periods);
   const d = t ? undefined : validatedWorkflow(s);
   const pages: Frame[] = [];
   const total = t?.events.length ?? d!.steps.length;
   const graph = !!(d?.lanes || d?.edges);
-  const cap = graph ? total : pack ? 6 : compact ? 3 : 4;
+  const cap = graph ? total : t?.gantt ? 14 : pack ? 6 : compact ? 3 : 4;
   for (let i = 0; i < total;) {
     let length = Math.min(cap, total - i);
     if (!graph) {
@@ -543,6 +551,12 @@ export function diagramPages(s: Frame, font: string, compact: boolean, pack = fa
       length = Math.ceil(remaining/parts);
     }
     for (;;) {
+      // Prefer a break before an entire phase to orphaning an approval.
+      if (t?.gantt && i + length < total && t.events[i + length].phase) {
+        let cut = length;
+        while (cut && t.events[i + cut - 1].phase === t.events[i + length].phase) cut--;
+        if (cut) length = cut;
+      }
       const frame = { ...s };
       if (t) frame.timelineData = { ...t, events: t.events.slice(i, i + length) };
       else if (s.swimlaneData) frame.swimlaneData = { ...d!, lanes: d!.lanes! };

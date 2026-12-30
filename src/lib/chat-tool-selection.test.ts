@@ -52,14 +52,15 @@ test('stable task sets preserve registry order, definitions and clarification', 
     ['Make a workbook', 'xlsx_gen'],
     ['Translate into French', 'translation'],
   ]) {
-    assert.deepEqual(choose(prompt), [name, EXPAND_CHAT_TOOLS]);
+    assert.deepEqual(choose(prompt), ['web_search', name, EXPAND_CHAT_TOOLS]);
     assert.equal(
-      selectChatTools(prompt, allowed, new Set([name]))?.tools[0],
+      selectChatTools(prompt, allowed, new Set([name]))?.tools[1],
       allowed.find(t => t.function.name === name),
     );
   }
-  assert.deepEqual(choose('Explain gravity'), [EXPAND_CHAT_TOOLS]);
+  assert.deepEqual(choose('Explain gravity'), ['web_search', EXPAND_CHAT_TOOLS]);
   assert.deepEqual(choose('Use the knowledge base'), [
+    'web_search',
     'kb_summary',
     'kb_read',
     'kb_search',
@@ -108,7 +109,7 @@ test('mixed, external, routed, missing and unknown requests leave the authorized
 
 test('a named knowledge workflow avoids competing lookups and keeps clarification', () => {
   const task = 'Use the knowledge base. Call kb_search then kb_read.';
-  assert.deepEqual(choose(task), ['kb_read', 'kb_search', 'request_clarification', EXPAND_CHAT_TOOLS]);
+  assert.deepEqual(choose(task), ['web_search', 'kb_read', 'kb_search', 'request_clarification', EXPAND_CHAT_TOOLS]);
   assert.equal(choose(task, ['kb_summary']), undefined);
   assert.equal(choose(task + ' Also call mcp_custom.'), undefined);
   assert.equal(

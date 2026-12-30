@@ -38,3 +38,67 @@ export function structuredSection(title: string, source: string[]): SlideDefinit
   } else return;
   return { type: 'exhibit', title, exhibit: { version: 1, blocks: [block] } };
 }
+
+export function parseMarkdownToSlides(content: string): SlideDefinition[] {
+  const slides: SlideDefinition[] = [];
+  const lines = content.split('\n');
+  let currentTitle = '';
+  let currentContent: string[] = [];
+  let inCodeBlock = false;
+
+  function flushSlide() {
+    if (currentTitle || currentContent.length > 0) {
+      const structured=structuredSection(currentTitle,currentContent)
+      if(structured)slides.push(structured)
+      else if (slides.length === 0 && currentTitle) {
+        // First slide is title slide
+        slides.push({
+          type: 'title',
+          title: currentTitle,
+          content: currentContent.join('\n').trim() || undefined,
+        });
+      } else {
+        slides.push({
+          type: 'content',
+          title: currentTitle || 'Slide',
+          content: currentContent.join('\n').trim() || undefined,
+        });
+      }
+    }
+    currentTitle = '';
+    currentContent = [];
+  }
+
+  for (const line of lines) {
+    if (line.trim().startsWith('```')) {
+      inCodeBlock = !inCodeBlock;
+      currentContent.push(line);
+      continue;
+    }
+
+    if (!inCodeBlock) {
+      const h1Match = line.match(/^#\s+(.+)$/);
+      const h2Match = line.match(/^##\s+(.+)$/);
+      if (h1Match || h2Match) {
+        flushSlide();
+        currentTitle = (h1Match || h2Match)![1].trim();
+        continue;
+      }
+    }
+
+    currentContent.push(line);
+  }
+
+  flushSlide();
+
+  // If no slides parsed, create a single content slide
+  if (slides.length === 0) {
+    slides.push({
+      type: 'content',
+      title: 'Presentation',
+      content: content.trim(),
+    });
+  }
+
+  return slides;
+}

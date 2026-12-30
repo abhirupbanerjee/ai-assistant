@@ -1,0 +1,173 @@
+[
+  {
+    "question": "What caused the delays?",
+    "title": "Missing files accounted for 54 of 100 delayed renewals",
+    "description": "East Wharf, July to September 2026. Officers recorded one main cause for each delayed renewal.",
+    "callout": "The sample covers delayed cases only. It cannot tell us how often renewals were delayed.",
+    "blocks": [
+      {
+        "kind": "chart",
+        "chartType": "bar",
+        "categories": [
+          "Missing files",
+          "Address errors",
+          "Other"
+        ],
+        "series": [
+          {
+            "name": "Delayed renewals",
+            "values": [
+              54,
+              29,
+              17
+            ]
+          }
+        ],
+        "showValues": true
+      },
+      {
+        "kind": "list",
+        "title": "What the pilot will test",
+        "items": [
+          {
+            "label": "Before submission",
+            "detail": "Show the same checklist online and at the counter."
+          },
+          {
+            "label": "After submission",
+            "detail": "Let applicants add a missing file to the original case."
+          }
+        ]
+      }
+    ],
+    "transition": "What happens to a stallholder who needs help supplying a file?"
+  },
+  {
+    "question": "How does a stallholder correct a case?",
+    "title": "A missing file can be added to the original case",
+    "description": "An East Wharf stallholder needs to provide proof of tenancy for case EW-014.",
+    "callout": "Adding the document resumes the review. The officer still decides whether to approve the renewal.",
+    "blocks": [
+      {
+        "kind": "phone",
+        "title": "My renewal",
+        "items": [
+          {
+            "label": "Case EW-014",
+            "detail": "Awaiting a document"
+          },
+          {
+            "label": "Proof of tenancy",
+            "detail": "Upload a copy or take it to the counter."
+          },
+          {
+            "label": "Add document",
+            "detail": "Keep my case number"
+          }
+        ]
+      },
+      {
+        "kind": "steps",
+        "title": "How the correction works",
+        "items": [
+          {
+            "label": "The officer requests the missing file.",
+            "detail": "The notice identifies the document and the case number."
+          },
+          {
+            "label": "The stallholder supplies a copy.",
+            "detail": "Counter staff can scan it directly into EW-014."
+          },
+          {
+            "label": "The officer resumes the review.",
+            "detail": "The application retains its original history."
+          }
+        ]
+      }
+    ],
+    "transition": "How will officers prove the original case and its history survived?"
+  },
+  {
+    "question": "What evidence will the Ministry receive?",
+    "title": "Acceptance tests cover three ways a renewal can go wrong",
+    "description": "Examples from the proposed 20-case test plan.",
+    "callout": "Rina records each result and retest. Ada signs the log when all 20 cases pass and no critical defect remains.",
+    "blocks": [
+      {
+        "kind": "table",
+        "headers": [
+          "Case",
+          "What officers do",
+          "Evidence required to pass"
+        ],
+        "columnWidths": [
+          24,
+          36,
+          40
+        ],
+        "rows": [
+          [
+            "Missing file",
+            "Attach proof of tenancy to EW-014.",
+            "The review resumes under EW-014 with its history intact."
+          ],
+          [
+            "Refusal",
+            "Record the reason for refusing a renewal.",
+            "The case shows the reason. The registry issues no permit."
+          ],
+          [
+            "Registry timeout",
+            "Look up the approved case before retrying.",
+            "The registry returns a single permit ID for the case."
+          ]
+        ]
+      }
+    ],
+    "transition": "What must pass before handover, and what would justify expansion?"
+  },
+  {
+    "question": "When can the Ministry accept the pilot and consider expansion?",
+    "title": "We seek approval for East Wharf only",
+    "callout": "We ask the Ministry of Civic Services to approve $120,000 for the East Wharf pilot only.",
+    "blocks": [
+      {
+        "kind": "list",
+        "title": "Week 12 handover",
+        "items": [
+          {
+            "label": "Test evidence",
+            "detail": "All 20 tests pass with no critical defects."
+          },
+          {
+            "label": "Officer readiness",
+            "detail": "Each of the eight officers completes a supervised renewal."
+          },
+          {
+            "label": "Ministry acceptance",
+            "detail": "Ada receives the code, handbook and signed test log."
+          }
+        ]
+      },
+      {
+        "kind": "steps",
+        "title": "Before adding another office",
+        "items": [
+          {
+            "label": "Measure repeat visits.",
+            "detail": "Compare repeat visits per 100 renewals in the months before and after launch."
+          },
+          {
+            "label": "Review both channels.",
+            "detail": "Check online and counter renewals separately."
+          },
+          {
+            "label": "Seek a separate decision.",
+            "detail": "Only the Ministry can approve a wider rollout."
+          }
+        ]
+      }
+    ],
+    "transition": "Who will measure repeat visits before the Ministry considers expansion?"
+  }
+]

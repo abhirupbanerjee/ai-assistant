@@ -3,7 +3,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import { openPackage } from '../projects/office';
 import type { Frame } from './storyboard';
 import type { PresentationReview } from '@/types/pptx-gen';
-export function manifest(bytes: Buffer, pages: Frame[]): PresentationReview['manifest'] {
+export function manifest(bytes: Buffer, pages: Frame[],pack?:import('../design-library/catalog').Selection['pack']): PresentationReview['manifest'] {
   const zip = openPackage(bytes);
   return pages.map((f, i) => {
     const xml = zip.readAsText('ppt/slides/slide' + (i + 1) + '.xml');
@@ -44,6 +44,8 @@ export function manifest(bytes: Buffer, pages: Frame[]): PresentationReview['man
         workflowSourceDigest:f.workflowFallback === 'image'
           ? createHash('sha256').update(f.speakerNotes?.split('Diagram source (illustration)\n').at(-1) ?? '').digest('hex')
           : f.mermaid ? createHash('sha256').update(f.mermaid).digest('hex') : undefined}),
+      ...(pack && {designFamily:pack.family,designVersion:pack.version}),
+      ...(f.design && {design:f.design}),
       page: i + 1,
       id: f.exhibit?.id ?? f.guideId ?? 'page-' + (i + 1),
       source: (f.sourceIndex ?? i) + 1,

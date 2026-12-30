@@ -18,6 +18,7 @@ import { type DisclaimerConfig } from '../disclaimer';
 // ============ Builder Options ============
 
 export interface PptxOptions {
+  designLibrary?: import('./storyboard').Story['designLibrary'];
   intent?: (import('./intent').Intent | undefined)[];
   protectHintNotes?:boolean;
   fallbackSources?: ReadonlyMap<number, readonly string[]>;
@@ -83,9 +84,10 @@ export class PptxBuilder {
     const { buffer, review, plan, revisedSlides } = await produce(
       {
         ...options,
-        theme: style.theme,
+        theme: options.designLibrary && !options.theme ? undefined : style.theme,
         palette,
-        accentColor: theme.accentColor,
+        accentColor: options.accentColor || palette.length || options.theme && !['light','dark'].includes(options.theme)
+          ? theme.accentColor : options.designLibrary?.pack.tokens.accent ?? theme.accentColor,
         footer: options.disclaimerConfig?.enabled ? options.disclaimerConfig.fullText : undefined,
       },
       {

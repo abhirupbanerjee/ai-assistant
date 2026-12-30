@@ -32,7 +32,7 @@ Start with the [README](../README.md) to run the application locally. These guid
 
 | Area | Guides |
 | --- | --- |
-| Prompts, skills, commands and routing | [Tools](features/Tools.md) |
+| Prompts, skills, commands and routing | [Tools](features/Tools.md) and [AI-driven tool selection proposal](tech/ai-driven-tool-selection.md) |
 | Multi-step plans and delegation | [Autonomous mode](features/autonomous-mode.md) and [agent templates](features/agent-templates.md) |
 | External chat and programmatic jobs | [Workspace chatbots](features/workspace-chatbot.md) and [Agent Bots](features/agent-bot.md) |
 | HTTP interfaces | [Integration guide](API/API_SPECIFICATION.md) and [OpenAPI subset](API/openapi.yaml) |

@@ -1,3 +1,4 @@
+import {families,starters} from '../design-library/catalog';
 import { z } from 'zod/v4';
 import type { SlideDefinition, PptxGenToolArgs } from '@/types/pptx-gen';
 import { matches, type Topic } from '../agent-registry/requirements';
@@ -5,6 +6,8 @@ import { matches, type Topic } from '../agent-registry/requirements';
 // IDs and relationships are bound by the host, never by model or browser.
 const text = z.string().trim().min(1).max(220);
 export const sceneSchema = z.object({
+  templateId: z.enum(starters.map(d=>d.id) as [string,...string[]]).optional().catch(undefined),
+  familyTag: z.enum(families).optional().catch(undefined),
   question: text,
   takeaway: text,
   visual: text,
@@ -81,6 +84,8 @@ export function plan(
         s.exhibit?.question ??
         (s.title.endsWith('?') ? s.title : 'What does the audience need to know about ' + s.title + '?'),
       takeaway: provided?.takeaway ?? s.takeaway ?? s.exhibit?.callout ?? s.title,
+      templateId: provided?.templateId,
+      familyTag: provided?.familyTag,
       narrative: provided?.narrative,
       detail: provided?.detail,
       sourceLabel: provided?.sourceLabel,

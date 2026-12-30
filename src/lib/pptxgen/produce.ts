@@ -39,6 +39,8 @@ export type Candidate = {
 };
 
 export async function produce(story: Story, options: ProductionOptions = {}): Promise<Candidate> {
+  if (story.designLibrary && !story.accentColor && !story.palette?.length)
+    story={...story,accentColor:story.designLibrary.pack.tokens.accent};
   // Reuse slide images across correction cycles. Register only the final candidate.
   const drawings = new Map<string, DiagramArt>();
   const images = new Map<number, Buffer | undefined>();
@@ -294,7 +296,7 @@ async function buildCandidate(story: Story, options: ProductionOptions, images: 
       throw Error('Unsafe hold mapping.');
     signal.throwIfAborted();
     review.digest = digest;
-    review.manifest = manifest(buffer, plan.pages);
+    review.manifest = manifest(buffer, plan.pages, story.designLibrary?.pack);
     const changes = alternatives(story, plan.pages, review);
     if (changes.length) review.alternatives = changes;
     if (changes.length || plan.pages.some(p => p.revisionGuide))

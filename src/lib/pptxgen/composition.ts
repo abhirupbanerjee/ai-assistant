@@ -1,3 +1,5 @@
+import {measureBody,drawBody} from '../design-library/compose';
+import {gap} from '../design-library/catalog';
 import { dataNotice, noticeColor } from './data-warning';
 import { headerExtra, lines } from './measure';
 import { layoutDiagram } from './diagram';
@@ -26,7 +28,15 @@ export function renderFrame(
 ) {
   const page = deck.addSlide();
   const cover = s.type === 'title' || s.type === 'closing';
+  const d=story.designLibrary && s.design;
   const colors = deckColors(story, cover, !!s.diagram);
+  if(d && !colors.dark){
+    const tokens=story.designLibrary!.pack.tokens;
+    colors.ink=tokens.ink;
+    if(s.type==='title' && !story.logo && story.designLibrary?.coverInk && !story.palette?.length && story.accentColor===tokens.accent){
+      Object.assign(colors,{background:tokens.ink,ink:'FFFFFF',accent:'B6E6E2',muted:'E5EDF5',dark:true});
+    }
+  }
   const { background, ink, accent, muted, tint, dark, series, soft, band, onBand, outline, connector } = colors;
   page.background = { color: background };
   function text(
@@ -166,7 +176,7 @@ export function renderFrame(
         fit(s.title,font,9,0.6,23,16,true);
       const extra = headline ? 0 : headerExtra(s.title, font);
       const figureTitle = s.type === 'mermaid' && !s.description && !extra;
-      const size = headline ? 34 : guide ? 23 : figureTitle ? 21 : 26;
+      const size = headline ? 34 : guide ? 23 : figureTitle ? 21 : d?.heading ?? 26;
       const measured = size + (s.reviewStyle?.heading?.size === 'large' ? 4 : 0);
       const title = story.legacyStyle
         ? { x: 0.49, y: headline ? 0.84 : figureTitle ? 0.59 : 0.65, w: 9 }
@@ -174,7 +184,8 @@ export function renderFrame(
       const maxHeight = headline ? 1.36 : guide ? 0.6 : figureTitle ? 0.43 : 0.86 + extra;
       const titleH = !story.legacyStyle && lines(s.title, font, measured, title.w, true)?.length === 1
         ? Math.min(maxHeight, measured * 1.32 / 72) : maxHeight;
-      text(
+      const customCover=headline && d && !s.reviewStyle?.heading && measureBody(s,d,font,0,colors);
+      if(!customCover) text(
         s.title,
         title.x,
         title.y,
@@ -189,12 +200,19 @@ export function renderFrame(
       const split = s.layout && s.layout !== 'full' && (image || s.type === 'metric-cards');
       const oldTop = guide ? 1.27 : figureTitle ? 1.08 : (s.description && !split ? 2.03 : 1.56) + extra;
       const contextY = story.legacyStyle ? 1.51 + extra : title.y + titleH + 0.025;
-      const top = story.legacyStyle || headline ? oldTop
+      const normalTop = story.legacyStyle || headline ? oldTop
         : Math.min(oldTop, contextY + (s.description && !split ? 0.55 : 0.12));
       if (s.description && !headline && !split)
         text(s.description, 0.51, contextY, 8.95, 0.47, 14, 12, s.revisionGuide ? accent : muted, false, 'Context');
+      const top = d && !headline ? Math.min(oldTop,normalTop+gap(d)*.62) : normalTop;
       const available = 5 - top;
-      if (s.workflowFallback === 'image') {
+      if(d && !headline && d.emphasis!=='plain'){
+        if(d.emphasis==='rule') rule(.5,top-.06,9,outline);
+        else page.addShape(deck.ShapeType.rect,{x:.25,y:title.y+.04,w:.055,h:titleH-.04,fill:{color:accent},line:{transparency:100}});
+      }
+      const geometryPlan=customCover || (!headline && d && measureBody(s,d,font,top,colors));
+      if(geometryPlan) drawBody(page,geometryPlan,font);
+      else if (s.workflowFallback === 'image') {
         const png = story.diagramImages?.get(s.sourceIndex! + 1);
         if (!png) throw Error('Missing verified diagram artwork.');
         const { width, height } = await sharp(png, { limitInputPixels:16_000_000 }).metadata();
@@ -291,15 +309,24 @@ export function renderFrame(
         text(s.content || '', w + 0.85, top, 8.6 - w, available, 17, 13, ink, true, 'Walkthrough');
       } else if (s.type === 'table') {
         const t = s.tableData!;
+        // Keep the status word editable and legible independently of colour.
+        const rag=(value:string,j:number)=>{
+          if(!d || !/^(rag|risk rating|rag status)$/i.test(t.headers[j].trim()))return;
+          switch(value.trim().toLowerCase()){
+            case 'red': return 'A32032';
+            case 'amber': return '8C4B00';
+            case 'green': return '09634C';
+          }
+        };
         const rows = [t.headers, ...t.rows].map((cells, i) =>
           cells.map((value, j) => ({
             text: String(value),
             options: {
-              bold: i === 0 || j === 0,
-              fill: { color: i === 0 ? band : i % 2 ? tint : background },
-              color: i === 0 ? onBand : ink,
+              bold: i === 0 || j === 0 || !!rag(String(value),j),
+              fill: { color: rag(String(value),j) ?? (i === 0 ? d && !dark ? ink : band : i % 2 ? tint : background) },
+              color: rag(String(value),j) ? 'FFFFFF' : i === 0 ? d && !dark ? 'FFFFFF' : onBand : ink,
               fontSize: i === 0 ? 12 : 11,
-              align: s.reviewStyle?.table?.[j-16] ?? (j === 0 ? ('left' as const) : ('center' as const)),
+              align: s.reviewStyle?.table?.[j-16] ?? (j === 0 ? ('left' as const) : d && /^[-+$£€(\d]/.test(String(value)) ? 'right' as const : ('center' as const)),
             },
           })),
         );
@@ -308,7 +335,7 @@ export function renderFrame(
           y: top,
           w: 9,
           colW: widths(s),
-          rowH: s.rowHeights,
+          rowH: d && s.rowHeights ? s.rowHeights.map(h=>h+Math.min(.27,Math.max(0,available-s.rowHeights!.reduce((a,b)=>a+b,0)-.08)/s.rowHeights!.length)) : s.rowHeights,
           fontFace: font,
           margin: [0.02, 0.075, 0.02, 0.075],
           border: { type: 'none' },
@@ -325,7 +352,7 @@ export function renderFrame(
           w: 9.04,
           h: available,
           showLegend: c.showLegend ?? (data.length > 1 || ['pie', 'doughnut'].includes(c.chartType)),
-          legendPos: 'b',
+          legendPos: d ? 't' : 'b',
           legendFontFace: font,
           legendFontSize: 11,
           legendColor: ink,
@@ -368,13 +395,16 @@ export function renderFrame(
         const palette = { accent, ink, background, muted, tint };
         // Diagram parts use 'background' for reversed text on a colored
         // shape. The light theme uses dark labels on pale fills instead.
-        const fills = soft ? { ...palette, accent: band } : palette;
+        const fills = soft && !s.timelineData?.gantt ? { ...palette, accent: band } : palette;
         const labels = soft ? { ...palette, background: onBand } : palette;
         for (const p of s.diagram.parts) {
           const { x, y, w, h, name } = p,
             role = p.flowStyle?.role,
             border = role === 'failure' ? series[1] : role === 'success' ? series[2] : role ? accent : muted,
-            color = !p.flowStyle ? (p.kind === 'text' ? labels : fills)[p.color]
+            color = s.timelineData?.gantt && p.kind === 'flowChartDocument'
+              ? (d && !dark && !story.palette?.length && accent === story.designLibrary!.pack.tokens.accent
+                ? story.designLibrary!.pack.tokens.secondary : series[1] ?? accent)
+              : !p.flowStyle ? (p.kind === 'text' ? labels : fills)[p.color]
               : story.legacyStyle ? p.flowStyle.fill : mix(background, border, 0.12);
           if (p.kind === 'icon') {
             const requested = (s.processData ?? s.swimlaneData)?.steps.find(

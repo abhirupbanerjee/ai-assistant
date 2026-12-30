@@ -14,13 +14,12 @@ import { generatePdf } from '@/lib/docgen/pdf-builder';
 import { generateDocx } from '@/lib/docgen/docx-builder';
 import { generateMd } from '@/lib/docgen/md-builder';
 import { generateXlsx } from '@/lib/xlsxgen/xlsx-builder';
-import {structuredSection} from '../pptxgen/markdown'
+import {parseMarkdownToSlides} from '../pptxgen/markdown'
 import {releasable} from '../pptxgen/policy'
 import { deckStatus } from '../pptxgen/turn';
 import { configuredPresentationReviewer } from '../pptxgen/reviewer-model';
 import { generatePptx } from '@/lib/pptxgen/pptx-builder';
 import type { SheetDefinition } from '@/types/xlsx-gen';
-import type { SlideDefinition } from '@/types/pptx-gen';
 import type { ChartBlockConfig } from '@/lib/docgen/html/types';
 import { serverRenderAll } from '@/lib/docgen/html/server-renderer';
 import { generateMermaidDiagram } from '@/lib/diagram-gen/generator';
@@ -457,70 +456,6 @@ function extractTableData(content: string): SheetDefinition | null {
 // PPTX Generation
 // ============================================================================
 
-function parseMarkdownToSlides(content: string): SlideDefinition[] {
-  const slides: SlideDefinition[] = [];
-  const lines = content.split('\n');
-  let currentTitle = '';
-  let currentContent: string[] = [];
-  let inCodeBlock = false;
-
-  function flushSlide() {
-    if (currentTitle || currentContent.length > 0) {
-      const structured=structuredSection(currentTitle,currentContent)
-      if(structured)slides.push(structured)
-      else if (slides.length === 0 && currentTitle) {
-        // First slide is title slide
-        slides.push({
-          type: 'title',
-          title: currentTitle,
-          content: currentContent.join('\n').trim() || undefined,
-        });
-      } else {
-        slides.push({
-          type: 'content',
-          title: currentTitle || 'Slide',
-          content: currentContent.join('\n').trim() || undefined,
-        });
-      }
-    }
-    currentTitle = '';
-    currentContent = [];
-  }
-
-  for (const line of lines) {
-    if (line.trim().startsWith('```')) {
-      inCodeBlock = !inCodeBlock;
-      currentContent.push(line);
-      continue;
-    }
-
-    if (!inCodeBlock) {
-      const h1Match = line.match(/^#\s+(.+)$/);
-      const h2Match = line.match(/^##\s+(.+)$/);
-      if (h1Match || h2Match) {
-        flushSlide();
-        currentTitle = (h1Match || h2Match)![1].trim();
-        continue;
-      }
-    }
-
-    currentContent.push(line);
-  }
-
-  flushSlide();
-
-  // If no slides parsed, create a single content slide
-  if (slides.length === 0) {
-    slides.push({
-      type: 'content',
-      title: 'Presentation',
-      content: content.trim(),
-    });
-  }
-
-  return slides;
-}
-
 async function generatePptxOutput(params: {
   content: string;
   jobId: string;
@@ -534,6 +469,7 @@ async function generatePptxOutput(params: {
   const slides = parseMarkdownToSlides(content);
 
   const result = await generatePptx({
+    designLibrary:await (await import('../design-library/store')).selection('bot',{title:title||'Presentation',slides}),
     reviewer: await configuredPresentationReviewer(),
     title: title || 'Presentation',
     slides,

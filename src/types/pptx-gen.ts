@@ -79,7 +79,7 @@ export interface PresentationReview {
     fallback?: {from?:string;to:string;reason:string};
   };
   checks?:Record<'content'|'editability'|'layout'|'render'|'design','passed'|'failed'|'not_requested'|'unavailable'>;
-  manifest?:{workflowFallback?: WorkflowFallback; workflowSourceDigest?:string;page:number;id:string;source:number;layout:string;regions:import('../lib/pptxgen/regions').Placement['regions'];rejected:string[];objects:{id:number;name:string;kind:string;region?:string}[]}[];
+  manifest?:{designFamily?:string;designVersion?:number;design?:import("../lib/design-library/catalog").Design;workflowFallback?: WorkflowFallback; workflowSourceDigest?:string;page:number;id:string;source:number;layout:string;regions:import('../lib/pptxgen/regions').Placement['regions'];rejected:string[];objects:{id:number;name:string;kind:string;region?:string}[]}[];
   production?:{version:1;mode:string;pages:number;components:number;elapsedMs:number;renderer?:{queueMs:number;submissions:number;failure?:string};pdfDigest?:string};
   attempts?:{digest:string;passed:boolean;issues:string[];verified:string}[];
   digest?: string;
@@ -275,6 +275,10 @@ export interface TableSlideData {
 export type TimelineOrientation = 'horizontal' | 'vertical';
 
 export interface TimelineEvent {
+  /** Shared Gantt row label. Omit for meetings spanning the whole project. */
+  phase?: string;
+  /** On a Gantt chart, date contains one-based periods or inclusive ranges. */
+  kind?: 'work' | 'meeting' | 'delivery' | 'milestone';
   /** Date or timeframe label (e.g., "Q1 2025", "Jan 2026") */
   date: string;
   /** Event title */
@@ -284,6 +288,8 @@ export interface TimelineEvent {
 }
 
 export interface TimelineSlideData {
+  /** Horizontal project schedule. Optional first calendar month is one-based. */
+  gantt?: { unit: 'week' | 'month'; periods: number; startMonth?: number };
   /** Timeline events in chronological order */
   events: TimelineEvent[];
   /** Layout orientation (default: horizontal) */

@@ -91,6 +91,28 @@ Set any of the following environment variables to `false` to disable the capabil
 * `PRESENTATION_GRAPHS` and `PRESENTATION_NATIVE_ICONS` depend on regions. Unavailable explicit objects return an error. Existing files remain readable.
 * `PRESENTATION_AUTO_REPAIR` controls the extra export attempt. `PRESENTATION_RENDER_REVIEW` controls conversion and rendered checks. Disabling rendering leaves a draft.
 
+## Choosing a layout
+
+Chat and delegated PowerPoint authors get up to three short [layout suggestions](../src/lib/pptxgen/layout-guidance.ts) matched to the brief. They describe structure and a common failure for that question. They add no required slides, model calls or format quotas. A redesign can receive suggestions within the selected pages. A spelling fix or automatic correction keeps its existing scope. Explicit formats, supplied diagrams, templates and page limits take precedence.
+
+| Reader’s question | Useful layout | What to check |
+| --- | --- | --- |
+| What can we learn from other implementations? | Native table with the case, observed practice and proposed local use | Distinguish a proposal from a verified result. Keep the qualification next to the claim. |
+| What already works? | Confirmed capabilities beside open questions | Use matched rows when each capability needs a specific test. A product name alone proves little about readiness. |
+| What should enter the pilot? | Narrow comparison matrix with the selection rule alongside | Show mandatory conditions separately. Explain tied scores, deferrals and why a lower-ranked candidate might move first. Repeat headers on longer tables. |
+| Who can approve release? | Table with the check, evidence and owner | Mark open checks and distinguish current obligations from proposed controls. |
+| How does a person complete the task? | Native process with named outcomes | Separate the main path, exceptions and owner handoffs when space permits. Connect returns to their actual destination. A note alone cannot show the route. |
+| Who handles the next step? | Native swimlane with attached connectors | A role-by-stage matrix supports lookup. It cannot show a correction loop on its own. |
+| Which systems connect? | Native graph with directed, labelled interfaces | Use layers to group components. A line between two tiers leaves the specific endpoints ambiguous. |
+| Which request or reply comes next? | Mermaid sequence with named participants | Check reply labels at slide size. Preserve the source. A vector does not provide individually editable arrows. |
+| When can the next phase start? | Timeline for dates, process for phases and decisions | Mark estimates and exit conditions. Only include dates the evidence supports. |
+| How will outcomes be measured? | Table of outcome, definition and source | Identify missing baselines and label proposed targets. |
+| What changed over time? | Editable chart with a short interpretation | Compare like units and periods. Check the embedded workbook. Avoid unsupported explanations of cause. |
+| What needs approval today? | Two columns for the action and remaining conditions | Separate permission to investigate from permission to launch. |
+| What will someone see? | Verified capture for an existing control, labelled editable mockup for a proposed screen, photo for physical context | Keep instructions editable. Never invent a screenshot as evidence. The renderer accepts captures from trusted workflows. Image-generation slides cannot share a deck with exhibits. |
+
+The [fictional examples](../scripts/fixtures/presentation-layouts.ts) exercise the renderer without putting project slide text, scores, screenshots or sources into other users’ prompts. When changing an example, run the [layout tests](../src/lib/pptxgen/layout-guidance.test.ts) and check the rendered page at presentation size. Inspect the exported objects as well. Rows of rectangles can resemble a table and loose lines can resemble connected steps.
+
 ## Editable diagrams
 
 For a mixed deck, ask for “editable PowerPoint diagrams and Mermaid where the content calls for it.” Supported flows, owner lanes, timelines, Kanban boards and pie charts can become native objects. Sequence diagrams and specialized notation can stay in Mermaid. The choice depends on the content and whether the conversion preserves its meaning. There is no fixed ratio.
@@ -118,7 +140,7 @@ For supplied Mermaid, use a `mermaid` slide. The pinned engine uses `swimlane-be
 
 The [Mermaid swimlane syntax](https://mermaid.js.org/syntax/swimlanes) and [Kanban syntax](https://mermaid.js.org/syntax/kanban.html) explain the grouping rules. [Microsoft’s PowerPoint connector guide](https://support.microsoft.com/en-us/powerpoint/draw-or-delete-a-line-or-connector) describes attachment when shapes move.
 
-Use `timelineData.events` for roadmaps. Each milestone groups its marker, date, title and optional detail. Set `orientation` to `horizontal` or `vertical`. Roadmaps and linear processes use up to four items per page, fewer when measured text needs more space. Internal slide destinations follow the new page numbers.
+Use `timelineData.events` for dated roadmaps. Each milestone groups its marker, date, title and optional detail. Set `orientation` to `horizontal` or `vertical`. Roadmaps and linear processes use up to four items per page, fewer when measured text needs more space. Internal slide destinations follow the new page numbers.
 
 Use `processData` for workflows or `swimlaneData` for a swimlane. Give steps unique positive numbers in reading order. For a swimlane, list owner names in `lanes` and assign each step a matching `lane`. Horizontal swimlanes have one row per owner. Vertical swimlanes have one column per owner.
 

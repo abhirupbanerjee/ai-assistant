@@ -125,7 +125,7 @@ export function inspectDiagram(doc: Document, frame: Frame) {
   }
   const data = frame.timelineData ?? workflow;
   if (data && (!workflow || (!workflow.lanes && !workflow.edges))) {
-    const axis = data.orientation === 'vertical' ? 'y' : 'x';
+    const axis = frame.timelineData?.gantt || data.orientation === 'vertical' ? 'y' : 'x';
     const boxes = [...plan.groups.values()];
     if (boxes.some((b, i) => i > 0 && b[axis] <= boxes[i - 1][axis]))
       issues.push('Incorrect diagram orientation or order.');

@@ -21,7 +21,9 @@ export { fit, fontFor, lines } from './measure';
 import { diagramPages, type Diagram } from './diagram';
 import type { PresentationBrief, SlideDefinition } from '@/types/pptx-gen';
 
+import {resolve as resolveDesign, type Design, type Selection} from '../design-library/catalog';
 export type Frame = SlideDefinition & {
+  design?: Design;
   // Only the trusted project path can attach verified captures. Never deserialize binary data from a tool call.
   capture?: Buffer;
   reviewStyle?: {
@@ -52,6 +54,7 @@ export type Frame = SlideDefinition & {
   workflowFallback?: import('@/types/pptx-gen').WorkflowFallback;
 };
 export interface Story {
+  designLibrary?:Selection;
   /** Ephemeral, reset per build. Only set for validated layout failures. */
   alternates?: Map<number, Alternate>;
   /** Trusted, per-build trials. These never enter the author input or encrypted plan. */
@@ -818,5 +821,6 @@ function buildPlan(story: Story, compact: boolean, pack: number, hints?: Readonl
   review.issues.push(...architectureIssues(story.request || '', pages.map((p,i) => p.workflowFallback === 'vector' || p.workflowFallback === 'image' ? workflows[i] : p)));
   review.issues.push(...missingReleases(story.request ?? '', pages));
   warnings.push(...review.warnings);
+  resolveDesign(pages,story.designLibrary,story.intent);
   return { pages, font, repairs, warnings, dataChecks, issues: review.issues, brief: story.brief };
 }

@@ -1,0 +1,100 @@
+# PowerPoint design library
+
+## Using the library
+
+The library has 46 templates. The Executive, Consulting and Government Proposal presentations are examples of how to combine them. Executive and Consulting each have 15 slides. The 19-slide proposal uses the same phase layout four times. The presenter can request a different length or combine layouts from any family. Templates carry one or more family tags. An author can suggest a template with `storyboard[].templateId` and a family with `storyboard[].familyTag`. These fields are optional. The native slide data remains authoritative.
+
+For example, for a government bid, ask the author to use the tender's requested sections and scoring criteria. Identify the submission reference and client. Show the proposed reporting lines, give evidence for each CV, list deliverables and approval dates, explain exceptions in the system diagram and reconcile the price with milestone payments. Do not fill missing credentials or prices with content from the example.
+
+| Requirement | Author input | Editable output |
+| --- | --- | --- |
+| Reporting lines | `project-team`, an exhibit graph with direction down, nodes and edges | Named roles and attached connectors |
+| CV | `key-personnel-cv`, content with one line each for name, role, qualification, availability and two pairs of assignment and responsibility lines | Profile and dated assignments when they fit |
+| Approach | `delivery-approach`, process steps with icon, title and description | Grouped process symbols, text and arrows |
+| Phase detail | `delivery-phase`, an icon grid with Objective, Activities, Deliverables and Outcomes | A named lead, timing and effort above four editable sections with icons |
+| Schedule | `project-timeline` for weeks or `implementation-waves` for months, both with `timelineData.gantt` | An editable Gantt with named phases, activity bars, meetings, deliveries and milestones |
+| Architecture | `solution-design`, exhibit graph with explicit decisions and exception edges | Native graph with return paths |
+| Risks | `delivery-risks`, table with a RAG, RAG status or Risk rating column | Red, Amber and Green stay visible as text on coloured cells |
+| Cost | `cost-proposal`, table with units, quantities, rates and totals | Editable rows with numeric amounts aligned to the right |
+
+## Delivery plans and Gantt charts
+
+Use a process overview and a detail slide for each phase when the brief allows. Use `description` for the period, accountable lead and team effort. In `iconGridData.items`, give each of the four items an icon, title and description. Separate work performed from the document or service handed over. State who accepts the result and what they will verify. Leave unsupported commitments out.
+
+For the 12-week example, slides 8–11 cover the four phases. Slide 12 puts each approval after its supporting activities and deliverables. The week 6 demonstration is a meeting. Only weeks 2, 10 and 12 trigger payments after acceptance. The example fees, dates and names are fictional.
+
+Use a weekly axis for three to six months, up to 26 weeks, and a monthly axis for a year. Use the actual project periods. Set `startMonth` only if the starting calendar month is known, with January as 1. Ordinary dated roadmaps keep their existing layout. Use this input structure for a Gantt.
+
+```json
+{
+  "type": "timeline",
+  "title": "East Wharf delivery by week",
+  "timelineData": {
+    "gantt": { "unit": "week", "periods": 12 },
+    "events": [
+      { "phase": "1. Define", "title": "Check renewal rules", "kind": "work", "date": "1-2" },
+      { "phase": "1. Define", "title": "Scope and checklist", "kind": "delivery", "date": "2" },
+      { "phase": "1. Define", "title": "Scope approval", "kind": "milestone", "date": "2" },
+      { "phase": "2. Build", "title": "Build the form", "kind": "work", "date": "3-4" },
+      { "phase": "2. Build", "title": "Link the registry", "kind": "work", "date": "5-6" },
+      { "title": "Friday review", "kind": "meeting", "date": "1-12" }
+    ]
+  }
+}
+```
+
+Repeat each short phase name on its rows. The renderer sorts phases by their first period and activities by start within each phase. Ties keep author order. Omit phase on project-wide meetings. Dates use one-based period numbers, inclusive ranges or lists such as `3,6,9,12`. A range draws a bar for work and repeated markers for other kinds. The renderer rejects invalid ranges and preserves the axis when a long schedule needs another slide. Rows are editable PowerPoint groups. Changing dates in the source and exporting again will recalculate positions.
+
+The offline gallery includes the three reference decks and a separate six-month illustration. Its Gantt filter shows examples for 12 weeks, 26 weeks and one year. The export script also produces a three-slide `gantt.pptx` with the matching source data in `gantt.json`.
+
+## Design specification
+
+The catalog defines composition recipes, heading sizes in points, spacing, proportions, emphasis and colour tokens. A shared family keeps a single brand across the presentation. Explicit fonts, logos, accents, palettes and layouts have priority. The renderer uses the existing canvas, footer and navigation rules. Text is measured with the installed font before drawing. Standard slides use a 5% margin, a 23–29 point headline and up to 42 points for covers. Editable evidence uses the existing chart, table, exhibit and routing engines. Status colours retain white labels on dark fills. The compact native canvas remains 10 by 5.625 inches. Alternate and standard-aspect exhibits retain their existing measurements.
+
+The selector chooses only compatible native types, takes density and repeated choices into account, and preserves user constraints. A failed custom fit returns to the existing measured native composition. The server records the family, version and physical layout in the manifest. The encrypted edit snapshot pins actual definitions by source slide and continuation, including native fallbacks. A scoped redesign refreshes only selected pages. Projects pass the actual page plan to render review. CHAMP keeps one private page per source with timestamp and URL.
+
+## Pilot and administration
+
+1. Deploy the application with its existing preview service enabled and working. The additive database migration installs the library disabled. The CHAMP worker and application should run the same release. No additional container is required.
+2. A super administrator opens **Admin → Settings → Artifacts → Design Library** and chooses **Render pilot and gallery**. The application processes one job at a time. It validates 147 short, normal and dense examples, 49 controls and four linked storytelling examples and stores the render receipts, previews and editable reference decks. A failed conversion leaves the pilot blocked. Rebuild after fixing the reported issue.
+3. Compare each of the 12 anonymous pairs for hierarchy, alignment, readability and completeness. Check the title, verify all numbers and qualifiers, follow the arrows and confirm that the evidence remains editable. Prefer a version only if the visible result is stronger and preserves the facts. Select a tie when neither is stronger. Verify the local workload tests and any organisation-specific model trial before submitting the single sign-off. Nine wins and no more than two losses in any family activate Auto. Automated test votes never count as a production decision.
+4. Start with Chat and delegated generation. Advance through Agent Bots, CHAMP and Projects after checking each path. Pausing prevents new selections and paid work. Disable a template or restore an earlier certified version from the gallery. Existing revisions keep their snapshots. The downloads are the original reference decks, while the gallery shows the active version of each template.
+
+## Storytelling and visualization
+
+The four linked East Wharf examples are separate from the 46 layout definitions. Open **Admin → Settings → Artifacts → Design Library → Storytelling and visualization examples** for the questions, transitions, previews and editable PowerPoint. The four-slide deck and previews are built with the pilot. Fictional details stay in the gallery.
+
+| Audience question | Example | Connection |
+|---|---|---|
+| What explains the delay? | Evidence and response | A chart of delayed cases motivates the checklist and a correction process. Preserve the denominator. |
+| How does a person correct a case? | Case walkthrough | A proposed screen and ordered steps keep the same case number. |
+| How will we verify it? | Requirement and proof | A native table connects each exception to the action and expected result. |
+| What can we approve now? | Outcomes and decision | Separate acceptance from a future comparison of repeat visits and a decision on expansion. |
+
+Chat and delegated authors receive relevant, optional structure and transitions. Explicit templates, exclusions, slide limits and edit scope take precedence. Built-in advice works without a database. After approval, new presentations use the latest published example per matching topic. Disabling it restores the previous choice or built-in advice. Pausing suppresses learned suggestions. A normal edit keeps its existing slides. The author never receives another user’s presentation or generated example prose from this library.
+
+## Weekly CHAMP operation
+
+New installations preselect weekly research and prioritise storytelling. The library starts paused, with no organisation opted in and no search price. No paid calls run until the pilot passes, the library is active, a nonzero price and budget are configured and a recurring need qualifies. Existing master switches and model choices are preserved. An organisation administrator can opt the current organisation in. Only new qualifying owned chat presentations contribute. Workspace outputs, shared copies and Private Project chats are excluded. The application checks eligibility again at aggregation, groups inside each organisation and requires at least three distinct decks per story topic within 28 days. Layout improvement requests group by template, density and outcome instead. A revision of the same deck does not count twice. Opting out cascades to the counters. No transcript, customer data, organisation identifier, file or source slide is sent for research. Stored local joins allow rechecking and deletion.
+
+Set the actual USD price per basic Tavily credit and choose two distinct active platform OpenAI models, one with vision for review. New installations default to `gpt-6.3-astra` for authoring and `gpt-6.2-sol` for independent vision review. Confirm **Run weekly CHAMP research** and **Prioritise new storytelling and visualization examples** in the same panel. Configure platform search and provider credentials using the existing application settings. The application uses the active global model catalog and pricing. No organisation key is required for the global job. The task worker has no model credentials. Its only new duty is to queue a unique Monday slot, by default at 03:00 in America/Nassau. The application polls every 30 seconds unless `DESIGN_LIBRARY_WORKER=false`.
+
+Each run considers one recurring need. Positive cues in the current presentation brief are mapped locally to fixed topic names. Story research rotates among eligible needs, including risk response, delivery results, cost decisions and service handoffs. Tavily receives a generic query. Astra receives public excerpts and available visual and transition combinations. It drafts a new fictional example with native blocks. The application checks the structure, dimensions, text limits, duplicate content, editable objects and rendered preview. The independent reviewer must pass clarity, accuracy, linkage, readability, originality and safety. The worker rechecks eligibility and model settings before publishing. An accepted example adds a gallery entry and downloadable PowerPoint. Its trusted visual and transition codes inform future prompts. The job history records the decision, sources and model choices. Quarantined examples cannot be activated. Invalid proposals and duplicate combinations are skipped or fail without changing author guidance.
+
+If story research is unchecked or there is no unused eligible combination, the existing layout workflow can run. Its search uses a generic layout query. Public excerpts are untrusted. The author returns only the permitted recipe, heading, spacing, emphasis, split and density fields. No XML, code, copy or external assets can enter the layout. The server validates the definition and renders independent synthetic comparisons. The vision reviewer must prefer the candidate in at least two of three pairs with no losses or regressions. A passing variant becomes the next immutable version of its template. New primitive types still require engineering. Ineligible, unpriced, duplicate and unaffordable runs can skip publication. Review failures are quarantined. Runs, sources, decisions and restore actions appear in the history.
+
+The shared limit starts at USD 10 per Nassau calendar month. Set zero to stop paid calls. A transaction locks the budget before each call, counts unsettled reservations in full and divides the remaining funds across the remaining Mondays including this run. Four weeks start at USD 2.50 each, five at USD 2.00. The pilot uses local rendering and human votes. Regular deck generation is outside this ledger. Search and model calls are metered. This release makes no image-generation requests for library research. The conservative vision reservation uses the registered input limit, so a high-cost reviewer may not fit. Unknown usage keeps the reservation. There is no automatic retry of an ambiguous charge.
+
+## Local reproduction
+
+Use the project's Node 20 environment with tsx, installed application dependencies, LibreOffice and the existing fonts. Use a disposable PostgreSQL database for the integration suite. The local tests make no paid calls.
+
+```sh
+npx tsx --test src/lib/design-library/*.test.ts src/lib/pptxgen/*.test.ts
+npx tsx scripts/test-design-library.cjs /tmp/design-output
+npx tsx scripts/design-gallery.cjs /tmp/design-output
+npx tsx scripts/benchmark-design-library.cjs /tmp/design-benchmark /path/to/frozen-story.json
+DESIGN_TEST_DATABASE_URL=postgresql:///disposable npx tsx scripts/test-design-library-db.cjs
+```
+
+The optional frozen benchmark input is the original ten-slide Last Call story. The 50-page PDF test exercises extraction and deterministic slide mapping. The 50-section Markdown test uses the Agent Bot parser. The integration test uses synthetic content and simulated provider decisions. Evaluate a live lower-cost author independently before claiming model quality or paid throughput.

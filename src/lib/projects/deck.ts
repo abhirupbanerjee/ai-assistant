@@ -300,7 +300,7 @@ export function projectStory(
     slides: frames,
   };
 }
-export function produceBriefing(
+export async function produceBriefing(
   s: Solution,
   source: string,
   revision: string,
@@ -308,7 +308,9 @@ export function produceBriefing(
   purpose: Purpose,
   options: ProductionOptions = {},
 ) {
-  return produce(projectStory(s, source, revision, shot, purpose), options);
+  const story=projectStory(s,source,revision,shot,purpose);
+  story.designLibrary=await (await import('../design-library/store')).selection('project',story);
+  return produce(story,options);
 }
 export async function briefing(s: Solution, source: string, revision: string, shot: Buffer) {
   return (await produceBriefing(s, source, revision, shot, 'pitch')).buffer;

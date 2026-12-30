@@ -4,6 +4,7 @@ import { Kysely, PostgresDialect, sql } from 'kysely';
 import { Pool } from 'pg';
 import type { DB } from '../db/db-types';
 import { expire, runOne } from './engine';
+import {dispatchDesign} from '../design-library/schedule';
 import { dispatchAudio } from './champ-audio';
 import { dispatchEvent, dispatchDue } from './scheduler';
 import { readPage as read } from './read-page';
@@ -32,6 +33,8 @@ async function main() {
             ON CONFLICT(id) DO UPDATE SET seen_at=now()`.execute(db);
           await expire(db);
           lastPulse=Date.now();
+          try { await dispatchDesign(db); }
+          catch { console.error('[Task worker] Design schedule unavailable.'); }
           try { await dispatchEvent(db); }
           catch { console.error('[Task worker] Connector check failed.'); }
           try { await dispatchAudio(db); }

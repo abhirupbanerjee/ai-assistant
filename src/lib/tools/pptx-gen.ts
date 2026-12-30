@@ -318,7 +318,7 @@ Choose an exhibit for combined evidence and editable diagrams. Keep a single nat
 Choose editable PowerPoint charts, timelines, boards and labeled processes when they preserve the content. Use Mermaid for sequence diagrams, specialized notation or connections that need complex routing. Follow explicit format requests. Give the complete dataset once per authored slide. The exporter can paginate long tables, category charts, roadmaps, linear processes, team profiles, KPI cards and boards. Keep pie and doughnut charts whole.
 - chart: Data visualization (bar, line, pie, doughnut, area). Provide chartData with categories, series, chartType. Use the full width for readable labels.
 - table: Structured data with headers and rows. Provide tableData. Long tables continue with repeated headers.
-- timeline: Roadmap or milestone events. Provide timelineData with events array (date, title, description). Supports horizontal or vertical orientation.
+- timeline: Roadmap or milestone events. Provide timelineData with events array (date, title, description). Use timelineData.gantt for project schedules with known periods. Choose weeks for 3–6 months or months for a year. Group rows by phase in chronological order. Show important activities followed by their deliverables, meetings and milestones. Omit phase for project-wide reviews. Do not invent dates.
 - metric-cards: KPI dashboard cards with trend indicators. Provide metricCardsData with cards array (label, value, trend, trendValue). Auto-colored trend arrows.
 - swot: Strategic SWOT analysis in a 2x2 grid. Provide swotData with strengths, weaknesses, opportunities, threats arrays.
 - funnel: Sales pipeline or conversion funnel. Provide funnelData with stages array (label, value, color). Optional showPercentages.
@@ -355,7 +355,7 @@ For image slides, provide an imagePrompt describing the visual.`,
       parameters: {
         type: 'object',
         properties: {
-          storyboard:{type:'array',items:toolSchema(sceneSchema),maxItems:100,description:'Plan before drafting. One concise record per authored slide.'},
+          storyboard:{type:'array',items:toolSchema(sceneSchema),maxItems:100,description:'Plan one record per slide. Choose only the sections the brief needs, in narrative order. Optionally tag each with familyTag and select a compatible templateId across the shared library. For a public tender consider summary, credentials, CVs, delivery, architecture, analysis and cost only where requested or supported. Never fabricate staff or fees. Use project-team with an exhibit graph directed down, delivery-approach with process steps and icons, solution-design with a connected exhibit graph, delivery-risks with a native table and a RAG column containing Red, Amber or Green only when supplied. For detailed delivery approaches, follow the process overview with one delivery-phase slide per supported phase when the requested length allows. Use icon-grid and iconGridData.items in this order: Objective, Activities, Deliverables, Outcomes. Give specific actions, handover artifacts and a verifiable result or acceptance test. Put timing, lead and effort in description only when supported. Respect the requested slide count and never invent sign-offs. For key-personnel-cv use content with separate lines for name, role, qualification, availability and two assignment and responsibility pairs when supported.'},
           revisionOrder:{type:'array',items:{type:'string'},maxItems:100,description:'Structural edits only. Existing IDs in final order. Use new for an insertion.'},
           decisionData:{type:'object',properties:{
             owner:{type:'string'},approver:{type:'string'},action:{type:'string'},fundingRequested:{type:'boolean'},spendingCap:{type:'string'},
@@ -490,12 +490,24 @@ For image slides, provide an imagePrompt describing the visual.`,
                   type: 'object',
                   description: 'Timeline data (required for timeline slides)',
                   properties: {
+                    gantt: {
+                      type: 'object',
+                      description: 'Editable horizontal Gantt chart. Up to 26 weeks or 12 months. Each event becomes one row.',
+                      properties: {
+                        unit: { type: 'string', enum: ['week','month'] },
+                        periods: { type: 'integer', minimum: 1, maximum: 26 },
+                        startMonth: { type: 'integer', minimum: 1, maximum: 12, description: 'Only for a known first calendar month, January = 1.' },
+                      },
+                      required: ['unit', 'periods'],
+                    },
                     events: {
                       type: 'array',
                       items: {
                         type: 'object',
                         properties: {
-                          date: { type: 'string', description: 'Date or timeframe label' },
+                          date: { type: 'string', description: 'Date label. For Gantt use 1-based numbers only, e.g. 1-6 for work, 1-12 for weekly meetings, 2,6,10 for milestones.' },
+                          phase: { type: 'string', description: 'For a Gantt, repeat a short numbered phase label on each activity and its deliverables or approval. Use short activity labels.' },
+                          kind: { type: 'string', enum: ['work','meeting','delivery','milestone'], description: 'Required for Gantt. A non-work range repeats the marker in each period.' },
                           title: { type: 'string', description: 'Event title' },
                           description: { type: 'string', description: 'Optional event detail' },
                         },
@@ -1052,7 +1064,10 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(reviewer&&related.length)reviewer.related=related;
       if(reviewer&&policy.crossFile)reviewer.batch=context.artifactBatch;
       await context.generation?.check();
+      const library=await import('../design-library/store');
+      const designLibrary=await library.selection('chat',{title:args.title,slides:slidesToProcess,brief:args.brief,theme:args.theme,request},base,merged?.ids);
       const result = await generatePptx({
+        designLibrary,
         visualRecovery:true, diagramImages, retainedMermaid:restoredMermaid(base), fallbackSources, fallbackReferences,
         intent:safeIntent, heldPageCounts, revisionPageCount, revisionRange, revisionPartCounts, preferredPartCounts, legacyContinuations, legacyFlows, legacyPagination, workflowLayouts, workflowLimits,
         signal:context.generation?.signal,
@@ -1198,6 +1213,10 @@ For image slides, provide an imagePrompt describing the visual.`,
             saved.pageBounds = pageBounds;
             saved.mixedDiagrams = mixedPreference(base?.task ?? request,base?.data.mixedDiagrams);
           }
+          if(saved){
+            saved.designRoot=base?.data.designRoot??requestId;
+            if(designLibrary) saved.designLibrary=library.freeze(designLibrary,result.review);
+          }
           if(saved && legacyContinuations) saved.legacyContinuations = [...legacyContinuations];
           if(saved && legacyFlows) saved.legacyFlows = [...legacyFlows];
           if(saved && result.workflowLayouts?.length) saved.workflowLayouts = result.workflowLayouts;
@@ -1235,6 +1254,13 @@ For image slides, provide an imagePrompt describing the visual.`,
       if(revision?.reason) console.warn('[PptxGen] Revision history unavailable',requestId,revision.reason);
       const downloadUrlPrefix=threadContext.isWorkspace?'/api/workspace-documents':'/api/documents';
       const review=result.review;
+      if(!threadContext.isWorkspace && context.organizationId && review && !context.projectEvidence && !context.projectReads?.length){
+        try{
+          const db=await (await import('../db/kysely')).getReadyDb();
+          await library.collect(db,context.organizationId,threadId,docId,base?.data.designRoot??requestId,slidesToProcess,
+            review,!!base && /\b(redesign|reformat|restyle|new layout)\b/i.test(base.task),request);
+        }catch{ /* Optional counters must never prevent delivery. */ }
+      }
       if(review?.receipt){
         const verified=new Set<number>();
         const blocked=new Set(review.receipt.findings.filter(f=>f.state!=='resolved').flatMap(f=>f.pages));

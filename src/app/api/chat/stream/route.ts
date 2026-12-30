@@ -1,4 +1,4 @@
-import {authorBrief} from '@/lib/pptxgen/workspace';
+import {chatAuthorBrief} from '@/lib/pptxgen/workspace';
 import {enabled as revisionEnabled,loadBase,operation,startRun,type DeckRun} from '@/lib/db/compat/presentation-revisions';
 import {editRequest} from '@/lib/pptxgen/selection';
 import {requestedDiagrams} from '@/lib/agent-registry/requirements';
@@ -905,7 +905,7 @@ export async function POST(request: NextRequest) {
             }
 
             if(!revisionPrompt && requestedDeck && !requestsNoTools(message)){
-              effectiveSystemPrompt+=authorBrief(message,workspace);
+              effectiveSystemPrompt+=await chatAuthorBrief(message,workspace);
             }
             if(revisionPrompt){
               const findings=writerPacket;

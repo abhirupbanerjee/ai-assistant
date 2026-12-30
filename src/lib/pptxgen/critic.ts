@@ -153,7 +153,7 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
         }
       if (frame.description) expect(frame.description);
       if (frame.content && ['content', 'title', 'closing'].includes(frame.type)) {
-        if (frame.revisionGuide) frame.content.split('\n').forEach(expect);
+        if (frame.revisionGuide || frame.design?.recipe === 'numbered' || frame.design?.id==='key-personnel-cv') frame.content.split('\n').forEach(expect);
         else expect(frame.content);
       }
       if (frame.hero) {

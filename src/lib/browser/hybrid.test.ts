@@ -122,6 +122,54 @@ test('search intent respects private tasks, browser continuation, explicit opt-o
   assert.equal(webAccess({userMessage:'Avoid using the browser'}).browser,false);
 });
 
+test('visitor recommendations prefer public search independently of browser selection', () => {
+  for (const userMessage of [
+    'What are the best places to visit in straw market in nassau',
+    'Best places to see in Nassau?', 'What are the top 5 things to do near Bay Street?',
+    'Where can I browse in the Straw Market?', 'When is the best time to visit The Bahamas?',
+    'Please recommend some places to eat in Nassau', 'Which are the best beaches around Nassau?',
+  ]) {
+    for (const browserMode of ['auto', 'cloud', 'desktop', 'off'] as const) {
+      assert.deepEqual(webAccess({userMessage, browserMode}), {research:true, search:true, browser:false}, userMessage);
+      assert.equal(preferredBrowserTool(userMessage, browserMode, false, ['browser_task_start', 'web_search']), 'web_search');
+      assert.equal(webAccess({userMessage, browserMode, desktopGrant:'shared'}).search, false);
+      assert.equal(webAccess({userMessage, browserMode, webSearchEnabled:false}).search, false);
+    }
+  }
+});
+
+test('navigation needs a browser target, not a verb or a partial word', () => {
+  for (const userMessage of [
+    'How do I navigate to the Straw Market from the port?', 'Can I browse local crafts there?',
+    'I plan to visit Nassau', 'When does the open table discussion start?', 'Open a tablet case',
+    'Can I visit a historic site?', 'I plan to visit my family in Nassau',
+  ]) assert.equal(webAccess({userMessage}).search, true, userMessage);
+  for (const userMessage of [
+    'Visit https://example.org', 'Browse example.com/offers', 'Visit the official tourism website',
+    'Navigate to Settings', 'Navigate to /orders', 'Go to the login page', 'Browse my history',
+    'Open a new tab', 'Use the Cloud browser', 'Visit 192.168.1.1', 'Browse the current page',
+    'Browse my files', 'Visit the following URL: https://example.org',
+  ]) {
+    assert.deepEqual(webAccess({userMessage, browserMode:'auto'}), {research:false, search:false, browser:true}, userMessage);
+    assert.equal(webAccess({userMessage, browserMode:'off'}).search, false, userMessage);
+  }
+});
+
+test('travel wording does not override source restrictions or trigger research for editing tasks', () => {
+  const question = 'What are the best places to visit in Nassau?';
+  for (const suffix of [' Selected sources only', ' Offline only', ' Do not search the web',
+    ' Use this tab', ' Read my account', ' Use the browser', ' Visit https://example.org',
+    ' Use only the provided text.', ' Use only the knowledge base.']) {
+    const access = webAccess({userMessage:question + suffix});
+    assert.equal(access.research, false, suffix);
+    assert.equal(access.search, false, suffix);
+  }
+  for (const message of [question + ' Use the uploaded itinerary.', question + ' Use my notes.',
+    question + ' Use only the provided text.', 'Translate: ' + question, 'What are things to do when a server fails?',
+    'Where can I go to change my password?', 'What are the best places to visit in the knowledge base?'])
+    assert.equal(publicResearch(message), false, message);
+});
+
 test('ground public document references without enabling private browser reads', () => {
   const dns = 'Research public standards using Tavily. Do not merge these calls, use browser tools, or use snippets. https://www.rfc-editor.org/rfc/rfc6761.html — what should name resolution APIs do for localhost?';
   const page = 'Comparative research QA for Tavily. Start with one web_search. For RFC 2606 also give the first sentence of the abstract from this page. URLs: https://www.rfc-editor.org/info/rfc2606 https://www.rfc-editor.org/info/rfc9110';

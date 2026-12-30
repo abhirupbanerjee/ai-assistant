@@ -200,6 +200,7 @@ function structure(s?: Frame) {
   }
   const table = s.tableData ?? blocks.find(b => b.kind === 'table');
   if (table) return 'The table contains ' + table.rows.length + ' data rows and ' + table.headers.length + ' columns.';
+  if (s.timelineData?.gantt) return 'The schedule covers ' + s.timelineData.gantt.periods + ' ' + s.timelineData.gantt.unit + ' periods.';
   if (s.timelineData) return 'The timeline contains ' + s.timelineData.events.length + ' milestones.';
   return '';
 }
@@ -254,6 +255,10 @@ export function gridFor(s: Frame): Grid | undefined {
   if (b?.kind === 'table') return b;
   if (b?.kind === 'layers') return {
     headers: ['Layer', 'Components'], rows: b.rows.map(r => [r.label, r.items.join(' · ')]),
+  };
+  if (s.timelineData?.gantt) return {
+    headers: [s.timelineData.gantt.unit === 'week' ? 'Week' : 'Month', 'Phase', 'Type', 'Activity'],
+    rows: s.timelineData.events.map(e => [e.date, e.phase || '', e.kind || '', [e.title, e.description].filter(Boolean).join(' · ')]),
   };
   if (s.timelineData) return {
     headers: ['Date', 'Milestone'], rows: s.timelineData.events.map(e => [e.date, [e.title, e.description].filter(Boolean).join(' · ')]),

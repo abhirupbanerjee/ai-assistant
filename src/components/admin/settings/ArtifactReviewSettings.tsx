@@ -1,4 +1,5 @@
 'use client';
+import DesignLibrary from './DesignLibrary';
 import PresentationBudget from './PresentationBudget';
 import { useState, useEffect } from 'react';
 import { formats, formatNames, type Policy, type Summary } from '@/lib/artifact-review/settings';
@@ -16,6 +17,7 @@ export default function ArtifactReviewSettings() {
     <section className="max-w-5xl space-y-5">
       <h2 className="text-xl font-semibold">Artifacts</h2>
       <PresentationBudget />
+      <DesignLibrary />
       <ReviewForm />
     </section>
   );

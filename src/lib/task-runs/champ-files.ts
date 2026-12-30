@@ -67,11 +67,27 @@ async function workbook(report:Report) {
 
 async function slides(report:Report) {
   const {default:PptxGenJS}=await import('pptxgenjs');
+  const selection=await (await import('../design-library/store')).selection('champ',{title:'Executive report',slides:[]});
+  const brief=selection?.layouts.find(d=>d.id==='decision-brief');
   const deck=new PptxGenJS();
   deck.layout='LAYOUT_WIDE';
   deck.title='Champ private brief';
   for (const [i,{at,evidence:e}] of report.sources.entries()) {
     const page=deck.addSlide();
+    if(brief && selection){
+      const {accent,ink}=selection.pack.tokens;
+      const {ratio,gap}=await import('../design-library/catalog');
+      const cut=13.33*ratio(brief),gutter=gap(brief);
+      page.addText('CHAMP   /   '+(e.comparison||report.change).toUpperCase()+'   /   SOURCE '+(i+1),
+        {x:.7,y:.45,w:12,h:.5,fontSize:14,color:accent});
+      page.addText(e.title||e.heading||new URL(e.url).hostname,
+        {x:.7,y:1.1,w:cut-.85,h:4.9,fontSize:brief.heading+3,bold:true,color:ink,fit:'shrink'});
+      page.addShape('line',{x:cut,y:1.15,w:0,h:4.85,line:{color:accent,width:1}});
+      page.addText(finding(e),{x:cut+gutter,y:1.1,w:12.65-cut-gutter,h:4.9,fontSize:19,color:ink,fit:'shrink'});
+      page.addText(new URL(e.url).hostname+'  /  '+new Date(at).toISOString(),
+        {x:.7,y:6.3,w:12,h:.6,fontSize:13,hyperlink:{url:e.url}});
+      continue;
+    }
     page.addText('CHAMP     /     '+(e.comparison || report.change).toUpperCase()+'     /     SOURCE '+(i+1),{x:0.8,y:0.5,w:11,h:0.5,fontSize:14,color:'16645D'});
     page.addText(e.title || e.heading || new URL(e.url).hostname,{x:0.8,y:1.2,w:11,h:1.4,fontSize:28,bold:true,fit:'shrink'});
     page.addText(finding(e),{x:0.8,y:2.7,w:11,h:3.2,fontSize:20,fit:'shrink'});

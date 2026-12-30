@@ -1,3 +1,5 @@
+import { positiveCues, storyNeeds, type Pattern } from '../design-library/story-guidance';
+import { layoutGuidance } from './layout-guidance';
 import { blocks, SectionStore, offerRecord } from '../agent-registry/section-workspace';
 import type { TeamWorkspace } from '../agent-registry/workspace';
 import type { Intent } from './intent';
@@ -97,7 +99,13 @@ export class DeckWorkspace {
       );
       this.put(
         'visual-plan.md/' + row.id,
-        JSON.stringify({ visual: row.visual, visible: row.visible, links: row.links }),
+        JSON.stringify({
+          visual: row.visual,
+          visible: row.visible,
+          links: row.links,
+          templateId: row.templateId,
+          familyTag: row.familyTag,
+        }),
       );
       this.put('references.md/' + row.id, JSON.stringify(row.refs));
     }
@@ -145,7 +153,23 @@ const goals: Record<Topic, string> = {
   timeline: 'What happens when? Position dated milestones on one time axis.',
 };
 // A bounded pre-author pass. No provider call or second copy of the team packet.
-export function authorBrief(brief: string, team?: Pick<TeamWorkspace, 'presentationSections'>) {
+export async function chatAuthorBrief(brief: string, team?: Pick<TeamWorkspace, 'presentationSections'>) {
+  let patterns: Pattern[] = [];
+  if (process.env.DATABASE_URL && storyNeeds(positiveCues(brief)).length) {
+    try {
+      const { publishedPatterns } = await import('../design-library/store');
+      patterns = await publishedPatterns(await (await import('../db/kysely')).getReadyDb());
+    } catch {
+      /* Optional research must not block creation. */
+    }
+  }
+  return authorBrief(brief, team, patterns);
+}
+export function authorBrief(
+  brief: string,
+  team?: Pick<TeamWorkspace, 'presentationSections'>,
+  patterns: Pattern[] = [],
+) {
   const sections = team?.presentationSections() ?? [];
   const questions = requestedDiagrams(brief).map((topic) => {
     const evidence = sections.filter((s) => matches(topic, s.title)).length;
@@ -156,9 +180,11 @@ export function authorBrief(brief: string, team?: Pick<TeamWorkspace, 'presentat
       (evidence ? ' Check ' + evidence + ' matching team section(s) for evidence.' : '')
     );
   });
-  if (!questions.length) return '';
+  const suggestions = layoutGuidance(brief, patterns);
+  if (!questions.length) return suggestions;
   return (
     '\nBefore drafting, map each requested diagram to its own question within the user’s slide count and order. Follow explicit constraints and never invent unprovided links.\n' +
-    questions.join('\n')
+    questions.join('\n') +
+    suggestions
   );
 }

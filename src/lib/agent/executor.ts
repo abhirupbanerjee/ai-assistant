@@ -30,7 +30,7 @@ import { xlsxGenTool } from '../tools/xlsx-gen';
 import { pptxGenTool } from '../tools/pptx-gen';
 import { diagramGenTool } from '../tools/diagram-gen';
 import { runWithContextAsync, getRequestContext } from '../request-context';
-import { authorBrief } from '../pptxgen/workspace';
+import { chatAuthorBrief } from '../pptxgen/workspace';
 import { storyInstructions } from '../pptxgen/editorial';
 import { resolveSkills } from '../skills/resolver';
 import { getCategoryBySlug } from '../db/compat/categories';
@@ -1279,7 +1279,7 @@ async function executePptxGenTool(
   const depContext = buildDependencyContext(task, plan);
   const prompt = `Generate a professional presentation for: ${task.description}
 
-${depContext}\n\n${storyInstructions}${authorBrief(task.description)}
+${depContext}\n\n${storyInstructions}${await chatAuthorBrief(task.description)}
 
 Use the shared exhibit format above. For single visual slides these legacy types are also available.
 Available slide types and required fields:
@@ -1288,6 +1288,8 @@ Available slide types and required fields:
 - chart: { title, chartData: { categories:[...], series:[{name,values:[...]}], chartType:"bar"|"line"|"pie"|"doughnut"|"area" } }
 - table: { title, tableData: { headers:[...], rows:[[...],...] } }
 - timeline: { title, timelineData: { events:[{date,title,description}] } }
+- project Gantt: type timeline, timelineData: { gantt:{unit:"week"|"month",periods:number}, events:[{phase,date,title,kind:"work"|"meeting"|"delivery"|"milestone"}] }. Date is a 1-based period, range "1-4" or list "2,6,10". Group activities by phase in order. A non-work range repeats the marker. Use up to 26 weeks or 12 months.
+- detailed delivery approach: follow the process overview with one icon-grid per phase as space allows. Use Objective, Activities, Deliverables, Outcomes in this order. Include dates, owner, effort and acceptance criteria only when supported.
 - metric-cards: { title, metricCardsData: { cards:[{label,value,trend:"up"|"down"|"flat",trendValue}] } }
 - stats: { title, stats:[{value,label,caption?}] }
 - comparison: { title, leftContent, rightContent }

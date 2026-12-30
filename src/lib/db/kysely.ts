@@ -49,6 +49,7 @@ pgTypes.setTypeParser(1114, (val: string) => val); // timestamp
 pgTypes.setTypeParser(1184, (val: string) => val); // timestamptz
 
 // Singleton instance
+let stopDesign: (() => void) | undefined;
 let stopAnalysis: (() => void) | undefined;
 let stopCleanupWorker: (() => void) | undefined;
 let stopProjectIndex: (() => void) | undefined;
@@ -117,6 +118,8 @@ export async function getDb(): Promise<Kysely<DB>> {
       const { cleanupRemovedThreads } = await import('../threads');
       await cleanupRemovedThreads(email,ids,true);
     });
+    if(process.env.DESIGN_LIBRARY_WORKER!=='false')
+      stopDesign=(await import('../design-library/runner')).startDesignWorker(candidate);
     if(process.env.AGENT_REGISTRY_CHAMP==='true' && process.env.AGENT_REGISTRY_ENABLED!=='false'){
       stopAnalysis=(await import('../agent-registry/champ')).startAnalysis(candidate);
     }
@@ -127,6 +130,7 @@ export async function getDb(): Promise<Kysely<DB>> {
   } catch (error) {
     clearInterval(chatSweep);
     clearInterval(browserCleanup);
+    stopDesign?.();
     stopAnalysis?.();
     stopCleanupWorker?.();
     db = null;
@@ -2782,6 +2786,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await runMigration(database,'2026-12-24-specialist-team-calls-v5',(await import('../agent-registry/migrate')).migrateTeamCalls);
   console.log('[Kysely] PostgreSQL migrations completed');
 
+  await runMigration(database,'2026-12-29-design-library-v1',(await import('../design-library/migrate')).migrateDesignLibrary);
   // Fire-and-forget: fail stale active autonomous plans (crashed/restarted sessions)
   import('../db/compat/task-plans')
     .then(({ failStaleActivePlans }) =>
@@ -2819,6 +2824,7 @@ export async function closeDb(): Promise<void> {
   if (db) {
     clearInterval(chatSweep);
     clearInterval(browserCleanup);
+    stopDesign?.();
     stopAnalysis?.();
     stopCleanupWorker?.();
     stopProjectIndex?.();

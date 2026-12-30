@@ -1,3 +1,4 @@
+import { layoutGuidance } from './layout-guidance';
 import type { WorkflowLayout } from '@/types/pptx-gen';
 import type { PptxGenToolArgs as Deck, PresentationReview, SlideDefinition } from '@/types/pptx-gen';
 import type { Frame, Story } from './storyboard';
@@ -17,6 +18,8 @@ import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 
 export type SavedPlan = {
+  designLibrary?:Story['designLibrary'];
+  designRoot?:string;
   layoutVersion?: 3;
   mixedDiagrams?: boolean;
   pageBounds?: { min: number; max: number };
@@ -205,6 +208,8 @@ export function editorContext(base: Base) {
         ' complete replacement slides in target order, with the original title of the presentation. Each target is ONE authored slide even if exportedPages lists several pages. Keep every table row, series and category, milestone, task, owner and workflow edge. ' +
         (indices.length ? 'Preserve each target’s page allocation. ' : 'Tables, charts, timelines, processes and cards may continue on additional pages within the slide limit. ') +
         'Omit theme unless requested (light or dark only). No unrelated changes. Keep prior source notes, editable objects and navigation unless explicitly changed.') +
+    (!structural && /\b(?:redesign|reformat|visuali[sz]e|convert|change the layout|new layout)\b/i.test(base.task)
+      ? layoutGuidance(base.task) : '') +
     '\n' +
     packet +
     '\n'
@@ -527,6 +532,7 @@ export function snapshot(
       };
     }
     const {
+      design,
       reviewStyle,
       legacyFlow,
       unverifiedData,

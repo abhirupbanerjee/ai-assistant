@@ -72,7 +72,39 @@ function avoidsBrowser(message: string) {
 }
 
 function restrictSearch(message: string) {
+  if (/\b(?:use|using|from|based on) only (?:the |my |our )?(?:knowledge base|kb|(?:provided|attached|uploaded|internal|selected|project|local|these|those) (?:sources?|files?|documents?|text|notes|excerpts?))\b/i.test(message)) return true;
   return /\b(?:avoid|skip|without|never|no|do not|don['’]t)\s+(?:using\s+|use\s+)?(?:the\s+)?(?:public |online |web |external )?(?:search(?:ing)?|research|tavily|internet|web)\b|\b(?:offline only|(?:kb|knowledge base|internal|provided|uploaded|attached|selected)(?: sources?| files?| documents?)? only)\b/i.test(message);
+}
+
+// A navigation verb needs a web or UI target. People also visit cities,
+// browse markets and navigate to landmarks. Match whole words (tab vs table).
+function browserNavigation(message: string) {
+  if (/\buse (?:the |a )?(?:cloud |desktop )?browser\b/i.test(message)) return true;
+  for (const action of message.matchAll(/\b(?:open|visit|navigate to|browse|go to)\s+/gi)) {
+    const target = message.slice(action.index + action[0].length);
+    // Explicit URL, bare hostname, IP address or path.
+    if (/^(?:[<"'`]?https?:|www\.|\/|\[|(?:[\w-]+\.)+[a-z]{2,}\b|(?:\d{1,3}\.){3}\d{1,3}\b)/i.test(target)) return true;
+    // Allow named websites, but avoid treating a historic site as a URL.
+    if (/^(?:[\w’'-]+\s+){0,5}(?:web\s*site|web\s*page|portal|dashboard|intranet|url|link)\b/i.test(target)) return true;
+    if (/^(?:(?:the|a|an|this|that|my|our|new|private|internal|cloud|desktop)\s+){0,3}(?:site|page|tab|browser|account|settings|menu|login|history|bookmarks|web|internet)\b/i.test(target)) return true;
+    if (/^(?:my|our|private|internal)\s+(?:files|documents|folders?|mail|inbox|profile|drive|network)\b/i.test(target)) return true;
+  }
+  return false;
+}
+
+// Only infer research for direct visitor questions. Do not interpret a
+// quoted example, local source request or browser command as a search.
+function visitorQuestion(message: string) {
+  const question = message.trim().replace(/\s+/g, ' ')
+    .replace(/^(?:please )?(?:(?:can|could|would) you )?/i, '')
+    .replace(/^(?:(?:what|which) (?:is|are)|recommend|suggest|list|show me) /i, '')
+    .replace(/^(?:the|some) /i, '');
+  const destination = /^(?:(?:best|top|popular|must-see) (?:\d+ )?)?(?:places?|spots?|attractions?|sights?) to (?:visit|see|explore|browse|eat|stay|shop)\b/i;
+  const local = /^(?:(?:best|top|popular) (?:\d+ )?)?(?:things to do|tourist attractions|restaurants|hotels|beaches|museums|markets|sights) (?:in|near|around|at) \S/i;
+  const visit = /^(?:(?:when is the )?best time to visit|where (?:should|can) (?:i|we) (?:go|visit|shop|browse) (?:in|near|around|at)|what (?:should|can) (?:i|we) (?:visit|see) (?:in|near|around|at)) \S/i;
+  if (!destination.test(question) && !local.test(question) && !visit.test(question)) return false;
+  return !browserNavigation(message)
+    && !/https?:\/\/|\b(?:private|internal|confidential|my|our|attachments?|files?|documents?|notes|provided|selected|project|sources? only|no tools|without tools)\b/i.test(message);
 }
 
 /** Only route public research. Mentioning a research document or an existing tab is not a request to search. */
@@ -84,7 +116,8 @@ export function publicResearch(message: string) {
   if (/\b(?:knowledge base|kb|internal (?:files|documents)|my (?:files|documents)|attached|uploaded|these files|provided documents|project files)\b/i.test(message)) return false;
   return /(?:^|[.!?]\s*|\b(?:please|can you|could you|would you|help me|to|and)\s+)research\s+(?!plan\b|proposal\b|report\b|methodology\b|paper\b|question\b|design\b|findings\b)\S/i.test(message)
     || /\b(?:do|perform|conduct|carry out|undertake|run)\s+(?:(?:a|some|the|deep|detailed|comparative|in-depth)\s+)*research\b/i.test(message)
-    || /\bresearch (?:on|into|about)\b/i.test(message);
+    || /\bresearch (?:on|into|about)\b/i.test(message)
+    || visitorQuestion(message);
 }
 
 export function webAccess(context: {
@@ -97,7 +130,7 @@ export function webAccess(context: {
   const research = !selectedPage && (!!context.researchUrls || publicResearch(message));
   const interactive = !avoidsBrowser(message) && !research && (
     browserFollowUp(message) ||
-    /\b(?:open (?:the |a )?(?:page|tab|website|browser|https?:)|visit |navigate to |browse |use (?:the )?(?:cloud |desktop )?browser)/i.test(message) ||
+    browserNavigation(message) ||
     (context.browserMode === 'cloud' && /https?:\/\//i.test(message))
   );
   return {
