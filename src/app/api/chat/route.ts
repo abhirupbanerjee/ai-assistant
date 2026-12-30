@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { strictChatGate } from '@/lib/connectors/strict-chat';
 import { v4 as uuidv4 } from 'uuid';
 import { getCurrentUser } from '@/lib/auth';
-import { getUserByEmail, getEffectiveModelForThread, getProcessingDocumentsByCategory } from '@/lib/db/compat';
+import { getUserByEmail, getThreadModelChoice, getProcessingDocumentsByCategory } from '@/lib/db/compat';
 import { rateLimitMiddleware } from '@/lib/rate-limiter';
 import { ragQuery } from '@/lib/rag';
 import { getThread, addMessage, getMessages, getUploadPaths, getThreadCategorySlugsForQuery } from '@/lib/threads';
@@ -155,7 +155,8 @@ export async function POST(request: NextRequest) {
     const assistantMessageId = uuidv4();
 
     // Resolve effective model for this thread (may be AUTO_MODEL_SENTINEL)
-    let effectiveModel = await getEffectiveModelForThread(threadId);
+    const modelChoice = await getThreadModelChoice(threadId);
+    let effectiveModel = modelChoice?.effectiveModel ?? null;
 
     // ── Resolve Auto model selection ──
     // Non-streaming route doesn't handle images, so hasImages is always false.
@@ -192,7 +193,8 @@ export async function POST(request: NextRequest) {
     // Non-streaming route doesn't handle images, so no vision requirement
     const scope = { userMessage: message, organizationId: organizationId ?? undefined, modelCredentialTags: new Map<string, string>() };
     const deckAuthor = await runWithContextAsync(scope,
-      () => presentationAuthorForTurn(message, conversationHistory.slice(0, -1), categoryIds));
+      () => presentationAuthorForTurn(message, conversationHistory.slice(0, -1), categoryIds,
+        !!modelChoice?.selectedModel && !autoDeckModel));
     if(deckTask(message))console.info('[Presentation] selection',{entry:'chat',auto:autoDeckModel,model:deckAuthor ?? effectiveModel});
     const { models: modelsToTry, capabilitySwitch } = await runWithContextAsync(scope, () => buildModelsToTry(
       deckAuthor ?? effectiveModel,

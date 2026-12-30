@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dedicatedPresentation } from './author-model';
+import { dedicatedPresentation, presentationAuthorForTurn } from './author-model';
 import type { Message } from '@/types';
 
 test('route only dedicated PowerPoint requests and retries, leaving research and mixed requests alone', () => {
@@ -30,4 +30,11 @@ test('route only dedicated PowerPoint requests and retries, leaving research and
     { role: 'assistant', content: 'PowerPoint export failed.' },
   ] as Message[];
   assert.ok(dedicatedPresentation('Try again', history));
+});
+
+test('explicit chat selection keeps authorship for new decks and revisions', async () => {
+  for (const message of ['Generate PowerPoint slides', 'Revise the PowerPoint']) {
+    assert.ok(dedicatedPresentation(message, []));
+    assert.equal(await presentationAuthorForTurn(message, [], [], true), undefined);
+  }
 });

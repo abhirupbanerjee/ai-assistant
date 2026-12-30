@@ -6,7 +6,7 @@ const { Pool } = require('pg');
 const { migrateDesignLibrary } = require('../src/lib/design-library/migrate');
 const { collect, nominations, active, setVersion, control } = require('../src/lib/design-library/store');
 const { reserve, settle, spending } = require('../src/lib/design-library/budget');
-const { remainingSlots, dispatchDesign } = require('../src/lib/design-library/schedule');
+const { dispatchDesign, designReady } = require('../src/lib/design-library/schedule');
 const { starters, packs, pilot } = require('../src/lib/design-library/catalog');
 const { score } = require('../src/lib/design-library/certify');
 const { claim, runOne } = require('../src/lib/design-library/runner');
@@ -43,12 +43,13 @@ async function main() {
   await pool.query(
     'CREATE TABLE threads(id text primary key,organization_id int,thread_kind text);CREATE TABLE organizations(id int primary key,status text);CREATE TABLE thread_outputs(id int primary key,thread_id text,created_at timestamptz default now());CREATE TABLE project_chats(thread text REFERENCES threads(id))',
   );
+  assert.equal(await designReady(db), false);
+  await dispatchDesign(db); // worker started before the app
   await migrateDesignLibrary(db);
+  assert.equal(await designReady(db), true);
   await migrateDesignLibrary(db);
   assert.equal((await control(db)).budget, 1000);
   assert.equal((await active(db)).length, starters.length);
-  assert.equal(remainingSlots('2027-03-01'), 5);
-  assert.equal(remainingSlots('2027-02-01'), 4);
   await dispatchDesign(db);
   assert.equal(await claim(db), undefined);
   await pool.query(
@@ -149,10 +150,23 @@ async function main() {
     search_micros: 10000,
     weekly: true,
     story_weekly: true,
-    author: 'gpt-6.3-astra',
-    reviewer: 'gpt-6.2-sol',
+    author: 'gpt-6.2-sol',
+    reviewer: 'gpt-6.3-astra',
   };
+  assert.equal((await run({ ...settings, paused: true, reviewer: settings.author })).status, 409);
   assert.equal((await run(settings)).status, 200);
+  assert.equal((await run({ ...settings, budget: 1001 })).status, 400);
+  // Include unsettled usage in the start threshold and reset at the next Nassau month.
+  const hold = randomUUID();
+  await pool.query("INSERT INTO design_ledger(receipt,month,operation,reserved) VALUES($1,'2027-03','threshold',7500000)", [hold]);
+  await dispatchDesign(db, new Date('2027-03-01T08:00:00Z'));
+  assert.equal((await pool.query("SELECT 1 FROM design_jobs WHERE state='queued'")).rowCount, 0);
+  await settle(db, hold, 7500000);
+  await dispatchDesign(db, new Date('2027-03-08T08:00:00Z'));
+  assert.equal((await pool.query("SELECT 1 FROM design_jobs WHERE state='queued'")).rowCount, 0);
+  await dispatchDesign(db, new Date('2027-04-05T07:00:00Z'));
+  assert.equal((await pool.query("DELETE FROM design_jobs WHERE slot='2027-04-05'")).rowCount, 1);
+  await pool.query('DELETE FROM design_ledger WHERE receipt=$1', [hold]);
   await dispatchDesign(db, new Date('2027-03-01T07:59:59Z'));
   await dispatchDesign(db, new Date('2027-03-02T09:00:00Z'));
   assert.equal((await pool.query("SELECT 1 FROM design_jobs WHERE state='queued'")).rowCount, 0);
@@ -169,11 +183,15 @@ async function main() {
   assert.equal(leases.length, 1);
   const job = leases[0];
   const admissions = await Promise.allSettled([
-    reserve(db, job, 'check', 1800000),
-    reserve(db, job, 'check', 1800000),
+    reserve(db, job, 'check', 8000000),
+    reserve(db, job, 'check', 8000000),
   ]);
   assert.equal(admissions.filter((r) => r.status === 'fulfilled').length, 1);
-  assert.equal((await spending(db)).pending, 1800000);
+  assert.equal((await spending(db)).pending, 8000000);
+  // A run already admitted may exceed the start threshold, up to the full cap.
+  const tail = await reserve(db, job, 'end of run', 2000000);
+  await assert.rejects(reserve(db, job, 'over cap', 1), /Budget exhausted/);
+  await settle(db, tail, 0);
   const receipt = admissions.find((r) => r.status === 'fulfilled').value;
   await settle(db, receipt, 12000);
   await assert.rejects(settle(db, receipt, 12000));
@@ -299,7 +317,7 @@ async function main() {
         visionCapable: true,
         inputCostPer1M: 2,
         outputCostPer1M: 10,
-        maxInputTokens: 128000,
+        maxInputTokens: 1050000,
       })),
   });
   stub('../src/lib/db/compat/llm-providers', {
@@ -310,9 +328,16 @@ async function main() {
     getWebSearchConfig: async () => ({ enabled: true, config: { apiKey: 'dummy' } }),
   });
   const originalFetch = global.fetch,
-    requests = [];
+    requests = [], counted = [];
   global.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
+    if (String(url) === 'https://example.invalid/v1/responses/input_tokens') {
+      assert.equal(body.model, settings.reviewer);
+      assert.equal(body.input[0].content[1].detail, 'low');
+      assert.equal(body.max_output_tokens, undefined);
+      counted.push(body);
+      return Response.json({object:'response.input_tokens', input_tokens:300});
+    }
     requests.push(body);
     if (String(url) === 'https://api.tavily.com/search') {
       return Response.json({
@@ -350,6 +375,9 @@ async function main() {
     requests.map((r) => r.model || 'search'),
   );
   assert.equal(requests.length, 3);
+  assert.deepEqual(counted, [{model: requests[2].model, input: requests[2].input}]);
+  const reviewBill = (await pool.query('SELECT reserved FROM design_ledger WHERE operation=$1 ORDER BY reserved DESC LIMIT 1',[settings.reviewer])).rows[0];
+  assert.equal(Number(reviewBill.reserved), 300*2 + 1800*10);
   assert.match(requests[0].query, /Case walkthrough/);
   assert.deepEqual(
     requests.slice(1).map((r) => r.model),
@@ -396,6 +424,24 @@ async function main() {
   assert.deepEqual(await publishedPatterns(db), []);
   assert.equal((await run(settings)).status, 200);
   assert.equal((await publishedPatterns(db)).length, 1);
+  // A previously queued job is checked again on claim, before any provider work.
+  const current = await spending(db);
+  const headroom = 7_499_999 - current.spent - current.pending;
+  assert(headroom > 0);
+  await pool.query("INSERT INTO design_ledger(receipt,month,operation,reserved,actual) VALUES($1,$2,'usage',$3,$3)",
+    [randomUUID(), current.month, headroom]);
+  await queue(current.month + '-27');
+  const last = await claim(db);
+  const lastReceipt = await reserve(db, last, 'at 7.499999', 2_500_001);
+  await assert.rejects(reserve(db, last, 'over cap', 1), /Budget exhausted/);
+  await settle(db, lastReceipt, 1);
+  assert.equal((await spending(db)).spent, 7_500_000);
+  await pool.query("UPDATE design_jobs SET state='completed' WHERE state='running'");
+  await queue(current.month + '-28');
+  const blocked = await runOne(db, signal, convert, stories);
+  assert.equal(blocked.state, 'skipped');
+  assert.match(blocked.detail, /threshold/);
+  console.log('PASS $7.50 admission, $10 hard cap, pending charges, queued job recheck and monthly reset');
   await pool.query('DELETE FROM design_consent WHERE org=1');
   assert.equal((await nominations(db)).length, 0);
   console.log(

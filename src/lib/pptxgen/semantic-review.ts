@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { verifiedRender, hasLabel } from './rendered-evidence';
 import { gridFor } from './text-hint';
 import { confirmedAlternative } from './policy';
 import { graphOf } from './workflow-pages';
@@ -129,6 +130,7 @@ export function semanticReview(
     issues = new Set<string>();
   const signatures = new Map<string, { topic: Topic; page: number }>();
   const pages = review.manifest ?? [];
+  const rendered = verifiedRender(bytes, review);
   for (const [i, row] of intent.entries()) {
     const mapped = pages.filter((p) => p.source === i + 1);
     let text = mapped.map((p) => visible[p.page - 1]?.text ?? '').join(' ');
@@ -191,8 +193,16 @@ export function semanticReview(
       }
       if (!verifiedWorkflow) flag('Check the exported workflow table against the planned connections.');
     }
-    if (row.visible?.some((label) => !contains(text, label)))
-      flag('Restore the required visible evidence or qualifier.');
+    // Native chart values and categories are absent from slide text runs.
+    // Only count a chart label on the matching rendered page, never in notes
+    // or a chart cache. Keep the editable text check for ordinary labels.
+    const missing = row.visible?.filter(label => !mapped.some(p =>
+      hasLabel(visible[p.page - 1]?.text ?? '', label) ||
+      hasLabel(rendered[p.page - 1] ?? '', label),
+    ));
+    if (missing?.length)
+      flag('Restore the required visible evidence or qualifier: ' +
+        missing.slice(0, 3).map(label => JSON.stringify(label.slice(0, 90))).join(', '));
     const topic = row.topic;
     // Use the authored source, never the connectors being tested. Auto can
     // fall back to vector output, so first check the committed page layout.

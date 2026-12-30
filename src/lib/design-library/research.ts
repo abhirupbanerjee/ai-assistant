@@ -49,31 +49,33 @@ async function providers(db: Database, job: Lease, c: Settings, signal: AbortSig
   async function call(model: (typeof models)[number], prompt: string, images: string[] = []) {
     const max = images.length ? 1800 : 1400;
     const cost = (i: number, o: number) => Math.ceil(i * model.inputCostPer1M! + o * model.outputCostPer1M!);
-    // Bound text by UTF-8 bytes plus message framing. Reserve the full
-    // registered context for vision because image tokenization varies by model.
-    const input = images.length
-      ? model.maxInputTokens!
-      : Math.min(model.maxInputTokens!, Buffer.byteLength(prompt) + 1024);
+    const request = {
+      model: model.id,
+      input: [{
+        role: 'user' as const,
+        content: [
+          { type: 'input_text' as const, text: prompt },
+          ...images.map((img) => ({
+            type: 'input_image' as const,
+            detail: 'low' as const,
+            image_url: 'data:image/jpeg;base64,' + img,
+          })),
+        ],
+      }],
+    };
+    // Count the exact multimodal request, including framing. Never count notes,
+    // raw chats or uploads here. Only synthetic slide previews reach this path.
+    let input = Math.min(model.maxInputTokens!, Buffer.byteLength(prompt) + 1024);
+    if (images.length) {
+      if (images.length > 6) throw new Blocked('Too many review slides');
+      const { input_tokens } = await client.responses.inputTokens.count(request, { signal });
+      if (!Number.isSafeInteger(input_tokens) || input_tokens < 1 || input_tokens > model.maxInputTokens!)
+        throw new Blocked('Invalid vision input count');
+      input = input_tokens;
+    }
     const receipt = await reserve(db, job, model.id, cost(input, max));
     const response = await client.responses.create(
-      {
-        model: model.id,
-        store: false,
-        max_output_tokens: max,
-        input: [
-          {
-            role: 'user',
-            content: [
-              { type: 'input_text', text: prompt },
-              ...images.map((img) => ({
-                type: 'input_image' as const,
-                detail: 'low' as const,
-                image_url: 'data:image/jpeg;base64,' + img,
-              })),
-            ],
-          },
-        ],
-      },
+      { ...request, store: false, max_output_tokens: max },
       { signal },
     );
     if (!response.usage) throw new Blocked('No usage receipt');

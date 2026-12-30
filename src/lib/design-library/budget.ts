@@ -1,7 +1,8 @@
 import { sql } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { control } from './store';
-import { remainingSlots, type Database } from './schedule';
+import type { Database } from './schedule';
+import { researchCap, researchStartMicros } from './limits';
 
 export class Blocked extends Error {}
 export type Lease = { slot: string; lease: string };
@@ -24,6 +25,13 @@ export async function guard(tx: Database, job: Lease) {
   if (!row) throw new Blocked('Lease expired');
   if (!job.slot.startsWith('pilot-') && (config.paused || !config.weekly || !config.approved_at))
     throw new Blocked('Paused');
+  // Recheck under the control-row lock, including jobs queued before the
+  // threshold was crossed. A started run may complete up to its hard cap.
+  if (!job.slot.startsWith('pilot-') && row.allowance === null) {
+    const { spent, pending } = await spending(tx);
+    if (spent + pending >= Math.min(researchStartMicros, researchCap(config.budget)))
+      throw new Blocked('Monthly research start threshold reached');
+  }
   return { config, row };
 }
 // USD microdollars. Reserve before the request, including all output tokens.
@@ -35,10 +43,8 @@ export async function reserve(db: Database, job: Lease, operation: string, max: 
     const { month, spent, pending } = await spending(tx);
     const pilot = job.slot.startsWith('pilot-');
     if (!pilot && !job.slot.startsWith(month)) throw new Blocked('Expired month');
-    const available = config.budget * 10000 - spent - pending;
-    const allowance = Number(
-      row.allowance ?? (pilot ? available : Math.floor(available / remainingSlots(job.slot))),
-    );
+    const available = researchCap(config.budget) - spent - pending;
+    const allowance = Number(row.allowance ?? available);
     const used = (
       await sql<{ total: string }>`SELECT coalesce(sum(coalesce(actual,reserved)),0) total
       FROM design_ledger WHERE slot=${job.slot}`.execute(tx)

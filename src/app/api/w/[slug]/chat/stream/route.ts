@@ -292,7 +292,8 @@ export async function POST(
             let userDocPaths: string[] = [];
             let imageContents: ImageContent[] = [];
 
-            effectiveWorkspaceModel = await presentationAuthorForTurn(message, conversationHistory, categoryIds)
+            effectiveWorkspaceModel = await presentationAuthorForTurn(message, conversationHistory, categoryIds,
+              !!workspaceLLMConfig.model && !isAutoSentinel(workspaceLLMConfig.model))
               ?? effectiveWorkspaceModel;
             // Check image processing capabilities for current model
             const imageCapabilities = await getImageCapabilities(effectiveWorkspaceModel);

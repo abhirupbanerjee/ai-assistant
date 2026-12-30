@@ -9,7 +9,7 @@ import { score, visualPass } from './certify';
 import { produce } from '../pptxgen/produce';
 import { openPackage } from '../projects/office';
 import { freeze } from './store';
-import { remainingSlots } from './schedule';
+import { researchCap, researchStartMicros } from './limits';
 
 test('46 distinct templates with valid short, normal and dense examples', () => {
   assert.equal(new Set(starters.map((d) => d.id)).size, 46);
@@ -140,8 +140,13 @@ test('blind pilot requires nine wins and no family losing its majority', () => {
   const win = { better: true, regression: false };
   assert(visualPass([win, win, { better: false, regression: false }]));
   assert(!visualPass([win, win, { better: false, regression: true }]));
-  assert.equal(remainingSlots('2027-03-01'), 5);
-  assert.equal(remainingSlots('2027-02-01'), 4);
+});
+test('monthly design research respects both a lower admin limit and the USD 10 ceiling', () => {
+  assert.equal(researchStartMicros, 7_500_000);
+  assert.equal(researchCap(1000), 10_000_000);
+  assert.equal(researchCap(5000), 10_000_000);
+  assert.equal(researchCap(500), 5_000_000);
+  assert.equal(researchCap(0), 0);
 });
 test('proposal org structure, CV, process icons, return connector, RAG and costs survive native export', async () => {
   const s = specimen(referenceLayouts(packs[2].layouts));

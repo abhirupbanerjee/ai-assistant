@@ -41,7 +41,7 @@ export default async function middleware(req: NextRequest) {
   const agent = path === '/api/dev/agent' && req.method === 'POST'
     && !req.headers.has('origin') && !req.headers.has('cookie')
     && /^Bearer [a-f0-9]{64}$/.test(req.headers.get('authorization') ?? '');
-  if (companion || agent) return NextResponse.next();
+  if (companion || agent || (path === '/api/ready' && req.method === 'GET')) return NextResponse.next();
   // Preserve the original public-route exclusions, but only AFTER host isolation.
   if (/^\/(?:api\/(?:auth|w\/|agent-bots|branding|settings\/(?:autonomous|display)|share-target|connectors|csp-report)|auth\/(?:signin|error)|privacy-policy|service-terms|_next\/|favicon\.ico|manifest\.webmanifest|sw\.js|icons)/.test(path)) return NextResponse.next();
   // Embed routes: skip auth (these are public embeddable chat widgets)

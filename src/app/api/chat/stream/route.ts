@@ -31,7 +31,7 @@ import { PreviewError, expectedArtifactOrigin } from '@/lib/artifact-preview/pol
 import { NextRequest } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { getCurrentUser } from '@/lib/auth';
-import { getUserByEmail, linkOutputsToMessage, getEffectiveModelForThread, getProcessingDocumentsByCategory, transferThreadCategory, deleteMessagesFromPoint } from '@/lib/db/compat';
+import { getUserByEmail, linkOutputsToMessage, getThreadModelChoice, getProcessingDocumentsByCategory, transferThreadCategory, deleteMessagesFromPoint } from '@/lib/db/compat';
 import { HtmlRecovery } from '@/lib/docgen/html/recovery';
 import { getThread, addMessage, getMessages, getUploadDetails, getThreadCategorySlugsForQuery } from '@/lib/threads';
 import { readFileBuffer } from '@/lib/storage';
@@ -318,7 +318,8 @@ export async function POST(request: NextRequest) {
 
         // Resolve effective model for this thread (thread override or global default)
         // Note: may be AUTO_MODEL_SENTINEL — resolved to concrete id below after context is available
-        let effectiveModel = await getEffectiveModelForThread(threadId);
+        const modelChoice = await getThreadModelChoice(threadId);
+        let effectiveModel = modelChoice?.effectiveModel ?? null;
         if (!effectiveModel) {
           send({ type: 'error', code: 'NO_MODELS_AVAILABLE', message: 'Choose a model on an enabled route.', recoverable: false });
           return;
@@ -596,7 +597,8 @@ export async function POST(request: NextRequest) {
         }
 
         const deckAuthor = await runWithContextAsync({ organizationId: organizationId ?? undefined },
-          () => presentationAuthorForTurn(deckRun?.base?'Revise the PowerPoint':message, conversationHistory.slice(0, -1), categoryIds));
+          () => presentationAuthorForTurn(deckRun?.base?'Revise the PowerPoint':message, conversationHistory.slice(0, -1), categoryIds,
+            !!modelChoice?.selectedModel && !autoDeckModel));
         if(deckTask(message))console.info('[Presentation] selection',{entry:'stream',auto:autoDeckModel,model:deckAuthor ?? effectiveModel});
         // Get memory and summary context
         const memoryContext = [personalMemory.promptContext, categoryMemory.promptContext].filter(Boolean).join('\n\n');

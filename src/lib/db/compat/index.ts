@@ -338,6 +338,7 @@ export {
   toggleThreadPin,
   updateThreadModel,
   getEffectiveModelForThread,
+  getThreadModelChoice,
   deleteThread,
   userOwnsThread,
   getThreadOwner,

@@ -1,3 +1,4 @@
+import { captureRender } from './rendered-evidence';
 import { dataNotice, noticeColor } from './data-warning';
 import { capabilities } from './features';
 import { inspectVisuals } from './visual-review';
@@ -31,6 +32,7 @@ export async function critique(bytes: Buffer, frames: Frame[], pdf?: Buffer): Pr
   const width = pt(size, 'cx'),
     height = pt(size, 'cy');
   const pages = pdf ? await extractPdfPages(pdf, true) : [];
+  if (pdf) captureRender(bytes, pdf, pages);
   const count = all(xml('ppt/presentation.xml'), 'p:sldId').length;
   const active = all(xml('ppt/_rels/presentation.xml.rels'), 'Relationship');
   all(xml('ppt/presentation.xml'), 'p:sldId').forEach((s, i) => {

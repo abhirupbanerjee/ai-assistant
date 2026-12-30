@@ -81,7 +81,7 @@ export class PptxBuilder {
       !options.slides.some(s=>s.type==='exhibit') && options.slides.some((s) => s.type === 'image' && s.imagePrompt) && (await isImageGenEnabled());
     let imageSlides = 0,
       failedImages = 0;
-    const { buffer, review, plan, revisedSlides } = await produce(
+    const { buffer, review, plan, revisedSlides, pdf } = await produce(
       {
         ...options,
         theme: options.designLibrary && !options.theme ? undefined : style.theme,
@@ -125,6 +125,7 @@ export class PptxBuilder {
         },
       },
     );
+    if (pdf) await (await import('./rendered-evidence')).restoreRender(buffer, pdf, review);
     const problem = pageLayoutProblem(review.issues, plan.pages, true);
     if (problem) throw problem;
     if (review.issues.some((issue) => issue.startsWith('Slide ') || issue.includes('count changed')))

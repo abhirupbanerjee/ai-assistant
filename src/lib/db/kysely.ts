@@ -2656,7 +2656,9 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
       }
     }
 
-    // (c) Exactly one global default for 'llm' capability
+    // (c) A new installation seeds only disabled catalog entries. Let its
+    // administrator finish setup without silently choosing or enabling a model.
+    // Configured installations must still have exactly one global default.
     const globalDefaults = await trx
       .selectFrom('organization_deployment' as never)
       .select('id' as never)
@@ -2664,13 +2666,17 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
       .where('is_default_for_capability' as never, '=', true as never)
       .where('capability_id' as never, '=', 'llm' as never)
       .execute();
-    if (globalDefaults.length !== 1) {
+    const unconfigured = globalDefaults.length === 0 &&
+      enabledRows.every(row => row.enabled !== 1 && row.is_default !== 1);
+    if (!unconfigured && globalDefaults.length !== 1) {
       throw new Error(
         `[Kysely] Phase 0 invariant (c) failed: found ${globalDefaults.length} global defaults for 'llm' (expected 1).`
       );
     }
 
-    console.log('[Kysely] Phase 0 invariant assertions passed (a: ID-set equality, b: deployment coverage, c: single default)');
+    console.log(unconfigured
+      ? '[Kysely] Catalog ready for setup. No models are enabled.'
+      : '[Kysely] Phase 0 invariant assertions passed (a: ID-set equality, b: deployment coverage, c: single default)');
   });
 
   // Correct both read paths once, after the catalog exists. Runtime read/write

@@ -119,6 +119,12 @@ services:
       - ./data/app:/app/data
       - ./config:/app/config:ro
       - ./data/transformers_cache:/tmp/transformers_cache  # Persist BGE reranker models (~670MB)
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/api/ready',{headers:{host:new URL(process.env.NEXTAUTH_URL||'http://localhost:3000').host}},r=>process.exit(r.statusCode===204?0:1)).on('error',()=>process.exit(1))"]
+      interval: 15s
+      timeout: 10s
+      start_period: 120s
+      retries: 5
     # PostgreSQL: waits for healthy status when the postgres profile is active.
     # Gotenberg: waits for started status when the gotenberg profile is active.
     depends_on:
@@ -216,8 +222,10 @@ services:
       - BROWSER_WORKER_URL=http://browser-worker:8780
       - BROWSER_WORKER_SHARED_SECRET=${BROWSER_WORKER_SHARED_SECRET}
     depends_on:
-      - app
-      - browser-worker
+      app:
+        condition: service_healthy
+      browser-worker:
+        condition: service_started
     read_only: true
     security_opt:
       - no-new-privileges:true

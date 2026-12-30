@@ -52,6 +52,10 @@ export async function defaultPresentationAuthor(categoryIds?: number[], toolRequ
   }
 }
 
-export async function presentationAuthorForTurn(message: string, history: Message[], categoryIds?: number[]) {
+export async function presentationAuthorForTurn(
+  message: string, history: Message[], categoryIds?: number[], explicitSelection = false,
+) {
+  // Leave the validated selection to normal capability and authorization checks.
+  if (explicitSelection) return;
   if (dedicatedPresentation(message, history)) return defaultPresentationAuthor(categoryIds);
 }

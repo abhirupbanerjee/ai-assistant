@@ -37,7 +37,7 @@ const command = z.discriminatedUnion('action', [
     action: z.literal('settings'),
     stage: z.number().int().min(1).max(4),
     hour: z.number().int().min(0).max(23),
-    budget: z.number().int().min(0).max(1000000),
+    budget: z.number().int().min(0).max(1000),
     search_micros: z.number().int().min(0).max(1000000),
     weekly: z.boolean(),
     story_weekly: z.boolean().optional(),
@@ -152,8 +152,10 @@ async function handle(request: Request) {
         WHERE id=${a.id} AND status=${a.disable ? 'published' : 'disabled'} RETURNING id`.execute(tx);
       if (!change.rows.length) throw new Blocked('Story missing, quarantined or already updated');
     } else if (a.action === 'settings') {
+      if (a.weekly && a.reviewer && a.author === a.reviewer)
+        throw new Blocked('Use a separate vision reviewer for weekly research');
       if (!a.paused && !c.approved_at) throw new Blocked('Complete pilot sign-off first');
-      if (a.weekly && !a.paused && (!a.reviewer || a.author === a.reviewer || !a.search_micros))
+      if (a.weekly && !a.paused && (!a.reviewer || !a.search_micros))
         throw new Blocked('Choose distinct models and set the search price');
       await sql`UPDATE design_control SET stage=${a.stage},paused=${a.paused},weekly=${a.weekly},story_weekly=${a.story_weekly ?? c.story_weekly},hour=${a.hour},
         budget=${a.budget},search_micros=${a.search_micros},author=${a.author},reviewer=${a.reviewer},changed_at=now()`.execute(

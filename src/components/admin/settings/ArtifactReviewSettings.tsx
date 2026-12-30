@@ -112,9 +112,10 @@ function ReviewForm() {
             </label>
           ))}
           <label className="grid gap-1">
-            PowerPoint author / editor
+            PowerPoint default author / editor
             <select
               className="w-full rounded border p-2"
+              title="Explicit chat model choices take priority for writing and revising slides. This default still applies to Auto and editorial review."
               value={s.pptxAuthor}
               onChange={(e) => change({ pptxAuthor: e.target.value })}
             >
@@ -162,9 +163,9 @@ function ReviewForm() {
           discrepancies and unresolved findings. Unresolved data issues always keep the file in draft.
         </p>
         <p className="text-sm">
-          The PowerPoint author handles dedicated presentation requests and eligible slide corrections.
-          If unavailable, the request model takes over. For mixed requests and prepared slides, the
-          original author stays on record. The reviewer must be independent of both authors and editors.
+          An explicit chat model writes new slides and revisions. Auto and unselected chats can use the
+          PowerPoint default for dedicated deck requests. That default can also edit eligible corrections.
+          The reviewer must be independent of both authors and editors.
           Selecting a reviewer here overrides the Presentation Generator’s reviewer and backup choice.
           Its review and correction switches still apply.
         </p>

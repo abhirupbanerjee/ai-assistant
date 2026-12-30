@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect, useCallback } from 'react';
+import { researchCap, researchStartMicros } from '@/lib/design-library/limits';
 import { needs, visuals, bridges, type Pattern } from '@/lib/design-library/story-guidance';
 import type { Design } from '@/lib/design-library/catalog';
 import type { Settings, Version } from '@/lib/design-library/store';
@@ -387,7 +388,9 @@ export default function DesignLibrary() {
                     ? 'Weekly research is off.'
                     : !c.approved_at
                       ? 'Weekly research awaits pilot approval.'
-                      : c.paused || !c.budget
+                      : data.spend.spent + data.spend.pending >= researchStartMicros
+                        ? 'New research runs are paused until next month in Nassau.'
+                      : c.paused || data.spend.spent + data.spend.pending >= researchCap(c.budget)
                         ? 'Weekly research is paused.'
                         : !c.search_micros || !c.reviewer || c.reviewer === c.author
                           ? 'Enter the search credit price and select two distinct models to schedule research.'
@@ -397,7 +400,11 @@ export default function DesignLibrary() {
                 </p>
                 <p>
                   {data.spend.month} · {money(data.spend.spent)} spent · {money(data.spend.pending)} reserved
-                  · {money(c.budget * 10000)} limit across all organisations
+                  · {money(researchCap(c.budget))} limit across all organisations
+                </p>
+                <p>
+                  A run can use the remaining monthly balance. At $7.50 spent or reserved, no new
+                  research run starts until the next Nassau calendar month. The hard cap is $10.
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2 [&_input]:block [&_input]:w-full [&_input]:rounded [&_input]:border [&_input]:bg-transparent [&_input]:p-2 [&_select]:block [&_select]:w-full [&_select]:rounded [&_select]:border [&_select]:bg-transparent [&_select]:p-2">
                   <label>
@@ -407,9 +414,9 @@ export default function DesignLibrary() {
                       type="number"
                       required
                       min="0"
-                      max="10000"
+                      max="10"
                       step=".01"
-                      defaultValue={c.budget / 100}
+                      defaultValue={researchCap(c.budget) / 1_000_000}
                     />
                   </label>
                   <label>

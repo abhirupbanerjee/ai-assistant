@@ -267,6 +267,12 @@ export async function projectDefaults(threadId:string) {
 }
 
 export async function getEffectiveModelForThread(threadId: string): Promise<string | null> {
+  return (await getThreadModelChoice(threadId))?.effectiveModel ?? null;
+}
+
+// Keep the explicit selection alongside the authorized model. A resolved global
+// default must not look like a user override when choosing a presentation author.
+export async function getThreadModelChoice(threadId: string) {
   // Check thread for model override, then fall back to global default
   const db = await getDb();
   const thread = await db
@@ -278,7 +284,7 @@ export async function getEffectiveModelForThread(threadId: string): Promise<stri
   if (!thread) return null;
   const { getChatModels, threadSelection } = await import('../../chat-models');
   const choice = threadSelection(thread.selected_model || (await projectDefaults(threadId))?.model || null, await getChatModels());
-  return choice.effectiveModelValid ? choice.effectiveModel : null;
+  return choice.effectiveModelValid ? choice : null;
 }
 
 export async function deleteThread(threadId: string): Promise<{ messageCount: number; uploadCount: number }> {
