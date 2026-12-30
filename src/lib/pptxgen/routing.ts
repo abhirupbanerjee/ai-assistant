@@ -356,12 +356,13 @@ function routeOrdered(edges: ProcessEdge[], nodes: Map<number, Box>, area: Box, 
 // force a worse crossing on a later branch.
 export function crossingCount(wires: Wire[]) {
   let total = 0;
+  // Ignore floating-point noise where several native connectors share a trunk endpoint.
   const prior: Box[] = [];
   for (const wire of wires) {
     const current = segments(wire.points);
     for (const segment of current)
       for (const other of prior)
-        if (segment.w < 0.001 !== other.w < 0.001 && overlap(segment, other)) total++;
+        if (segment.w < 0.001 !== other.w < 0.001 && overlap(segment, other, -1e-7)) total++;
     prior.push(...current);
   }
   return total;

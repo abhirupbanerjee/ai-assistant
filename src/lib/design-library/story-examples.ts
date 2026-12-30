@@ -112,7 +112,7 @@ export async function renderStories(rows: ReturnType<typeof seedStories>, option
   const slides = rows.map(({ structure, example }) => storyFrame(structure, example));
   const deck = await produce(
     {
-      title: rows.length === 1 ? needs[rows[0].structure.topic].name : 'East Wharf permit renewals',
+      title: rows.length === 1 ? needs[rows[0].structure.topic].name : 'Storytelling and visualization examples',
       organizationName: 'Illustrative example',
       request: 'Fictional illustrative training examples.',
       slides,

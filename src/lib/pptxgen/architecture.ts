@@ -1,3 +1,4 @@
+import {architectureRows} from '../design-library/architecture-patterns';
 import { requiresNative } from './workflow-fallback';
 import { connected } from './workflow-consistency';
 import { diagramBrief, diagramGallery } from '../diagram-gen/brief';
@@ -64,7 +65,7 @@ export function architectureIssues(request: string, pages: Frame[]) {
             (!/\b(?:editable|native|attached connectors)\b/i.test(request) && b.kind === 'layers' && b.rows.length >= 3) ||
             (b.kind === 'graph' &&
               (/architecture/i.test(p.title) || b.nodes.every((n) => n.detail || n.role)) &&
-              connected(b)),
+              (connected(b) || ((p.design?.baseId ?? p.design?.id)==='data-architecture' && !!architectureRows('pipelines',b)))),
         ) ||
           (/architecture/i.test(p.title) &&
             !!p.diagram?.wires.length)),

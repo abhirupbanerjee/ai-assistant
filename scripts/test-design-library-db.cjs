@@ -80,7 +80,7 @@ async function main() {
   assert.equal((await nominations(db)).length, 0);
   await pool.query("DELETE FROM project_chats WHERE thread='a'");
   await pool.query("INSERT INTO design_jobs(slot,state) VALUES ('pilot-local','queued')");
-  const signal = AbortSignal.timeout(300000);
+  const signal = AbortSignal.timeout(600000);
   const result = await runOne(db, signal, convert);
   console.log('Pilot', result);
   assert.equal(result.state, 'completed');
@@ -92,7 +92,7 @@ async function main() {
   );
   assert.equal(
     (await pool.query('SELECT count(*) FROM design_samples')).rows[0].count,
-    String(starters.length + packs.length + 2 * pilot.length + 5),
+    String(starters.length + packs.length + 2 * pilot.length + 11),
   );
   // Exercise the actual admin handlers without any production session, keys or tenant data.
   let role = 'user';
@@ -105,7 +105,18 @@ async function main() {
     isAdminRole: (r) => r !== 'user',
   });
   stub('../src/lib/db/kysely', { getReadyDb: async () => db });
-  stub('../src/lib/db/compat/enabled-models', { getActiveModels: async () => [] });
+  stub('../src/lib/db/compat/enabled-models', {
+    getActiveModels: async () =>
+      ['gpt-6.2-sol', 'gpt-6.3-astra', 'claude-sonnet-4-6'].map((id) => ({
+        id,
+        providerId: id.startsWith('claude') ? 'anthropic' : 'openai',
+        enabled: true,
+        visionCapable: true,
+        inputCostPer1M: 2,
+        outputCostPer1M: 10,
+        maxInputTokens: 1050000,
+      })),
+  });
   stub('../src/lib/org-membership', { resolveUserOrganizationId: async () => null });
   const handlers = require('../src/app/api/admin/settings/design-library/route');
   const run = (body) =>
@@ -118,12 +129,16 @@ async function main() {
     );
   assert.equal((await run()).status, 403);
   role = 'admin';
+  const manual = { action: 'manual', confirmed: true, request: { mode: 'manual', baseId: 'solution-overview', brief: 'Review a fictional permit process' } };
+  assert.equal((await run(manual)).status, 403);
   assert.equal((await run({ action: 'pilot' })).status, 403);
+  assert.equal((await run({ action: 'gallery' })).status, 403);
   assert.equal((await (await run()).json()).global, false);
   role = 'super_admin';
+  assert.equal((await run({ action: 'gallery' })).status, 409);
   const snapshot = await (await run()).json();
   assert.equal(snapshot.layouts.length, starters.length);
-  assert.equal(snapshot.stories.length, 4);
+  assert.equal(snapshot.stories.length, 10);
   assert.equal(snapshot.config.author, 'gpt-6.3-astra');
   assert.equal(snapshot.config.reviewer, 'gpt-6.2-sol');
   assert.equal(snapshot.config.story_weekly, true);
@@ -139,6 +154,14 @@ async function main() {
   assert.equal((await run({ ...approve, slot: 'stale' })).status, 409);
   assert.equal((await run(approve)).status, 200);
   assert.equal((await run(approve)).status, 409);
+  const approved = await control(db);
+  assert(snapshot.sampleKeys.includes('data-architecture'));
+  await pool.query("DELETE FROM design_samples WHERE key='data-architecture'");
+  assert.equal((await run({action:'gallery'})).status, 200);
+  assert.equal((await runOne(db, signal, convert)).state, 'completed');
+  assert.deepEqual(await control(db), approved);
+  assert((await (await run()).json()).sampleKeys.includes('data-architecture'));
+  assert.equal((await pool.query('SELECT count(*) FROM design_ledger')).rows[0].count, '0');
   await dispatchDesign(db, new Date('2027-03-01T08:00:00Z'));
   assert.equal((await pool.query("SELECT 1 FROM design_jobs WHERE state='queued'")).rowCount, 0);
   const settings = {
@@ -236,6 +259,35 @@ async function main() {
   assert.equal((await active(db))[1].version, 3);
   await db.transaction().execute((tx) => setVersion(tx, first.id, 1, false, 'test'));
   assert.equal((await active(db))[1].version, 1);
+  // Force a single eligible architecture need. Even three blind wins must
+  // be quarantined when the independent reviewer fails one density.
+  const architecture = starters.find(d => d.id === 'solution-overview');
+  await pool.query('UPDATE design_signals SET layout=$1 WHERE layout=$2',[architecture.id,first.id]);
+  const architectureReview = {
+    ...api,
+    generate: async prompt => {
+      assert.match(prompt,/Layered solution architecture/);
+      assert(!prompt.includes('Online applicants'));
+      return {...variation.strip().parse(architecture),heading:23,spacing:'compact'};
+    },
+    review: async (prompt,images)=>{
+      assert.equal(images.length,7);
+      assert.match(prompt,/Image 7/);
+      assert.match(prompt,/shared layer/);
+      return (await better.review(prompt,images)).map((g,i)=>({...g,meetsA:i!==1,meetsB:i!==1}));
+    },
+  };
+  selected.clear();
+  calls=0;
+  await assert.rejects(research(db,job,signal,architectureReview,track),/quarantined/);
+  const bench=(await pool.query('SELECT status,evidence FROM design_versions WHERE layout=$1 AND version=2',[architecture.id])).rows[0];
+  assert.equal(bench.status,'quarantined');
+  assert.equal(bench.evidence.benchmark,'layered');
+  assert(bench.evidence.referenceDigest);
+  assert(bench.evidence.grades.every(g=>g.better));
+  assert.deepEqual(bench.evidence.grades.map(g=>g.meetsBenchmark),[true,false,true]);
+  await pool.query('UPDATE design_signals SET layout=$1 WHERE layout=$2',[first.id,architecture.id]);
+  console.log('PASS architecture reference, seven-image review and benchmark veto');
   await pool.query("UPDATE design_jobs SET state='completed' WHERE state='running'");
   const { publishedPatterns } = require('../src/lib/design-library/store');
   const { authorBrief, chatAuthorBrief } = require('../src/lib/pptxgen/workspace');
@@ -308,18 +360,6 @@ async function main() {
   assert.equal(changed.detail, 'Story eligibility changed');
   await pool.query("DELETE FROM project_chats WHERE thread='a'");
   // Exercise the real Tavily and OpenAI request construction with local HTTP responses only.
-  stub('../src/lib/db/compat/enabled-models', {
-    getActiveModels: async () =>
-      [settings.author, settings.reviewer].map((id) => ({
-        id,
-        providerId: 'openai',
-        enabled: true,
-        visionCapable: true,
-        inputCostPer1M: 2,
-        outputCostPer1M: 10,
-        maxInputTokens: 1050000,
-      })),
-  });
   stub('../src/lib/db/compat/llm-providers', {
     getProviderApiKey: async () => 'dummy',
     getProviderApiBase: async () => 'https://example.invalid/v1',
@@ -424,6 +464,9 @@ async function main() {
   assert.deepEqual(await publishedPatterns(db), []);
   assert.equal((await run(settings)).status, 200);
   assert.equal((await publishedPatterns(db)).length, 1);
+  calls = 0;
+  selected.clear();
+  await require('./test-design-catalogue.cjs')({ db, run, pool, manual, settings, signal, track, better, convert, stub });
   // A previously queued job is checked again on claim, before any provider work.
   const current = await spending(db);
   const headroom = 7_499_999 - current.spent - current.pending;
@@ -440,6 +483,7 @@ async function main() {
   await queue(current.month + '-28');
   const blocked = await runOne(db, signal, convert, stories);
   assert.equal(blocked.state, 'skipped');
+  assert.equal((await run(manual)).status, 409);
   assert.match(blocked.detail, /threshold/);
   console.log('PASS $7.50 admission, $10 hard cap, pending charges, queued job recheck and monthly reset');
   await pool.query('DELETE FROM design_consent WHERE org=1');

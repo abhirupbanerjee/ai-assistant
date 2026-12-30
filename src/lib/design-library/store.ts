@@ -1,3 +1,4 @@
+import { bind, matchBoard, directions, type Entry } from './definitions';
 import { sql } from 'kysely';
 import { positiveCues, storyNeeds, validPattern, type Pattern } from './story-guidance';
 import { createHash } from 'node:crypto';
@@ -12,6 +13,9 @@ export type Settings = {
   paused: boolean;
   weekly: boolean;
   story_weekly: boolean;
+  catalogue_weekly: boolean;
+  catalogue_author: string;
+  catalogue_reviewer: string;
   stage: number;
   budget: number;
   hour: number;
@@ -38,7 +42,7 @@ export type Version = {
   status: string;
   evidence: unknown;
 };
-export async function active(db: Database) {
+export async function builtins(db: Database) {
   const rows = (
     await sql<Version>`SELECT layout,version,definition,status FROM design_versions
     WHERE status IN ('published','disabled')`.execute(db)
@@ -49,6 +53,31 @@ export async function active(db: Database) {
     if (row.status !== 'published') return [];
     return [row.version === 1 ? d : alternative(d, row.definition, row.version)];
   });
+}
+export async function catalogue(db: Database) {
+  const pool = await builtins(db);
+  const rows = await sql<Entry>`SELECT id,version,definition FROM design_catalogue
+    WHERE status='published' ORDER BY created_at DESC,id`.execute(db);
+  const entries: Entry[] = [];
+  const layouts = [...pool];
+  for (const entry of rows.rows) {
+    try {
+      layouts.push(bind(entry, pool).design);
+      entries.push(entry);
+    } catch {
+      // Disabled or superseded dependencies must not affect unrelated designs.
+    }
+  }
+  return { entries, layouts };
+}
+export async function active(db: Database) {
+  return (await catalogue(db)).layouts;
+}
+export async function storyboardAdvice(db: Database, brief: string) {
+  const cfg = await control(db);
+  if (!cfg.approved_at || cfg.paused || cfg.stage < 1) return '';
+  const entry = matchBoard((await catalogue(db)).entries, brief);
+  return entry ? directions(entry) : '';
 }
 export async function setVersion(db: Database, id: string, version: number, disable: boolean, actor: string) {
   const base = starters.find((d) => d.id === id);
@@ -100,12 +129,18 @@ export async function selection(
       cfg.stage < ['chat', 'bot', 'champ', 'project'].indexOf(surface) + 1
     )
       return prior;
-    const layouts = await active(db);
+    const { layouts, entries } = await catalogue(db);
     if (scoped && base) {
       // Never change deck-wide tokens when editing selected pages.
       return prior ? { ...prior, layouts, redesign: base.indices } : undefined;
     }
-    return choose(story, layouts);
+    const chosen = choose(story, layouts);
+    if (chosen) {
+      const board = entries.find(e => story.intent?.some(s => s?.templateId === e.id))
+        ?? matchBoard(entries, story.request ?? '');
+      if (board) chosen.storyboard = board;
+    }
+    return chosen;
   } catch {
     return prior;
   }
@@ -113,7 +148,7 @@ export async function selection(
 export function freeze(selection: Selection, review: PresentationReview): Selection {
   const bySource: NonNullable<Selection['bySource']> = [];
   for (const page of review.manifest ?? []) (bySource[page.source - 1] ??= []).push(page.design ?? null);
-  return { pack: selection.pack, coverInk: selection.coverInk, layouts: [], pinned: [], bySource };
+  return { ...(selection.storyboard ? { storyboard: selection.storyboard } : {}), pack: selection.pack, coverInk: selection.coverInk, layouts: [], pinned: [], bySource };
 }
 
 export async function collect(
@@ -131,7 +166,7 @@ export async function collect(
   for (const p of review.manifest ?? []) {
     const s = slides[p.source - 1];
     if (!s) continue;
-    const layout = p.design?.id ?? starters.find((d) => d.kind === s.type)?.id;
+    const layout = p.design?.baseId ?? p.design?.id ?? starters.find((d) => d.kind === s.type)?.id;
     if (!layout) continue;
     const reason = redesign
       ? 'redesign'

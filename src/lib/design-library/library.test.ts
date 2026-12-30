@@ -11,8 +11,8 @@ import { openPackage } from '../projects/office';
 import { freeze } from './store';
 import { researchCap, researchStartMicros } from './limits';
 
-test('46 distinct templates with valid short, normal and dense examples', () => {
-  assert.equal(new Set(starters.map((d) => d.id)).size, 46);
+test('56 distinct templates with valid short, normal and dense examples', () => {
+  assert.equal(new Set(starters.map((d) => d.id)).size, 56);
   for (const p of packs)
     for (const size of ['short', 'normal', 'dense'] as const) {
       const pages = storyboard(specimen(p.layouts, size)).pages;
@@ -154,7 +154,9 @@ test('proposal org structure, CV, process icons, return connector, RAG and costs
   const zip = openPackage(result.buffer);
   const slide = (n: number) => zip.readAsText('ppt/slides/slide' + n + '.xml');
   assert.equal((slide(5).match(/<p:cxnSp>/g) ?? []).length, 4);
-  assert.equal((slide(13).match(/<a:stCxn /g) ?? []).length, 5);
+  assert.equal((slide(13).match(/<a:stCxn /g) ?? []).length, 8);
+  assert.equal((slide(13).match(/<a:endCxn /g) ?? []).length, 8);
+  assert(slide(13).includes('No, add files'));
   assert.equal((slide(7).match(/name="Step \d+ symbol"/g) ?? []).length, 4);
   for (const name of ['Assignment 0', 'Assignment 1', 'Rina Cole']) assert(slide(6).includes(name));
   for (const colour of ['A32032', '8C4B00', '09634C']) assert(slide(16).includes(colour));

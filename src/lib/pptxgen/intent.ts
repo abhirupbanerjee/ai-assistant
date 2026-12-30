@@ -6,7 +6,7 @@ import { matches, type Topic } from '../agent-registry/requirements';
 // IDs and relationships are bound by the host, never by model or browser.
 const text = z.string().trim().min(1).max(220);
 export const sceneSchema = z.object({
-  templateId: z.enum(starters.map(d=>d.id) as [string,...string[]]).optional().catch(undefined),
+  templateId: z.enum(starters.map(d=>d.id) as [string,...string[]]).or(z.string().regex(/^lib-[a-f0-9]{16}$/)).optional().catch(undefined),
   familyTag: z.enum(families).optional().catch(undefined),
   question: text,
   takeaway: text,

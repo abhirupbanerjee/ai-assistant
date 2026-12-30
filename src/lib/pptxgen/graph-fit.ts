@@ -57,6 +57,7 @@ export function measuredPositions(
   folded: boolean,
   vertical: boolean,
   numbered = false,
+  architecture = false,
 ) {
   const root =
     !g.direction &&
@@ -91,7 +92,13 @@ export function measuredPositions(
   if (width < 1.05 * scale) return;
   const size = sizeFor(g, font, width, scale, numbered);
   if (!size) return;
-  const { w, h } = size;
+  // Give architecture diagrams room for a symbol above each component.
+  // Keep the original candidate when additional height would crowd a row.
+  const w = architecture ? Math.max(size.w, Math.min(width, 2.75 * scale)) : size.w;
+  const maxHeight = (area.h - (rows - 1) * dy - 0.34) / rows;
+  const h = architecture && g.nodes.some(n => n.icon)
+    ? Math.max(size.h, Math.min(1.46 * scale, maxHeight))
+    : size.h;
   if (rows * h + (rows - 1) * dy + 0.12 > area.h) return;
   const pitchX = Math.min(
     w + Math.max(dx, (labels ? 1.45 : 0.6) * scale),

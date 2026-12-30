@@ -5,7 +5,7 @@ import type { Database } from './schedule';
 import { researchCap, researchStartMicros } from './limits';
 
 export class Blocked extends Error {}
-export type Lease = { slot: string; lease: string };
+export type Lease = { slot: string; lease: string; request?: unknown };
 export async function spending(db: Database) {
   const {
     rows: [row],
@@ -19,11 +19,17 @@ export async function spending(db: Database) {
 export async function guard(tx: Database, job: Lease) {
   const config = await control(tx, true);
   const row = (
-    await sql<{ allowance: string | null }>`SELECT allowance FROM design_jobs WHERE slot=${job.slot}
+    await sql<{
+      allowance: string | null;
+      manual: boolean;
+    }>`SELECT allowance,request->>'mode'='manual' AS manual FROM design_jobs WHERE slot=${job.slot}
     AND lease=${job.lease}::uuid AND state='running' FOR UPDATE`.execute(tx)
   ).rows[0];
   if (!row) throw new Blocked('Lease expired');
-  if (!job.slot.startsWith('pilot-') && (config.paused || !config.weekly || !config.approved_at))
+  if (
+    !job.slot.startsWith('pilot-') &&
+    (config.paused || (!row.manual && !config.weekly) || !config.approved_at)
+  )
     throw new Blocked('Paused');
   // Recheck under the control-row lock, including jobs queued before the
   // threshold was crossed. A started run may complete up to its hard cap.

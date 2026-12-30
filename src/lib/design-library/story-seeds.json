@@ -169,5 +169,247 @@
       }
     ],
     "transition": "Who will measure repeat visits before the Ministry considers expansion?"
+  },
+  {
+    "title": "Returned cases crossed the weekly limit",
+    "question": "Which threshold calls for action and who acts?",
+    "description": "The operations team reviews 100 cases each week. Its intervention threshold is 15 returns.",
+    "blocks": [
+      {
+        "kind": "chart",
+        "chartType": "bar",
+        "categories": [
+          "Week 1",
+          "Week 2",
+          "Week 3"
+        ],
+        "series": [
+          {
+            "name": "Returned cases",
+            "values": [
+              10,
+              14,
+              20
+            ]
+          }
+        ],
+        "showValues": true
+      },
+      {
+        "kind": "steps",
+        "title": "Response this week",
+        "items": [
+          {
+            "label": "Intake lead",
+            "detail": "Check the reasons for all 20 returns."
+          },
+          {
+            "label": "Review lead",
+            "detail": "Test a file checklist on the next 100 cases."
+          }
+        ]
+      }
+    ],
+    "callout": "The team will compare the next 100 cases with the same threshold.",
+    "transition": "How should teams count a returned case?"
+  },
+  {
+    "title": "One in five cases needed another review",
+    "question": "Which inputs give the measure its meaning?",
+    "description": "Week 3 included 100 first reviews. A second return on the same case counts only once.",
+    "blocks": [
+      {
+        "kind": "table",
+        "headers": [
+          "Input",
+          "Rule",
+          "Week 3"
+        ],
+        "rows": [
+          [
+            "Numerator",
+            "Distinct returned cases",
+            "20"
+          ],
+          [
+            "Denominator",
+            "First reviews",
+            "100"
+          ],
+          [
+            "Rate",
+            "Divide returns by first reviews",
+            "20%"
+          ]
+        ]
+      },
+      {
+        "kind": "list",
+        "title": "Checks",
+        "items": [
+          {
+            "label": "Scope",
+            "detail": "Exclude cases awaiting a first review."
+          },
+          {
+            "label": "Owner",
+            "detail": "Operations checks case IDs each Friday."
+          }
+        ]
+      }
+    ],
+    "callout": "The rate measures rework among reviewed cases. It excludes the waiting list.",
+    "transition": "Which step explains the increase in returns?"
+  },
+  {
+    "title": "Missing files account for five of six extra returns",
+    "question": "Which factors explain the difference between comparable periods?",
+    "description": "Each weekly sample covers 100 cases. Reviewers recorded one main reason per return.",
+    "blocks": [
+      {
+        "kind": "table",
+        "headers": [
+          "Reason",
+          "Week 2",
+          "Week 3"
+        ],
+        "rows": [
+          [
+            "Missing files",
+            "8",
+            "13"
+          ],
+          [
+            "Other reasons",
+            "6",
+            "7"
+          ],
+          [
+            "All returns",
+            "14",
+            "20"
+          ]
+        ]
+      }
+    ],
+    "callout": "The team will test the checklist first and investigate the other increase separately.",
+    "transition": "Which improvement should the team test first?"
+  },
+  {
+    "title": "The checklist addresses the largest group of returns",
+    "question": "What changes relative to the same baseline?",
+    "description": "In week 3, missing files accounted for 13 of the 20 returned cases.",
+    "blocks": [
+      {
+        "kind": "list",
+        "title": "Current practice",
+        "items": [
+          {
+            "label": "Online",
+            "detail": "Applicants can submit incomplete files."
+          },
+          {
+            "label": "At the counter",
+            "detail": "Staff check files against a paper list."
+          }
+        ]
+      },
+      {
+        "kind": "list",
+        "title": "Options for the pilot",
+        "items": [
+          {
+            "label": "Shared checklist",
+            "detail": "Show the same requirements in both channels."
+          },
+          {
+            "label": "Extra review",
+            "detail": "Ask a second officer to check every case."
+          }
+        ]
+      }
+    ],
+    "callout": "The service owner prefers a shared checklist because staff can use it before submission.",
+    "transition": "Which parts of the existing counter check can move online?"
+  },
+  {
+    "title": "Both channels can use the same file list",
+    "question": "What can be reused and what needs local adaptation?",
+    "description": "A trial will test whether applicants can use the counter checklist on their own.",
+    "blocks": [
+      {
+        "kind": "table",
+        "headers": [
+          "Step",
+          "Counter",
+          "Online"
+        ],
+        "rows": [
+          [
+            "Check files",
+            "Staff confirm each item",
+            "Applicant ticks each item"
+          ],
+          [
+            "Fill gaps",
+            "Staff explain gaps",
+            "Form lists missing files"
+          ]
+        ]
+      },
+      {
+        "kind": "list",
+        "title": "Local changes",
+        "items": [
+          {
+            "label": "Content team",
+            "detail": "Rewrite staff abbreviations in plain language."
+          },
+          {
+            "label": "Support team",
+            "detail": "Offer help by phone at the upload step."
+          }
+        ]
+      }
+    ],
+    "callout": "The intake lead will check that the file requirements match across channels.",
+    "transition": "How will the team decide whether to keep the checklist?"
+  },
+  {
+    "title": "The next 100 cases will test the checklist",
+    "question": "What test would justify a larger trial?",
+    "description": "The pilot starts from 20 returns per 100 cases in week 3. The target is 15 or fewer.",
+    "blocks": [
+      {
+        "kind": "list",
+        "title": "What to measure",
+        "items": [
+          {
+            "label": "Returns",
+            "detail": "Count cases needing another review."
+          },
+          {
+            "label": "Waiting time",
+            "detail": "Compare the median wait with week 3."
+          }
+        ]
+      },
+      {
+        "kind": "steps",
+        "title": "Decision rule",
+        "items": [
+          {
+            "label": "Review",
+            "detail": "Check results after 100 first reviews."
+          },
+          {
+            "label": "Proceed",
+            "detail": "Extend the trial only if returns meet target and waiting time does not rise."
+          }
+        ]
+      }
+    ],
+    "callout": "If either check fails, the service owner will revise the checklist before another trial.",
+    "transition": "What did the trial show and how did the service owner respond?"
   }
 ]

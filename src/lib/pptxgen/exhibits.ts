@@ -1,3 +1,6 @@
+import {patternFor, architectureRows} from '../design-library/architecture-patterns';
+import {architectureLayout,rankWires} from './architecture-layout';
+import { architectureViews } from '../design-library/views';
 import {gap as layoutGap,ratio} from '../design-library/catalog';
 import { dataNotice, noticeColor } from './data-warning';
 import { flowBody, type FlowShape } from './flow-shapes';
@@ -83,6 +86,7 @@ export async function compose(
         : 'body');
   const cover = role === 'cover' || role === 'section';
   const d=story.designLibrary && frame.design;
+  const architecture = !!d && Object.hasOwn(architectureViews, d.id);
   const colors = deckColors(story, cover, true);
   if(d && !colors.dark) colors.ink=story.designLibrary!.pack.tokens.ink;
   const { background: bg, ink, accent, muted, tint, dark, soft, band: headerFill, onBand, outline, connector } = colors;
@@ -186,7 +190,16 @@ export async function compose(
   // budget for diagrams that need the original spacing for their return paths.
   const trials = choices.flatMap(c => hasGraph && !c.decision
     ? [{ ...c, measured: true }, { ...c, measured: false }] : [{ ...c, measured: false }]);
-  for (const { layout, boxes, folded, rotate, insetPair, wideNodes, decision, measured } of trials) {
+  const pattern=patternFor((frame.design?.baseId ?? frame.design?.id));
+  const graph=e.blocks.length===1 && e.blocks[0].kind==='graph' ? e.blocks[0] : undefined;
+  const orientationFits = graph && (!graph.direction ||
+    (graph.direction==='down' ? pattern==='layered' : pattern!=='layered'));
+  const preferredPattern=pattern && graph && orientationFits && !frame.reviewStyle?.foldGraph?.includes(0) && architectureRows(pattern,graph) ? pattern : undefined;
+  // Try a role-aware arrangement before the automatic solver. All usual
+  // text fitting, connector routing, and package validation still apply.
+  const candidatesToTry=preferredPattern ? [trials[0],...trials] : trials;
+  for (const [trial, { layout, boxes, folded, rotate, insetPair, wideNodes, decision, measured }] of candidatesToTry.entries()) {
+    const using=trial===0 ? preferredPattern : undefined;
     signal.throwIfAborted();
     if (measured && measuredAlternatives >= 3) continue;
     const draws: Draw[] = [];
@@ -296,7 +309,16 @@ export async function compose(
         b = pad(b, 0.062 * u);
         rect(b, bg, 'screen');
       }
-      if (block.title) {
+      const stages=using==='pipelines' && block.kind==='graph' ? block.title?.split('→').map(v=>v.trim()) : undefined;
+      if(stages && stages.length>1 && stages.every(Boolean) && graph && stages.length===architectureRows('pipelines',graph)?.[0].length) {
+        const h=0.35*u;
+        const gap=0.56*u*(frame.design?.spacing==='open'?1.12:frame.design?.spacing==='compact'?0.88:1);
+        split({...b,h},stages.length,gap).forEach((cell,i)=>{
+          txt(cell,stages[i],15,11,ink,true,'center','caption');
+          if(i<stages.length-1)txt({...cell,x:cell.x+cell.w,w:gap},'→',14,10,muted,false,'center','caption');
+        });
+        b=below(b,h+0.12*u);
+      } else if (block.title) {
         const h = (device ? 0.57 : 0.46) * u;
         if (device) rect({ ...b, h }, headerFill, 'toolbar');
         txt(
@@ -453,7 +475,7 @@ export async function compose(
         const sparse = band >= u && b.w >= 9 * u && block.rows.every(row => row.items.length <= 2);
         const labelSize = sparse ? 17 : 15;
         const size = Math.round(labelSize * u);
-        const weights = sparse ? [3, 7] : [1, 4];
+        const weights = sparse ? [3, 7] : architecture ? [1, 3] : [1, 4];
         const [label, body] = split(b, 2, 0.06 * u, false, weights);
         const fits = block.rows.every(row =>
           fit(row.label, font, label.w - 0.22 * u, band - 0.06 * u, size, size, true) &&
@@ -466,9 +488,9 @@ export async function compose(
           const r = rows[j];
           group = prefix + ' layer ' + (j + 1);
           d.groups.set(group, r);
-          const [head, body] = split(r, 2, 0.06 * u, false, fits ? weights : [1, 4]);
-          rect(head, soft ? headerFill : j === 0 ? accent : ink);
-          txt(pad(head, 0.11 * u, 0.03 * u), row.label, fits ? labelSize : 15, 12, onBand, true);
+          const [head, body] = split(r, 2, 0.06 * u, false, fits || architecture ? weights : [1, 4]);
+          rect(head, architecture && !dark ? ink : soft ? headerFill : j === 0 ? accent : ink);
+          txt(pad(head, 0.11 * u, 0.03 * u), row.label, fits ? labelSize : 15, 12, architecture && !dark ? 'FFFFFF' : onBand, true);
           split(body, row.items.length, 0.06 * u).forEach((cell, k) => {
             rect(cell, j % 2 ? tint : panel);
             txt(pad(cell, 0.06 * u), row.items[k], fits ? labelSize : 15, 11, ink, true, 'center', 'component');
@@ -480,12 +502,14 @@ export async function compose(
         graphField = root + '.nodes';
         const foldBlock = !!(folded || frame.reviewStyle?.foldGraph?.includes(index)) && block.nodes.length >= 4;
         const oriented = (rotate && rotated.get(block)) || block;
-        const original = decision ? decisionPositions(block, b) :
+        const planned=using && architectureLayout(using,block,b,u,frame.design!.spacing);
+        if(using && !planned)throw new Crowded('architecture');
+        const original = planned ? planned.boxes : decision ? decisionPositions(block, b) :
           foldBlock
             ? foldedPositions(block, b, u, wideNodes)
             : await positions(oriented, b, signal, cache);
-        const nodeBoxes = measured && original
-          ? measuredPositions(block, b, original, font, u, foldBlock, oriented.direction === 'down', frame.numberedProcess)
+        const nodeBoxes = !planned && measured && original
+          ? measuredPositions(block, b, original, font, u, foldBlock, oriented.direction === 'down', frame.numberedProcess, architecture)
           : original;
         if (!nodeBoxes) throw new Crowded('graph layout');
         // A native U-turn between co-linear ports collapses on import.
@@ -515,11 +539,35 @@ export async function compose(
           nodes.set(step, r);
           group = 'Step ' + step;
           d.groups.set(group, r);
+          if(planned && (!node.icon || frame.reviewStyle?.hideIcons?.includes(index))) {
+            const tone=planned.tones[j];
+            const solid=tone==='core'||tone==='service';
+            const fills={core:ink,service:mix(ink,accent,0.42),input:mix(bg,ink,0.065),data:mix(bg,accent,0.11),
+              outside:mix(bg,'D78B22',dark?0.25:0.17),result:mix(bg,'20B799',dark?0.25:0.16)};
+            const color=solid?bg:ink;
+            rect(r,fills[tone],'component');
+            const a=pad(r,0.075*u,0.036*u);
+            const size=tone==='core' && r.w>b.w*0.7?19:16;
+            graphField=path+'.label';
+            if(node.detail) {
+              const h=[0.46,0.38,0.54,0.32,0.62].map(v=>a.h*v).find(v=>
+                fit(node.label,font,a.w,v,Math.max(11,Math.round(size*u)),Math.max(11,Math.round(size*u)),true)&&
+                fit(node.detail!,font,a.w,a.h-v,Math.max(10,Math.round(14*u)),Math.max(10,Math.round(14*u))))??a.h*0.44;
+              txt({...a,h},node.label,size,12,color,true,'center','node title');
+              graphField=path+'.detail';
+              txt(below(a,h),node.detail,14,11,color,false,'center','node detail',frame.workflowPart?.destinations?.get(node.id));
+            } else txt(a,node.label,size,12,color,true,'center','node title');
+            group=undefined;
+            return;
+          }
           const focus = node.role === 'decision' || node.role === 'join';
           const body = !node.icon && !node.detail
             ? flowBody(node.role, r, node.label, font, Math.max(13, Math.round(15 * u)))
             : undefined;
-          rect(r, focus ? headerFill : panel, 'node', body?.kind);
+          // Distinguish records and actors without depending on colour alone.
+          const secondary = architecture && (node.role === 'database' || node.icon === 'data' || node.icon === 'owner');
+          const fill = secondary ? mix(bg, story.designLibrary!.pack.tokens.secondary, dark ? 0.24 : 0.11) : panel;
+          rect(r, focus ? headerFill : fill, 'node', body?.kind);
           if (body) {
             txt(body.text, node.label, 17, 12, focus ? onBand : ink, true, 'center', 'node title');
             group = undefined;
@@ -567,12 +615,8 @@ export async function compose(
           group = undefined;
         });
         graphField = root + '.edges';
-        const wires = route(
-          block.edges.map(({ from, to, label }) => ({ from: ids.get(from)!, to: ids.get(to)!, label })),
-          nodes,
-          b,
-          font,
-        );
+        const edges = block.edges.map(({ from, to, label }) => ({ from: ids.get(from)!, to: ids.get(to)!, label }));
+        const wires = (planned && rankWires(planned.pattern,edges,nodes)) ?? route(edges,nodes,b,font);
         for (const [i, wire] of wires.entries()) {
           wire.name = prefix + ' edge ' + (i + 1);
           d.wires.push(wire);
@@ -709,9 +753,13 @@ export async function compose(
       prefix = 'Footer';
       if (e.callout) {
         const a = box(margin, H - 1.12 * u, width, 0.59 * u);
+        if(using) {
+          txt(a,e.callout,15,12,dark?'80DECA':'09685F',true,'left','action');
+        } else {
         rect(a, tint);
         rect({ ...a, w: (soft ? 0.025 : 0.058) * u }, soft ? outline : accent);
         txt(pad(a, 0.15 * u, 0.028 * u), e.callout, 15, 12, ink, true, 'left', 'action');
+        }
       }
       const footer = frame.evidence && !frame.evidence.includes('\n') ? frame.evidence : story.footer;
       if (story.legacyStyle) {
@@ -781,7 +829,7 @@ export async function compose(
       page.addNotes([frame.speakerNotes, frame.evidence].filter(Boolean).join('\n'));
       frame.diagram = d;
       frame.placement = {
-        layout,
+        layout:using ? 'architecture-'+using : layout,
         rejected,
         regions: boxes.map((b, i) => ({
           ...b,
@@ -792,7 +840,8 @@ export async function compose(
       };
     };
     const score = routeQuality(d.wires);
-    if (!hasGraph) return commit();
+
+    if (!hasGraph || (using && !score.ambiguous && !score.crossings)) return commit();
     score.cost += graphPenalty(d, u);
     if (!measured && !branching && !twoWay && !score.crossings && !score.ambiguous)
       return best && !clearer(score, best.score) ? best.commit() : commit();

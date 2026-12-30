@@ -89,15 +89,66 @@ export const needs = {
     visuals: ['steps-list', 'screen-steps', 'list-list'],
     bridges: ['handoff', 'exception', 'test'],
   },
+  'signal-action': {
+    name: 'Signal and response',
+    cue: /\b(?:priority actions|signal to action|threshold breach(?:es)?)\b/i,
+    purpose: 'Which threshold calls for action and who acts?',
+    visuals: ['chart-steps', 'table-list'],
+    bridges: ['action', 'decision'],
+  },
+  'inputs-meaning': {
+    name: 'Measure definition',
+    cue: /\b(?:(?:measure|metric|kpi) definitions?|calculation inputs|define a metric)\b/i,
+    purpose: 'Which inputs give the measure its meaning?',
+    visuals: ['table-list', 'steps-list'],
+    bridges: ['test', 'decision'],
+  },
+  'gap-explanation': {
+    name: 'Explaining a difference',
+    cue: /\b(?:variance drivers|explain(?:ing)? (?:the |a )?(?:gap|difference|variance))\b/i,
+    purpose: 'Which factors explain the difference between comparable periods?',
+    visuals: ['table', 'table-list'],
+    bridges: ['action', 'decision'],
+  },
+  'baseline-choice': {
+    name: 'Baseline and choice',
+    cue: /\b(?:baseline and options|baseline comparison|compare against (?:the |a )?baseline)\b/i,
+    purpose: 'What changes relative to the same baseline?',
+    visuals: ['list-list', 'table-list'],
+    bridges: ['decision', 'test'],
+  },
+  'comparison-adaptation': {
+    name: 'Comparison and adaptation',
+    cue: /\b(?:adapt best practices|comparison and adaptation|transferable lessons)\b/i,
+    purpose: 'What can be reused and what needs local adaptation?',
+    visuals: ['table-list', 'steps-list'],
+    bridges: ['handoff', 'decision'],
+  },
+  'idea-pilot': {
+    name: 'Idea and pilot',
+    cue: /\b(?:idea to pilot|pilot design|pilot hypothesis|experiment design)\b/i,
+    purpose: 'What test would justify a larger trial?',
+    visuals: ['list-steps', 'table-list'],
+    bridges: ['outcome', 'decision'],
+  },
 } satisfies Record<string, Need>;
 export type NeedId = keyof typeof needs;
 export type Pattern = { topic: NeedId; visual: Visual; bridge: Bridge };
 export const storyTopics = Object.keys(needs) as NeedId[];
-export const seeds: Pattern[] = [
+export const proposalArc: Pattern[] = [
   { topic: 'evidence-action', visual: 'chart-list', bridge: 'action' },
   { topic: 'case-walkthrough', visual: 'phone-steps', bridge: 'test' },
   { topic: 'requirement-proof', visual: 'table', bridge: 'decision' },
   { topic: 'outcome-decision', visual: 'list-steps', bridge: 'outcome' },
+];
+export const seeds: Pattern[] = [
+  ...proposalArc,
+  { topic: 'signal-action', visual: 'chart-steps', bridge: 'action' },
+  { topic: 'inputs-meaning', visual: 'table-list', bridge: 'test' },
+  { topic: 'gap-explanation', visual: 'table', bridge: 'action' },
+  { topic: 'baseline-choice', visual: 'list-list', bridge: 'decision' },
+  { topic: 'comparison-adaptation', visual: 'table-list', bridge: 'handoff' },
+  { topic: 'idea-pilot', visual: 'list-steps', bridge: 'outcome' },
 ];
 export function validPattern(p: Pattern) {
   if (!storyTopics.includes(p.topic)) return false;
@@ -120,7 +171,7 @@ export function storyNeeds(cues: string[]) {
       /\b(?:government|public sector|technical and financial|service delivery) proposal\b/i.test(s),
     )
   )
-    return seeds.map((s) => s.topic);
+    return proposalArc.map((s) => s.topic);
   return matches;
 }
 export function storyAdvice(brief: string, cues: string[], published: Pattern[] = []) {

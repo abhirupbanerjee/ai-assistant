@@ -155,15 +155,18 @@ const goals: Record<Topic, string> = {
 // A bounded pre-author pass. No provider call or second copy of the team packet.
 export async function chatAuthorBrief(brief: string, team?: Pick<TeamWorkspace, 'presentationSections'>) {
   let patterns: Pattern[] = [];
-  if (process.env.DATABASE_URL && storyNeeds(positiveCues(brief)).length) {
+  let board = '';
+  if (process.env.DATABASE_URL) {
     try {
-      const { publishedPatterns } = await import('../design-library/store');
-      patterns = await publishedPatterns(await (await import('../db/kysely')).getReadyDb());
+      const { publishedPatterns, storyboardAdvice } = await import('../design-library/store');
+      const db = await (await import('../db/kysely')).getReadyDb();
+      if (storyNeeds(positiveCues(brief)).length) patterns = await publishedPatterns(db);
+      board = await storyboardAdvice(db, brief);
     } catch {
       /* Optional research must not block creation. */
     }
   }
-  return authorBrief(brief, team, patterns);
+  return [authorBrief(brief, team, patterns), board].filter(Boolean).join('\n');
 }
 export function authorBrief(
   brief: string,

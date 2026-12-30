@@ -1,3 +1,4 @@
+import {viewExample} from './view-examples';
 import type { Frame, Story } from '../pptxgen/storyboard';
 import { choose, type Design, type Density, type Family } from './catalog';
 
@@ -23,8 +24,6 @@ const proposalNotes: Record<string, string> = {
     'Nia checks the list of required files with stallholders and officers. Kai demonstrates a complete renewal. Rina records test results and Omar trains the counter team using the same cases.',
   'project-timeline':
     'The week 6 demonstration uses a test registry. Officers then run 20 agreed cases including missing documents, refusals and registry timeouts. The Ministry signs the results in week 10.',
-  'solution-design':
-    'A resident can replace missing files under the original case ID. Officers record refusals with reasons. Only approvals reach the registry. If a request times out, the case service checks the original ID before retrying.',
   'service-analysis':
     'The East Wharf sample covers 100 delayed renewals from July to September 2026. Officers assigned one main cause per case. These counts do not estimate the delay rate across all renewals.',
   'options-analysis':
@@ -351,8 +350,6 @@ function sample(id: string): Partial<Frame> {
       );
     case 'intake-process':
       return { title: 'How a permit reaches the resident', processData: { steps } };
-    case 'service-architecture':
-      return layers('What each service does');
     case 'workshop-cover':
       return { title: 'Permit intake redesign', description: 'Workshop for municipal licensing officers' };
     case 'discovery-findings':
@@ -542,35 +539,6 @@ function sample(id: string): Partial<Frame> {
       };
     case 'project-timeline':
       return scheduleExample('pilot');
-    case 'solution-design':
-      return {
-        title: 'How the permit service connects to the registry',
-        description: 'Ministry officers decide each case. Only approvals go to the registry.',
-        exhibit: {
-          version: 1,
-          role: 'diagram',
-          blocks: [
-            {
-              kind: 'graph',
-              nodes: [
-                { id: 'portal', label: 'Resident portal', detail: 'Form and files' },
-                { id: 'case', label: 'Case service', detail: 'Assigns a case ID' },
-                { id: 'check', label: 'File complete?', role: 'decision' },
-                { id: 'review', label: 'Officer console', detail: 'Record decision' },
-                { id: 'registry', label: 'Permit registry', detail: 'Issues permit ID' },
-              ],
-              edges: [
-                { from: 'portal', to: 'case' },
-                { from: 'case', to: 'check' },
-                { from: 'check', to: 'portal', label: 'No, request missing files' },
-                { from: 'check', to: 'review', label: 'Yes' },
-                { from: 'review', to: 'registry' },
-              ],
-            },
-          ],
-          callout: 'The case service stores the permit ID and decision date for the audit log.',
-        },
-      };
     case 'service-analysis':
       return chart(
         'Missing files delayed 54 of 100 cases',
@@ -640,25 +608,6 @@ function timeline(title: string, labels: string[], dates: string[]) {
     timelineData: { events: labels.map((title, i) => ({ date: dates[i], title, description: details[i] })) },
   };
 }
-function layers(title: string): Partial<Frame> {
-  return {
-    title,
-    exhibit: {
-      version: 1,
-      role: 'diagram',
-      blocks: [
-        {
-          kind: 'layers',
-          rows: [
-            { label: 'Access', items: ['Resident portal', 'Officer console'] },
-            { label: 'Case management', items: ['Form checks', 'Review queue', 'Status updates'] },
-            { label: 'Records', items: ['Permit registry', 'Audit log'] },
-          ],
-        },
-      ],
-    },
-  };
-}
 function chart(
   title: string,
   chartType: 'line' | 'bar' | 'doughnut',
@@ -673,6 +622,9 @@ function chart(
   };
 }
 export function example(d: Design, level: Density = 'normal', blind = false, phase = 0): Frame {
+  if (d.baseId) d = { ...d, id: d.baseId };
+  const view = viewExample(d.id,level,blind);
+  if (view) return view;
   const detail = d.id === 'delivery-phase';
   const frame = { type: d.kind, ...(detail ? phaseExample(phase, level) : sample(d.id)) } as Frame;
   if (frame.timelineData?.gantt) {
@@ -706,6 +658,17 @@ export function example(d: Design, level: Density = 'normal', blind = false, pha
         frame.content =
           'Pilot online and counter renewals at East Wharf for 12 weeks. The fixed fee is USD 120,000.';
       if (d.id === 'relevant-credentials') frame.tableData!.rows.pop();
+      if (d.id === 'delivery-risks')
+        frame.tableData!.rows.forEach(
+          (r) =>
+            (r[2] = { Red: 'Escalate in week 1', Amber: 'Test checklist', Green: 'Book backup date' }[r[1]]!),
+        );
+    }
+    if (level === 'dense') {
+      if (d.id === 'proposal-cover') frame.description += '\nEast Wharf pilot office';
+      if (d.id === 'service-analysis')
+        frame.description =
+          'East Wharf permit office, sample of 100 delayed market stall renewals, July to September 2026';
       if (d.id === 'delivery-risks')
         frame.tableData!.rows.forEach(
           (r) =>

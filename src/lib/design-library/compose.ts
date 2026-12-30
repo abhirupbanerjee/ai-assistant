@@ -70,7 +70,7 @@ export function measureBody(s: Frame, d: Design, font: string, top: number, c: C
     }
   } else if (s.type === 'content' && s.content && !s.icon) {
     const parts = s.content.split(/\n+/).filter(Boolean);
-    if (d.id === 'key-personnel-cv' && parts.length === 8) {
+    if ((d.baseId ?? d.id) === 'key-personnel-cv' && parts.length === 8) {
       const w = 3.55;
       line(0.5, top, w, height, tint);
       field('Name', parts[0], 0.7, top + 0.1, w - 0.4, 0.67, 26, 18, ink, true);
@@ -113,7 +113,7 @@ export function measureBody(s: Frame, d: Design, font: string, top: number, c: C
     } else {
       field('Body', s.content, 0.5, top, 9, height, 24, 14, ink, d.recipe === 'statement');
     }
-  } else if (d.id === 'delivery-phase' && d.recipe === 'services' && isDeliveryPhase(s)) {
+  } else if ((d.baseId ?? d.id) === 'delivery-phase' && d.recipe === 'services' && isDeliveryPhase(s)) {
     const items = s.iconGridData!.items;
     const upper = height * 0.23,
       lower = height * 0.26;

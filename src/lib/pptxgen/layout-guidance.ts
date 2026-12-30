@@ -1,3 +1,4 @@
+import { analysisAdvice, architectureAdvice } from '../design-library/views';
 import { positiveCues, storyAdvice, type Pattern } from '../design-library/story-guidance';
 import { diagramBrief } from '../diagram-gen/brief';
 import { capabilities } from './features';
@@ -127,6 +128,14 @@ export function layoutGuidance(request: string, published: Pattern[] = []) {
     if (example.requires === 'graphs' && !capabilities.graphs) continue;
     selected.push(example.use + ' ' + example.avoid);
   }
+  const advice = capabilities.regions && architectureAdvice(cues, capabilities.graphs, native, content);
+  if (advice && (selected.length < 3 || /solution (?:architecture|design)/i.test(content))) {
+    const systems = selected.findIndex((hint) => hint.startsWith(layoutExamples.systems.use));
+    if (systems >= 0) selected[systems] += ' ' + advice;
+    else if (selected.length < 3) selected.push(advice);
+  }
+  if (capabilities.regions && selected.length < 3)
+    selected.push(...analysisAdvice(cues, content).slice(0, 3 - selected.length));
   return selected.length
     ? '\nOptional layouts for the requested content only. Follow the explicit format, edit scope and slide limit. Never copy layout instructions onto slides.\n' +
         selected.join('\n')

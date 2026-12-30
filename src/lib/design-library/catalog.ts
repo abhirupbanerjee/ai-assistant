@@ -1,3 +1,4 @@
+import { compatibleView, specialist, viewPreference } from './views';
 import { z } from 'zod';
 import type { Frame, Story } from '../pptxgen/storyboard';
 
@@ -47,7 +48,7 @@ export const variation = z
   })
   .strict();
 export type Variation = z.infer<typeof variation>;
-export type Design = Variation & { id: string; family: Family; tags: Family[]; version: number; kind: Kind };
+export type Design = Variation & { baseId?: string; regions?: import('./definitions').Definition['draft']['regions']; id: string; family: Family; tags: Family[]; version: number; kind: Kind };
 export interface DesignPack {
   family: Family;
   version: number;
@@ -55,6 +56,7 @@ export interface DesignPack {
   layouts: Design[];
 }
 export interface Selection {
+  storyboard?: { id: string; version: number; definition: import('./definitions').Definition };
   pack: Omit<DesignPack, 'layouts'>;
   layouts: Design[];
   // Physical choices, including an explicit native fallback, are frozen for edits.
@@ -85,6 +87,10 @@ const rows: Record<Family, Row[]> = {
     ['leadership-team', 'team', 'owners', 'rule'],
     ['strategic-priorities', 'pyramid', 'tiers', 'band'],
     ['investment-case', 'exhibit', 'evidence', 'plain', 'regular', 'primary'],
+    ['priority-actions', 'exhibit', 'analysis', 'rule'],
+    ['measure-definition', 'exhibit', 'analysis', 'rule'],
+    ['explain-difference', 'exhibit', 'analysis', 'rule'],
+    ['role-interaction', 'exhibit', 'analysis', 'rule'],
     ['board-actions', 'closing', 'actions', 'rule'],
   ],
   consulting: [
@@ -102,6 +108,12 @@ const rows: Record<Family, Row[]> = {
     ['implementation-waves', 'timeline', 'calendar', 'band', 'compact'],
     ['vendor-matrix', 'comparison-matrix', 'options', 'rule'],
     ['channel-mix', 'chart', 'breakdown', 'plain'],
+    ['solution-overview', 'exhibit', 'architecture', 'rule'],
+    ['system-context', 'exhibit', 'architecture', 'rule'],
+    ['integration-architecture', 'exhibit', 'architecture', 'rule'],
+    ['data-architecture', 'exhibit', 'architecture', 'rule'],
+    ['deployment-architecture', 'exhibit', 'architecture', 'rule'],
+    ['security-architecture', 'exhibit', 'architecture', 'rule'],
     ['project-commitments', 'closing', 'commitments', 'band'],
   ],
   proposal: [
@@ -246,6 +258,7 @@ export function resolve(pages: Frame[], selection?: Selection, intent?: Story['i
           ? 'implementation-waves'
           : 'project-timeline'
         : '';
+    preferred ||= viewPreference(f) ?? '';
     if (!preferred && pack.family === 'proposal') {
       const topics: [RegExp, string][] = [
         [/\b(cv|résumé|resume|qualifications|curriculum vitae|profile)\b/i, 'key-personnel-cv'],
@@ -262,7 +275,7 @@ export function resolve(pages: Frame[], selection?: Selection, intent?: Story['i
       (l.id === scene?.templateId ? 100 : 0) +
       (l.tags.includes(scene?.familyTag ?? pack.family) ? 5 : 0) +
       (l.family === scene?.familyTag ? 18 : 0) +
-      (l.id === preferred ? 40 : 0) +
+      (l.id === preferred ? 40 : l.baseId === preferred && l.baseId ? 45 : 0) +
       (l.family === pack.family ? 12 : 0) +
       (l.density === level ? 4 : 0) +
       (l.id === previous ? -1 : 0) +
@@ -280,10 +293,20 @@ export function resolve(pages: Frame[], selection?: Selection, intent?: Story['i
       (l.recipe === 'variance' && /plan|variance|budget/i.test(f.title) ? 6 : 0) +
       (l.recipe === 'ledger' && /income|statement|ledger/i.test(f.title) ? 6 : 0);
     // Specialist fields have stricter content requirements than their underlying native type.
-    const fits = (d: Design) => {
+    const fits = (layout: Design) => {
+      const d = layout.baseId ? { ...layout, id: layout.baseId } : layout;
+      const selected = scene?.templateId === layout.id;
+      if (layout.baseId && !selected && (scene?.templateId || selection.storyboard?.id !== layout.id || preferred !== layout.baseId)) return false;
+      if (!compatibleView(d.id, f)) return false;
+      if (specialist(d.id)) {
+        const legacyLayers =
+          (d.id === 'service-architecture' || d.id === 'solution-design') &&
+          f.exhibit?.blocks.some((b) => b.kind === 'layers');
+        return legacyLayers || selected || d.id === preferred || scene?.templateId === d.id;
+      }
       if (d.id === 'launch-roadmap') return !f.timelineData?.gantt;
       if (d.id === 'delivery-phase') return isDeliveryPhase(f);
-      if (d.id === 'key-personnel-cv') return preferred === d.id || scene?.templateId === d.id;
+      if (d.id === 'key-personnel-cv') return selected || preferred === d.id || scene?.templateId === d.id;
       if (d.id === 'project-team')
         return f.exhibit?.blocks.some((b) => b.kind === 'graph' && b.direction === 'down');
       if (d.id === 'delivery-risks')
@@ -308,5 +331,6 @@ export function gap(d: Design) {
   return { compact: 0.09, regular: 0.18, open: 0.28 }[d.spacing];
 }
 export function ratio(d: Design) {
+  if (d.regions) return d.regions.primaryPercent / 100;
   return { equal: 0.5, primary: 0.57, secondary: 0.43 }[d.split];
 }

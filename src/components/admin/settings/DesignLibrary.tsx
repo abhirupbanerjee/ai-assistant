@@ -2,6 +2,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { researchCap, researchStartMicros } from '@/lib/design-library/limits';
 import { needs, visuals, bridges, type Pattern } from '@/lib/design-library/story-guidance';
+import { DesignDrafts } from './DesignDrafts';
+import type { Candidate } from '@/lib/design-library/definitions';
 import type { Design } from '@/lib/design-library/catalog';
 import type { Settings, Version } from '@/lib/design-library/store';
 
@@ -16,6 +18,7 @@ type Data = {
   consent: boolean;
   config: Omit<Settings, 'answers'>;
   spend: { spent: number; pending: number; month: string };
+  sampleKeys?: string[];
   layouts: (Design & { disabled: boolean })[];
   stories: {
     id: string;
@@ -25,11 +28,19 @@ type Data = {
     example?: { title: string; question: string; transition: string };
     evidence?: { sources: string[]; author: string; reviewer: string };
   }[];
+  catalogue: Candidate[];
   models: { id: string; vision: boolean }[];
   versions: Version[];
   pilot: string[];
   usage: { layout: string; reason: string; total: number }[];
-  jobs: { slot: string; state: string; detail: string; allowance: string | null }[];
+  jobs: {
+    slot: string;
+    state: string;
+    detail: string;
+    spent: string;
+    pending: string;
+    allowance: string | null;
+  }[];
   history: { actor: string; action: string; at: string; detail: unknown }[];
 };
 type Rating = 'a' | 'b' | 'tie';
@@ -83,6 +94,10 @@ export default function DesignLibrary() {
     return () => clearInterval(id);
   }, [open, pending, load]);
   const c = data?.config;
+  const author = c?.catalogue_weekly ? c.catalogue_author : c?.author;
+  const reviewer = c?.catalogue_weekly ? c.catalogue_reviewer : c?.reviewer;
+  const ready =
+    data?.models?.some((m) => m.id === author) && data.models.some((m) => m.id === reviewer && m.vision);
   const id = data?.pilot?.[index];
   const slot = c?.pilot?.slot;
   const hasStoryDeck = !!(c?.pilot?.digests as Record<string, string> | undefined)?.storytelling;
@@ -129,6 +144,16 @@ export default function DesignLibrary() {
                     onClick={() => void load({ action: 'pilot' })}
                   >
                     {pending ? 'Rendering…' : slot ? 'Rebuild pilot' : 'Render pilot and gallery'}
+                  </button>
+                )}
+                {c.approved_at && (
+                  <button
+                    type="button"
+                    className={button}
+                    disabled={pending}
+                    onClick={() => void load({ action: 'gallery' })}
+                  >
+                    Refresh gallery previews
                   </button>
                 )}
               </div>
@@ -239,10 +264,11 @@ export default function DesignLibrary() {
                         label(d.id).toLowerCase().includes(query.toLowerCase()),
                     )
                     .map((d) => {
-                      const url = asset(d.id + (d.version > 1 ? '-v' + d.version : ''));
+                      const key = d.id + (d.version > 1 ? '-v' + d.version : '');
+                      const url = asset(key);
                       return (
                         <div className="space-y-2 rounded border p-2" key={d.id}>
-                          {!!slot && (
+                          {!!slot && data.sampleKeys?.includes(key) && (
                             <a target="_blank" rel="noreferrer" href={url}>
                               <img loading="lazy" src={url} className="w-full" alt={label(d.id)} />
                             </a>
@@ -305,7 +331,7 @@ export default function DesignLibrary() {
                 </p>
                 {hasStoryDeck && (
                   <a className={button + ' inline-block'} href={asset('storytelling')}>
-                    Download four examples (PPTX)
+                    Download storytelling examples (PPTX)
                   </a>
                 )}
                 <div className="my-3 grid gap-3 md:grid-cols-2">
@@ -315,7 +341,9 @@ export default function DesignLibrary() {
                         {needs[s.topic].name} · {status}
                       </strong>
                       {example && <p>{example.question}</p>}
-                      {(status === 'starter' ? hasStoryDeck : status !== 'quarantined') && (
+                      {(status === 'starter'
+                        ? hasStoryDeck && data.sampleKeys?.includes(id)
+                        : status !== 'quarantined') && (
                         <a target="_blank" rel="noreferrer" href={asset(id)}>
                           <img
                             className="w-full border"
@@ -361,6 +389,21 @@ export default function DesignLibrary() {
                   ))}
                 </div>
               </details>
+              <DesignDrafts
+                entries={data.catalogue ?? []}
+                send={load}
+                busy={busy || !!pending}
+                layouts={data.layouts}
+                asset={asset}
+                canAuthor={!!c.search_micros && data.models.some((m) => m.id === c.catalogue_author)}
+                eligible={
+                  !!c.approved_at &&
+                  !c.paused &&
+                  data.spend.spent + data.spend.pending <
+                    Math.min(researchStartMicros, researchCap(c.budget)) &&
+                  data.models.some((m) => m.id === c.catalogue_reviewer && m.vision)
+                }
+              />
               <form
                 className="space-y-3 border-t pt-4"
                 key={JSON.stringify(c)}
@@ -372,6 +415,9 @@ export default function DesignLibrary() {
                     stage: Number(f.get('stage')),
                     hour: Number(f.get('hour')),
                     weekly: f.has('weekly'),
+                    catalogue_weekly: f.has('catalogue_weekly'),
+                    catalogue_author: f.get('catalogue_author'),
+                    catalogue_reviewer: f.get('catalogue_reviewer'),
                     story_weekly: f.has('story_weekly'),
                     paused: !c.approved_at || f.has('paused'),
                     budget: Math.round(100 * Number(f.get('budget'))),
@@ -390,21 +436,21 @@ export default function DesignLibrary() {
                       ? 'Weekly research awaits pilot approval.'
                       : data.spend.spent + data.spend.pending >= researchStartMicros
                         ? 'New research runs are paused until next month in Nassau.'
-                      : c.paused || data.spend.spent + data.spend.pending >= researchCap(c.budget)
-                        ? 'Weekly research is paused.'
-                        : !c.search_micros || !c.reviewer || c.reviewer === c.author
-                          ? 'Enter the search credit price and select two distinct models to schedule research.'
-                          : 'Scheduled for Mondays at ' +
-                            String(c.hour).padStart(2, '0') +
-                            ':00 in Nassau, subject to recurring demand and budget.'}
+                        : c.paused || data.spend.spent + data.spend.pending >= researchCap(c.budget)
+                          ? 'Weekly research is paused.'
+                          : !c.search_micros || !ready || reviewer === author
+                            ? 'Enter the search credit price and select two distinct models to schedule research.'
+                            : 'Scheduled for Mondays at ' +
+                              String(c.hour).padStart(2, '0') +
+                              ':00 in Nassau, subject to recurring demand and budget.'}
                 </p>
                 <p>
                   {data.spend.month} · {money(data.spend.spent)} spent · {money(data.spend.pending)} reserved
                   · {money(researchCap(c.budget))} limit across all organisations
                 </p>
                 <p>
-                  A run can use the remaining monthly balance. At $7.50 spent or reserved, no new
-                  research run starts until the next Nassau calendar month. The hard cap is $10.
+                  A run can use the remaining monthly balance. At $7.50 spent or reserved, no new research run
+                  starts until the next Nassau calendar month. The hard cap is $10.
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2 [&_input]:block [&_input]:w-full [&_input]:rounded [&_input]:border [&_input]:bg-transparent [&_input]:p-2 [&_select]:block [&_select]:w-full [&_select]:rounded [&_select]:border [&_select]:bg-transparent [&_select]:p-2">
                   <label>
@@ -445,18 +491,32 @@ export default function DesignLibrary() {
                       ))}
                     </select>
                   </label>
-                  {(['author', 'reviewer'] as const).map((role) => (
+                  {(['catalogue_author', 'catalogue_reviewer', 'author', 'reviewer'] as const).map((role) => (
                     <label key={role}>
-                      {role === 'author' ? 'Design author' : 'Independent vision reviewer'}
+                      {
+                        {
+                          catalogue_author: 'Template and storyboard author',
+                          catalogue_reviewer: 'Independent vision reviewer',
+                          author: 'Classic variation author',
+                          reviewer: 'Classic variation reviewer',
+                        }[role]
+                      }
                       <select name={role} defaultValue={c[role]}>
                         {Array.from(
                           new Set([
                             c[role],
-                            ...data.models.filter((m) => role === 'author' || m.vision).map((m) => m.id),
+                            ...data.models
+                              .filter((m) => role.endsWith('author') || m.vision)
+                              .map((m) => m.id),
                           ]),
                         ).map((m) => (
                           <option value={m} key={m}>
-                            {m || 'Choose model'}
+                            {m
+                              ? m +
+                                (data.models.some((v) => v.id === m && (role.endsWith('author') || v.vision))
+                                  ? ''
+                                  : ' (unavailable)')
+                              : 'Choose model'}
                           </option>
                         ))}
                       </select>
@@ -468,13 +528,18 @@ export default function DesignLibrary() {
                   after pilot approval
                 </label>
                 <label className="block">
+                  <input type="checkbox" name="catalogue_weekly" defaultChecked={c.catalogue_weekly} /> Send
+                  weekly template and storyboard drafts for approval
+                </label>
+                <label className="block">
                   <input type="checkbox" name="story_weekly" defaultChecked={c.story_weekly} /> Prioritise new
                   storytelling and visualization examples
                 </label>
                 <p>
                   CHAMP checks for repeated needs in at least three distinct eligible decks from one opted-in
-                  organisation over 28 days. It sends only generic topics to research. Passing examples join
-                  the gallery. Without a new story need it checks for layout improvements.
+                  organisation over 28 days. It sends only generic topics to research. Turn off weekly drafts
+                  to use classic automatic variations. Manual requests use the template and storyboard models
+                  even when scheduling is off.
                 </p>
                 <label className="block">
                   <input type="checkbox" name="paused" defaultChecked={c.paused} disabled={!c.approved_at} />{' '}
@@ -489,6 +554,8 @@ export default function DesignLibrary() {
                 {data.jobs.map((j) => (
                   <p className="break-words" key={j.slot}>
                     {j.slot} · {j.state} {j.detail}{' '}
+                    {j.spent &&
+                      ' · ' + money(Number(j.spent)) + ' spent · ' + money(Number(j.pending)) + ' reserved'}
                     {j.allowance && ' · ' + money(Number(j.allowance)) + ' allowance'}
                   </p>
                 ))}

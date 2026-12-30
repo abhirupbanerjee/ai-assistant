@@ -79,7 +79,7 @@ const block = z.discriminatedUnion('kind', [
     rows: z
       .array(z.strictObject({ label: text, items: z.array(text).min(1).max(6) }))
       .min(2)
-      .max(7),
+      .max(8),
   }),
   z.strictObject({
     ...base,

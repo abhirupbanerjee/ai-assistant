@@ -5,6 +5,7 @@ import { layoutGuidance } from '../pptxgen/layout-guidance';
 import {
   positiveCues,
   seeds,
+  proposalArc,
   storyNeeds,
   validPattern,
   visuals,
@@ -17,7 +18,7 @@ import { produce } from '../pptxgen/produce';
 import { openPackage } from '../projects/office';
 
 test('storytelling remains separate from layouts and follows the audience question', () => {
-  assert.equal(starters.length, 46);
+  assert.equal(starters.length, 56);
   const tests = [
     'Show the root cause of delay.',
     'Include a case walkthrough.',
@@ -33,7 +34,7 @@ test('storytelling remains separate from layouts and follows the audience questi
     assert.doesNotMatch(hint, /East Wharf|EW-014|proof of tenancy|120,000|54 of 100|20 cases/);
   }
   const brief = authorBrief('Prepare a government proposal.');
-  for (const p of seeds) assert.ok(brief.includes(visuals[p.visual]));
+  for (const p of proposalArc) assert.ok(brief.includes(visuals[p.visual]));
   assert.equal(authorBrief('Write a simple welcome.'), '');
   assert.deepEqual(storyNeeds(positiveCues('Avoid an acceptance test. No rollout decision.')), []);
 });
@@ -76,13 +77,15 @@ test('only vetted visual structure can reach an author, even for an original exa
     }),
   );
 });
-test('the four linked samples export as native evidence, case steps, proof and decision', async () => {
+test('two linked example sequences export as editable evidence and decisions', async () => {
   const rows = seedStories();
   const slides = rows.map((r) => storyFrame(r.structure, r.example));
-  assert.equal(slides.length, 4);
+  assert.equal(slides.length, 10);
   const result = await produce({ title: 'Example', organizationName: 'Illustrative example', slides });
   const zip = openPackage(result.buffer);
-  const xml = [1, 2, 3, 4].map((i) => zip.readAsText('ppt/slides/slide' + i + '.xml'));
+  const xml = rows.map((_, i) => zip.readAsText('ppt/slides/slide' + (i + 1) + '.xml'));
+  assert.match(xml[4], /<c:chart/);
+  assert.match(xml[5], /<a:tbl/);
   assert.match(xml[0], /<c:chart/);
   assert.match(xml[0], /54 of 100 delayed/);
   assert.match(xml[1], /EW-014/);

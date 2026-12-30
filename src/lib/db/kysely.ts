@@ -2792,7 +2792,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await runMigration(database,'2026-12-24-specialist-team-calls-v5',(await import('../agent-registry/migrate')).migrateTeamCalls);
   console.log('[Kysely] PostgreSQL migrations completed');
 
-  await runMigration(database,'2026-12-29-design-library-v1',(await import('../design-library/migrate')).migrateDesignLibrary);
+  await runMigration(database,'2026-12-30-design-library-v2',(await import('../design-library/migrate')).migrateDesignLibrary);
   // Fire-and-forget: fail stale active autonomous plans (crashed/restarted sessions)
   import('../db/compat/task-plans')
     .then(({ failStaleActivePlans }) =>

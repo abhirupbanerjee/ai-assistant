@@ -1,3 +1,4 @@
+import { seeds } from './story-guidance';
 import { sql } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { Blocked, guard, type Lease } from './budget';
@@ -11,14 +12,14 @@ export async function claim(db: Database) {
   return db.transaction().execute(async (tx) => {
     const lock = await sql<{ ok: boolean }>`SELECT pg_try_advisory_xact_lock(16422,642) ok`.execute(tx);
     if (!lock.rows[0].ok) return;
-    await sql`UPDATE design_jobs SET state='failed',ended=now(),detail='Lease expired'
+    await sql`UPDATE design_jobs SET state='failed',ended=now(),detail='Lease expired',request=request - 'brief'
       WHERE state='running' AND started<now()-interval '45 minutes'`.execute(tx);
-    await sql`UPDATE design_jobs SET state='skipped',ended=now(),detail='Expired slot'
+    await sql`UPDATE design_jobs SET state='skipped',ended=now(),detail='Expired slot',request=request - 'brief'
       WHERE state='queued' AND queued<now()-interval '24 hours'`.execute(tx);
     return (
       await sql<Lease>`UPDATE design_jobs SET started=now(),state='running',lease=${randomUUID()}::uuid
       WHERE slot=(SELECT slot FROM design_jobs WHERE state='queued' ORDER BY queued LIMIT 1 FOR UPDATE SKIP LOCKED)
-      AND NOT EXISTS(SELECT 1 FROM design_jobs WHERE state='running') RETURNING slot,lease`.execute(tx)
+      AND NOT EXISTS(SELECT 1 FROM design_jobs WHERE state='running') RETURNING slot,lease,request`.execute(tx)
     ).rows[0];
   });
 }
@@ -39,27 +40,35 @@ export async function runOne(
     );
     if (job.slot.startsWith('pilot-')) {
       const { buildPilot } = await import('./certify');
-      const { files, answers, digests } = await buildPilot({ signal, convert });
+      const galleryOnly = job.slot.startsWith('pilot-gallery-');
+      const { files, answers, digests } = await buildPilot({ signal, convert }, galleryOnly);
       await db.transaction().execute(async (tx) => {
         const { config } = await guard(tx, job);
-        if (config.approved_at) throw new Blocked('Pilot already approved');
+        if (galleryOnly && !config.approved_at) throw new Blocked('Pilot approval required');
+        if (!galleryOnly && config.approved_at) throw new Blocked('Pilot already approved');
         for (const f of files)
           await sql`INSERT INTO design_samples(key,file,mime)
           VALUES(${f.key},${f.file},${f.mime}) ON CONFLICT(key) DO UPDATE SET file=excluded.file,mime=excluded.mime`.execute(
             tx,
           );
+        if (galleryOnly) {
+          await audit(tx, 'System', 'gallery refreshed', { slot: job.slot, digests });
+          return;
+        }
         await sql`UPDATE design_control SET pilot=${JSON.stringify({ slot: job.slot, digests })}::jsonb,
           answers=${JSON.stringify(answers)}::jsonb`.execute(tx);
         await audit(tx, 'System', 'pilot rendered', { slot: job.slot, digests });
       });
       const count = packs.reduce((n, p) => n + referenceLayouts(p.layouts).length, 0);
-      detail = `${count * density.length} technical checks and ${count} controls plus four story examples rendered`;
+      detail = galleryOnly
+        ? `${count} previews and ${seeds.length} storytelling examples refreshed`
+        : `${count * density.length} technical checks and ${count} controls plus ${seeds.length} story examples rendered`;
     } else detail = await (await import('./research')).research(db, job, signal, provider, convert);
   } catch (error) {
     state = error instanceof Blocked ? 'skipped' : 'failed';
     detail = error instanceof Blocked ? error.message : 'Render, provider or schema check failed';
   }
-  await sql`UPDATE design_jobs SET state=${state},detail=${detail},ended=now()
+  await sql`UPDATE design_jobs SET state=${state},detail=${detail},ended=now(),request=request - 'brief'
     WHERE slot=${job.slot} AND lease=${job.lease} AND state='running'`.execute(db);
   return { state, detail };
 }
