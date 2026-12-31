@@ -9,13 +9,16 @@ out/
 build/
 dist/
 
-# Environment
+# Environment files and local copies
 .env
-.env.local
-.env.preprod
-.env.prod
+.env.*
 .env*.local
+!.env.example
 
+# Google Drive connector credentials
+/services/drive-connector/config/gcp-service-account.json
+/services/drive-connector/**/credentials.json
+/services/drive-connector/**/service-account*.json
 
 # Debug
 npm-debug.log*
@@ -32,26 +35,15 @@ yarn-error.log*
 .DS_Store
 Thumbs.db
 
-# Runtime data (bind mounts for Docker)
-data/app/
-data/chroma/
-data/redis/
-data/threads/
-data/sites/
-data/postgres/
-data/qdrant/
-data/transformers_cache/
-data/global-docs/*
+# Runtime files and Docker bind mounts. Keep directory placeholders.
+/data/**
+!/data/*/
+!/data/.gitkeep
+!/data/*/.gitkeep
 
-# Keep data directory structure
-!data/.gitkeep
-!data/app/.gitkeep
-!data/chroma/.gitkeep
-!data/redis/.gitkeep
-!data/threads/.gitkeep
-!data/global-docs/.gitkeep
-!data/postgres/.gitkeep
-!data/qdrant/.gitkeep
+# Site backups and generated review exports
+/backups/sites/
+/outputs/
 
 # TypeScript
 *.tsbuildinfo
@@ -64,47 +56,20 @@ coverage/
 # Python bytecode (release/diagnostic scripts)
 __pycache__/
 
-# Test scripts (not needed for production build)
-scripts/test-dashboard.ts
-scripts/test-dashboard-live.ts
-scripts/test-dashboard-grenada2.ts
-scripts/test-connectivity.ts
-scripts/test-document-extraction.ts
-scripts/test-html-rendering.ts
-scripts/test-litellm-config.ts
-scripts/test-litellm-connections.ts
-
 # Misc
 *.log
 *.pid
 *.seed
 
-# SQLite database files
-data/*.db
-data/*.db-shm
-data/*.db-wal
-data/*.db.backup-*
-
 # SQLite export CSVs (migration data)
 sqlite_export/
 
-
-
-# git
-
-
-# AI
+# Local assistant settings, attachments and plans
 .claude
 .codex
-AGENTS.md
-.vscode
-.next
+.codex-attachments/
 .agents
 .kimi
 AGENTS.md
-docker-compose.dev.yml
-docker-compose.local.yml
 GEMINI.md
-.env.local
 plans/*
-.gitignore
