@@ -84,4 +84,6 @@ jobs:
 
       # Gate 4: Type-check (catches schema/mapper regressions)
       - name: TypeScript type-check
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npx tsc --noEmit
