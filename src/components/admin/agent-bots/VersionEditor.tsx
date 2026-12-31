@@ -455,7 +455,7 @@ export default function VersionEditor({
     <button
       type="button"
       onClick={() => toggleSection(id)}
-      className="flex items-center justify-between w-full p-4 text-left bg-gray-50 dark:bg-gray-800/50 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
+      className="flex items-center justify-between w-full p-4 text-left bg-gray-50 rounded-lg hover:bg-gray-100"
     >
       <div className="flex items-center gap-2">
         {expandedSections.has(id) ? (
@@ -463,7 +463,7 @@ export default function VersionEditor({
         ) : (
           <ChevronRight className="w-4 h-4 text-gray-500" />
         )}
-        <span className="font-medium text-gray-900 dark:text-white">{title}</span>
+        <span className="font-medium text-gray-900">{title}</span>
       </div>
       {children}
     </button>
@@ -473,16 +473,16 @@ export default function VersionEditor({
     <div className="space-y-4 max-h-[70vh] overflow-y-auto">
       {/* Error message */}
       {error && (
-        <div className="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex items-start gap-3">
+        <div className="p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-3">
           <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-          <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+          <p className="text-sm text-red-700">{error}</p>
         </div>
       )}
 
       {/* Basic Info */}
       <div className="grid grid-cols-2 gap-4">
         <div>
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          <label className="block text-sm font-medium text-gray-700 mb-1">
             Version Label
           </label>
           <input
@@ -490,7 +490,7 @@ export default function VersionEditor({
             value={versionLabel}
             onChange={(e) => setVersionLabel(e.target.value)}
             placeholder="e.g., Production v1"
-            className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
+            className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white text-gray-900"
           />
         </div>
         <div className="flex items-end gap-4">
@@ -501,7 +501,7 @@ export default function VersionEditor({
               onChange={(e) => setIsDefault(e.target.checked)}
               className="rounded"
             />
-            <span className="text-sm text-gray-700 dark:text-gray-300">
+            <span className="text-sm text-gray-700">
               Set as default
             </span>
           </label>
@@ -512,20 +512,20 @@ export default function VersionEditor({
               onChange={(e) => setIsActive(e.target.checked)}
               className="rounded"
             />
-            <span className="text-sm text-gray-700 dark:text-gray-300">Active</span>
+            <span className="text-sm text-gray-700">Active</span>
           </label>
         </div>
       </div>
 
       {/* Input Schema Section */}
-      <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+      <div className="border border-gray-200 rounded-lg overflow-hidden">
         <SectionHeader id="input" title="Input Schema" />
         {expandedSections.has('input') && (
           <div className="p-4 space-y-4">
             {/* Parameters */}
             <div>
               <div className="flex items-center justify-between mb-2">
-                <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                <label className="text-sm font-medium text-gray-700">
                   Parameters
                 </label>
                 <button
@@ -541,7 +541,7 @@ export default function VersionEditor({
                 {parameters.map((param, index) => (
                   <div
                     key={index}
-                    className="flex items-start gap-2 p-3 bg-gray-50 dark:bg-gray-800/50 rounded-lg"
+                    className="flex items-start gap-2 p-3 bg-gray-50 rounded-lg"
                   >
                     <div className="flex-1 grid grid-cols-4 gap-2">
                       <input
@@ -549,7 +549,7 @@ export default function VersionEditor({
                         value={param.name}
                         onChange={(e) => updateParameter(index, { name: e.target.value })}
                         placeholder="Name"
-                        className="px-2 py-1.5 text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800"
+                        className="px-2 py-1.5 text-sm border border-gray-200 rounded bg-white"
                       />
                       <select
                         value={param.type}
@@ -558,7 +558,7 @@ export default function VersionEditor({
                             type: e.target.value as InputParameter['type'],
                           })
                         }
-                        className="px-2 py-1.5 text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800"
+                        className="px-2 py-1.5 text-sm border border-gray-200 rounded bg-white"
                       >
                         {PARAMETER_TYPES.map((pt) => (
                           <option key={pt.value} value={pt.value}>
@@ -573,7 +573,7 @@ export default function VersionEditor({
                           updateParameter(index, { description: e.target.value })
                         }
                         placeholder="Description"
-                        className="col-span-2 px-2 py-1.5 text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800"
+                        className="col-span-2 px-2 py-1.5 text-sm border border-gray-200 rounded bg-white"
                       />
                     </div>
                     <label className="flex items-center gap-1 text-xs">
@@ -600,7 +600,7 @@ export default function VersionEditor({
             </div>
 
             {/* File Uploads */}
-            <div className="border-t border-gray-200 dark:border-gray-700 pt-4">
+            <div className="border-t border-gray-200 pt-4">
               <label className="flex items-center gap-2 mb-3">
                 <input
                   type="checkbox"
@@ -608,7 +608,7 @@ export default function VersionEditor({
                   onChange={(e) => setFilesEnabled(e.target.checked)}
                   className="rounded"
                 />
-                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                <span className="text-sm font-medium text-gray-700">
                   Enable File Uploads
                 </span>
               </label>
@@ -622,7 +622,7 @@ export default function VersionEditor({
                       onChange={(e) => setMaxFiles(parseInt(e.target.value) || 1)}
                       min={1}
                       max={10}
-                      className="w-full px-2 py-1.5 text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800"
+                      className="w-full px-2 py-1.5 text-sm border border-gray-200 rounded bg-white"
                     />
                   </div>
                   <div>
@@ -635,7 +635,7 @@ export default function VersionEditor({
                       onChange={(e) => setMaxFileSizeMB(parseInt(e.target.value) || 1)}
                       min={1}
                       max={100}
-                      className="w-full px-2 py-1.5 text-sm border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-800"
+                      className="w-full px-2 py-1.5 text-sm border border-gray-200 rounded bg-white"
                     />
                   </div>
                   <label className="flex items-center gap-2 self-end pb-1.5">
@@ -677,12 +677,12 @@ export default function VersionEditor({
       </div>
 
       {/* Output Config Section */}
-      <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+      <div className="border border-gray-200 rounded-lg overflow-hidden">
         <SectionHeader id="output" title="Output Configuration" />
         {expandedSections.has('output') && (
           <div className="p-4 space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
                 Enabled Output Types
               </label>
               <div className="grid grid-cols-3 gap-2">
@@ -692,13 +692,13 @@ export default function VersionEditor({
                     title={type.disabled ? `Enable ${type.toolRequired} tool to unlock` : undefined}
                     className={`flex items-start gap-2 p-2 rounded border ${
                       type.disabled
-                        ? 'opacity-50 cursor-not-allowed border-gray-200 dark:border-gray-700'
+                        ? 'opacity-50 cursor-not-allowed border-gray-200'
                         : 'cursor-pointer'
                     } ${
                       !type.disabled && enabledOutputTypes.includes(type.id)
-                        ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
+                        ? 'border-blue-500 bg-blue-50'
                         : !type.disabled
-                          ? 'border-gray-200 dark:border-gray-700'
+                          ? 'border-gray-200'
                           : ''
                     }`}
                   >
@@ -710,7 +710,7 @@ export default function VersionEditor({
                       className="rounded mt-0.5"
                     />
                     <div>
-                      <span className="text-sm font-medium text-gray-900 dark:text-white">
+                      <span className="text-sm font-medium text-gray-900">
                         {type.label}
                       </span>
                       <p className="text-xs text-gray-500">{type.description}</p>
@@ -725,13 +725,13 @@ export default function VersionEditor({
               </div>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
                 Default Output Type
               </label>
               <select
                 value={defaultOutputType}
                 onChange={(e) => setDefaultOutputType(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800"
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"
               >
                 {enabledOutputTypes.map((type) => (
                   <option key={type} value={type}>
@@ -742,7 +742,7 @@ export default function VersionEditor({
             </div>
 
             {/* Fallback Configuration */}
-            <div className="border-t border-gray-200 dark:border-gray-700 pt-4">
+            <div className="border-t border-gray-200 pt-4">
               <div className="flex items-start justify-between">
                 <div>
                   <label className="flex items-center gap-2">
@@ -752,7 +752,7 @@ export default function VersionEditor({
                       onChange={(e) => setFallbackEnabled(e.target.checked)}
                       className="rounded"
                     />
-                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    <span className="text-sm font-medium text-gray-700">
                       Enable Fallback Output
                     </span>
                   </label>
@@ -769,7 +769,7 @@ export default function VersionEditor({
                   <select
                     value={fallbackType}
                     onChange={(e) => setFallbackType(e.target.value)}
-                    className="w-48 px-3 py-2 text-sm border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800"
+                    className="w-48 px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white"
                   >
                     {BASE_OUTPUT_TYPES.map((type) => (
                       <option key={type.id} value={type.id}>
@@ -785,7 +785,7 @@ export default function VersionEditor({
             </div>
 
             {/* Include RAG Sources */}
-            <div className="border-t border-gray-200 dark:border-gray-700 pt-4">
+            <div className="border-t border-gray-200 pt-4">
               <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -793,7 +793,7 @@ export default function VersionEditor({
                   onChange={(e) => setIncludeSources(e.target.checked)}
                   className="rounded"
                 />
-                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                <span className="text-sm font-medium text-gray-700">
                   Include RAG Sources in Response
                 </span>
               </label>
@@ -806,12 +806,12 @@ export default function VersionEditor({
       </div>
 
       {/* Categories & Skills Section */}
-      <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+      <div className="border border-gray-200 rounded-lg overflow-hidden">
         <SectionHeader id="context" title="Categories & Skills" />
         {expandedSections.has('context') && (
           <div className="p-4 space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
                 Categories (for RAG context)
               </label>
               <div className="flex flex-wrap gap-2">
@@ -820,8 +820,8 @@ export default function VersionEditor({
                     key={cat.id}
                     className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm cursor-pointer ${
                       selectedCategoryIds.includes(cat.id)
-                        ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
-                        : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'
+                        ? 'bg-blue-100 text-blue-700'
+                        : 'bg-gray-100 text-gray-600'
                     }`}
                   >
                     <input
@@ -847,14 +847,14 @@ export default function VersionEditor({
               </div>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
                 Skills
               </label>
 
               {/* Linked skills */}
               {selectedCategoryIds.length > 0 && skillGroups.linked.length > 0 && (
                 <div className="mb-3">
-                  <p className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
+                  <p className="text-xs font-medium text-gray-500 mb-1.5">
                     Linked to selected categories
                   </p>
                   <div className="flex flex-wrap gap-2">
@@ -863,8 +863,8 @@ export default function VersionEditor({
                         key={skill.id}
                         className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm cursor-pointer ${
                           selectedSkillIds.includes(skill.id)
-                            ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
-                            : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'
+                            ? 'bg-purple-100 text-purple-700'
+                            : 'bg-gray-100 text-gray-600'
                         }`}
                       >
                         <input
@@ -891,7 +891,7 @@ export default function VersionEditor({
               {/* Global / unlinked skills */}
               {selectedCategoryIds.length > 0 && skillGroups.global.length > 0 && (
                 <div>
-                  <p className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
+                  <p className="text-xs font-medium text-gray-500 mb-1.5">
                     Not linked to any category
                   </p>
                   <div className="flex flex-wrap gap-2">
@@ -900,8 +900,8 @@ export default function VersionEditor({
                         key={skill.id}
                         className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm cursor-pointer ${
                           selectedSkillIds.includes(skill.id)
-                            ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
-                            : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'
+                            ? 'bg-purple-100 text-purple-700'
+                            : 'bg-gray-100 text-gray-600'
                         }`}
                       >
                         <input
@@ -933,8 +933,8 @@ export default function VersionEditor({
                       key={skill.id}
                       className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm cursor-pointer ${
                         selectedSkillIds.includes(skill.id)
-                          ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
-                          : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'
+                          ? 'bg-purple-100 text-purple-700'
+                          : 'bg-gray-100 text-gray-600'
                       }`}
                     >
                       <input
@@ -974,11 +974,11 @@ export default function VersionEditor({
       </div>
 
       {/* Tools Section */}
-      <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+      <div className="border border-gray-200 rounded-lg overflow-hidden">
         <SectionHeader id="tools" title="Tools" />
         {expandedSections.has('tools') && (
           <div className="p-4">
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            <label className="block text-sm font-medium text-gray-700 mb-2">
               Enable Tools
             </label>
             {availableTools.length === 0 ? (
@@ -990,8 +990,8 @@ export default function VersionEditor({
                     key={tool.name}
                     className={`flex items-start gap-2 p-2 rounded border cursor-pointer ${
                       enabledTools.includes(tool.name)
-                        ? 'border-green-500 bg-green-50 dark:bg-green-900/20'
-                        : 'border-gray-200 dark:border-gray-700'
+                        ? 'border-green-500 bg-green-50'
+                        : 'border-gray-200'
                     }`}
                   >
                     <input
@@ -1001,7 +1001,7 @@ export default function VersionEditor({
                       className="rounded mt-0.5"
                     />
                     <div>
-                      <span className="text-sm font-medium text-gray-900 dark:text-white">
+                      <span className="text-sm font-medium text-gray-900">
                         {tool.displayName}
                       </span>
                       <p className="text-xs text-gray-500">{tool.description}</p>
@@ -1015,18 +1015,18 @@ export default function VersionEditor({
       </div>
 
       {/* LLM Settings Section */}
-      <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+      <div className="border border-gray-200 rounded-lg overflow-hidden">
         <SectionHeader id="llm" title="LLM Settings" />
         {expandedSections.has('llm') && (
           <div className="p-4 space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
                 Model
               </label>
               <select
                 value={llmModel}
                 onChange={(e) => setLlmModel(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800"
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"
               >
                 <option value="">Use system default</option>
                 <option value={AUTO_MODEL_SENTINEL}>⚡ Auto (smart selection)</option>
@@ -1044,7 +1044,7 @@ export default function VersionEditor({
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
                   Temperature
                 </label>
                 <input
@@ -1057,11 +1057,11 @@ export default function VersionEditor({
                   min={0}
                   max={2}
                   step={0.1}
-                  className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800"
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
                   Max Tokens
                 </label>
                 <input
@@ -1072,12 +1072,12 @@ export default function VersionEditor({
                   }
                   placeholder="4096"
                   min={1}
-                  className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800"
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
                 System Prompt
               </label>
               <textarea
@@ -1085,7 +1085,7 @@ export default function VersionEditor({
                 onChange={(e) => setSystemPrompt(e.target.value)}
                 placeholder="Custom system prompt for this version..."
                 rows={4}
-                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800 resize-none"
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white resize-none"
               />
             </div>
           </div>
@@ -1093,7 +1093,7 @@ export default function VersionEditor({
       </div>
 
       {/* Actions */}
-      <div className="flex justify-end gap-3 pt-4 border-t border-gray-200 dark:border-gray-700 sticky bottom-0 bg-white dark:bg-gray-900 py-4">
+      <div className="flex justify-end gap-3 pt-4 border-t border-gray-200 sticky bottom-0 bg-white py-4">
         <Button type="button" variant="secondary" onClick={onCancel}>
           Cancel
         </Button>

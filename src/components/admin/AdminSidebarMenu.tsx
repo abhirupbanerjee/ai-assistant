@@ -1,8 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type RefObject } from 'react';
 import {
-  Menu,
   X,
   LayoutDashboard,
   Building2,
@@ -169,7 +168,13 @@ const getFilteredMenuConfig = (userRole?: 'super_admin' | 'admin' | 'superuser' 
 // Component Props
 // ============================================================================
 
+export function getAdminPageLabel(tab: TabType, section: SettingsSection) {
+  const item = getMenuConfig(tab);
+  return item?.submenu?.find(sub => sub.id === section)?.label ?? item?.label ?? 'Admin Dashboard';
+}
+
 interface AdminSidebarMenuProps {
+  mobileMenuRef: RefObject<HTMLDialogElement | null>;
   activeTab: TabType;
   documentsSection: DocumentsSection;
   usersSection: UsersSection;
@@ -188,6 +193,7 @@ interface AdminSidebarMenuProps {
 // ============================================================================
 
 export default function AdminSidebarMenu({
+  mobileMenuRef,
   activeTab,
   documentsSection,
   usersSection,
@@ -200,18 +206,19 @@ export default function AdminSidebarMenu({
   onPromptsChange,
   onSettingsChange,
 }: AdminSidebarMenuProps) {
-  const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(true);
+  const [mobileSettingsExpanded, setMobileSettingsExpanded] = useState(activeTab === 'settings');
 
-  // Prevent body scroll when mobile drawer is open
+  // Native modal focus, Escape and background inertness must end on rotation to desktop.
   useEffect(() => {
-    if (isMobileOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => { document.body.style.overflow = ''; };
-  }, [isMobileOpen]);
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const closeOnDesktop = () => {
+      if (desktop.matches) mobileMenuRef.current?.close();
+    };
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
+  }, [mobileMenuRef]);
+
   const [expandedMenu, setExpandedMenu] = useState<TabType | null>(
     isExpandableMenu(activeTab) ? activeTab : null
   );
@@ -232,7 +239,8 @@ export default function AdminSidebarMenu({
 
   // Generic submenu click handler
   const handleSubClick = (menuId: TabType, sectionId: string) => {
-    onTabChange(menuId);
+    // A settings selection is a single navigation, including the unsaved-change guard.
+    if (menuId !== 'settings') onTabChange(menuId);
 
     // Route to appropriate section handler
     switch (menuId) {
@@ -250,7 +258,7 @@ export default function AdminSidebarMenu({
         break;
     }
 
-    setIsMobileOpen(false);
+    mobileMenuRef.current?.close();
   };
 
   // Handle main tab click
@@ -265,7 +273,7 @@ export default function AdminSidebarMenu({
       }
     } else {
       onTabChange(tabId);
-      setIsMobileOpen(false);
+      mobileMenuRef.current?.close();
     }
   };
 
@@ -282,6 +290,7 @@ export default function AdminSidebarMenu({
         {menuConfig.submenu.map(sub => (
           <button
             key={sub.id}
+            aria-current={activeTab === menuConfig.id && activeSection === sub.id ? 'page' : undefined}
             onClick={() => handleSubClick(menuConfig.id, sub.id)}
             className={`w-full pl-11 pr-4 py-2 text-left text-sm transition-colors ${
               activeTab === menuConfig.id && activeSection === sub.id
@@ -296,35 +305,35 @@ export default function AdminSidebarMenu({
     );
   };
 
-  // Shared menu content for mobile (always expanded)
-  const MobileMenuContent = ({ showHeader = false, onClose }: { showHeader?: boolean; onClose?: () => void }) => (
+  // Mobile expansion is independent of the desktop rail.
+  const renderMobileMenu = () => (
     <>
-      {showHeader && (
-        <div className="flex items-center justify-between px-4 py-3 border-b">
-          <span className="font-semibold text-gray-900">
-            {userRole === 'superuser' ? 'Dashboard Menu' : 'Admin Menu'}
-          </span>
-          {onClose && (
-            <button
-              onClick={onClose}
-              className="p-1 text-gray-500 hover:text-gray-700"
-              aria-label="Close menu"
-            >
-              <X size={20} />
-            </button>
-          )}
-        </div>
-      )}
+      <div className="flex items-center justify-between px-4 py-2 border-b">
+        <h2 id="admin-menu-title" className="font-semibold text-gray-900">
+          {userRole === 'superuser' ? 'Dashboard Menu' : 'Admin Menu'}
+        </h2>
+        <button
+          onClick={() => mobileMenuRef.current?.close()}
+          className="p-3 text-gray-500 hover:text-gray-700"
+          aria-label="Close menu"
+        >
+          <X size={20} />
+        </button>
+      </div>
       <nav className="py-2 overflow-y-auto flex-1">
         {filteredMenuConfig.map(menuItem => {
           const Icon = menuItem.icon;
           const isActive = activeTab === menuItem.id;
-          const isExpanded = expandedMenu === menuItem.id;
+          const isExpanded = menuItem.expandable && mobileSettingsExpanded;
 
           return (
             <div key={menuItem.id}>
               <button
-                onClick={() => handleTabClick(menuItem.id)}
+                aria-expanded={menuItem.expandable ? isExpanded : undefined}
+                aria-current={isActive && !menuItem.expandable ? 'page' : undefined}
+                onClick={() => menuItem.expandable
+                  ? setMobileSettingsExpanded(expanded => !expanded)
+                  : handleTabClick(menuItem.id)}
                 className={`w-full flex items-center justify-between px-4 py-2.5 text-left transition-colors ${
                   isActive && !menuItem.expandable
                     ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600'
@@ -404,57 +413,16 @@ export default function AdminSidebarMenu({
 
   return (
     <>
-      {/* Mobile: Icons-only strip + expandable drawer */}
-      <div className="md:hidden flex flex-col shrink-0 bg-white border-r h-[calc(100vh-64px)] w-14">
-        <nav className="py-2 overflow-y-auto flex-1">
-          {filteredMenuConfig.map(menuItem => {
-            const Icon = menuItem.icon;
-            const isActive = activeTab === menuItem.id;
-            return (
-              <button
-                key={menuItem.id}
-                onClick={() => {
-                  if (menuItem.expandable) {
-                    // Expandable items (Settings) open the drawer with their submenu expanded
-                    setIsMobileOpen(true);
-                    setExpandedMenu(menuItem.id);
-                  } else {
-                    // Non-expandable items navigate directly to their page
-                    onTabChange(menuItem.id);
-                    setIsMobileOpen(false);
-                  }
-                }}
-                className={`w-full flex justify-center py-3 transition-colors ${
-                  isActive
-                    ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600'
-                    : 'text-gray-700 hover:bg-gray-50 border-l-4 border-transparent'
-                }`}
-                title={menuItem.label}
-                aria-label={menuItem.label}
-              >
-                <Icon size={20} />
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* Mobile Overlay - shown when drawer is open */}
-      {isMobileOpen && (
-        <div
-          className="md:hidden fixed inset-0 bg-black/50 z-50"
-          onClick={() => setIsMobileOpen(false)}
-        />
-      )}
-
-      {/* Mobile Drawer - slides over the icons strip */}
-      <div
-        className={`md:hidden fixed inset-y-0 left-0 w-full max-w-sm bg-white shadow-xl z-50 transform transition-transform duration-200 ease-out flex flex-col ${
-          isMobileOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+      <dialog
+        ref={mobileMenuRef}
+        aria-labelledby="admin-menu-title"
+        onClick={event => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+        className="admin-drawer m-0 w-full max-w-sm max-h-none bg-white text-gray-900 shadow-xl backdrop:bg-black/50"
       >
-        <MobileMenuContent showHeader onClose={() => setIsMobileOpen(false)} />
-      </div>
+        <div className="flex h-full flex-col">{renderMobileMenu()}</div>
+      </dialog>
 
       {/* Desktop: Fixed Sidebar with collapse support */}
       <div

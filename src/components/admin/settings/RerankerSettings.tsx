@@ -269,7 +269,7 @@ export default function RerankerSettingsTab({ readOnly = false }: { readOnly?: b
       {/* Reranker Status Dashboard */}
       <div className="bg-white rounded-lg border shadow-sm p-4">
         <h3 className="text-sm font-medium text-gray-900 mb-3">Provider Availability</h3>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="admin-fields grid grid-cols-2 gap-4">
           {rerankerStatus.map((status) => (
             <div key={status.provider} className={`p-3 rounded-lg border ${
               status.available ? 'bg-green-50 border-green-200' : 'bg-gray-50 border-gray-200'
@@ -287,7 +287,7 @@ export default function RerankerSettingsTab({ readOnly = false }: { readOnly?: b
             </div>
           ))}
           {rerankerStatus.length === 0 && (
-            <p className="text-sm text-gray-500 col-span-2">No reranker providers found</p>
+            <p className="text-sm text-gray-500 col-span-full">No reranker providers found</p>
           )}
         </div>
       </div>
@@ -295,7 +295,7 @@ export default function RerankerSettingsTab({ readOnly = false }: { readOnly?: b
       {/* Reranker Configuration Card */}
       <div className="bg-white rounded-lg border shadow-sm">
         <div className="px-6 py-4 border-b">
-          <div className="flex items-center justify-between">
+          <div className="admin-toolbar flex items-center justify-between">
             <div>
               <h2 className="font-semibold text-gray-900">Reranker</h2>
               <p className="text-sm text-gray-500">Configure document reranking for improved RAG quality</p>
@@ -346,7 +346,7 @@ export default function RerankerSettingsTab({ readOnly = false }: { readOnly?: b
                   return (
                     <div
                       key={config.provider}
-                      className={`flex items-center gap-3 p-3 rounded-lg border ${
+                      className={`admin-ranking flex items-center gap-3 p-3 rounded-lg border ${
                         config.enabled && available
                           ? 'bg-white border-gray-200'
                           : 'bg-gray-50 border-gray-200'
@@ -359,8 +359,9 @@ export default function RerankerSettingsTab({ readOnly = false }: { readOnly?: b
                       </div>
 
                       {/* Up/Down buttons */}
-                      <div className="flex flex-col gap-0.5">
+                      <div className="admin-actions flex flex-col gap-0.5">
                         <button
+                          aria-label={`Move ${info.label} up`}
                           onClick={() => moveProviderUp(index)}
                           disabled={index === 0}
                           className={`p-0.5 rounded ${
@@ -372,6 +373,7 @@ export default function RerankerSettingsTab({ readOnly = false }: { readOnly?: b
                           <ChevronUp size={14} />
                         </button>
                         <button
+                          aria-label={`Move ${info.label} down`}
                           onClick={() => moveProviderDown(index)}
                           disabled={index === editedSettings.providers.length - 1}
                           className={`p-0.5 rounded ${
@@ -386,7 +388,7 @@ export default function RerankerSettingsTab({ readOnly = false }: { readOnly?: b
 
                       {/* Provider info */}
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex-wrap flex items-center gap-2">
                           <span className={`font-medium ${config.enabled ? 'text-gray-900' : 'text-gray-500'}`}>
                             {info.label}
                           </span>
@@ -412,6 +414,7 @@ export default function RerankerSettingsTab({ readOnly = false }: { readOnly?: b
                       {/* Enable toggle */}
                       <input
                         type="checkbox"
+                        aria-label={`Enable ${info.label}`}
                         checked={config.enabled}
                         onChange={() => toggleProviderEnabled(index)}
                         className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
@@ -452,7 +455,7 @@ export default function RerankerSettingsTab({ readOnly = false }: { readOnly?: b
             )}
 
             {/* Settings Grid */}
-            <div className="grid grid-cols-2 gap-6">
+            <div className="admin-fields grid grid-cols-2 gap-6">
               {/* Top K for Reranking */}
               <div>
                 <label className="block text-sm font-medium text-gray-900 mb-1">Top K for Reranking</label>

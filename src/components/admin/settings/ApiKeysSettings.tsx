@@ -150,7 +150,7 @@ function KeyInputRow({
   const [showKey, setShowKey] = useState(false);
 
   return (
-    <div className="flex items-center gap-3 py-2.5 px-3 rounded-lg hover:bg-gray-50 transition-colors">
+    <div className="admin-key-row flex items-center gap-3 py-2.5 px-3 rounded-lg hover:bg-gray-50 transition-colors">
       <div className="flex-shrink-0 w-32">
         <div className="font-medium text-sm text-gray-900">{label}</div>
         {capabilities && <CapabilityTags capabilities={capabilities} />}
@@ -167,7 +167,7 @@ function KeyInputRow({
         {!isUrl && (
           <button
             type="button"
-            onClick={() => setShowKey(!showKey)}
+            aria-label={showKey ? 'Hide API key' : 'Show API key'} onClick={() => setShowKey(!showKey)}
             className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
           >
             {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -194,7 +194,7 @@ function KeyInputRow({
 
 function ReadOnlyKeyRow({ label, message }: { label: string; message: string }) {
   return (
-    <div className="flex items-center gap-3 py-2.5 px-3 rounded-lg">
+    <div className="admin-key-row flex items-center gap-3 py-2.5 px-3 rounded-lg">
       <div className="flex-shrink-0 w-32">
         <div className="font-medium text-sm text-gray-900">{label}</div>
       </div>
@@ -570,7 +570,7 @@ export default function ApiKeysSettings({ userRole = 'admin' }: ApiKeysSettingsP
     const testResult = testResults[provider.id];
 
     return (
-      <div key={provider.id} className="flex items-center gap-3 py-2.5 px-3 rounded-lg hover:bg-gray-50 transition-colors">
+      <div key={provider.id} className="admin-key-row flex items-center gap-3 py-2.5 px-3 rounded-lg hover:bg-gray-50 transition-colors">
         <div className="flex-shrink-0 w-32">
           <div className="font-medium text-sm text-gray-900">{provider.name}</div>
           <CapabilityTags capabilities={capabilities} />
@@ -641,7 +641,7 @@ export default function ApiKeysSettings({ userRole = 'admin' }: ApiKeysSettingsP
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="admin-toolbar flex items-center justify-between">
         <div>
           <h2 className="text-lg font-semibold text-gray-900">Platform Keys</h2>
           <p className="text-sm text-gray-500">Super-admin managed credentials shared by the DEFAULT and PLATFORM_MANAGED organizations.</p>
@@ -862,7 +862,7 @@ function KeyInput({
       {!isUrl && (
         <button
           type="button"
-          onClick={() => setShowKey(!showKey)}
+          aria-label={showKey ? 'Hide API key' : 'Show API key'} onClick={() => setShowKey(!showKey)}
           className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
         >
           {showKey ? <EyeOff size={14} /> : <Eye size={14} />}

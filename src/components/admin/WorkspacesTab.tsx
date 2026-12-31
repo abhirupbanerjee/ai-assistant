@@ -540,7 +540,7 @@ export default function WorkspacesTab({ isAdmin }: WorkspacesTabProps) {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="admin-toolbar flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-semibold text-gray-900">Workspaces</h2>
           <p className="text-sm text-gray-600 mt-1">
@@ -548,7 +548,7 @@ export default function WorkspacesTab({ isAdmin }: WorkspacesTabProps) {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="admin-actions flex items-center gap-3">
           {isAdmin && (
             <Button
               variant={featureEnabled ? 'secondary' : 'primary'}
@@ -592,7 +592,7 @@ export default function WorkspacesTab({ isAdmin }: WorkspacesTabProps) {
       )}
 
       {/* Filters */}
-      <div className="flex items-center gap-4">
+      <div className="admin-filters flex items-center gap-4">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
           <input
@@ -1012,7 +1012,7 @@ function WorkspaceCard({
 }) {
   return (
     <div className="bg-white border border-gray-200 rounded-lg p-4 hover:shadow-sm transition-shadow">
-      <div className="flex items-start justify-between">
+      <div className="admin-toolbar flex items-start justify-between">
         <div className="flex items-start gap-4">
           {/* Color indicator */}
           <div
@@ -1027,7 +1027,7 @@ function WorkspaceCard({
           </div>
 
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex-wrap flex items-center gap-2">
               <h3 className="font-medium text-gray-900">{workspace.name}</h3>
               <span
                 className={`px-2 py-0.5 text-xs rounded-full ${
@@ -1062,7 +1062,7 @@ function WorkspaceCard({
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="admin-actions flex items-center gap-1">
           <button
             onClick={onToggle}
             className={`p-2 rounded-lg ${

@@ -247,7 +247,7 @@ export default function SwarmControlTab() {
         <>
           {/* Kill Switch */}
           <div className="bg-white rounded-lg border border-gray-200 p-6">
-            <div className="flex items-start justify-between gap-4">
+            <div className="admin-toolbar flex items-start justify-between gap-4">
               <div>
                 <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
                   {effectiveKillSwitchOn ? (
@@ -367,7 +367,7 @@ export default function SwarmControlTab() {
           </div>
 
           {/* Action Bar */}
-          <div className="flex items-center justify-between bg-white rounded-lg border border-gray-200 p-4 sticky bottom-4">
+          <div className="admin-toolbar flex items-center justify-between bg-white rounded-lg border border-gray-200 p-4 sticky bottom-4">
             <div className="text-sm text-gray-600">
               {hasPendingChanges ? (
                 <span className="text-amber-700 font-medium">
@@ -377,7 +377,7 @@ export default function SwarmControlTab() {
                 <span>All changes saved.</span>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="admin-actions flex items-center gap-2">
               <Button
                 variant="secondary"
                 onClick={fetchData}

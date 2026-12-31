@@ -422,12 +422,12 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
 
   if (versions.length === 0) {
     return (
-      <div className="text-center py-12 bg-gray-50 dark:bg-gray-800/50 rounded-lg">
+      <div className="text-center py-12 bg-gray-50 rounded-lg">
         <AlertCircle className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-        <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">
+        <h3 className="text-lg font-medium text-gray-900 mb-2">
           No Versions Available
         </h3>
-        <p className="text-gray-500 dark:text-gray-400">
+        <p className="text-gray-500">
           Create a version first to test the agent bot
         </p>
       </div>
@@ -438,18 +438,18 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h3 className="text-lg font-medium text-gray-900 dark:text-white">
+        <h3 className="text-lg font-medium text-gray-900">
           Test Agent Bot
         </h3>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
+        <p className="text-sm text-gray-500">
           Try your agent bot with sample inputs
         </p>
       </div>
 
       {/* Error message */}
       {error && (
-        <div className="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
-          <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+        <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
+          <p className="text-sm text-red-700">{error}</p>
         </div>
       )}
 
@@ -459,13 +459,13 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
           {/* Version & Output Selection */}
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
                 Version
               </label>
               <select
                 value={selectedVersion?.id || ''}
                 onChange={(e) => handleVersionChange(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800"
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"
               >
                 {versions.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -477,13 +477,13 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
               </select>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
                 Output Type
               </label>
               <select
                 value={outputType}
                 onChange={(e) => setOutputType(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800"
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"
               >
                 {selectedVersion?.output_config.enabledTypes.map((type) => (
                   <option key={type} value={type}>
@@ -496,7 +496,7 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
 
           {/* Input Parameters */}
           <div className="space-y-3">
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+            <label className="block text-sm font-medium text-gray-700">
               Input Parameters
             </label>
             {selectedVersion?.input_schema.parameters.map((param) => (
@@ -520,7 +520,7 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
                       })
                     }
                     rows={3}
-                    className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800 text-sm resize-none"
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white text-sm resize-none"
                   />
                 )}
                 {param.type === 'number' && (
@@ -533,7 +533,7 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
                         [param.name]: e.target.value,
                       })
                     }
-                    className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800 text-sm"
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white text-sm"
                   />
                 )}
                 {param.type === 'boolean' && (
@@ -545,7 +545,7 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
                         [param.name]: e.target.value,
                       })
                     }
-                    className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800 text-sm"
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white text-sm"
                   >
                     <option value="true">True</option>
                     <option value="false">False</option>
@@ -558,7 +558,7 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
           {/* File Upload */}
           {selectedVersion?.input_schema.files?.enabled && (
             <div className="space-y-3">
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+              <label className="block text-sm font-medium text-gray-700">
                 Files
                 {selectedVersion.input_schema.files.required && (
                   <span className="text-red-500"> *</span>
@@ -584,9 +584,9 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isUploading}
-                className="w-full px-4 py-3 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg hover:border-blue-400 dark:hover:border-blue-500 transition-colors"
+                className="w-full px-4 py-3 border-2 border-dashed border-gray-300 rounded-lg hover:border-blue-400 transition-colors"
               >
-                <div className="flex flex-col items-center gap-2 text-gray-500 dark:text-gray-400">
+                <div className="flex flex-col items-center gap-2 text-gray-500">
                   {isUploading ? (
                     <>
                       <Spinner size="sm" />
@@ -614,11 +614,11 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
                   {uploadedFiles.map((file, index) => (
                     <div
                       key={index}
-                      className="flex items-center justify-between px-3 py-2 bg-gray-100 dark:bg-gray-800 rounded-lg"
+                      className="flex items-center justify-between px-3 py-2 bg-gray-100 rounded-lg"
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <FileText className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                        <span className="text-sm text-gray-700 dark:text-gray-300 truncate">
+                        <span className="text-sm text-gray-700 truncate">
                           {file.name}
                         </span>
                         <span className="text-xs text-gray-400 flex-shrink-0">
@@ -628,7 +628,7 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
                       <button
                         type="button"
                         onClick={() => handleRemoveFile(index)}
-                        className="p-1 hover:bg-gray-200 dark:hover:bg-gray-700 rounded"
+                        className="p-1 hover:bg-gray-200 rounded"
                       >
                         <X className="w-4 h-4 text-gray-500" />
                       </button>
@@ -647,7 +647,7 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
               onChange={(e) => setIsAsync(e.target.checked)}
               className="rounded"
             />
-            <span className="text-sm text-gray-700 dark:text-gray-300">
+            <span className="text-sm text-gray-700">
               Async mode
             </span>
           </label>
@@ -668,8 +668,8 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
         </div>
 
         {/* Output Panel */}
-        <div className="bg-gray-50 dark:bg-gray-800/50 rounded-lg p-4">
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+        <div className="bg-gray-50 rounded-lg p-4">
+          <label className="block text-sm font-medium text-gray-700 mb-2">
             Response
           </label>
 
@@ -677,7 +677,7 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
             <div className="flex flex-col items-center justify-center h-64 gap-3">
               <Spinner size="lg" />
               {pollingJobId && (
-                <div className="text-sm text-gray-500 dark:text-gray-400 text-center">
+                <div className="text-sm text-gray-500 text-center">
                   <p>Processing async job...</p>
                   <p className="text-xs mt-1">
                     Status: <span className="capitalize">{pollingStatus || 'pending'}</span>
@@ -692,19 +692,19 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
               <div
                 className={`flex items-center gap-2 text-sm ${
                   testResult.success
-                    ? 'text-green-600 dark:text-green-400'
-                    : 'text-red-600 dark:text-red-400'
+                    ? 'text-green-600'
+                    : 'text-red-600'
                 }`}
               >
                 {testResult.success ? 'Success' : 'Error'}
                 {testResult.processingTimeMs && (
-                  <span className="text-gray-500 dark:text-gray-400 flex items-center gap-1">
+                  <span className="text-gray-500 flex items-center gap-1">
                     <Clock className="w-3 h-3" />
                     {(testResult.processingTimeMs / 1000).toFixed(2)}s
                   </span>
                 )}
                 {testResult.tokenUsage && (
-                  <span className="text-gray-500 dark:text-gray-400">
+                  <span className="text-gray-500">
                     {testResult.tokenUsage.totalTokens} tokens
                   </span>
                 )}
@@ -712,7 +712,7 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
 
               {/* Error */}
               {testResult.error && (
-                <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded text-sm text-red-700 dark:text-red-300">
+                <div className="p-3 bg-red-50 border border-red-200 rounded text-sm text-red-700">
                   {testResult.error}
                 </div>
               )}
@@ -725,10 +725,10 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
                   <div key={index} className="space-y-2">
                     {isFileType ? (
                       // File output: show filename + download button
-                      <div className="flex items-center justify-between p-3 bg-gray-100 dark:bg-gray-900 rounded">
+                      <div className="flex items-center justify-between p-3 bg-gray-100 rounded">
                         <div className="flex items-center gap-2">
                           <FileText className="w-4 h-4 text-gray-400" />
-                          <span className="text-sm text-gray-700 dark:text-gray-300">
+                          <span className="text-sm text-gray-700">
                             {output.filename || `output.${output.type}`}
                           </span>
                           <span className="text-xs text-gray-400 uppercase">
@@ -752,7 +752,7 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
                         <span className="text-xs text-gray-500 uppercase">
                           {output.type}
                         </span>
-                        <pre className="p-3 bg-gray-100 dark:bg-gray-900 rounded text-xs overflow-auto max-h-64 whitespace-pre-wrap">
+                        <pre className="p-3 bg-gray-100 rounded text-xs overflow-auto max-h-64 whitespace-pre-wrap">
                           {typeof output.content === 'string'
                             ? output.content
                             : JSON.stringify(output.content, null, 2)}
@@ -765,7 +765,7 @@ export default function AgentBotTester({ agentBot }: AgentBotTesterProps) {
 
               {/* Job ID */}
               {testResult.jobId && (
-                <p className="text-xs text-gray-500 dark:text-gray-400">
+                <p className="text-xs text-gray-500">
                   Job ID: {testResult.jobId}
                 </p>
               )}

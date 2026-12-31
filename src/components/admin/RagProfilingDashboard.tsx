@@ -371,7 +371,7 @@ export function RagProfilingDashboard({
       )}
 
       {/* Tab Navigation */}
-      <div className="flex gap-1 border-b border-gray-200">
+      <div className="flex flex-col sm:flex-row flex-wrap gap-1 border-b border-gray-200">
         {tabs.map((tab) => (
           <button
             key={tab.id}

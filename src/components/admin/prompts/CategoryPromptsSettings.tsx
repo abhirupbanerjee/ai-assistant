@@ -316,7 +316,7 @@ export default function CategoryPromptsSettings() {
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="admin-records w-full text-sm">
                   <thead>
                     <tr className="border-b text-left">
                       <th className="pb-3 font-medium text-gray-700">Category</th>
@@ -327,14 +327,14 @@ export default function CategoryPromptsSettings() {
                   <tbody className="divide-y">
                     {categories.map((cat) => (
                       <tr key={cat.id} className="hover:bg-gray-50">
-                        <td className="py-3">
+                        <td data-title="" className="py-3">
                           <span className="font-medium text-gray-900">{cat.name}</span>
                           <span className="ml-2 text-xs text-gray-400">({cat.slug})</span>
                         </td>
-                        <td className="py-3">
+                        <td data-label="Custom prompt" className="py-3">
                           <span className="text-gray-500 text-xs">Click Edit to configure</span>
                         </td>
-                        <td className="py-3 text-right">
+                        <td data-actions="" className="py-3 text-right">
                           <Button
                             variant="secondary"
                             size="sm"

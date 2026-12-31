@@ -1131,14 +1131,14 @@ export default function DocumentsManagement({ documentsSection: initialSection }
         {expandedSections.has('documents') && (
           <div className="border-t">
             <div className="px-6 py-4 border-b">
-              <div className="flex items-center justify-between">
+              <div className="admin-wide-toolbar flex items-center justify-between">
                 <div>
                   <h3 className="font-medium text-gray-900">Knowledge Base Documents</h3>
                   <p className="text-sm text-gray-500">
                   {docSearchTerm ? `${filteredAndSortedDocs.length} of ${documents.length}` : documents.length} documents, {totalChunks} chunks indexed{summaryStats.totalReady > 0 ? ` · ${summaryStats.withSummary} of ${summaryStats.totalReady} summarised` : ''}
                 </p>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="admin-document-actions flex items-center gap-1.5">
                 <Button
                   variant="secondary"
                   disabled={refreshingAll || documents.length === 0}
@@ -1224,7 +1224,7 @@ export default function DocumentsManagement({ documentsSection: initialSection }
             </div>
             {/* Search, Filter, and Sort controls */}
             {documents.length > 0 && (
-              <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div className="admin-filters mt-4 flex flex-wrap items-center gap-3">
                 {/* Search bar */}
                 <div className="relative flex-1 min-w-[200px] max-w-md">
                   <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -1347,11 +1347,11 @@ export default function DocumentsManagement({ documentsSection: initialSection }
             <>
             {/* Bulk action bar */}
             {selectedDocIds.size > 0 && (
-              <div className="mx-6 mb-3 bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 flex items-center justify-between">
+              <div className="admin-toolbar mx-6 mb-3 bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 flex items-center justify-between">
                 <span className="text-sm font-medium text-blue-800">
                   {selectedDocIds.size} document{selectedDocIds.size > 1 ? 's' : ''} selected
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="admin-actions flex items-center gap-2">
                   <button
                     onClick={handleBulkDownload}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-green-700 bg-green-100 hover:bg-green-200 rounded-lg transition-colors"
@@ -1370,12 +1370,12 @@ export default function DocumentsManagement({ documentsSection: initialSection }
               </div>
             )}
             <div className="overflow-x-auto">
-              <table className="w-full">
+              <table className="admin-records w-full">
                 <thead className="bg-gray-50 text-left text-sm text-gray-600">
                   <tr>
                     <th className="px-3 py-3 w-10">
                       <input
-                        type="checkbox"
+                        type="checkbox" aria-label="Select all"
                         checked={filteredAndSortedDocs.length > 0 && filteredAndSortedDocs.every(d => selectedDocIds.has(d.id))}
                         onChange={() => {
                           const allSelected = filteredAndSortedDocs.every(d => selectedDocIds.has(d.id));
@@ -1400,21 +1400,21 @@ export default function DocumentsManagement({ documentsSection: initialSection }
                 <tbody className="divide-y">
                   {filteredAndSortedDocs.map((doc) => (
                     <tr key={doc.id} className={`hover:bg-gray-50 ${selectedDocIds.has(doc.id) ? 'bg-blue-50' : ''}`}>
-                      <td className="px-3 py-4">
+                      <td data-label="Select" className="px-3 py-4">
                         <input
-                          type="checkbox"
+                          type="checkbox" aria-label={`Select ${doc.filename}`}
                           checked={selectedDocIds.has(doc.id)}
                           onChange={() => toggleDocSelection(doc.id)}
                           className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                         />
                       </td>
-                      <td className="px-6 py-4">
+                      <td data-title="" className="px-6 py-4">
                         <div className="flex items-center gap-3">
                           <FileText className="w-5 h-5 text-blue-600" />
                           <span className="font-medium text-gray-900">{doc.filename}</span>
                         </div>
                       </td>
-                      <td className="px-6 py-4">
+                      <td data-label="Categories" className="px-6 py-4">
                         <div className="flex flex-wrap gap-1">
                           {doc.isGlobal && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-purple-100 text-purple-700 text-xs rounded-full">
@@ -1437,11 +1437,11 @@ export default function DocumentsManagement({ documentsSection: initialSection }
                           ) : null}
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-gray-600">
+                      <td data-label="Size" className="px-6 py-4 text-gray-600">
                         {formatFileSize(doc.size)}
                       </td>
-                      <td className="px-6 py-4 text-gray-600">{doc.chunkCount}</td>
-                      <td className="px-6 py-4">
+                      <td data-label="Chunks" className="px-6 py-4 text-gray-600">{doc.chunkCount}</td>
+                      <td data-label="Status" className="px-6 py-4">
                         <div className="flex items-center gap-1.5">
                           <span
                             className={`inline-flex items-center px-2 py-1 text-xs font-medium rounded-full ${
@@ -1456,10 +1456,10 @@ export default function DocumentsManagement({ documentsSection: initialSection }
                           </span>
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-gray-600">
+                      <td data-label="Uploaded" className="px-6 py-4 text-gray-600">
                         {formatDate(doc.uploadedAt)}
                       </td>
-                      <td className="px-6 py-4">
+                      <td data-actions="" className="px-6 py-4">
                         <div className="flex items-center justify-end gap-2">
                           <a
                             href={`/api/admin/documents/${doc.id}/download`}

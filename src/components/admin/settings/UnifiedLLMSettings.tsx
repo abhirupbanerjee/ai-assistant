@@ -760,7 +760,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
       className="px-6 py-4 border-b cursor-pointer hover:bg-gray-50 transition-colors"
       onClick={() => toggleSection(id)}
     >
-      <div className="flex items-center justify-between">
+      <div className="admin-toolbar flex items-center justify-between">
         <div className="flex items-center gap-3">
           <button className="p-1 hover:bg-gray-100 rounded">
             {expandedSections.has(id)
@@ -772,7 +772,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
             <p className="text-sm text-gray-500">{subtitle}</p>
           </div>
         </div>
-        {children && <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>{children}</div>}
+        {children && <div className="admin-actions flex items-center gap-2" onClick={(e) => e.stopPropagation()}>{children}</div>}
       </div>
     </div>
   );
@@ -972,7 +972,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                   <p className="text-sm mt-1">Adjust the status or provider filter above to see more models.</p>
                 </div>
               ) : (
-                <table className="min-w-full divide-y divide-gray-200">
+                <table className="admin-records min-w-full divide-y divide-gray-200">
                   <thead className="bg-gray-50">
                     <tr>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Provider</th>
@@ -1002,10 +1002,10 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                         !model.enabled || needsActivation(model) || model.providerEnabled === false ? 'bg-gray-50 opacity-60' : ''
                       }`}>
                         {/* Provider */}
-                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-900">{getProviderName(model.providerId)}</td>
+                        <td data-label="Provider" className="px-4 py-3 whitespace-nowrap text-sm text-gray-900">{getProviderName(model.providerId)}</td>
 
                         {/* Model name */}
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td data-title="" className="px-4 py-3 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
                             {editingModel === model.id ? (
                               <div className="flex items-center gap-2">
@@ -1029,7 +1029,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                         </td>
 
                         {/* Tools toggle */}
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td data-label="Tools" className="px-4 py-3 whitespace-nowrap">
                           <button
                             onClick={() => !readOnly && !routeOff && handleToggleCapability(model.id, 'toolCapable', model.toolCapable)}
                             disabled={readOnly || routeOff}
@@ -1048,7 +1048,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                         </td>
 
                         {/* Vision toggle */}
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td data-label="Vision" className="px-4 py-3 whitespace-nowrap">
                           <button
                             onClick={() => !readOnly && !routeOff && handleToggleCapability(model.id, 'visionCapable', model.visionCapable)}
                             disabled={readOnly || routeOff}
@@ -1067,7 +1067,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                         </td>
 
                         {/* Parallel toggle */}
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td data-label="Parallel" className="px-4 py-3 whitespace-nowrap">
                           <button
                             onClick={() => !readOnly && !routeOff && handleToggleCapability(model.id, 'parallelToolCapable', model.parallelToolCapable)}
                             disabled={readOnly || routeOff}
@@ -1086,7 +1086,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                         </td>
 
                         {/* Thinking toggle */}
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td data-label="Thinking" className="px-4 py-3 whitespace-nowrap">
                           <button
                             onClick={() => !readOnly && !routeOff && handleToggleCapability(model.id, 'thinkingCapable', model.thinkingCapable)}
                             disabled={readOnly || routeOff}
@@ -1105,7 +1105,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                         </td>
 
                         {/* Forced Tools toggle */}
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td data-label="Forced" className="px-4 py-3 whitespace-nowrap">
                           <button
                             onClick={() => !readOnly && !routeOff && handleToggleCapability(model.id, 'forcedToolCapable', model.forcedToolCapable)}
                             disabled={readOnly || routeOff}
@@ -1124,7 +1124,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                         </td>
 
                         {/* Context Window — inline edit */}
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td data-label="Context window" className="px-4 py-3 whitespace-nowrap">
                           {editingMaxInput === model.id ? (
                             <div>
                               <div className="flex items-center gap-1">
@@ -1148,7 +1148,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                         </td>
 
                         {/* Max Output — inline edit */}
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td data-label="Max output" className="px-4 py-3 whitespace-nowrap">
                           {editingMaxOutput === model.id ? (
                             <div>
                               <div className="flex items-center gap-1">
@@ -1172,7 +1172,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                         </td>
 
                         {/* Input Cost — inline edit */}
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td data-label="Input cost (1M)" className="px-4 py-3 whitespace-nowrap">
                           {editingInputCost === model.id ? (
                             <div>
                               <div className="flex items-center gap-1">
@@ -1196,7 +1196,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                         </td>
 
                         {/* Output Cost — inline edit */}
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td data-label="Output cost (1M)" className="px-4 py-3 whitespace-nowrap">
                           {editingOutputCost === model.id ? (
                             <div>
                               <div className="flex items-center gap-1">
@@ -1220,7 +1220,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                         </td>
 
                         {/* Status */}
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td data-label="Status" className="px-4 py-3 whitespace-nowrap">
                           {routeOff ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-500"
                               title={`${isRoute5Model(model.id, routeMap) ? 'Route 5' : isRoute3Model(model.id, routeMap) ? 'Route 3' : isRoute2Model(model.id, routeMap) ? 'Route 2' : 'Route 1'} is disabled`}>Route Off</span>
@@ -1243,8 +1243,9 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
 
                         {/* Actions */}
                         {!readOnly && (
-                          <td className="px-4 py-3 whitespace-nowrap text-right">
+                          <td data-actions="" className="px-4 py-3 whitespace-nowrap text-right">
                             <button
+                              aria-label={`Actions for ${model.displayName}`}
                               onClick={(e) => {
                                 if (activeModelMenu === model.id) {
                                   setActiveModelMenu(null);
@@ -1272,7 +1273,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                       {detailsPreview?.modelId === model.id && (
                         <tr key={`${model.id}-preview`} className="bg-purple-50">
                           <td colSpan={!readOnly ? 10 : 9} className="px-4 py-3">
-                            <div className="flex items-start justify-between gap-4">
+                            <div className="admin-toolbar flex items-start justify-between gap-4">
                               <div>
                                 <div className="flex items-center gap-2 mb-1">
                                   {detailsPreview.data.source === 'web_search' && (
@@ -1353,7 +1354,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
               )}
             </div>
             {enabledModels.length > 0 && (
-              <div className="px-6 py-3 border-t bg-gray-50 text-xs text-gray-500 flex items-center gap-4">
+              <div className="admin-actions px-6 py-3 border-t bg-gray-50 text-xs text-gray-500 flex items-center gap-4">
                 <span className="flex items-center gap-1"><Star size={12} className="text-yellow-500 fill-yellow-500" /> Default model</span>
                 <span className="flex items-center gap-1"><RotateCcw size={12} className="text-gray-400" /> Fallback model</span>
                 <span className="flex items-center gap-1"><Wrench size={12} className="text-purple-500" /> Tool support</span>

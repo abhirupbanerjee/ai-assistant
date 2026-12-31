@@ -67,7 +67,7 @@ function ReviewForm() {
   }
   const fallbackName = models.find((m) => m.id === fallback)?.displayName || 'Automatic';
   return (
-    <section className="max-w-5xl space-y-5">
+    <section className="admin-panel max-w-5xl space-y-5">
       <h3 className="font-semibold">Artifact Review</h3>
       <p>
         Review generated files before delivery. Automatic routing prefers a different eligible model.
@@ -91,7 +91,7 @@ function ReviewForm() {
           Reviewers receive generated content, the brief and, when comparison is enabled, facts and excerpts
           from related files. Image retries can incur additional generation charges.
         </p>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="admin-fields grid gap-4 sm:grid-cols-2">
           {(
             [
               ['cycles', 'Maximum correction cycles', 2],

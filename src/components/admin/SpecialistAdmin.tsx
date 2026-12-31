@@ -837,7 +837,7 @@ export default function SpecialistAdmin() {
                   onChange={(e) => search(e.target.value)}
                 />
                 <div className="overflow-auto">
-                  <table className="w-full text-left">
+                  <table className="admin-records w-full text-left">
                     <thead>
                       <tr>
                         {[
@@ -867,23 +867,23 @@ export default function SpecialistAdmin() {
                           const steps = rows.filter((r) => r.agent_id === a.id);
                           return (
                             <tr className="border-t" key={a.id}>
-                              <td className="p-2">
+                              <td data-title="" className="p-2">
                                 <strong>{a.name}</strong> {!a.enabled && '· Disabled'}
                                 <p>{a.id}</p>
                               </td>
-                              <td className="p-2">
+                              <td data-label="Primary model" className="p-2">
                                 {a.model_id || a.model || 'Auto'}
                                 <p>
                                   {a.modelSource} · {a.tier || 'Check tier'}
                                 </p>
                               </td>
-                              <td className="p-2">{a.auto_fallback ? 'On' : 'Off'}</td>
-                              <td className="p-2">{a.surfaces.join(', ') || 'None'}</td>
-                              <td>
+                              <td data-label="Auto fallback" className="p-2">{a.auto_fallback ? 'On' : 'Off'}</td>
+                              <td data-label="Workspaces" className="p-2">{a.surfaces.join(', ') || 'None'}</td>
+                              <td data-label="Completed steps">
                                 {steps.filter((s) => s.step_status === 'completed').length} / {steps.length}
                               </td>
-                              <td>{steps.length ? new Date(steps[0].created_at).toLocaleString() : '—'}</td>
-                              <td>
+                              <td data-label="Last run">{steps.length ? new Date(steps[0].created_at).toLocaleString() : '—'}</td>
+                              <td data-actions="">
                                 <button className={button} onClick={() => assign(a)}>
                                   Configure
                                 </button>

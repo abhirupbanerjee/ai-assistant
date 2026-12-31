@@ -176,7 +176,8 @@ export default function BrowserDashboard() {
       </details>
       <section className={section}>
         <h3 className="font-semibold">Recent activity · latest 150 events</h3>
-        <div className="max-h-96 overflow-auto">
+        <div className="max-h-96 overflow-auto" role="region" tabIndex={0} aria-label="Recent browser activity">
+          <p className="admin-scroll-hint hidden text-xs text-gray-500">Scroll sideways for all columns</p>
           <table className="w-full whitespace-nowrap text-left text-xs">
             <thead className="sticky top-0 bg-gray-100"><tr>{['Time','Actor','Provider','Session','Origin','Action','Outcome','Duration'].map(label => <th className="p-2" key={label}>{label}</th>)}</tr></thead>
             <tbody>{data.events.map(row => <tr key={row.id} className="border-b">

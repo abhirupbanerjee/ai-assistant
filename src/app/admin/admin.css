@@ -1,0 +1,387 @@
+/* The admin route always uses the light palette, including native form controls. */
+.admin-shell {
+  color-scheme: light;
+  height: 100dvh;
+}
+
+.admin-shell main {
+  container: admin / inline-size;
+}
+
+.admin-drawer {
+  height: 100dvh;
+  width: min(22rem, 94vw);
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.admin-drawer nav {
+  overscroll-behavior: contain;
+}
+
+.admin-drawer nav button {
+  min-height: 44px;
+}
+
+/* Use pane width so opening the desktop sidebar on a tablet also reflows controls. */
+@container admin (max-width: 60rem) {
+  .admin-shell .admin-wide-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1rem;
+  }
+
+  .admin-shell .admin-document-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .admin-document-actions > :last-child {
+    grid-column: 1 / -1;
+  }
+
+  .admin-shell .admin-document-actions select {
+    width: 100%;
+    height: 100%;
+  }
+
+  .admin-shell .admin-route-status {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .admin-route-status > span {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  /* Keep the real cells and event handlers, including sort and bulk selection. */
+  .admin-shell .admin-records,
+  .admin-records > tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .admin-records > thead {
+    display: none;
+  }
+
+  .admin-records > thead:has(input, button, [data-sort]) {
+    display: block;
+  }
+
+  .admin-records > thead > tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+  }
+
+  .admin-records > thead th {
+    display: none;
+  }
+
+  .admin-records > thead th:is(:has(input, button), [data-sort]) {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: auto;
+    padding: 0.25rem;
+    font-size: 0.8125rem;
+    text-transform: none;
+  }
+
+  .admin-records th:has(input)::after {
+    content: 'Select all';
+  }
+
+  .admin-records > tbody > tr {
+    display: block;
+    padding: 1rem;
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+  }
+
+  .admin-records > tbody > tr + tr {
+    border-top: 0.5rem solid #f3f4f6;
+  }
+
+  .admin-records > tbody > tr > td {
+    display: block;
+    padding: 0.375rem 0;
+    white-space: normal;
+  }
+
+  .admin-records td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(5rem, 36%) minmax(0, 1fr);
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .admin-records td[data-label]::before {
+    content: attr(data-label);
+    font:
+      500 0.8125rem/1.4 ui-sans-serif,
+      system-ui,
+      sans-serif;
+    color: #4b5563;
+  }
+
+  .admin-records td[data-title] {
+    font-weight: 600;
+    padding-bottom: 0.75rem;
+  }
+
+  .admin-records td[data-actions] {
+    margin-top: 0.5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid #e5e7eb;
+  }
+
+  .admin-records td[data-actions] > div {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .admin-records td :is(div, span) {
+    min-width: 0;
+  }
+
+  .admin-records td .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@container admin (max-width: 42rem) {
+  .admin-shell .admin-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+  }
+
+  .admin-shell .admin-actions {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .admin-shell .admin-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .admin-shell .admin-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+    gap: 0.5rem;
+  }
+
+  .admin-filters > :first-child {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+
+  .admin-filters select {
+    flex: 1;
+  }
+
+  .admin-shell .admin-key-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 1rem 0;
+  }
+
+  .admin-key-row > :first-child {
+    width: auto;
+  }
+
+  .admin-key-row > :nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .admin-key-row button.absolute {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    right: 0;
+  }
+
+  .admin-key-row input {
+    padding-right: 2.75rem;
+  }
+
+  .admin-shell .admin-stats {
+    grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr));
+  }
+
+  .admin-shell .admin-icons {
+    grid-template-columns: repeat(auto-fit, minmax(min(6rem, 100%), 1fr));
+  }
+
+  .admin-shell .admin-panel {
+    padding: 1rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.5rem;
+    background: white;
+  }
+
+  .admin-shell .admin-toolbar > div > :is(input:not([type='checkbox'], [type='radio']), select) {
+    width: 100%;
+  }
+
+  .admin-shell .admin-filters .group > .absolute {
+    left: 0;
+    right: auto;
+  }
+
+  /* Keep the right-aligned Export dropdown in the right-hand column. */
+  .admin-shell .admin-skill-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+
+  .admin-skill-actions .group > button {
+    width: 100%;
+    height: 100%;
+  }
+
+  .admin-shell .admin-ranking {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.5rem;
+  }
+
+  .admin-ranking > .min-w-0 {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .admin-ranking .truncate {
+    white-space: normal;
+  }
+
+  .admin-ranking .admin-actions {
+    flex-direction: row;
+    justify-content: center;
+  }
+
+  .admin-shell .admin-scroll-hint {
+    display: block;
+  }
+}
+
+@media (max-width: 767px) {
+  .admin-shell > header {
+    height: calc(3.75rem + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .admin-shell main {
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+  }
+
+  .admin-shell main :is(.p-6, .p-5, .px-6):not(td, th) {
+    padding-inline: 1rem;
+  }
+
+  .admin-shell main :is(.p-6, .p-5) {
+    padding-block: 1rem;
+  }
+
+  .admin-shell main :is(input, select, textarea) {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .admin-shell
+    main
+    :is(
+      input:not([type]),
+      input[type='text'],
+      input[type='email'],
+      input[type='password'],
+      input[type='number'],
+      input[type='url'],
+      select,
+      textarea
+    ) {
+    font-size: 1rem;
+    min-height: 44px;
+  }
+
+  .admin-shell main :is(input[type='checkbox'], input[type='radio'], button[role='switch']) {
+    flex-shrink: 0;
+  }
+
+  .admin-shell :is(.admin-actions, .admin-toolbar, .admin-document-actions, [data-actions]) :is(button, a) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .admin-shell [data-modal-root] > [role='dialog'] {
+    min-width: 0;
+    max-height: 94dvh;
+  }
+
+  .admin-shell [role='dialog'] > .overflow-y-auto {
+    max-height: none;
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+  .admin-shell main :is(button, table:not(.admin-records)) {
+    overflow-wrap: normal;
+  }
+
+  .admin-shell
+    main
+    :is(input, select, textarea):not(
+      :disabled,
+      [type='checkbox'],
+      [type='radio'],
+      [type='color'],
+      [type='range']
+    ) {
+    background-color: white;
+    border-color: #cbd5e1;
+    color: #111827;
+  }
+
+  .admin-shell main > :is(section, div) {
+    color: #1f2937;
+  }
+
+  .admin-shell main :is(h1, h2).text-2xl {
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+  }
+
+  .admin-shell .admin-records td[data-label] > :is(button, span, input[type='checkbox']) {
+    justify-self: start;
+  }
+
+  .admin-shell .admin-records td[data-label] > button {
+    min-height: 36px;
+    min-width: 44px;
+  }
+
+  .admin-shell .admin-records th:is([data-sort], :has(button), :has(input)) {
+    min-height: 40px;
+  }
+
+  .admin-shell .admin-records td[data-actions] :is(button, a) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .admin-shell .admin-records td[data-actions] button[title]:not(:disabled) {
+    background-color: #f3f4f6;
+  }
+}

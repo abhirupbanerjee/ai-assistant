@@ -140,7 +140,7 @@ export default function CacheSettingsTab({ readOnly = false }: { readOnly?: bool
   return (
     <div className={`space-y-6 ${readOnly ? '[&_input]:pointer-events-none [&_select]:pointer-events-none [&_input]:opacity-75 [&_select]:opacity-75' : ''}`}>
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="admin-toolbar flex items-center justify-between">
         <div>
           <h2 className="text-lg font-semibold text-gray-900">Cache Management</h2>
           <p className="text-sm text-gray-500">{readOnly ? 'Redis cache status (view only).' : 'Monitor and manage Redis cache'}</p>
@@ -181,7 +181,7 @@ export default function CacheSettingsTab({ readOnly = false }: { readOnly?: bool
           </h3>
         </div>
         <div className="p-6">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <div className="admin-stats grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
             <div className="text-center p-4 bg-gray-50 rounded-lg">
               <div className="text-2xl font-bold text-blue-600">{stats?.memory.used || 'N/A'}</div>
               <div className="text-sm text-gray-500">Used Memory</div>
@@ -231,7 +231,7 @@ export default function CacheSettingsTab({ readOnly = false }: { readOnly?: bool
           </h3>
         </div>
         <div className="p-6">
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="admin-stats grid grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="flex items-center justify-between p-4 bg-blue-50 rounded-lg">
               <div>
                 <div className="text-2xl font-bold text-blue-600">{stats?.keys.rag ?? 0}</div>
@@ -345,7 +345,7 @@ export default function CacheSettingsTab({ readOnly = false }: { readOnly?: bool
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Maximum Memory (MB)
             </label>
-            <div className="flex items-center gap-4">
+            <div className="admin-toolbar flex items-center gap-4">
               <input
                 type="number"
                 value={maxMemoryMB}

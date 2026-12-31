@@ -194,7 +194,7 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="admin-toolbar flex items-center justify-between">
         <div className="flex items-center gap-3">
           <BarChart3 size={24} className="text-blue-600" />
           <div>
@@ -616,7 +616,7 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
           {data && (
             <>
               {/* Summary Cards */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="admin-stats grid grid-cols-2 md:grid-cols-4 gap-4">
                 <SummaryCard
                   label={isToken ? 'Total Tokens' : 'Estimated Cost'}
                   value={isToken ? formatTokenCount(data.total_tokens) : formatCost(data.total_cost)}
@@ -644,7 +644,7 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
                     {data.byCategory.map((c) => (
                       <div
                         key={c.category}
-                        className="flex items-center justify-between text-sm"
+                        className="flex-wrap gap-x-2 flex items-center justify-between text-sm"
                       >
                         <span className="flex items-center gap-1.5">
                           <span
@@ -868,7 +868,7 @@ function CacheUsage({ data, showCost }: { data: TokenUsageSummary; showCost: boo
           Savings calculated for {data.cache_priced_calls.toLocaleString()} of {data.total_calls.toLocaleString()} calls
         </span>}
       </div>
-      <dl className={`grid grid-cols-2 gap-4 px-5 py-4 tabular-nums ${showCost ? 'lg:grid-cols-4' : ''}`}>
+      <dl className={`admin-stats grid grid-cols-2 gap-4 px-5 py-4 tabular-nums ${showCost ? 'lg:grid-cols-4' : ''}`}>
         <div><dt className="text-xs text-gray-600">Cache reads · tokens</dt>
           <dd className="mt-1 text-lg font-semibold">{tokens(data.cache_read_tokens)}</dd></div>
         <div><dt className="text-xs text-gray-600">Cache writes · tokens</dt>

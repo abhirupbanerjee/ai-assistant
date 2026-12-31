@@ -121,7 +121,7 @@ async function check() {
       });
       const open=async path=>{
         await page.goto('https://workspace.test'+path);
-        await page.addStyleTag({content:css.css});
+        await page.addStyleTag({content:css.css + readFileSync('src/app/admin/admin.css','utf8')});
         await page.addScriptTag({content:bundle.outputFiles[0].text});
       };
       const click=name=>page.getByRole('button',{name,exact:typeof name==='string'}).click();
@@ -156,13 +156,11 @@ async function check() {
       page.on('dialog',dismissDiscard);
       await page.getByLabel('Retention workspace').selectOption('8');
       assert.equal(await page.getByLabel('Retention workspace').inputValue(),'7');
-      if(width>=768) {
-        await click('Expand menu');
-        await click('Organization AI Setup & BYOK');
-        await click('Collapse menu');
-      }
+      await click(width>=768?'Expand menu':'Open admin menu');
+      await click('Organization AI Setup & BYOK');
+      if(width>=768) await click('Collapse menu');
       page.off('dialog',dismissDiscard);
-      assert.deepEqual(prompts,Array(width>=768?2:1).fill('Discard unsaved chat retention changes?'));
+      assert.deepEqual(prompts,Array(2).fill('Discard unsaved chat retention changes?'));
       await save.click();
       await page.getByText(/seven-day grace/).waitFor();
       await fits();

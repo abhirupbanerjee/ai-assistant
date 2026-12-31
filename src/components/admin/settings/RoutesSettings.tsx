@@ -213,7 +213,7 @@ export default function RoutesSettingsPanel() {
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="admin-toolbar flex items-center justify-between">
         <div className="flex items-center gap-3">
           <Network size={24} className="text-blue-600" />
           <div>
@@ -282,7 +282,7 @@ export default function RoutesSettingsPanel() {
 
       {/* Route 2 Card */}
       <div className={`border rounded-lg overflow-hidden ${edited.route2Enabled ? 'border-gray-200' : 'border-gray-100 opacity-60'}`}>
-        <div className="px-5 py-4 bg-gray-50 flex items-center justify-between">
+        <div className="admin-wide-toolbar px-5 py-4 bg-gray-50 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Zap size={20} className="text-orange-500" />
             <div>
@@ -290,7 +290,7 @@ export default function RoutesSettingsPanel() {
               <p className="text-xs text-gray-500">OpenAI, DeepSeek, Claude (Anthropic), Moonshot AI, Mistral AI, Google Gemini — direct SDKs, bypasses LiteLLM</p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="admin-route-status flex items-center gap-3">
             {/* Health indicator */}
             {health && (
               <span className="flex items-center gap-1 text-xs">
@@ -338,6 +338,7 @@ export default function RoutesSettingsPanel() {
             <label className="relative inline-flex items-center cursor-pointer">
               <input
                 type="checkbox"
+                aria-label="Enable route 2"
                 checked={edited.route2Enabled}
                 onChange={(e) => {
                   const enabled = e.target.checked;
@@ -372,7 +373,7 @@ export default function RoutesSettingsPanel() {
                 Set as Primary
               </button>
             </div>
-            <div className="text-xs text-gray-500 flex items-center gap-1">
+            <div className="flex-wrap text-xs text-gray-500 flex items-center gap-1">
               <Shield size={12} />
               Requires: <code className="bg-gray-100 px-1 rounded">OPENAI_API_KEY</code>, <code className="bg-gray-100 px-1 rounded">ANTHROPIC_API_KEY</code>, <code className="bg-gray-100 px-1 rounded">DEEPSEEK_API_KEY</code>, <code className="bg-gray-100 px-1 rounded">MOONSHOT_API_KEY</code>, <code className="bg-gray-100 px-1 rounded">MISTRAL_API_KEY</code>, <code className="bg-gray-100 px-1 rounded">GEMINI_API_KEY</code>
             </div>
@@ -382,7 +383,7 @@ export default function RoutesSettingsPanel() {
 
       {/* Route 3 Card */}
       <div className={`border rounded-lg overflow-hidden ${edited.route3Enabled ? 'border-gray-200' : 'border-gray-100 opacity-60'}`}>
-        <div className="px-5 py-4 bg-gray-50 flex items-center justify-between">
+        <div className="admin-wide-toolbar px-5 py-4 bg-gray-50 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <HardDrive size={20} className="text-emerald-600" />
             <div>
@@ -390,7 +391,7 @@ export default function RoutesSettingsPanel() {
               <p className="text-xs text-gray-500">Direct connection to local Ollama server. Air-gapped capable — no external API calls.</p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="admin-route-status flex items-center gap-3">
             {/* Primary badge */}
             {edited.route3Enabled && route3IsPrimary && (
               <span className="px-2 py-0.5 text-xs font-medium bg-emerald-100 text-emerald-700 rounded-full">Primary</span>
@@ -402,6 +403,7 @@ export default function RoutesSettingsPanel() {
             <label className="relative inline-flex items-center cursor-pointer">
               <input
                 type="checkbox"
+                aria-label="Enable route 3"
                 checked={edited.route3Enabled}
                 onChange={(e) => {
                   const enabled = e.target.checked;
@@ -436,7 +438,7 @@ export default function RoutesSettingsPanel() {
                 Set as Primary
               </button>
             </div>
-            <div className="text-xs text-gray-500 flex items-center gap-1">
+            <div className="flex-wrap text-xs text-gray-500 flex items-center gap-1">
               <Shield size={12} />
               Providers: <code className="bg-gray-100 px-1 rounded">Ollama</code>
             </div>
@@ -446,7 +448,7 @@ export default function RoutesSettingsPanel() {
 
       {/* Route 5 Card */}
       <div className={`border rounded-lg overflow-hidden ${edited.route5Enabled ? 'border-gray-200' : 'border-gray-100 opacity-60'}`}>
-        <div className="px-5 py-4 bg-gray-50 flex items-center justify-between">
+        <div className="admin-wide-toolbar px-5 py-4 bg-gray-50 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Cloud size={20} className="text-teal-500" />
             <div>
@@ -454,7 +456,7 @@ export default function RoutesSettingsPanel() {
               <p className="text-xs text-gray-500">Fireworks AI and Ollama Cloud — unified aggregator gateway access.</p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="admin-route-status flex items-center gap-3">
             {/* Primary badge */}
             {edited.route5Enabled && route5IsPrimary && (
               <span className="px-2 py-0.5 text-xs font-medium bg-teal-100 text-teal-700 rounded-full">Primary</span>
@@ -466,6 +468,7 @@ export default function RoutesSettingsPanel() {
             <label className="relative inline-flex items-center cursor-pointer">
               <input
                 type="checkbox"
+                aria-label="Enable route 5"
                 checked={edited.route5Enabled}
                 onChange={(e) => {
                   const enabled = e.target.checked;
@@ -500,7 +503,7 @@ export default function RoutesSettingsPanel() {
                 Set as Primary
               </button>
             </div>
-            <div className="text-xs text-gray-500 flex items-center gap-1">
+            <div className="flex-wrap text-xs text-gray-500 flex items-center gap-1">
               <Shield size={12} />
               Providers: <code className="bg-gray-100 px-1 rounded">Fireworks AI</code> · <code className="bg-gray-100 px-1 rounded">Ollama Cloud</code>
             </div>

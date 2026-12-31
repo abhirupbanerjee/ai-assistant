@@ -170,7 +170,7 @@ export default function BrandingSettingsTab() {
   return (
     <div className="bg-white rounded-lg border shadow-sm">
       <div className="px-6 py-4 border-b">
-        <div className="flex items-center justify-between">
+        <div className="admin-toolbar flex items-center justify-between">
           <div>
             <h2 className="font-semibold text-gray-900">Branding</h2>
             <p className="text-sm text-gray-500">Customize the appearance and branding of your application</p>
@@ -217,7 +217,7 @@ export default function BrandingSettingsTab() {
           {/* Bot Icon */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Bot Icon</label>
-            <div className="grid grid-cols-4 md:grid-cols-6 lg:grid-cols-11 gap-3">
+            <div className="admin-icons grid grid-cols-4 md:grid-cols-6 lg:grid-cols-11 gap-3">
               {BRANDING_ICONS.map(({ key, label, Icon }) => (
                 <button
                   key={key}

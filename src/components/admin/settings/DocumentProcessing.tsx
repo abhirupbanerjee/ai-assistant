@@ -166,7 +166,7 @@ export default function DocumentProcessingTab({ readOnly = false }: { readOnly?:
   return (
     <div className={`bg-white rounded-lg border shadow-sm ${readOnly ? '[&_input]:pointer-events-none [&_select]:pointer-events-none [&_textarea]:pointer-events-none [&_input]:opacity-75 [&_select]:opacity-75' : ''}`}>
       <div className="px-6 py-4 border-b">
-        <div className="flex items-center justify-between">
+        <div className="admin-toolbar flex items-center justify-between">
           <div>
             <h2 className="font-semibold text-gray-900">Document Processing</h2>
             <p className="text-sm text-gray-500">
@@ -222,10 +222,10 @@ export default function DocumentProcessingTab({ readOnly = false }: { readOnly?:
                   providerConfig.enabled ? 'border-blue-200 bg-blue-50/30' : 'border-gray-200 bg-gray-50'
                 }`}
               >
-                <div className="flex items-start justify-between gap-4">
+                <div className="admin-toolbar flex items-start justify-between gap-4">
                   <div className="flex items-start gap-3 flex-1">
                     {/* Priority reorder buttons */}
-                    <div className="flex flex-col gap-0.5 pt-0.5">
+                    <div className="admin-actions flex flex-col gap-0.5 pt-0.5">
                       <button
                         onClick={() => handleMoveProvider(index, 'up')}
                         disabled={index === 0}
@@ -245,7 +245,7 @@ export default function DocumentProcessingTab({ readOnly = false }: { readOnly?:
                     </div>
 
                     <div className="flex-1">
-                      <div className="flex items-center gap-2 mb-1">
+                      <div className="admin-actions flex items-center gap-2 mb-1">
                         <span className="font-medium text-gray-900">{providerInfo.label}</span>
                         <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
                           index === 0 ? 'bg-blue-100 text-blue-700' :
@@ -265,7 +265,7 @@ export default function DocumentProcessingTab({ readOnly = false }: { readOnly?:
                         )}
                       </div>
                       <p className="text-sm text-gray-600">{providerInfo.description}</p>
-                      <div className="flex gap-4 mt-2 text-xs text-gray-500">
+                      <div className="admin-actions flex gap-4 mt-2 text-xs text-gray-500">
                         <span><strong>Formats:</strong> {providerInfo.formats}</span>
                       </div>
 
@@ -337,6 +337,7 @@ export default function DocumentProcessingTab({ readOnly = false }: { readOnly?:
                     <span className="text-sm text-gray-600">{providerConfig.enabled ? 'Enabled' : 'Disabled'}</span>
                     <input
                       type="checkbox"
+                      aria-label={`Enable ${providerInfo.label}`}
                       checked={providerConfig.enabled}
                       onChange={() => handleToggleProvider(index)}
                       className="h-5 w-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"

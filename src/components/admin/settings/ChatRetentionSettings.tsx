@@ -126,7 +126,7 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope,onDi
   </p>;
 
   return <section className="flex flex-col gap-5 rounded-xl border bg-white p-5 text-sm text-slate-800">
-    <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="admin-toolbar flex flex-wrap items-center justify-between gap-3">
       <h2 className="text-lg font-semibold">{auditOnly?'Chat retention audit':'Chat Retention'}</h2>
       {view && <select aria-label="Retention workspace" disabled={busy} className={control+' max-w-full'} value={view.scope}
         onChange={e=>{
@@ -169,7 +169,7 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope,onDi
           Unsaved changes. {valid?'You’ll review affected chats before confirming.':'Enter whole numbers from 1 to 365 to save.'}
         </p>}
         {errorMessage}
-        <div className="flex flex-wrap gap-3">
+        <div className="admin-actions flex flex-wrap gap-3">
           <button type="button" className={primary} disabled={!dirty || !valid} onClick={()=>void submit('preview')}>
             {busy && !preview && dirty?'Loading preview…':'Save changes'}
           </button>
@@ -194,7 +194,7 @@ export default function ChatRetentionSettings({auditOnly=false,initialScope,onDi
           {preview.grace && <p className="font-medium">Saving starts a seven-day grace period. No automatic deletions will occur during that time.</p>}
           {form.enabled ? <p className="text-red-800">Only categorized chats will be deleted automatically after {form.categorizedDays} {form.categorizedDays===1?'day':'days'} of inactivity. Deletion is permanent. {!form.protectPinned && 'Pinned chats are included.'}</p> :
             <p>Automatic deletion {view.policy.enabled?'will be turned off.':'is off.'}</p>}
-          <div className="flex flex-wrap justify-end gap-3">
+          <div className="admin-actions flex flex-wrap justify-end gap-3">
             <button type="button" disabled={busy} className={control} onClick={()=>setPreview(undefined)}>{dirty?'Cancel':'Close'}</button>
             {dirty && <button type="button" disabled={busy} className={primary} onClick={()=>void submit('save')}>{busy?'Saving…':'Confirm save'}</button>}
           </div>

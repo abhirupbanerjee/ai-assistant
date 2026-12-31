@@ -580,12 +580,12 @@ export default function AgentSettingsTab({ readOnly = false }: { readOnly?: bool
       {/* Header */}
       <div className="bg-white rounded-lg border shadow-sm">
         <div className="px-6 py-4 border-b">
-          <div className="flex items-center justify-between">
+          <div className="admin-toolbar flex items-center justify-between">
             <div>
               <h2 className="font-semibold text-gray-900">Agent Configuration</h2>
               <p className="text-sm text-gray-500">Configure autonomous agent behavior and model assignments</p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="admin-actions flex items-center gap-2">
               {!readOnly && (
                 <>
                   {isModified && (
@@ -1049,7 +1049,7 @@ export default function AgentSettingsTab({ readOnly = false }: { readOnly?: bool
                     </div>
                     {showPlannerThinking && (
                       <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50/60 p-4">
-                        <div className="flex items-start justify-between gap-4">
+                        <div className="flex items-start justify-between gap-4 [overflow-wrap:anywhere]">
                           <div>
                             <div className="flex items-center gap-2 text-sm font-medium text-gray-900">
                               <Brain size={16} className="text-blue-600" />
@@ -1101,7 +1101,7 @@ export default function AgentSettingsTab({ readOnly = false }: { readOnly?: bool
 
                 return (
                   <div key={profileKey} className="border rounded-lg p-4">
-                    <div className="flex items-start justify-between gap-4">
+                    <div className="flex items-start justify-between gap-4 [overflow-wrap:anywhere]">
                       <div>
                         <h4 className="text-sm font-medium text-gray-900">{EXECUTOR_PROFILE_LABELS[profileKey]}</h4>
                         <p className="text-xs text-gray-500 mt-1">{EXECUTOR_PROFILE_HINTS[profileKey]}</p>
@@ -1192,7 +1192,7 @@ export default function AgentSettingsTab({ readOnly = false }: { readOnly?: bool
                           const isThinkingCapable = selectedModel?.thinkingCapable === true;
                           return (
                             <div className={`mt-3 rounded-lg border p-3 ${isThinkingCapable ? 'border-blue-100 bg-blue-50/60' : 'border-gray-100 bg-gray-50/60 opacity-60'}`}>
-                              <div className="flex items-start justify-between gap-4">
+                              <div className="flex items-start justify-between gap-4 [overflow-wrap:anywhere]">
                                 <div>
                                   <div className="flex items-center gap-2 text-sm font-medium text-gray-900">
                                     <Brain size={16} className={isThinkingCapable ? 'text-blue-600' : 'text-gray-400'} />

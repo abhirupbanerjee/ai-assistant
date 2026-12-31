@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useEffect, useCallback, Suspense } from 'react';
+import './admin.css';
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, AlertCircle, ChevronUp, ChevronDown, Users, Settings, MessageSquare, Coins, Key, Bot, Shield } from 'lucide-react';
+import { Menu, ArrowLeft, AlertCircle, ChevronUp, ChevronDown, Users, Settings, MessageSquare, Coins, Key, Bot, Shield } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 import Spinner from '@/components/ui/Spinner';
@@ -10,7 +11,7 @@ import BackupTab from '@/components/admin/BackupTab';
 import SkillsTab from '@/components/admin/SkillsTab';
 import BrowserDashboard from '@/components/admin/BrowserDashboard';
 import ToolsTab from '@/components/admin/ToolsTab';
-import AdminSidebarMenu, { type SettingsSection as SidebarSettingsSection } from '@/components/admin/AdminSidebarMenu';
+import AdminSidebarMenu, { getAdminPageLabel, type SettingsSection as SidebarSettingsSection } from '@/components/admin/AdminSidebarMenu';
 import McpServersTab from '@/components/admin/McpServersTab';
 import SlashCommandsTab from '@/components/admin/SlashCommandsTab';
 // AgentsSection type removed - now separate L1 tabs for autonomous-mode and agent
@@ -295,10 +296,16 @@ function AdminPageContent() {
   const [expandedPromptsSections, setExpandedPromptsSections] = useState<Set<PromptsSection>>(new Set(['system-prompt']));
   const [expandedTokensSections, setExpandedTokensSections] = useState<Set<TokensSection>>(new Set(['memory']));
 
+  const mobileMenuRef = useRef<HTMLDialogElement>(null);
+  const contentRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    contentRef.current?.scrollTo(0, 0);
+  }, [activeTab, settingsSection]);
+
   const [retentionDirty, setRetentionDirty] = useState(false);
   const canLeaveRetention = useCallback(() => !retentionDirty || confirmDiscardRetention(), [retentionDirty]);
 
-  // The sidebar calls both handlers for settings. Wait for the section before navigating.
+  // Settings links go directly through handleSettingsChange.
   const handleTabChange = useCallback((tab: TabType) => {
     if (retentionDirty && (tab === 'settings' || !canLeaveRetention())) return;
     setActiveTab(tab);
@@ -1015,22 +1022,35 @@ function AdminPageContent() {
   }
 
   return (
-    <div className="h-screen flex flex-col bg-gray-50">
+    <div className="admin-shell h-screen flex flex-col bg-gray-50">
       {/* Header */}
-      <header className="bg-white border-b sticky top-0 z-20 h-16">
-        <div className="h-full px-4 flex items-center justify-between">
-          <div className="flex items-center gap-4">
+      <header className="bg-white border-b sticky top-0 z-20 h-16 shrink-0">
+        <div className="h-full px-2 md:px-4 flex items-center gap-2 md:justify-between">
+          <button
+            type="button"
+            aria-label="Open admin menu"
+            aria-haspopup="dialog"
+            onClick={() => mobileMenuRef.current?.showModal()}
+            className="md:hidden rounded-lg p-2.5 text-gray-700 hover:bg-gray-100"
+          >
+            <Menu size={24} />
+          </button>
+          <div className="flex flex-1 min-w-0 items-center gap-2 md:gap-4">
             <button
+              aria-label="Back to chat"
               onClick={() => { if (canLeaveRetention()) router.push('/chat'); }}
-              className="p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
+              className="order-last md:order-first flex items-center gap-1 text-sm px-1 py-3 md:p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
             >
-              <ArrowLeft size={20} />
+              <ArrowLeft size={20} /><span className="md:hidden">Chat</span>
             </button>
-            <div>
-              <h1 className="text-xl font-bold text-gray-900">
+            <div className="min-w-0 flex-1">
+              <h1 className="md:hidden text-sm leading-tight font-semibold text-gray-900">
+                {getAdminPageLabel(activeTab, settingsSection)}
+              </h1>
+              <h1 className="hidden md:block text-xl font-bold text-gray-900">
                 {userRole === 'superuser' ? 'Dashboard' : 'Admin Dashboard'}
               </h1>
-              <p className="text-sm text-gray-500 hidden sm:block">
+              <p className="text-sm text-gray-500 hidden md:block">
                 {userRole === 'superuser' ? 'View statistics for your assigned categories' : 'Manage documents and users'}
               </p>
             </div>
@@ -1041,22 +1061,23 @@ function AdminPageContent() {
       {/* Main Layout with Sidebar */}
       <div className="flex flex-1 min-h-0">
         {/* Sidebar Navigation */}
-          <AdminSidebarMenu
-        activeTab={activeTab}
-        documentsSection={documentsSection}
-        usersSection={usersSection}
-        promptsSection={promptsSection}
-        settingsSection={settingsSection}
-        userRole={userRole}
-        onTabChange={handleTabChange}
-        onDocumentsChange={setDocumentsSection}
-        onUsersChange={setUsersSection}
-        onPromptsChange={setPromptsSection}
-        onSettingsChange={handleSettingsChange}
-      />
+        <AdminSidebarMenu
+          mobileMenuRef={mobileMenuRef}
+          activeTab={activeTab}
+          documentsSection={documentsSection}
+          usersSection={usersSection}
+          promptsSection={promptsSection}
+          settingsSection={settingsSection}
+          userRole={userRole}
+          onTabChange={handleTabChange}
+          onDocumentsChange={setDocumentsSection}
+          onUsersChange={setUsersSection}
+          onPromptsChange={setPromptsSection}
+          onSettingsChange={handleSettingsChange}
+        />
 
         {/* Main Content */}
-        <main className="flex-1 min-h-0 p-4 md:p-6 overflow-auto">
+        <main ref={contentRef} className="flex-1 min-w-0 min-h-0 p-3 md:p-6 overflow-auto">
         {error && (
           <div className="mb-6 p-4 bg-red-50 text-red-600 rounded-lg flex items-center gap-3">
             <AlertCircle size={20} />

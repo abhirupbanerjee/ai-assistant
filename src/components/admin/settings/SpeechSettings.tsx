@@ -206,7 +206,7 @@ export default function SpeechSettingsTab({ readOnly = false }: { readOnly?: boo
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="admin-toolbar flex items-center justify-between">
         <div>
           <h2 className="text-lg font-semibold">Speech Settings</h2>
           <p className="text-sm text-gray-500">Configure Speech-to-Text and Text-to-Speech providers</p>
@@ -244,7 +244,7 @@ export default function SpeechSettingsTab({ readOnly = false }: { readOnly?: boo
           <div className="px-4 pb-4 space-y-5 border-t">
 
             {/* Default / Fallback Provider */}
-            <div className="pt-4 grid grid-cols-2 gap-4">
+            <div className="admin-fields pt-4 grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Default Provider
@@ -297,7 +297,7 @@ export default function SpeechSettingsTab({ readOnly = false }: { readOnly?: boo
                 const config = edited.stt.providers[id];
                 return (
                   <div key={id} className="border rounded-lg p-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex-wrap gap-2 flex items-center justify-between">
                       <div>
                         <span className="text-sm font-medium">{info.label}</span>
                         <span className="ml-2 text-xs text-gray-400">{info.cost}</span>
@@ -335,7 +335,7 @@ export default function SpeechSettingsTab({ readOnly = false }: { readOnly?: boo
             {/* Recording Limits */}
             <div className="space-y-3">
               <h4 className="text-sm font-medium text-gray-700">Recording Limits</h4>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="admin-fields grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">
                     Minimum Duration (seconds)
@@ -390,7 +390,7 @@ export default function SpeechSettingsTab({ readOnly = false }: { readOnly?: boo
           <div className="px-4 pb-4 space-y-5 border-t">
 
             {/* Primary / Fallback */}
-            <div className="pt-4 grid grid-cols-2 gap-4">
+            <div className="admin-fields pt-4 grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Primary Provider</label>
                 <select
@@ -431,7 +431,7 @@ export default function SpeechSettingsTab({ readOnly = false }: { readOnly?: boo
                 const info = TTS_PROVIDER_INFO[id];
                 const config = edited.tts.providers[id];
                 return (
-                  <div key={id} className="border rounded-lg p-3 flex items-center justify-between">
+                  <div key={id} className="flex-wrap gap-2 border rounded-lg p-3 flex items-center justify-between">
                     <div>
                       <span className="text-sm font-medium">{info.label}</span>
                       <p className="text-xs text-gray-400">{info.description}</p>

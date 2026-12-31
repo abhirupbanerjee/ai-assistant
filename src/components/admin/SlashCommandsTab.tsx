@@ -150,7 +150,7 @@ export default function SlashCommandsTab() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="admin-toolbar flex items-center justify-between">
         <div>
           <h2 className="text-xl font-semibold text-gray-900">Commands</h2>
           <p className="text-sm text-gray-500 mt-1">
@@ -330,7 +330,7 @@ function EditCommandForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="grid grid-cols-2 gap-4">
+      <div className="admin-fields grid grid-cols-2 gap-4">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Command Key</label>
           <input
@@ -397,7 +397,7 @@ function EditCommandForm({
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="admin-fields grid grid-cols-2 gap-4">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Icon</label>
           <select

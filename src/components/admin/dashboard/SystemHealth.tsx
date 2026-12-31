@@ -69,7 +69,7 @@ export default function SystemHealth() {
       {/* Vector Store Status */}
       <div className="bg-white rounded-lg border shadow-sm">
         <div className="px-6 py-4 border-b">
-          <div className="flex items-center justify-between">
+          <div className="admin-toolbar flex items-center justify-between">
             <div className="flex items-center gap-3">
               <Database className="text-blue-600" size={20} />
               <div>
@@ -106,7 +106,7 @@ export default function SystemHealth() {
             </div>
 
             {/* Summary */}
-            <div className="grid grid-cols-2 gap-4 mb-6">
+            <div className="admin-stats grid grid-cols-2 gap-4 mb-6">
               <div className="bg-blue-50 rounded-lg p-4">
                 <p className="text-2xl font-bold text-blue-900">{vectorStats.collections.length}</p>
                 <p className="text-sm text-blue-700">Collections</p>

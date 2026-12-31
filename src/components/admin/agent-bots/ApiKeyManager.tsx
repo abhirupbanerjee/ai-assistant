@@ -301,10 +301,10 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-lg font-medium text-gray-900 dark:text-white">
+          <h3 className="text-lg font-medium text-gray-900">
             API Keys
           </h3>
-          <p className="text-sm text-gray-500 dark:text-gray-400">
+          <p className="text-sm text-gray-500">
             {activeKeys.length} active key{activeKeys.length !== 1 ? 's' : ''}
           </p>
         </div>
@@ -316,13 +316,13 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
 
       {/* Error message */}
       {error && (
-        <div className="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex items-start gap-3">
+        <div className="p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-3">
           <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
           <div>
-            <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+            <p className="text-sm text-red-700">{error}</p>
             <button
               onClick={() => setError(null)}
-              className="text-sm text-red-600 dark:text-red-400 underline mt-1"
+              className="text-sm text-red-600 underline mt-1"
             >
               Dismiss
             </button>
@@ -332,12 +332,12 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
 
       {/* API Keys List */}
       {apiKeys.length === 0 ? (
-        <div className="text-center py-12 bg-gray-50 dark:bg-gray-800/50 rounded-lg">
+        <div className="text-center py-12 bg-gray-50 rounded-lg">
           <Key className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">
+          <h3 className="text-lg font-medium text-gray-900 mb-2">
             No API Keys
           </h3>
-          <p className="text-gray-500 dark:text-gray-400 mb-4">
+          <p className="text-gray-500 mb-4">
             Generate an API key to enable external access
           </p>
           <Button onClick={() => setShowCreateModal(true)}>
@@ -357,13 +357,13 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
             return (
               <div
                 key={key.id}
-                className="p-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg"
+                className="p-4 bg-white border border-gray-200 rounded-lg"
               >
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <Key className="w-4 h-4 text-blue-500" />
-                      <span className="font-medium text-gray-900 dark:text-white">
+                      <span className="font-medium text-gray-900">
                         {key.name}
                       </span>
                     </div>
@@ -376,11 +376,11 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
                             type="text"
                             readOnly
                             value={revealedKeys[key.id]}
-                            className="w-full px-3 py-2 pr-10 border border-green-300 dark:border-green-700 rounded-lg bg-green-50 dark:bg-green-900/20 font-mono text-sm text-gray-900 dark:text-green-100"
+                            className="w-full px-3 py-2 pr-10 border border-green-300 rounded-lg bg-green-50 font-mono text-sm text-gray-900"
                           />
                           <button
                             onClick={() => handleCopyRevealed(key.id)}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-500 hover:text-gray-700"
                             title="Copy key"
                           >
                             {isCopied ? (
@@ -392,7 +392,7 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
                         </div>
                       </div>
                     ) : (
-                      <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 font-mono">
+                      <p className="text-sm text-gray-500 mt-1 font-mono">
                         {key.key_prefix}...
                       </p>
                     )}
@@ -405,7 +405,7 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
                       </p>
                     )}
 
-                    <div className="flex flex-wrap gap-4 mt-2 text-xs text-gray-500 dark:text-gray-400">
+                    <div className="flex flex-wrap gap-4 mt-2 text-xs text-gray-500">
                       <span className="flex items-center gap-1">
                         <Shield className="w-3 h-3" />
                         {key.rate_limit_rpm}/min, {key.rate_limit_rpd}/day
@@ -429,10 +429,10 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
                     <button
                       onClick={() => handleRevealKey(key.id)}
                       disabled={isRevealing}
-                      className={`p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors ${
+                      className={`p-2 rounded-lg hover:bg-gray-100 transition-colors ${
                         isRevealed
-                          ? 'text-green-600 dark:text-green-400'
-                          : 'text-gray-400 dark:text-gray-500'
+                          ? 'text-green-600'
+                          : 'text-gray-400'
                       }`}
                       title={isRevealed ? 'Hide key' : 'Reveal key'}
                     >
@@ -451,7 +451,7 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
                         setSelectedKey(key);
                         setShowRevokeModal(true);
                       }}
-                      className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-red-500"
+                      className="p-2 rounded-lg hover:bg-gray-100 text-red-500"
                       title="Revoke"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -465,17 +465,17 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
           {/* Revoked Keys */}
           {revokedKeys.length > 0 && (
             <>
-              <div className="text-sm text-gray-500 dark:text-gray-400 pt-4">
+              <div className="text-sm text-gray-500 pt-4">
                 Revoked Keys
               </div>
               {revokedKeys.map((key) => (
                 <div
                   key={key.id}
-                  className="p-4 bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 rounded-lg opacity-60"
+                  className="p-4 bg-gray-50 border border-gray-200 rounded-lg opacity-60"
                 >
                   <div className="flex items-center gap-2">
                     <Key className="w-4 h-4 text-gray-400" />
-                    <span className="font-medium text-gray-500 dark:text-gray-400 line-through">
+                    <span className="font-medium text-gray-500 line-through">
                       {key.name}
                     </span>
                     <span className="text-xs text-red-500">Revoked</span>
@@ -503,7 +503,7 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
       >
         <form onSubmit={handleCreate} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            <label className="block text-sm font-medium text-gray-700 mb-1">
               Key Name *
             </label>
             <input
@@ -511,14 +511,14 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
               value={keyName}
               onChange={(e) => setKeyName(e.target.value)}
               placeholder="e.g., Production Key"
-              className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
+              className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white text-gray-900"
               required
             />
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
                 Rate Limit (per minute)
               </label>
               <input
@@ -527,11 +527,11 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
                 onChange={(e) => setRateLimitRpm(parseInt(e.target.value) || 60)}
                 min={1}
                 max={1000}
-                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800"
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
                 Rate Limit (per day)
               </label>
               <input
@@ -540,13 +540,13 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
                 onChange={(e) => setRateLimitRpd(parseInt(e.target.value) || 1000)}
                 min={1}
                 max={100000}
-                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800"
+                className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            <label className="block text-sm font-medium text-gray-700 mb-1">
               Expiration (days)
             </label>
             <input
@@ -558,7 +558,7 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
               placeholder="Leave empty for no expiration"
               min={1}
               max={365}
-              className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800"
+              className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"
             />
           </div>
 
@@ -588,8 +588,8 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
         title="API Key Generated"
       >
         <div className="space-y-4">
-          <div className="p-4 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg">
-            <p className="text-sm text-yellow-800 dark:text-yellow-200 flex items-start gap-2">
+          <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+            <p className="text-sm text-yellow-800 flex items-start gap-2">
               <AlertCircle className="w-5 h-5 flex-shrink-0" />
               <span>
                 Copy this key now. You won't be able to see it again!
@@ -602,11 +602,11 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
               type="text"
               readOnly
               value={newFullKey || ''}
-              className="w-full px-3 py-2 pr-10 border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-50 dark:bg-gray-900 font-mono text-sm"
+              className="w-full px-3 py-2 pr-10 border border-gray-200 rounded-lg bg-gray-50 font-mono text-sm"
             />
             <button
               onClick={handleCopy}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-500 hover:text-gray-700"
             >
               {copiedTarget === 'key' ? (
                 <Check className="w-5 h-5 text-green-500" />
@@ -616,14 +616,14 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
             </button>
           </div>
 
-          <div className="bg-gray-100 dark:bg-gray-800 rounded-lg p-3">
+          <div className="bg-gray-100 rounded-lg p-3">
             <div className="flex items-center justify-between gap-3 mb-2">
-              <p className="text-xs text-gray-500 dark:text-gray-400">
+              <p className="text-xs text-gray-500">
                 Test cURL for {agentBotName}:
               </p>
               <button
                 onClick={handleCopyCurl}
-                className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700"
               >
                 {copiedTarget === 'curl' ? (
                   <>
@@ -638,7 +638,7 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
                 )}
               </button>
             </div>
-            <pre className="text-xs text-gray-700 dark:text-gray-300 overflow-x-auto whitespace-pre-wrap">
+            <pre className="text-xs text-gray-700 overflow-x-auto whitespace-pre-wrap">
               {testCurl}
             </pre>
           </div>
@@ -666,7 +666,7 @@ export default function ApiKeyManager({ agentBotId, agentBotName, agentBotSlug }
         title="Revoke API Key"
       >
         <div className="space-y-4">
-          <p className="text-gray-600 dark:text-gray-300">
+          <p className="text-gray-600">
             Are you sure you want to revoke{' '}
             <span className="font-medium">{selectedKey?.name}</span>? This will
             immediately invalidate the key and any integrations using it will stop

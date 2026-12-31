@@ -115,7 +115,7 @@ export default function SummarizationSettingsTab() {
   return (
     <div className="bg-white rounded-lg border shadow-sm">
       <div className="px-6 py-4 border-b">
-        <div className="flex items-center justify-between">
+        <div className="admin-toolbar flex items-center justify-between">
           <div>
             <h2 className="font-semibold text-gray-900">Thread Summarization</h2>
             <p className="text-sm text-gray-500">
@@ -170,7 +170,7 @@ export default function SummarizationSettingsTab() {
           </div>
 
           {/* Settings Grid */}
-          <div className="grid grid-cols-2 gap-6">
+          <div className="admin-fields grid grid-cols-2 gap-6">
             {/* Token Threshold */}
             <div>
               <label className="block text-sm font-medium text-gray-900 mb-1">Token Threshold</label>

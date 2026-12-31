@@ -55,7 +55,7 @@ export default function UserStatistics() {
 
       <div className="bg-white rounded-lg border shadow-sm">
         <div className="px-6 py-4 border-b">
-          <div className="flex items-center justify-between">
+          <div className="admin-toolbar flex items-center justify-between">
             <div className="flex items-center gap-3">
               <Users className="text-blue-600" size={20} />
               <div>
@@ -77,7 +77,7 @@ export default function UserStatistics() {
         ) : userStats ? (
           <div className="p-6">
             {/* Summary Cards */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <div className="admin-stats grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
               <div className="bg-blue-50 rounded-lg p-4">
                 <div className="flex items-center gap-3">
                   <div className="p-2 bg-blue-100 rounded-lg">

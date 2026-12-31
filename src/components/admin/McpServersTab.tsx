@@ -309,7 +309,7 @@ export default function McpServersTab() {
             {servers.length} server{servers.length !== 1 ? 's' : ''} configured
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="admin-actions flex items-center gap-3">
           {servers.length > 0 && (
             <Button
               variant="secondary"
@@ -350,8 +350,8 @@ export default function McpServersTab() {
           </Button>
         </div>
       ) : (
-        <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
-          <table className="min-w-full divide-y divide-gray-200">
+        <div className="bg-white border border-gray-200 rounded-lg overflow-x-auto">
+          <table className="admin-records min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Server</th>
@@ -364,7 +364,7 @@ export default function McpServersTab() {
             <tbody className="bg-white divide-y divide-gray-200">
               {servers.map((server) => (
                 <tr key={server.id} className="hover:bg-gray-50">
-                  <td className="px-4 py-3">
+                  <td data-title="" className="px-4 py-3">
                     <div className="flex items-center gap-3">
                       <Server size={18} className="text-purple-500" />
                       <div>
@@ -378,8 +378,8 @@ export default function McpServersTab() {
                       </div>
                     </div>
                   </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
+                  <td data-label="Status" className="px-4 py-3">
+                    <div className="flex-wrap flex items-center gap-2">
                       {statusIcon(server.healthStatus)}
                       <span className="text-sm text-gray-700 capitalize">{server.healthStatus}</span>
                       {server.lastHealthCheck && (
@@ -389,9 +389,9 @@ export default function McpServersTab() {
                       )}
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-sm text-gray-700">{server.toolCount}</td>
-                  <td className="px-4 py-3 text-sm text-gray-700">{server.timeoutMs}ms</td>
-                  <td className="px-4 py-3 text-right">
+                  <td data-label="Tools" className="px-4 py-3 text-sm text-gray-700">{server.toolCount}</td>
+                  <td data-label="Timeout" className="px-4 py-3 text-sm text-gray-700">{server.timeoutMs}ms</td>
+                  <td data-actions="" className="px-4 py-3 text-right">
                     <div className="flex items-center justify-end gap-2">
                       <button
                         onClick={() => toggleServerEnabled(server)}

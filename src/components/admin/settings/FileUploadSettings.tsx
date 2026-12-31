@@ -374,7 +374,7 @@ export default function FileUploadSettings({ readOnly = false }: { readOnly?: bo
                 </div>
 
                 {/* Types Grid */}
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 ml-6">
+                <div className="admin-stats grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 ml-6">
                   {group.types.map((type) => {
                     const isEnabled = displaySettings.allowedTypes.includes(type.mime);
 
@@ -413,7 +413,7 @@ export default function FileUploadSettings({ readOnly = false }: { readOnly?: bo
 
       {/* Save Button */}
       {!readOnly && (
-        <div className="flex items-center justify-between">
+        <div className="admin-toolbar flex items-center justify-between">
           <div className="text-xs text-gray-500">
             {displaySettings.allowedTypes.length === 0 && (
               <span className="text-amber-600">Warning: No file types selected. Users will not be able to upload any files.</span>

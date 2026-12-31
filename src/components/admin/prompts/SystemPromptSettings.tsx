@@ -129,7 +129,7 @@ export default function SystemPromptSettings() {
       )}
 
       <div className="px-6 py-4 border-b">
-        <div className="flex items-center justify-between">
+        <div className="admin-toolbar flex items-center justify-between">
           <div>
             <h2 className="font-semibold text-gray-900">System Prompt</h2>
             <p className="text-sm text-gray-500">
@@ -163,7 +163,7 @@ export default function SystemPromptSettings() {
             className="w-full px-4 py-3 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono text-sm"
             placeholder="Enter the system prompt..."
           />
-          <div className="mt-3 flex items-center justify-between">
+          <div className="admin-toolbar mt-3 flex items-center justify-between">
             {systemPrompt && (
               <p className="text-xs text-gray-500">
                 Last updated: {formatDate(systemPrompt.updatedAt)} by {systemPrompt.updatedBy}

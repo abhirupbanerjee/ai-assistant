@@ -10,7 +10,7 @@ import type { Settings, Version } from '@/lib/design-library/store';
 const endpoint = '/api/admin/settings/design-library';
 const asset = (key: string) => endpoint + '?asset=' + encodeURIComponent(key);
 const families = { executive: 'Executive', consulting: 'Consulting', proposal: 'Government proposal' };
-const button = 'rounded border px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50';
+const button = 'rounded border px-3 py-2 hover:bg-slate-100 disabled:opacity-50';
 const primary = 'rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50';
 type Data = {
   global: boolean;

@@ -189,10 +189,10 @@ export default function VersionList({ agentBotId }: VersionListProps) {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-lg font-medium text-gray-900 dark:text-white">
+          <h3 className="text-lg font-medium text-gray-900">
             Versions
           </h3>
-          <p className="text-sm text-gray-500 dark:text-gray-400">
+          <p className="text-sm text-gray-500">
             Manage versioned configurations
           </p>
         </div>
@@ -204,13 +204,13 @@ export default function VersionList({ agentBotId }: VersionListProps) {
 
       {/* Error message */}
       {error && (
-        <div className="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex items-start gap-3">
+        <div className="p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-3">
           <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
           <div>
-            <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+            <p className="text-sm text-red-700">{error}</p>
             <button
               onClick={() => setError(null)}
-              className="text-sm text-red-600 dark:text-red-400 underline mt-1"
+              className="text-sm text-red-600 underline mt-1"
             >
               Dismiss
             </button>
@@ -220,12 +220,12 @@ export default function VersionList({ agentBotId }: VersionListProps) {
 
       {/* Version List */}
       {versions.length === 0 ? (
-        <div className="text-center py-12 bg-gray-50 dark:bg-gray-800/50 rounded-lg">
+        <div className="text-center py-12 bg-gray-50 rounded-lg">
           <Layers className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">
+          <h3 className="text-lg font-medium text-gray-900 mb-2">
             No Versions
           </h3>
-          <p className="text-gray-500 dark:text-gray-400 mb-4">
+          <p className="text-gray-500 mb-4">
             Create your first version to configure the agent bot
           </p>
           <Button onClick={() => setShowCreateModal(true)}>
@@ -242,10 +242,10 @@ export default function VersionList({ agentBotId }: VersionListProps) {
               return (
                 <div
                   key={version.id}
-                  className={`bg-white dark:bg-gray-800 border rounded-lg ${
+                  className={`bg-white border rounded-lg ${
                     version.is_default
-                      ? 'border-blue-300 dark:border-blue-700'
-                      : 'border-gray-200 dark:border-gray-700'
+                      ? 'border-blue-300'
+                      : 'border-gray-200'
                   }`}
                 >
                   {/* Version Header */}
@@ -254,7 +254,7 @@ export default function VersionList({ agentBotId }: VersionListProps) {
                       <div className="flex items-start gap-3">
                         <button
                           onClick={() => toggleExpanded(version.id)}
-                          className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                          className="p-1 text-gray-400 hover:text-gray-600"
                         >
                           {isExpanded ? (
                             <ChevronDown className="w-4 h-4" />
@@ -267,22 +267,22 @@ export default function VersionList({ agentBotId }: VersionListProps) {
                             {version.is_default && (
                               <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
                             )}
-                            <span className="font-medium text-gray-900 dark:text-white">
+                            <span className="font-medium text-gray-900">
                               Version {version.version_number}
                               {version.is_default && ' (Default)'}
                             </span>
                             {!version.is_active && (
-                              <span className="text-xs px-2 py-0.5 bg-gray-100 dark:bg-gray-700 text-gray-500 rounded">
+                              <span className="text-xs px-2 py-0.5 bg-gray-100 text-gray-500 rounded">
                                 Inactive
                               </span>
                             )}
                           </div>
                           {version.version_label && (
-                            <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
+                            <p className="text-sm text-gray-500 mt-0.5">
                               Label: {version.version_label}
                             </p>
                           )}
-                          <div className="flex flex-wrap gap-2 mt-2 text-xs text-gray-500 dark:text-gray-400">
+                          <div className="flex flex-wrap gap-2 mt-2 text-xs text-gray-500">
                             {version.category_names && version.category_names.length > 0 && (
                               <span>
                                 Categories:{' '}
@@ -310,7 +310,7 @@ export default function VersionList({ agentBotId }: VersionListProps) {
                         {!version.is_default && (
                           <button
                             onClick={() => handleSetDefault(version)}
-                            className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-400 hover:text-yellow-500"
+                            className="p-2 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-yellow-500"
                             title="Set as default"
                           >
                             <Star className="w-4 h-4" />
@@ -321,7 +321,7 @@ export default function VersionList({ agentBotId }: VersionListProps) {
                             setSelectedVersion(version);
                             setShowEditModal(true);
                           }}
-                          className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500"
+                          className="p-2 rounded-lg hover:bg-gray-100 text-gray-500"
                           title="Edit"
                         >
                           <Edit2 className="w-4 h-4" />
@@ -332,7 +332,7 @@ export default function VersionList({ agentBotId }: VersionListProps) {
                               setSelectedVersion(version);
                               setShowDeleteModal(true);
                             }}
-                            className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-red-500"
+                            className="p-2 rounded-lg hover:bg-gray-100 text-red-500"
                             title="Delete"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -344,47 +344,47 @@ export default function VersionList({ agentBotId }: VersionListProps) {
 
                   {/* Expanded Details */}
                   {isExpanded && (
-                    <div className="px-4 pb-4 border-t border-gray-100 dark:border-gray-700">
+                    <div className="px-4 pb-4 border-t border-gray-100">
                       <div className="grid grid-cols-2 gap-4 mt-4 text-sm">
                         <div>
-                          <span className="text-gray-500 dark:text-gray-400">
+                          <span className="text-gray-500">
                             LLM Model:
                           </span>{' '}
-                          <span className="text-gray-900 dark:text-white">
+                          <span className="text-gray-900">
                             {version.llm_model || 'Default'}
                           </span>
                         </div>
                         <div>
-                          <span className="text-gray-500 dark:text-gray-400">
+                          <span className="text-gray-500">
                             Temperature:
                           </span>{' '}
-                          <span className="text-gray-900 dark:text-white">
+                          <span className="text-gray-900">
                             {version.temperature ?? 'Default'}
                           </span>
                         </div>
                         <div>
-                          <span className="text-gray-500 dark:text-gray-400">
+                          <span className="text-gray-500">
                             Max Tokens:
                           </span>{' '}
-                          <span className="text-gray-900 dark:text-white">
+                          <span className="text-gray-900">
                             {version.max_tokens ?? 'Default'}
                           </span>
                         </div>
                         <div>
-                          <span className="text-gray-500 dark:text-gray-400">
+                          <span className="text-gray-500">
                             Created:
                           </span>{' '}
-                          <span className="text-gray-900 dark:text-white">
+                          <span className="text-gray-900">
                             {new Date(version.created_at).toLocaleDateString()}
                           </span>
                         </div>
                       </div>
                       {version.system_prompt && (
                         <div className="mt-4">
-                          <span className="text-sm text-gray-500 dark:text-gray-400">
+                          <span className="text-sm text-gray-500">
                             System Prompt:
                           </span>
-                          <pre className="mt-1 p-3 bg-gray-50 dark:bg-gray-900 rounded text-xs text-gray-700 dark:text-gray-300 whitespace-pre-wrap max-h-32 overflow-auto">
+                          <pre className="mt-1 p-3 bg-gray-50 rounded text-xs text-gray-700 whitespace-pre-wrap max-h-32 overflow-auto">
                             {version.system_prompt}
                           </pre>
                         </div>
@@ -442,7 +442,7 @@ export default function VersionList({ agentBotId }: VersionListProps) {
         title="Delete Version"
       >
         <div className="space-y-4">
-          <p className="text-gray-600 dark:text-gray-300">
+          <p className="text-gray-600">
             Are you sure you want to delete Version {selectedVersion?.version_number}
             {selectedVersion?.version_label && ` (${selectedVersion.version_label})`}?
             This action cannot be undone.

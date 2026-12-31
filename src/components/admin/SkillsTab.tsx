@@ -1057,7 +1057,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
       {/* Settings Panel - Admin only */}
       {!isSuperuser && !readOnly && (
         <div className="bg-white rounded-lg border shadow-sm">
-          <div className="px-6 py-4 border-b flex items-center justify-between">
+          <div className="admin-toolbar px-6 py-4 border-b flex items-center justify-between">
             <div className="flex items-center gap-3">
               <Settings className="text-gray-600" size={20} />
               <div>
@@ -1109,7 +1109,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
 
       {/* Skills List */}
       <div className="bg-white rounded-lg border shadow-sm">
-        <div className="px-6 py-4 border-b flex items-center justify-between">
+        <div className="admin-wide-toolbar px-6 py-4 border-b flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Layers className="text-gray-600" size={20} />
             <div>
@@ -1117,7 +1117,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
               <p className="text-sm text-gray-500">{skills.length} skills configured</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="admin-actions admin-skill-actions flex items-center gap-2">
             {!isSuperuser && !readOnly && (
               <Button variant="secondary" onClick={() => setShowRestoreModal(true)} title="Restore core skills to config defaults">
                 <RotateCcw size={16} className="mr-2" />
@@ -1131,7 +1131,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                   <Download size={16} className="mr-2" />
                   Export
                 </Button>
-                <div className="absolute right-0 mt-1 w-56 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-10">
+                <div className="absolute right-0 mt-1 w-56 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all z-10">
                   <div className="px-3 py-1.5 text-xs text-gray-500 font-medium border-b bg-gray-50 rounded-t-lg">
                     Selected ({selectedSkillIds.size})
                   </div>
@@ -1190,7 +1190,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
         </div>
 
         {/* Search and Filter */}
-        <div className="px-6 py-3 border-b bg-gray-50 flex items-center gap-4">
+        <div className="admin-filters px-6 py-3 border-b bg-gray-50 flex items-center gap-4">
           <div className="relative flex-1 max-w-sm">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
@@ -1233,14 +1233,14 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
 
         {/* Skills Table */}
         <div className="overflow-x-auto">
-          <table className="w-full">
+          <table className="admin-records w-full">
             <thead className="bg-gray-50">
               <tr>
                 {/* Selection checkbox column - admin only */}
                 {!isSuperuser && !readOnly && (
                   <th className="px-3 py-3 w-10">
                     <input
-                      type="checkbox"
+                      type="checkbox" aria-label="Select all"
                       checked={filteredSkills.length > 0 && selectedSkillIds.size === filteredSkills.length}
                       onChange={toggleAllSkillsSelection}
                       className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
@@ -1250,6 +1250,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                 )}
                 <th
                   className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase cursor-pointer hover:bg-gray-100 select-none"
+                  data-sort=""
                   onClick={() => handleSort('priority')}
                 >
                   <div className="flex items-center gap-1">
@@ -1263,6 +1264,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                 </th>
                 <th
                   className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase cursor-pointer hover:bg-gray-100 select-none"
+                  data-sort=""
                   onClick={() => handleSort('name')}
                 >
                   <div className="flex items-center gap-1">
@@ -1276,6 +1278,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                 </th>
                 <th
                   className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase cursor-pointer hover:bg-gray-100 select-none"
+                  data-sort=""
                   onClick={() => handleSort('trigger')}
                 >
                   <div className="flex items-center gap-1">
@@ -1290,6 +1293,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Categories</th>
                 <th
                   className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase cursor-pointer hover:bg-gray-100 select-none"
+                  data-sort=""
                   onClick={() => handleSort('tokens')}
                 >
                   <div className="flex items-center gap-1">
@@ -1303,6 +1307,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                 </th>
                 <th
                   className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase cursor-pointer hover:bg-gray-100 select-none"
+                  data-sort=""
                   onClick={() => handleSort('status')}
                 >
                   <div className="flex items-center gap-1">
@@ -1329,9 +1334,9 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                   <tr key={skill.id} className={`hover:bg-gray-50 ${!skill.is_active ? 'opacity-60' : ''}`}>
                     {/* Selection checkbox - admin only */}
                     {!isSuperuser && !readOnly && (
-                      <td className="px-3 py-4">
+                      <td data-label="Select" className="px-3 py-4">
                         <input
-                          type="checkbox"
+                          type="checkbox" aria-label={`Select ${skill.name}`}
                           checked={selectedSkillIds.has(skill.id)}
                           onChange={() => toggleSkillSelection(skill.id)}
                           className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
@@ -1339,8 +1344,8 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                         />
                       </td>
                     )}
-                    <td className="px-3 py-4"><PriorityBadge priority={skill.priority} /></td>
-                    <td className="px-6 py-4">
+                    <td data-label="Priority" className="px-3 py-4"><PriorityBadge priority={skill.priority} /></td>
+                    <td data-title="" className="px-6 py-4">
                       <div className="flex items-center gap-2">
                         {skill.is_core && <span title="Core skill"><Lock size={14} className="text-amber-500" /></span>}
                         {skill.tool_name && (
@@ -1356,7 +1361,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                         </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4">
+                    <td data-label="Trigger" className="px-6 py-4">
                       <div className="flex flex-col gap-1">
                         {getTriggerBadge(skill.trigger_type)}
                         {skill.trigger_value && (
@@ -1366,7 +1371,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                         )}
                       </div>
                     </td>
-                    <td className="px-6 py-4">
+                    <td data-label="Categories" className="px-6 py-4">
                       <div className="flex flex-wrap gap-1">
                         {skill.categories.length > 0 ? (
                           skill.categories.slice(0, 2).map((cat) => (
@@ -1387,8 +1392,8 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                         )}
                       </div>
                     </td>
-                    <td className="px-6 py-4 text-sm text-gray-500">{skill.token_estimate || '~'}</td>
-                    <td className="px-6 py-4">
+                    <td data-label="Tokens" className="px-6 py-4 text-sm text-gray-500">{skill.token_estimate || '~'}</td>
+                    <td data-label="Status" className="px-6 py-4">
                       {skill.is_active ? (
                         <span className="inline-flex items-center gap-1 text-green-600">
                           <Power size={14} /> Active
@@ -1400,7 +1405,7 @@ export default function SkillsTab({ isSuperuser = false, readOnly = false }: Ski
                       )}
                     </td>
                     {!readOnly && (
-                    <td className="px-6 py-4">
+                    <td data-actions="" className="px-6 py-4">
                       {(() => {
                         // Superusers can only modify skills they created (priority >= 100 and not core)
                         const isAdminSkill = skill.is_core || skill.priority < PRIORITY_SUPERUSER_MIN;

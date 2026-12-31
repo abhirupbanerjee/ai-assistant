@@ -286,7 +286,7 @@ export default function MemorySettingsTab() {
           </div>
 
           {/* Settings Grid */}
-          <div className="grid grid-cols-2 gap-6">
+          <div className="admin-fields grid grid-cols-2 gap-6">
             {/* Extraction Threshold */}
             <div>
               <label className="block text-sm font-medium text-gray-900 mb-1">Extraction Threshold</label>

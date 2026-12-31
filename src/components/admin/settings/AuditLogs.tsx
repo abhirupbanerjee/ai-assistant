@@ -80,7 +80,8 @@ export default function AuditLogs() {
       ) : entries.length === 0 ? (
         <div className="px-6 py-12 text-center text-gray-500 text-sm">No audit entries.</div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" role="region" tabIndex={0} aria-label="Credential audit history">
+          <p className="admin-scroll-hint hidden px-4 py-2 text-xs text-gray-500">Scroll sideways for all columns</p>
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-gray-500">

@@ -103,7 +103,7 @@ export default function DisplaySettingsPanel() {
   return (
     <div className="bg-white rounded-lg border shadow-sm">
       <div className="px-6 py-4 border-b">
-        <div className="flex items-center justify-between">
+        <div className="admin-toolbar flex items-center justify-between">
           <div>
             <h2 className="font-semibold text-gray-900">Display Settings</h2>
             <p className="text-sm text-gray-500">

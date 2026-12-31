@@ -415,7 +415,7 @@ export default function UnifiedRAGSettings({ readOnly = false }: { readOnly?: bo
       className="px-6 py-4 border-b cursor-pointer hover:bg-gray-50 transition-colors"
       onClick={() => toggleSection(id)}
     >
-      <div className="flex items-center justify-between">
+      <div className="admin-toolbar flex items-center justify-between">
         <div className="flex items-center gap-3">
           <button className="p-1 hover:bg-gray-100 rounded">
             {expandedSections.has(id)
@@ -427,7 +427,7 @@ export default function UnifiedRAGSettings({ readOnly = false }: { readOnly?: bo
             <p className="text-sm text-gray-500">{subtitle}</p>
           </div>
         </div>
-        {children && <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>{children}</div>}
+        {children && <div className="admin-actions flex items-center gap-2" onClick={e => e.stopPropagation()}>{children}</div>}
       </div>
     </div>
   );
@@ -558,7 +558,7 @@ export default function UnifiedRAGSettings({ readOnly = false }: { readOnly?: bo
                 Fallback Model
                 <span className="ml-2 text-xs font-normal text-gray-500">(Used when primary fails)</span>
               </label>
-              <div className="flex gap-2">
+              <div className="admin-toolbar flex gap-2">
                 <select
                   value={selectedFallbackModel}
                   onChange={(e) => setSelectedFallbackModel(e.target.value)}
@@ -625,7 +625,7 @@ export default function UnifiedRAGSettings({ readOnly = false }: { readOnly?: bo
 
             {/* Apply & Reindex Button */}
             {!readOnly && (
-            <div className="flex items-center gap-3">
+            <div className="admin-toolbar flex items-center gap-3">
               <Button
                 onClick={handleChangeEmbedding}
                 disabled={!isEmbeddingModelChanged || isReindexing}
@@ -698,7 +698,7 @@ export default function UnifiedRAGSettings({ readOnly = false }: { readOnly?: bo
         </SectionHeader>
         {expandedSections.has('ragParams') && editedSettings && (
           <div className="p-6 space-y-6">
-            <div className="grid grid-cols-2 gap-6">
+            <div className="admin-fields grid grid-cols-2 gap-6">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Top K Chunks</label>
                 <input
@@ -822,7 +822,7 @@ export default function UnifiedRAGSettings({ readOnly = false }: { readOnly?: bo
                 Controls how user-uploaded chat files are handled when a query targets the uploaded document directly.
                 Short files inject full text; medium files get a single LLM summary; very long files get chapter-wise section summaries.
               </p>
-              <div className="grid grid-cols-2 gap-6">
+              <div className="admin-fields grid grid-cols-2 gap-6">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Full Text Budget (chars)</label>
                   <input

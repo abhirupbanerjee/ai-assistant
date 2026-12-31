@@ -430,7 +430,7 @@ export default function UserManagement() {
     <>
       <div className="bg-white rounded-lg border shadow-sm">
         <div className="px-6 py-4 border-b">
-          <div className="flex items-center justify-between">
+          <div className="admin-toolbar flex items-center justify-between">
             <div>
               <h2 className="font-semibold text-gray-900">Allowed Users</h2>
               <p className="text-sm text-gray-500">
@@ -465,7 +465,7 @@ export default function UserManagement() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full">
+            <table className="admin-records w-full">
               <thead className="bg-gray-50 text-left text-sm text-gray-600">
                 <tr>
                   <th className="px-6 py-3 font-medium">User</th>
@@ -479,7 +479,7 @@ export default function UserManagement() {
               <tbody className="divide-y">
                 {users.map((user) => (
                   <tr key={user.email} className="hover:bg-gray-50">
-                    <td className="px-6 py-4">
+                    <td data-title="" className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
                           user.role === 'super_admin' ? 'bg-purple-100' :
@@ -504,7 +504,7 @@ export default function UserManagement() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4">
+                    <td data-label="Role" className="px-6 py-4">
                       <div className="flex items-center gap-1.5">
                         <span className={`inline-flex items-center px-2 py-1 text-xs font-medium rounded-full ${
                           user.role === 'super_admin'
@@ -525,7 +525,7 @@ export default function UserManagement() {
                         )}
                       </div>
                     </td>
-                    <td className="px-6 py-4">
+                    <td data-label="Organization" className="px-6 py-4">
                       <div className="flex flex-wrap gap-1">
                         {user.role === 'super_admin' && (
                           <span className="px-2 py-0.5 text-xs rounded-full bg-blue-100 text-blue-800">
@@ -550,7 +550,7 @@ export default function UserManagement() {
                         )}
                       </div>
                     </td>
-                    <td className="px-6 py-4">
+                    <td data-label="Categories" className="px-6 py-4">
                       <div className="flex flex-wrap gap-1">
                         {user.role === 'super_admin' || user.role === 'admin' ? (
                           <span className="text-gray-400 text-xs italic">All access</span>
@@ -606,10 +606,10 @@ export default function UserManagement() {
                         )}
                       </div>
                     </td>
-                    <td className="px-6 py-4 text-gray-600">
+                    <td data-label="Added" className="px-6 py-4 text-gray-600">
                       {formatDate(user.addedAt)}
                     </td>
-                    <td className="px-6 py-4">
+                    <td data-actions="" className="px-6 py-4">
                       <div className="flex items-center justify-end gap-2">
                         {user.role !== 'admin' && user.role !== 'super_admin' && (
                           <button

@@ -953,7 +953,7 @@ export default function BackupTab() {
                 <span className="font-medium text-gray-700">Category Filter</span>
               </div>
               <div className="space-y-3">
-                <div className="flex gap-4">
+                <div className="admin-actions flex gap-4">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="radio"
@@ -1048,7 +1048,7 @@ export default function BackupTab() {
                   <span className="font-medium text-purple-700">Skill Filter (Level 2)</span>
                 </div>
                 <div className="space-y-3">
-                  <div className="flex gap-4">
+                  <div className="admin-actions flex gap-4">
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
                         type="radio"
@@ -1148,7 +1148,7 @@ export default function BackupTab() {
                   <span className="font-medium text-orange-700">Tool Filter (Level 3)</span>
                 </div>
                 <div className="space-y-3">
-                  <div className="flex gap-4">
+                  <div className="admin-actions flex gap-4">
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
                         type="radio"
@@ -1272,7 +1272,7 @@ export default function BackupTab() {
 
       {/* Saved Backups Section */}
       <div className="bg-white rounded-lg border shadow-sm">
-        <div className="px-6 py-4 border-b flex items-center justify-between">
+        <div className="admin-toolbar px-6 py-4 border-b flex items-center justify-between">
           <div className="flex items-center gap-3">
             <HardDrive className="text-purple-600" size={20} />
             <div>
@@ -1451,7 +1451,7 @@ export default function BackupTab() {
           ) : (
             <div className="space-y-4">
               {/* Selected File Info */}
-              <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+              <div className="admin-toolbar flex items-center justify-between p-3 bg-gray-50 rounded-lg">
                 <div className="flex items-center gap-3">
                   <FileText size={20} className="text-blue-600" />
                   <div>
@@ -1577,7 +1577,7 @@ export default function BackupTab() {
 
               {/* Restore Options - Grouped Layout */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="admin-toolbar flex items-center justify-between">
                   <div className="text-sm font-medium text-gray-700">Restore Options</div>
                   <div className="flex gap-2">
                     <button

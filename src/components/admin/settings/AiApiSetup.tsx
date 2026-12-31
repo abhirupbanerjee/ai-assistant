@@ -373,16 +373,17 @@ export default function AiApiSetup() {
 
       {/* Organization / Credential Mode */}
       <section className="bg-white rounded-lg border shadow-sm p-6">
-        <div className="flex items-center justify-between mb-4">
+        <div className="admin-wide-toolbar flex items-center justify-between mb-4">
           <div>
               <h2 className="font-semibold text-gray-900">Organization AI Setup &amp; BYOK</h2>
             <p className="text-sm text-gray-500">Select the organization to configure.</p>
           </div>
           {overview.viewer.isSuperAdmin && (
             <select
+              aria-label="Organization"
               value={selectedOrgId ?? ''}
               onChange={(e) => load(e.target.value ? parseInt(e.target.value, 10) : null)}
-              className="border rounded-md px-3 py-1.5 text-sm"
+              className="max-w-full border rounded-md px-3 py-1.5 text-sm"
             >
               {overview.organizations.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -595,7 +596,7 @@ export default function AiApiSetup() {
         )}
 
         {canManage && org?.credentialMode === 'ORGANIZATION_BYOK' && (
-          <div className="border rounded-md p-3 mb-4 flex flex-wrap items-end gap-2">
+          <div className="admin-toolbar border rounded-md p-3 mb-4 flex flex-wrap items-end gap-2">
             <div>
               <div className="text-xs text-gray-500 mb-1">Provider</div>
               <select value={credProvider} onChange={(e) => setCredProvider(e.target.value)} className="border rounded-md px-2 py-1 text-sm">

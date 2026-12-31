@@ -122,7 +122,7 @@ export default function AgentBotDetail({ botId, onBack }: AgentBotDetailProps) {
   if (!bot) {
     return (
       <div className="text-center py-12">
-        <p className="text-gray-500 dark:text-gray-400">Agent bot not found</p>
+        <p className="text-gray-500">Agent bot not found</p>
         <Button onClick={onBack} className="mt-4">
           <ArrowLeft className="w-4 h-4 mr-2" />
           Back to Agent Bots
@@ -134,11 +134,11 @@ export default function AgentBotDetail({ botId, onBack }: AgentBotDetailProps) {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="admin-toolbar flex items-start justify-between">
         <div>
           <button
             onClick={onBack}
-            className="flex items-center text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 mb-2"
+            className="flex items-center text-sm text-gray-500 hover:text-gray-700 mb-2"
           >
             <ArrowLeft className="w-4 h-4 mr-1" />
             Back to Agent Bots
@@ -146,11 +146,11 @@ export default function AgentBotDetail({ botId, onBack }: AgentBotDetailProps) {
           <div className="flex items-center gap-3">
             <Bot className="w-8 h-8 text-blue-500" />
             <div>
-              <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">
+              <h1 className="text-2xl font-semibold text-gray-900">
                 {bot.name}
               </h1>
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                <code className="bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded text-xs">
+              <p className="text-sm text-gray-500">
+                <code className="bg-gray-100 px-1.5 py-0.5 rounded text-xs">
                   {bot.slug}
                 </code>
                 {bot.description && <span className="ml-2">{bot.description}</span>}
@@ -163,8 +163,8 @@ export default function AgentBotDetail({ botId, onBack }: AgentBotDetailProps) {
             onClick={handleToggleActive}
             className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium ${
               bot.is_active
-                ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 hover:bg-green-200 dark:hover:bg-green-900/50'
-                : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-600'
+                ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
             }`}
           >
             {bot.is_active ? (
@@ -182,11 +182,11 @@ export default function AgentBotDetail({ botId, onBack }: AgentBotDetailProps) {
 
       {/* Error message */}
       {error && (
-        <div className="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
-          <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+        <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
+          <p className="text-sm text-red-700">{error}</p>
           <button
             onClick={() => setError(null)}
-            className="text-sm text-red-600 dark:text-red-400 underline mt-1"
+            className="text-sm text-red-600 underline mt-1"
           >
             Dismiss
           </button>
@@ -194,16 +194,16 @@ export default function AgentBotDetail({ botId, onBack }: AgentBotDetailProps) {
       )}
 
       {/* Tabs */}
-      <div className="border-b border-gray-200 dark:border-gray-700">
-        <nav className="flex gap-6">
+      <div className="border-b border-gray-200">
+        <nav className="admin-actions flex gap-6">
           {TABS.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={`flex items-center gap-2 py-3 px-1 border-b-2 text-sm font-medium transition-colors ${
                 activeTab === tab.id
-                  ? 'border-blue-500 text-blue-600 dark:text-blue-400'
-                  : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600'
+                  ? 'border-blue-500 text-blue-600'
+                  : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
               }`}
             >
               {tab.icon}
@@ -226,24 +226,24 @@ export default function AgentBotDetail({ botId, onBack }: AgentBotDetailProps) {
         {activeTab === 'test' && <AgentBotTester agentBot={bot} />}
         {activeTab === 'analytics' && <AgentBotAnalytics agentBotId={bot.id} />}
         {activeTab === 'docs' && (
-          <div className="p-6 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg">
-            <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-4">
+          <div className="p-6 bg-white border border-gray-200 rounded-lg">
+            <h3 className="text-lg font-medium text-gray-900 mb-4">
               API Documentation
             </h3>
-            <p className="text-gray-500 dark:text-gray-400 mb-4">
+            <p className="text-gray-500 mb-4">
               Share API documentation with external developers.
             </p>
             <div className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
                   Public Documentation URL
                 </label>
-                <div className="flex gap-2">
+                <div className="admin-actions flex gap-2">
                   <input
                     type="text"
                     readOnly
                     value={`${typeof window !== 'undefined' ? window.location.origin : ''}/docs/agent-bots/${bot.slug}`}
-                    className="flex-1 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white font-mono text-sm"
+                    className="flex-1 px-3 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-900 font-mono text-sm"
                   />
                   <Button
                     variant="secondary"
@@ -257,7 +257,7 @@ export default function AgentBotDetail({ botId, onBack }: AgentBotDetailProps) {
                   </Button>
                 </div>
               </div>
-              <div className="flex gap-3">
+              <div className="admin-actions flex gap-3">
                 <Button
                   variant="secondary"
                   onClick={() =>

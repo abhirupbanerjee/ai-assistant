@@ -312,7 +312,7 @@ export default function CategoriesManagement() {
     <>
       <div className="bg-white rounded-lg border shadow-sm">
         <div className="px-6 py-4 border-b">
-          <div className="flex items-center justify-between">
+          <div className="admin-toolbar flex items-center justify-between">
             <div>
               <h2 className="font-semibold text-gray-900">Document Categories</h2>
               <p className="text-sm text-gray-500">
@@ -327,7 +327,7 @@ export default function CategoriesManagement() {
         </div>
 
         {/* Search and Export row */}
-        <div className="px-6 py-3 border-b bg-gray-50 flex items-center gap-4">
+        <div className="admin-filters px-6 py-3 border-b bg-gray-50 flex items-center gap-4">
           <div className="relative flex-1 max-w-sm">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
@@ -344,7 +344,7 @@ export default function CategoriesManagement() {
               <Download size={16} className="mr-2" />
               Export
             </Button>
-            <div className="absolute right-0 mt-1 w-52 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-10">
+            <div className="absolute right-0 mt-1 w-52 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all z-10">
               <div className="px-3 py-2 text-xs text-gray-500 font-medium border-b">
                 Selected ({selectedCategoryIds.size})
               </div>
@@ -412,12 +412,12 @@ export default function CategoriesManagement() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full">
+            <table className="admin-records w-full">
               <thead className="bg-gray-50 text-left text-sm text-gray-600">
                 <tr>
                   <th className="px-3 py-3 w-10">
                     <input
-                      type="checkbox"
+                      type="checkbox" aria-label="Select all"
                       checked={filteredCategories.length > 0 && selectedCategoryIds.size === filteredCategories.length}
                       onChange={toggleAllCategorySelection}
                       className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
@@ -436,16 +436,16 @@ export default function CategoriesManagement() {
               <tbody className="divide-y">
                 {filteredCategories.map((cat) => (
                   <tr key={cat.id} className="hover:bg-gray-50">
-                    <td className="px-3 py-4">
+                    <td data-label="Select" className="px-3 py-4">
                       <input
-                        type="checkbox"
+                        type="checkbox" aria-label={`Select ${cat.name}`}
                         checked={selectedCategoryIds.has(cat.id)}
                         onChange={() => toggleCategorySelection(cat.id)}
                         className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                         onClick={(e) => e.stopPropagation()}
                       />
                     </td>
-                    <td className="px-6 py-4">
+                    <td data-title="" className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <FolderOpen className="w-5 h-5 text-blue-600" />
                         <div>
@@ -456,16 +456,16 @@ export default function CategoriesManagement() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4 text-gray-600 font-mono text-sm">
+                    <td data-label="Slug" className="px-6 py-4 text-gray-600 font-mono text-sm">
                       {cat.slug}
                     </td>
-                    <td className="px-6 py-4 text-gray-600 text-sm">
+                    <td data-label="Organization" className="px-6 py-4 text-gray-600 text-sm">
                       {organizations.find((o) => o.id === cat.organizationId)?.name ?? '—'}
                     </td>
-                    <td className="px-6 py-4 text-gray-600">{cat.documentCount}</td>
-                    <td className="px-6 py-4 text-gray-600">{cat.superUserCount}</td>
-                    <td className="px-6 py-4 text-gray-600">{cat.subscriberCount}</td>
-                    <td className="px-6 py-4">
+                    <td data-label="Documents" className="px-6 py-4 text-gray-600">{cat.documentCount}</td>
+                    <td data-label="Super users" className="px-6 py-4 text-gray-600">{cat.superUserCount}</td>
+                    <td data-label="Subscribers" className="px-6 py-4 text-gray-600">{cat.subscriberCount}</td>
+                    <td data-actions="" className="px-6 py-4">
                       <div className="flex items-center justify-end gap-2">
                         <button
                           onClick={() => handleEditCategory(cat)}

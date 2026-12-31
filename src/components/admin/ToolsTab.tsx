@@ -2461,7 +2461,7 @@ export default function ToolsTab({ readOnly = false, isSuperuser = false }: Tool
       {(
         <>
           {/* Header */}
-          <div className="flex items-center justify-between">
+          <div className="admin-toolbar flex items-center justify-between">
             <div>
               <h2 className="text-lg font-semibold text-gray-900">
                 {isSuperuser ? 'Category Tools' : readOnly ? 'Available Tools' : 'Tools Management'}
@@ -2622,7 +2622,7 @@ export default function ToolsTab({ readOnly = false, isSuperuser = false }: Tool
 
           {limitsOpen && (
             <div className="border-t border-gray-200 px-6 py-4 space-y-4">
-              <div className="grid grid-cols-2 gap-6">
+              <div className="admin-fields grid grid-cols-2 gap-6">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Max Total Tool Calls
@@ -3008,7 +3008,7 @@ export default function ToolsTab({ readOnly = false, isSuperuser = false }: Tool
               return (
                 <div key={tool.name} className="bg-white rounded-lg border shadow-sm">
                   {/* Tool Header */}
-                  <div className="px-6 py-4 flex items-center justify-between">
+                  <div className="admin-toolbar px-6 py-4 flex items-center justify-between">
                     <div className="flex items-center gap-4">
                       <div className={`p-2 rounded-lg ${tool.enabled ? 'bg-blue-100' : 'bg-gray-100'}`}>
                         <Icon size={24} className={tool.enabled ? 'text-blue-600' : 'text-gray-400'} />
@@ -3074,7 +3074,7 @@ export default function ToolsTab({ readOnly = false, isSuperuser = false }: Tool
                        </div>
                      </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="admin-actions flex items-center gap-2">
                       {/* Status Badge (read-only mode) */}
                       {readOnly ? (
                         <span className={`px-3 py-1 text-sm rounded-full ${
@@ -3126,6 +3126,7 @@ export default function ToolsTab({ readOnly = false, isSuperuser = false }: Tool
                           <Button
                             variant="secondary"
                             size="sm"
+                            aria-label={`Configure ${tool.displayName}`}
                             onClick={() => toggleExpand(tool)}
                           >
                             {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}

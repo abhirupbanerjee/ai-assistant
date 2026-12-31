@@ -205,7 +205,7 @@ export default function OrganizationsManagement() {
           Credential mode and type are required. The creator is automatically tagged as the
           organization admin.
         </p>
-        <form onSubmit={handleCreate} className="flex flex-wrap items-end gap-3">
+        <form onSubmit={handleCreate} className="admin-toolbar flex flex-wrap items-end gap-3">
           <div>
             <div className="text-xs text-gray-500 mb-1">Name *</div>
             <input
@@ -268,7 +268,7 @@ export default function OrganizationsManagement() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full">
+            <table className="admin-records w-full">
               <thead className="bg-gray-50 text-left text-sm text-gray-600">
                 <tr>
                   <th className="px-6 py-3 font-medium">Organization</th>
@@ -283,7 +283,7 @@ export default function OrganizationsManagement() {
               <tbody className="divide-y">
                 {organizations.map((org) => (
                   <tr key={org.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-3">
+                    <td data-title="" className="px-6 py-3">
                       <span className="font-medium text-gray-900">{org.name}</span>
                       {org.isDefault && (
                         <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-blue-100 text-blue-700">
@@ -291,19 +291,19 @@ export default function OrganizationsManagement() {
                         </span>
                       )}
                     </td>
-                    <td className="px-6 py-3 text-sm">{org.type}</td>
-                    <td className="px-6 py-3">
+                    <td data-label="Type" className="px-6 py-3 text-sm">{org.type}</td>
+                    <td data-label="Credential mode" className="px-6 py-3">
                       <span className={`px-2 py-0.5 rounded-full text-xs ${modeBadge(org.credentialMode)}`}>
                         {org.credentialMode === 'ORGANIZATION_BYOK' ? 'BYOK' : 'Platform Managed'}
                       </span>
                     </td>
-                    <td className="px-6 py-3 text-sm">{org.status}</td>
-                    <td className="px-6 py-3 text-sm">{org.activeCredentialCount}</td>
-                    <td className="px-6 py-3 text-sm">
+                    <td data-label="Status" className="px-6 py-3 text-sm">{org.status}</td>
+                    <td data-label="BYOK keys" className="px-6 py-3 text-sm">{org.activeCredentialCount}</td>
+                    <td data-label="Your role" className="px-6 py-3 text-sm">
                       {org.platformAdmin && <div className="font-medium text-blue-800">Super admin</div>}
                       {org.membershipRole ?? (org.platformAdmin ? null : '—')}
                     </td>
-                    <td className="px-6 py-3">
+                    <td data-actions="" className="px-6 py-3">
                       <div className="flex items-center justify-end gap-1">
                         <button
                           onClick={() => openEdit(org)}
