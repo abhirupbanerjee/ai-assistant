@@ -1,3 +1,5 @@
+import { outputIntent, permitsExport } from './image-gen/intent';
+import { ImageDelivery } from './image-gen/delivery';
 import { reviewNotices } from './artifact-review/notices';
 import { artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet } from './artifact-review/batch';
 import { withClaudeCache } from './anthropic-cache';
@@ -1972,16 +1974,30 @@ export async function generateResponseWithTools(
   }
 
   // Get effective max tokens early for token budget management
-  const retryDeck = enableTools ? exportRetry(userMessage,conversationHistory) : undefined;
-  const fileRequest = effectiveEnableTools ? requestedFiles(userMessage) : [];
-  const directDeck = !fileRequest.length && enableTools && !getRequestContext().agentTask && (!!getRequestContext().deckRun?.base || !!retryDeck || directDeckRequest(userMessage));
-  const longHtml = selectForChat && effectiveEnableTools && !fileRequest.length && !directDeck
+  const scope = getRequestContext();
+  const intent = !scope.agentTask && !scope.agentPath?.length && !scope.specialist && !scope.deckRun?.base && !textOnly
+    ? scope.htmlRecovery?.state?.steps?.find(step=>step.imageIntent)?.imageIntent ?? scope.outputIntent ?? outputIntent(userMessage) : outputIntent('');
+  const standalone = intent.kind === 'image' || intent.kind === 'both';
+  const allowDeck = ['default','deck'].includes(intent.kind);
+  const delivery = standalone ? new ImageDelivery(intent,scope.userMessage ?? userMessage) : undefined;
+  if (delivery) {
+    delivery.source('Retrieved context',context);
+    if (summaryContext) delivery.source('Conversation summary',summaryContext);
+    for (const [i,m] of conversationHistory.slice(-16).entries()) {
+      if (typeof m.content==='string') delivery.source('Conversation '+(i+1),m.content);
+    }
+    systemPrompt += '\n'+delivery.instruction()+(intent.kind==='both'?' Also deliver one editable PowerPoint.':'');
+  }
+  const retryDeck = allowDeck && enableTools ? exportRetry(userMessage,conversationHistory) : undefined;
+  const fileRequest = allowDeck && effectiveEnableTools ? requestedFiles(userMessage) : [];
+  const directDeck = allowDeck && !fileRequest.length && enableTools && !getRequestContext().agentTask && (!!getRequestContext().deckRun?.base || !!retryDeck || intent.kind==='deck' || directDeckRequest(userMessage));
+  const longHtml = allowDeck && selectForChat && effectiveEnableTools && !fileRequest.length && !directDeck
     ? longHtmlKind(userMessage) : undefined;
   const specialistMeter = getRequestContext().specialist;
   // The final writer is a new request, outside the specialists' cumulative meters.
   // Include inferred proposals and multi-file turns, not just explicit PPTX commands.
   const artifactWriter = !!writerPacket && !specialistMeter && selectForChat && effectiveEnableTools &&
-    (directDeck || !!longHtml || deckTask(userMessage) ||
+    (directDeck || !!longHtml || intent.kind==='both' || (allowDeck && deckTask(userMessage)) ||
       /\b(?:html|web ?page|xlsx|excel|workbooks?|spreadsheets?|ppt|proposals?)\b/i.test(userMessage) ||
       fileRequest.some(format => ['pptx', 'xlsx', 'html'].includes(format)));
   const largeDocument = directDeck || !!longHtml || artifactWriter;
@@ -2001,8 +2017,8 @@ export async function generateResponseWithTools(
   // Use the same catalog-capped output allowance that was reserved above.
   let effectiveMaxTokens = requestBudget.maxOutputTokens;
   const reusedEvidence = enableTools ? exportRetryEvidence(userMessage, conversationHistory) : '';
-  const isDeck = enableTools && !longHtml && (directDeck || deckTask(userMessage));
-  if(enableTools && !longHtml && architectureIntent(userMessage).length) systemPrompt += "\n"+architectureGuidance;
+  const isDeck = enableTools && !longHtml && (directDeck || intent.kind==='both' || (allowDeck && deckTask(userMessage)));
+  if(allowDeck && enableTools && !longHtml && architectureIntent(userMessage).length) systemPrompt += "\n"+architectureGuidance;
   const evidence = deckResearch();
   const illustrative = isDeck && !retryDeck && evidence.illustrativeOnly(userMessage);
   if (directDeck && getRequestContext().deckRun?.base)
@@ -2201,7 +2217,8 @@ export async function generateResponseWithTools(
   // Map of tool name -> config override from skill-level tool_config_override
   const toolConfigOverrides = new Map<string, Record<string, unknown>>();
 
-  if (effectiveEnableTools && tools && tools.length > 0) {
+  tools = tools?.filter(t=>permitsExport(intent,t.function.name));
+  if (effectiveEnableTools && tools && tools.length > 0 && intent.kind==='default') {
     // Phase 6 optimization: short-circuit skills resolution when all
     // skill-mappable tools are excluded (common for sub-agents with narrow
     // allowlists, e.g., doc-executor only has doc_gen).
@@ -2351,7 +2368,7 @@ export async function generateResponseWithTools(
     toolChoice = {type:'function',function:{name:'pptx_gen'}};
     toolChoiceAppliedByRouting = true;
   }
-  const directZip = selectForChat && !resumed && !fileRequest.length && !continuing && !desktopOnly && !cloudInteractive &&
+  const directZip = allowDeck && selectForChat && !resumed && !fileRequest.length && !continuing && !desktopOnly && !cloudInteractive &&
     !searchFirst && !research && !directDeck && !longHtml &&
     /\b(?:create|build|generate|make|export|save|download)\b/i.test(userMessage) &&
     /\b(?:website|site)\b.{0,40}\bzip\b|\bzip\b.{0,40}\b(?:website|site)\b/i.test(userMessage) &&
@@ -2363,7 +2380,7 @@ export async function generateResponseWithTools(
     toolChoiceAppliedByRouting = true;
     systemPrompt += '\nCreate the downloadable ZIP using site_gen. Include final page_content for each page with the supplied facts. Do not output packaging code.';
   }
-  const directPdf = !fileRequest.length && !continuing && !desktopOnly && !cloudInteractive && directPdfRequest(userMessage) &&
+  const directPdf = allowDeck && !fileRequest.length && !continuing && !desktopOnly && !cloudInteractive && directPdfRequest(userMessage) &&
     tools?.some(tool => tool.function.name === 'doc_gen');
   if (directPdf) {
     toolChoice = {type:'function',function:{name:'doc_gen'}};
@@ -2451,7 +2468,7 @@ export async function generateResponseWithTools(
   // ambiguous follow-up and multi-step contracts, including their existing narrowing.
   let deferredTools: typeof tools;
   const emptyContext = !writerPacket && (!context.trim() || context.trim() === 'No relevant documents found in the knowledge base.');
-  if (!resumed && selectForChat && tools?.length && !isDeck && !directPdf && !directZip && !fileRequest.length &&
+  if (intent.kind==='default' && !resumed && selectForChat && tools?.length && !isDeck && !directPdf && !directZip && !fileRequest.length &&
       !searchFirst && !research && !activeBrowser && !desktopOnly && !cloudInteractive &&
       !browserContext.projectEvidence?.project && !browserContext.researchUrls &&
       !categoryIds?.length && !images?.length && !enableClarification && !summaryContext &&
@@ -2468,7 +2485,14 @@ export async function generateResponseWithTools(
       });
     }
   }
-  const reduced = textOnly || !!deferredTools;
+  if (intent.kind==='clarify' || (standalone && (!effectiveEnableTools || !tools?.some(t=>t.function.name==='image_gen') ||
+      (intent.kind==='both' && !tools.some(t=>t.function.name==='pptx_gen'))))) {
+    const content = intent.kind==='clarify' ? 'Which output formats and how many separate images would you like?' :
+      'The requested export is unavailable. Check the model, category and image or presentation tool settings. Would you like a different format?';
+    callbacks?.onChunk?.(content);
+    return {content, fullHistory:messages,cacheKey:ctx.cache.key,cacheable:false,toolExecutionResults:[],totalTokens:0};
+  }
+  const reduced = textOnly || !!deferredTools || intent.kind!=='default';
   const writing = longHtml && tools?.some(t => t.function.name === 'html_gen') ? longHtml : undefined;
   if (restoring && (!restoring.length || restoring.some(step => !exportLabel(step.name,step.raw) ||
       !tools?.some(t=>t.function.name===step.name)))) throw Error('An original export tool is no longer available.');
@@ -2722,7 +2746,7 @@ export async function generateResponseWithTools(
     emitChunk?.(content);
     return { content, fullHistory: messages, cacheKey: ctx.cache.key, cacheable: false, toolExecutionResults: [], totalTokens: 0 };
   }
-  if ((directPdf || directDeck) && emitChunk) callbacks = {...callbacks, onChunk: undefined};
+  if ((directPdf || directDeck || delivery) && emitChunk) callbacks = {...callbacks, onChunk: undefined};
   if (citationHealth && !directPdf) callbacks = {...callbacks, onChunk: text=>citationHealth.push(text)};
   let responseMessage: StreamCompletionResult & ToolCompletionStateCarrier;
   let accumulatedTokens = 0;
@@ -2947,6 +2971,7 @@ export async function generateResponseWithTools(
   let terminalToolSucceeded = false;
   const deliveredFormats = new Set<string>();
   let finishFiles: Set<string> | undefined;
+  let finishingImages = false;
   const missingFiles = () => fileRequest.filter(format => !deliveredFormats.has(format));
   let deliveryError = '';
   const deliveredDocumentIds = new Set<string>();
@@ -3138,13 +3163,33 @@ export async function generateResponseWithTools(
     // Only checkpoint generator inputs, never an entire model turn. In particular
     // no web, connector, agent or site administration call can enter this list.
     const exportsById = new Map<string, number>();
+    const imageBriefs = new Map<string,import('./image-gen/delivery').ImageBrief>();
+    if (delivery) {
+      let available = maxTotalToolCalls-totalToolCalls;
+      let remaining = perToolLimit('image_gen')-(toolCallCounts.get('image_gen')??0);
+      for (const c of batch.ordered) {
+        if (c.function.name!=='request_clarification') available--;
+        if (c.function.name !== 'image_gen') continue;
+        const brief = delivery.reserve(c.id,c.function.arguments);
+        if (brief && !restoring && (available<0 || remaining--<=0)) {
+          delivery.skip(c.id);
+          continue;
+        }
+        if (brief) imageBriefs.set(c.id, restoring?.[Number(c.id.slice('resume-export-'.length))]?.imageBrief ?? brief);
+      }
+    }
     let restoredSite = false;
     if (recovery && !writing && !browserContext.agentPath?.length) {
-      const targets = batch.ordered.filter(c => exportLabel(c.function.name,c.function.arguments) &&
+      const targets = batch.ordered.filter(c =>
+        (!delivery || c.function.name !== 'image_gen' || imageBriefs.has(c.id)) &&
+        (!delivery || !pendingDeckError || c.function.name==='pptx_gen') &&
+        (!finishingImages || c.function.name==='image_gen' || (c.function.name==='pptx_gen' && !deliveredFormats.has('pptx'))) &&
+        exportLabel(c.function.name,c.function.arguments) &&
         tools?.some(t=>t.function.name===c.function.name));
       if (targets.length) {
         if (!restoring) {
-          const steps = targets.map(c=>({name:c.function.name,raw:c.function.arguments}));
+          const steps = targets.map(c=>({name:c.function.name,raw:c.function.arguments,
+            ...(delivery?{imageIntent:intent,imageBrief:imageBriefs.get(c.id)}:{})}));
           await recovery.prepare(steps,effectiveModel,steps.length === 1 ?
             exportLabel(steps[0].name,steps[0].raw)! : 'exports');
         }
@@ -3193,6 +3238,17 @@ export async function generateResponseWithTools(
       try {
         const parsed = JSON.parse(result);
 
+        if (delivery && toolName === 'image_gen' && !delivery.receipt(toolCallId,parsed)) {
+          if (delivery.isDuplicate(parsed.imageHint?.url)) {
+            parsed.review={...parsed.review,passed:false,verified:'draft',issues:['Duplicate image']};
+          } else {
+            parsed.success=false;
+            delete parsed.imageHint;
+          }
+          result=JSON.stringify(parsed);
+        }
+        if (delivery && toolName!=='image_gen' && !exportLabel(toolName, '{}') && parsed.success!==false)
+          delivery.source(toolName+' '+iterations,result);
         if (restoring && toolName === 'site_project' && parsed.project?.draft_revision)
           restoredSite = true;
         if (toolName === 'browser_task_start' || toolName === 'browser_task_continue') {
@@ -3389,6 +3445,9 @@ export async function generateResponseWithTools(
               if (parsed.success && parsed.imageHint) {
                 const img: GeneratedImageInfo = {
                   id: parsed.imageHint.id,
+                  format: parsed.metadata?.diagnostics?.format,
+                  view: parsed.metadata?.view,
+                  reviewStatus: parsed.review?.passed ? 'Verified' : 'Draft',
                   url: parsed.imageHint.url,
                   thumbnailUrl: parsed.imageHint.thumbnailUrl,
                   width: parsed.imageHint.width,
@@ -3635,7 +3694,7 @@ export async function generateResponseWithTools(
     // ── Execute tool calls: sequential or parallel based on model capability ──
     const expanding = !!deferredTools && responseMessage.tool_calls.some(c => c.function.name === EXPAND_CHAT_TOOLS);
     const useParallel =
-      !exportsById.size && !expanding && parallelToolCapable && !pendingDeckError && !finishFiles && batch.manifest.length < 2 &&
+      !delivery && !exportsById.size && !expanding && parallelToolCapable && !pendingDeckError && !finishFiles && batch.manifest.length < 2 &&
       responseMessage.tool_calls.length > 1 &&
       !responseMessage.tool_calls.some((c) => c.function.name === 'pptx_gen');
     const deckInBatch = new Set<string>();
@@ -3647,6 +3706,10 @@ export async function generateResponseWithTools(
           : researchLimit
         : maxTotalToolCalls;
     const execute = async (name: string, raw: string, callId?: string) => {
+      if (intent.kind!=='default' && (!permitsExport(intent,name) || !tools?.some(t=>t.function.name===name)))
+        return JSON.stringify({success:false,error:'Tool unavailable for the current deliverable.'});
+      if (delivery && name==='image_gen' && (!callId || !imageBriefs.has(callId)))
+        return JSON.stringify({success:false,error:'Duplicate or unrecognized image view. Use an unattempted view key.'});
       if ((TAVILY_TOOL_NAMES.includes(name) || name === 'browser_task_start' || name === 'browser_task_continue') &&
           !tools?.some(t => t.function.name === name)) {
         return JSON.stringify({success:false, errorCode:'TOOL_DISABLED', error:'This retrieval tool is unavailable for this request.'});
@@ -3659,7 +3722,9 @@ export async function generateResponseWithTools(
       if (research?.quotaExceeded && TAVILY_TOOL_NAMES.includes(name)) return research.quotaFailure();
       const invoke = (args: string) => {
         browserContext.generation?.signal.throwIfAborted();
-        const generate = () => executeTool(name, args, toolConfigOverrides.get(name), threadId);
+        const brief = callId && imageBriefs.get(callId);
+        const run = () => executeTool(name, args, toolConfigOverrides.get(name), threadId);
+        const generate = () => brief ? runWithContextAsync({imageBrief:brief},run) : run();
         const index = callId && exportsById.get(callId);
         const dispatch = () => typeof index === 'number' && recovery
           ? recovery.execute(index, name, args, () => runWithContextAsync({exportIndex:index},generate))
@@ -3735,6 +3800,13 @@ export async function generateResponseWithTools(
           messages.push({ role: 'tool', tool_call_id: toolCall.id, content });
           if (useAnthropicDirect)
             anthropicToolResults.push({ type: 'tool_result', tool_use_id: toolCall.id, content });
+          continue;
+        }
+        if (finishingImages && !imageBriefs.has(toolCall.id) &&
+            !(toolName==='pptx_gen' && intent.kind==='both' && !deliveredFormats.has('pptx'))) {
+          const content='Only missing requested outputs may run.';
+          messages.push({role:'tool',tool_call_id:toolCall.id,content});
+          if(useAnthropicDirect) anthropicToolResults.push({type:'tool_result',tool_use_id:toolCall.id,content});
           continue;
         }
         if (finishFiles) {
@@ -3908,6 +3980,14 @@ export async function generateResponseWithTools(
       }
     }
 
+    if (delivery && recovery?.state && !resumed) {
+      // Do not strand a checkpoint for a call skipped by a tool limit or a deck repair.
+      for (const index of exportsById.values()) {
+        const step=recovery.state.steps[index];
+        if (step && !step.output && !step.result && !step.failed && !step.imageStarted)
+          await recovery.mark(index,{failed:true});
+      }
+    }
     await browserContext.generation?.check();
     if (resumed) {
       if (restoring && exportsById.size !== restoring.length)
@@ -3916,6 +3996,9 @@ export async function generateResponseWithTools(
         const content = 'The private website draft is saved. Open Websites to preview this revision.';
         responseMessage = {...responseMessage,content};
         emitChunk?.(content);
+      } else if (delivery?.started) {
+        // An uncertain paid attempt is disclosed, never silently resubmitted.
+        terminalToolSucceeded=true;
       } else if (!terminalToolSucceeded && pendingDeckError) {
         deliveryError = pendingDeckError;
       } else if (!terminalToolSucceeded) throw Error('The saved export could not be resumed.');
@@ -3964,6 +4047,19 @@ export async function generateResponseWithTools(
 
     // Allow one bounded continuation for an explicitly requested document
     // set. Never replay a successful export or execute unrelated tools.
+    if (delivery && (delivery.started || terminalToolSucceeded || finishingImages) && !pendingDeckError) {
+      const needDeck = intent.kind==='both' && !deliveredFormats.has('pptx') && !deckCalls;
+      const missing = delivery.missing;
+      if (finishingImages || deliveryError || (!needDeck && !missing.length) ||
+          totalToolCalls>=maxTotalToolCalls || (!needDeck && (toolCallCounts.get('image_gen')??0)>=perToolLimit('image_gen'))) break;
+      finishingImages=true;
+      terminalToolSucceeded=false;
+      toolChoiceAppliedByRouting=true;
+      const content = 'Complete only these missing outputs in one batch. '+(missing.length?delivery.instruction():'')+
+        (needDeck?' Include the missing PowerPoint.':' Do not generate slides.');
+      messages.push({role:'user',content});
+      if(useAnthropicDirect)anthropicMessages.push({role:'user',content});
+    }
     if (finishFiles) { terminalToolSucceeded = true; break; }
     if (terminalToolSucceeded) {
       const missing = missingFiles();
@@ -4204,7 +4300,15 @@ export async function generateResponseWithTools(
       deliveryError = 'No PowerPoint attachment was confirmed. Check existing attachments before retrying the export.';
     }
   }
-  if (deliveryError) {
+  if (delivery) {
+    const deck = terminalToolResults.find(r=>r.toolName==='pptx_gen');
+    const explanation = !delivery.started && !terminalToolSucceeded && responseMessage.content?.trim();
+    const content = [explanation && /\?|\b(?:unable|cannot|can't|need|clarify|missing|unavailable)\b/i.test(explanation) ? explanation : '',
+      delivery.summary(),deck ? deckSummary(deck.parsedResult) :
+      intent.kind==='both' ? 'PowerPoint delivery was not confirmed.' : '',deliveryError].filter(Boolean).join('\n');
+    emitChunk?.(content);
+    responseMessage = {...responseMessage,content};
+  } else if (deliveryError) {
     emitChunk?.(deliveryError);
     responseMessage = {...responseMessage, content:deliveryError};
   } else if (terminalToolSucceeded && terminalToolResults.length > 0) {

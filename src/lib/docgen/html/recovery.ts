@@ -13,6 +13,9 @@ export type Step = {
   digest?: string;
   uploads?: number[];
   site?: { id: string; revision: string; version: number };
+  imageBrief?: import('../../image-gen/delivery').ImageBrief;
+  imageStarted?: boolean;
+  imageIntent?: import('../../image-gen/intent').OutputIntent;
   failed?: boolean;
 };
 type Identity = {
@@ -191,6 +194,13 @@ export class HtmlRecovery {
       throw Error('The conversion source changed. Request a fresh export.');
     if (name === 'pptx_gen' && raw !== step.raw) await this.mark(index,{raw});
     await getRequestContext().generation?.check();
+    if (name === 'image_gen') {
+      if (step.imageStarted) {
+        await this.mark(index,{failed:true});
+        return JSON.stringify({success:false,error:{code:'IMAGE_SAVE_UNCONFIRMED',message:'Previous image request unconfirmed.'}});
+      }
+      await this.mark(index,{imageStarted:true});
+    }
     const result = await generate();
     await getRequestContext().generation?.check();
     const parsed = JSON.parse(result);

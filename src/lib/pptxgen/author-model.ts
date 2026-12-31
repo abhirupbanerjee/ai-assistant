@@ -1,3 +1,4 @@
+import { outputIntent } from '../image-gen/intent';
 import type { Message } from '@/types';
 import { requestedFiles } from '../artifact-review/batch';
 import { requestsNoTools } from '../chat-tool-selection';
@@ -8,6 +9,7 @@ import { architectureIntent } from './architecture';
 // never credited with writing the original slides.
 export function dedicatedPresentation(message: string, history: Message[]) {
   if (
+    !['default','deck'].includes(outputIntent(message).kind) ||
     requestsNoTools(message) ||
     requestedFiles(message).length ||
     /\b(?:xlsx?|excel|docx?|word document|pdf|html|spreadsheet|markdown|text only|outline only|no (?:slides?|pptx|powerpoint))\b/i.test(message)

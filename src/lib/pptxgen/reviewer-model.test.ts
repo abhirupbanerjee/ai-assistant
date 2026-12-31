@@ -210,3 +210,31 @@ test('PowerPoint roles apply to prepared slides, reject aliases on both routes a
     assert.equal(review.author, undefined);
   }
 });
+
+test('image backup prefers the current global model over another proven visual reviewer, preserving PowerPoint policy', async () => {
+  let global = 'global';
+  let catalog = ['generator','named','proven','global'];
+  const {presentationReviewer} = load<typeof import('./reviewer-model')>('src/lib/pptxgen/reviewer-model.ts', {
+    '../model-compatibility':{normalizeModelId},
+    '../llm-fallback':{getEligibleFallbackModels:async()=>catalog.map(id=>({id})),fallbackCost:()=>1},
+    '../request-context':{getRequestContext:()=>({organizationId:11})},
+    '../artifact-review/config':{history:async()=>[{at:new Date().toISOString(),format:'image',reviewer:'proven',passed:true,tokens:30}]},
+    '../db/compat/config':{getLlmFallbackSettings:async()=>({universalFallback:global})},
+  });
+  const fixed = {reviewerModel:'named',reviewerFallback:true};
+  const image = presentationReviewer(fixed,'generator',true,'artifact-review-image')!;
+  const automatic = presentationReviewer({},'generator',true,'artifact-review-image')!;
+  assert.equal((await image.resolve())?.id,'named');
+  assert.equal((await image.backup!(await image.resolve()))?.id,'global');
+  assert.equal((await presentationReviewer(fixed,'generator')!.backup!(await image.resolve()))?.id,'proven');
+  assert.equal((await automatic.resolve())?.id,'global');
+  global='proven';
+  assert.equal((await automatic.resolve())?.id,'proven');
+  catalog=['generator','global'];
+  assert.equal(await image.resolve(),undefined);
+  assert.equal((await image.backup!())?.id,'global');
+  assert.equal(await presentationReviewer({...fixed,reviewerFallback:false},'generator',true,'artifact-review-image')!.backup!(),undefined);
+  catalog=['generator'];
+  assert.equal(await automatic.resolve(),undefined);
+  assert.equal(await image.backup!(),undefined);
+});

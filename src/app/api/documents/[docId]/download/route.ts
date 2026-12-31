@@ -7,6 +7,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import * as fs from 'fs';
+import {imageMime} from '@/lib/image-gen/catalog';
 import { getCurrentUser } from '@/lib/auth';
 import {
   getDocument,
@@ -42,6 +43,16 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: 'Document not found' }, { status: 404 });
     }
 
+    const isImage = String(doc.fileType) === 'image';
+    if (isImage) {
+      const { getUserId } = await import('@/lib/users');
+      const { userOwnsThread } = await import('@/lib/db/compat/threads');
+      const owner = await getUserId(user.id);
+      if (!owner || !doc.threadId || !await userOwnsThread(owner, doc.threadId)) {
+        return new Response(null, { status: 404 });
+      }
+    }
+
     // Check if document has expired
     if (doc.expiresAt) {
       const expiryDate = new Date(doc.expiresAt);
@@ -70,7 +81,10 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     }
 
     // Read file contents
-    const fileBuffer = fs.readFileSync(doc.filepath);
+    const thumbnail = isImage && request.nextUrl.searchParams.get('thumbnail')==='true';
+    const preview = doc.filepath.replace(/\.(?:png|jpe?g|webp|svg)$/i,'_thumb.webp');
+    const servePreview = thumbnail && preview!==doc.filepath && fs.existsSync(preview);
+    const fileBuffer = fs.readFileSync(servePreview ? preview : doc.filepath);
 
     if (listEntries) {
       const {default: Zip} = await import('adm-zip');
@@ -84,7 +98,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     // Determine content type
     const fileType = doc.fileType as string;
-    const contentType = getContentType(fileType);
+    const contentType = isImage ? imageMime(fileBuffer) : getContentType(fileType);
+    if (!contentType) return new Response(null,{status:415});
 
     // Use inline disposition for HTML and audio; attachment for downloads
     const disposition = request.nextUrl.searchParams.get('attachment') !== '1' && (fileType === 'mp3' || fileType === 'wav' || fileType === 'html') ? 'inline' : 'attachment';
@@ -93,9 +108,10 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const response = new NextResponse(fileBuffer, {
       status: 200,
       headers: {
+        ...(contentType==='image/svg+xml'?{'Content-Security-Policy':"default-src 'none'; sandbox",'X-Content-Type-Options':'nosniff'}:{}),
         'Content-Type': contentType,
-        'Content-Disposition': `${disposition}; filename="${encodeURIComponent(doc.filename)}"`,
-        'Content-Length': doc.fileSize.toString(),
+        'Content-Disposition': `${disposition}; filename="${encodeURIComponent(servePreview?'thumbnail.webp':doc.filename)}"`,
+        'Content-Length': fileBuffer.length.toString(),
         'Cache-Control': 'private, no-cache',
       },
     });
@@ -122,7 +138,6 @@ function getContentType(fileType: string): string {
     md: 'text/markdown',
     html: 'text/html; charset=utf-8',
     zip: 'application/zip',
-    image: 'image/webp', // Generated images are stored as WebP
     wav: 'audio/wav',
     mp3: 'audio/mpeg', // Generated podcasts
   };

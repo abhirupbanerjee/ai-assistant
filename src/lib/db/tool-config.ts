@@ -491,17 +491,17 @@ export const TOOL_DEFAULTS: Record<string, { enabled: boolean; config: Record<st
       providers: {
         gemini: {
           enabled: true,
-          defaultModel: 'gemini-3.1-flash-image-preview',
-          proModel: 'gemini-3-pro-image-preview',
+          defaultModel: 'gemini-3.1-flash-image',
+          proModel: 'gemini-3-pro-image',
           aspectRatio: '16:9',
         },
         // Imagen 4 is deprecated (shutdown: August 17, 2026).
-        // Disabled by default; all image generation routes through Gemini native.
+        // Legacy configuration only.
         imagen: {
           enabled: false,
-          fastModel: 'gemini-3.1-flash-image-preview',
-          standardModel: 'gemini-3-pro-image-preview',
-          ultraModel: 'gemini-3-pro-image-preview',
+          fastModel: 'gemini-3.1-flash-image',
+          standardModel: 'gemini-3-pro-image',
+          ultraModel: 'gemini-3-pro-image',
           aspectRatio: '16:9',
         },
       },

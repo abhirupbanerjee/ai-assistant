@@ -487,6 +487,7 @@ export type SettingKey =
   | 'agent-bots-settings'
   // LLM Fallback
   | 'artifact-review'
+  | `image-config-${number|'default'}`
   | 'llm-fallback-settings'
   // Credentials Authentication
   | 'credentials-auth-settings'

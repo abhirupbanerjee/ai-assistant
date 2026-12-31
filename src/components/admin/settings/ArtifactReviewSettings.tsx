@@ -89,7 +89,7 @@ function ReviewForm() {
         ))}
         <p className="text-sm">
           Reviewers receive generated content, the brief and, when comparison is enabled, facts and excerpts
-          from related files. Image retries can incur additional generation charges.
+          from related files. The image reviewer checks the rendered image. A permitted reviewer switch prefers the global fallback and reuses the same image. Regeneration can incur additional charges.
         </p>
         <div className="admin-fields grid gap-4 sm:grid-cols-2">
           {(
@@ -132,7 +132,7 @@ function ReviewForm() {
             const id = s.reviewers[f] ?? (f === 'pptx' ? '__inherit' : '');
             return (
               <label key={f} className="grid gap-1">
-                {f === 'pptx' ? 'PowerPoint reviewer' : formatNames[f]}
+                {f === 'pptx' ? 'PowerPoint reviewer' : f === 'image' ? 'Image reviewer' : formatNames[f]}
                 <select
                   className="w-full rounded border p-2"
                   value={id}
@@ -194,6 +194,7 @@ function ReviewForm() {
                   'Reviewer',
                   'Reviewer switch',
                   'Result',
+                  'Image generation',
                   'Renderer',
                   'Verification failure',
                   'Coverage',
@@ -226,6 +227,13 @@ function ReviewForm() {
                     r.reviewer,
                     r.backup && [r.requestedReviewer, r.backup].filter(Boolean).join(' · '),
                     r.disposition ?? (r.passed ? (r.minorCount ? 'Passed with notes (' + r.minorCount + ')' : 'Passed') : 'Draft'),
+                    r.image && [r.image.provider,r.image.requestedModel,r.image.modelVersion,r.image.style,r.image.resolution,r.image.dimensions,
+                      r.image.attempts+' attempts', (r.image.tokens ?? 'Unknown')+' generation tokens',
+                      r.image.svgAuthor && 'SVG author '+r.image.svgAuthor,
+                      r.image.svgTokens!=null && r.image.svgTokens+' SVG author tokens',
+                      r.image.svgEstimateUsd!=null && '$'+r.image.svgEstimateUsd.toFixed(6)+' SVG authoring estimate',
+                      r.image.inputEstimateUsd==null?'Unknown input cost':'$'+r.image.inputEstimateUsd.toFixed(6)+' input estimate',r.image.additionalCost,
+                      r.image.outputEstimateUsd == null ? 'Unknown output cost' : '$'+r.image.outputEstimateUsd.toFixed(4)+' output estimate'].filter(Boolean).join(' · '),
                     r.renderer ? 'Renderer queue ' + r.renderer.queueMs + ' ms · ' + r.renderer.submissions + ' submissions' : undefined,
                     r.renderer?.failure ?? r.verificationFailure,
                     r.pages ? (r.reviewedPages??0)+'/'+r.pages : undefined,

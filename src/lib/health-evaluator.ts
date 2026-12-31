@@ -103,6 +103,9 @@ export function evaluateCapabilityHealth(
     return { capabilityId, importance, state, providerId, warnings };
   }
 
+  if (capabilityId === 'image-generation' && providerId!=='gemini' && providerId!=='openai') {
+    return {capabilityId, importance, providerId, state:'UNAVAILABLE', warnings:['Select Gemini or OpenAI for image generation.']};
+  }
   if (!runtimeAvailable) {
     return {
       capabilityId,

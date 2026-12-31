@@ -106,6 +106,11 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     // Mask API keys
     let safeConfig = config?.config || defaults?.config || {};
+    if(toolName==='image_gen'){
+      const {resolveUserOrganizationId}=await import('@/lib/org-membership');
+      const {imageSettings}=await import('@/lib/image-gen/settings');
+      safeConfig=await imageSettings(await resolveUserOrganizationId(user),safeConfig);
+    }
     if (safeConfig && typeof safeConfig === 'object' && 'apiKey' in safeConfig) {
       safeConfig = {
         ...safeConfig,
@@ -244,7 +249,34 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     }
 
     const body = await request.json();
-    const { enabled, config, reset, descriptionOverride } = body;
+    const { enabled, descriptionOverride } = body;
+    let { config, reset } = body;
+    if (toolName === 'image_gen' && (config !== undefined || enabled === true || reset)) {
+      const {resolveUserOrganizationId}=await import('@/lib/org-membership');
+      const {runWithContextAsync}=await import('@/lib/request-context');
+      const {imageSettings,saveImageSettings,checkImageSettings}=await import('@/lib/image-gen/settings');
+      const org=await resolveUserOrganizationId(user);
+      const current=await getToolConfig(toolName);
+      const previous=await imageSettings(org,current?.config??tool.defaultConfig);
+      const next=reset?tool.defaultConfig:{...previous,...config};
+      const validation=validateToolConfig(toolName,next);
+      if(!validation.valid)return NextResponse.json({error:'Invalid image configuration',details:validation.errors},{status:400});
+      const cfg=next as unknown as import('@/types/image-gen').ImageGenConfig;
+      const changed=previous.activeProvider!==cfg.activeProvider||previous.defaultSvg!==cfg.defaultSvg||
+        JSON.stringify(previous.providers)!==JSON.stringify(cfg.providers);
+      if(cfg.activeProvider!=='none' && (cfg.activeProvider!=='gemini'||cfg.providers?.gemini?.enabled) && (changed||enabled===true||reset)){
+        const check=await runWithContextAsync({organizationId:org??undefined},()=>checkImageSettings(cfg));
+        if(!check.success)return NextResponse.json({error:check.message},{status:400});
+      }
+      if(config!==undefined||reset){
+        await saveImageSettings(org,next,user.email);
+        if(enabled===undefined&&descriptionOverride===undefined)
+          return NextResponse.json({success:true,tool:{name:toolName,enabled:current?.isEnabled??false,config:next}});
+        // Only the shared availability flag and description belong to tool_config.
+        config=undefined;
+        reset=false;
+      }
+    }
 
     // Handle reset to defaults
     if (reset === true) {

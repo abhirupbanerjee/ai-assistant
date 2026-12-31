@@ -195,6 +195,9 @@ export interface ThreadOutputItem {
 
 // Generated image info returned by image_gen tool
 export interface GeneratedImageInfo {
+  format?: 'webp'|'png'|'jpeg'|'svg';
+  view?: string;
+  reviewStatus?: 'Verified' | 'Draft';
   id: string;
   url: string;
   thumbnailUrl?: string;

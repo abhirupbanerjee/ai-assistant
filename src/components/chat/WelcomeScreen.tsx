@@ -123,7 +123,7 @@ AI Assistant solves this by providing:
     { capability: 'Speech-to-Text', details: 'Whisper transcription for audio questions' },
     { capability: 'Text-to-Speech', details: 'OpenAI TTS, Gemini for podcast generation' },
     { capability: 'Vision/Multimodal', details: 'GPT-4.1/5.x, Claude 4.5, Gemini 2.5, Mistral' },
-    { capability: 'Image Generation', details: 'DALL-E 3, Gemini Imagen' },
+    { capability: 'Image Generation', details: 'Google Gemini' },
   ],
 };
 
@@ -364,7 +364,7 @@ export default function WelcomeScreen({
     { name: 'Diagram Generator', description: 'Generates Mermaid diagrams — flowcharts, sequences, mindmaps, C4 architecture, timelines, block layouts, quadrant charts, ER, class, state, gantt, journey, pie, Git history, swimlanes and Kanban boards (21 types)', keywords: ['swimlane', 'kanban', 'task board', 'flowchart', 'workflow', 'sequence diagram', 'mindmap', 'architecture diagram', 'infrastructure diagram', 'gantt chart', 'class diagram', 'ER diagram', 'state diagram', 'state machine', 'timeline', 'block diagram', 'quadrant chart', 'priority matrix', 'user journey', 'c4 diagram', 'c4 container', 'c4 component', 'c4 deployment'] },
     { name: 'Spreadsheet Generator', description: 'Generates Excel spreadsheets (.xlsx)', keywords: ['create spreadsheet', 'make excel', 'xlsx', 'excel file', 'export to excel'] },
     { name: 'Presentation Generator', description: 'Generates PowerPoint presentations (.pptx) with editable swimlanes and Kanban boards', keywords: ['create presentation', 'make slides', 'slide deck', 'powerpoint', 'pptx'] },
-    { name: 'Image Generation', description: 'Generates infographics and images (DALL-E 3 / Gemini)', keywords: ['infographic', 'image', 'roadmap infographic'] },
+    { name: 'Image Generation', description: 'Generates infographics and images (Google Gemini)', keywords: ['infographic', 'image', 'roadmap infographic'] },
     { name: 'Translation', description: 'Translates documents and responses across languages', keywords: [] },
     { name: 'Podcast Generator', description: 'Generates audio podcasts via text-to-speech', keywords: [] },
     { name: 'Website Analysis', description: 'Analyses website performance, accessibility and SEO via Google Lighthouse', keywords: ['analyse website', 'analyze website'] },
@@ -890,7 +890,7 @@ export default function WelcomeScreen({
                         </tr>
                         <tr>
                           <td className="px-4 py-2.5 font-medium text-gray-700">Image Gen</td>
-                          <td className="px-4 py-2.5 text-gray-600">OpenAI DALL-E 3, Google Imagen 3</td>
+                          <td className="px-4 py-2.5 text-gray-600">Google Gemini</td>
                           <td className="px-4 py-2.5 text-gray-400 italic">—</td>
                           <td className="px-4 py-2.5 text-gray-400 italic">—</td>
                         </tr>

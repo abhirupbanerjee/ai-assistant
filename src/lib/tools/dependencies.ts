@@ -121,35 +121,16 @@ export const TOOL_DEPENDENCIES: Record<string, ToolDependency> = {
   image_gen: {
     name: 'image_gen',
     displayName: 'Image Generation',
-    description: 'Generate images via OpenAI DALL-E or Google Gemini',
-    requires: {
-      envVars: [
-        { name: 'OPENAI_API_KEY', description: 'OpenAI API key (for DALL-E)' },
-        { name: 'GEMINI_API_KEY', description: 'Gemini API key (for Gemini)' }
-      ]
-    },
+    description: 'Generate images via Google Gemini or OpenAI',
+    requires: {},
     validates: async () => {
-      // Use centralized provider helper (DB-first, then env var fallback)
-      const hasOpenAI = await isProviderConfigured('openai');
-      const hasGemini = await isProviderConfigured('gemini');
-      const hasAny = hasOpenAI || hasGemini;
-
-      const providers: string[] = [];
-      if (hasOpenAI) providers.push('OpenAI');
-      if (hasGemini) providers.push('Gemini');
-
-      return {
-        ok: hasAny,
-        message: hasAny
-          ? `Ready - ${providers.join(' and ')} configured`
-          : 'Requires OpenAI or Gemini API key',
-        details: {
-          envVars: [
-            { name: 'OPENAI_API_KEY', set: hasOpenAI, source: hasOpenAI ? 'db/env' : undefined },
-            { name: 'GEMINI_API_KEY', set: hasGemini, source: hasGemini ? 'db/env' : undefined }
-          ]
-        }
-      };
+      const {getImageGenConfig}=await import('../image-gen/provider-factory');
+      const {resolveProviderCredentialForRequest}=await import('../provider-credential');
+      const cfg=await getImageGenConfig();
+      const id=cfg.activeProvider;
+      const ok=(id==='openai'?!!cfg.providers.openai:id==='gemini'&&cfg.providers.gemini.enabled)
+        && (await resolveProviderCredentialForRequest(id)).available;
+      return {ok,message:ok ? id+' configured. Test the selected models separately.' : 'Enable an image provider and configure its credential.'};
     }
   },
 

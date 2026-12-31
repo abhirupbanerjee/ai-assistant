@@ -1,3 +1,5 @@
+import { outputIntent } from '../image-gen/intent';
+import { slideInput } from './slide-input';
 import { completeExhibits } from './selection';
 import { reviewNotices } from '../artifact-review/notices';
 import { providerUsage } from '../provider-usage';
@@ -6,11 +8,12 @@ import {architectureIntent} from './architecture';
 import type { Message } from '@/types';
 // The cache belongs to one tool loop. No source content crosses turns or threads.
 export const deckTask = (task: string) =>
-  architectureIntent(task).length > 0 || /\b(powerpoints?|pptx|presentations?|slide decks?|slides?|(?:pitch|board|a|the) deck)\b/i.test(task);
+  ['default','deck','both'].includes(outputIntent(task).kind) && (architectureIntent(task).length > 0 || /\b(powerpoints?|pptx|presentations?|slide decks?|slides?|(?:pitch|board|a|the) deck)\b/i.test(task));
 
 // Match an imperative in a later sentence or after a research instruction,
 // without treating "how to create slides" or "for our presentation" as an export.
 export function directDeckRequest(task: string) {
+  if (!['default','deck'].includes(outputIntent(task).kind)) return false;
   if (/\b(?:outline only|text only|no (?:file|attachment|slides?|powerpoint|pptx)|(?:a |an )?(?:outline|plan|script|prompt|summary|critique|tips|instructions) (?:for|of|to)|(?:presentation|slides?|powerpoint|deck) outline|how to (?:make|create)|(?:do not|don't|never) (?:generate|export|create|prepare|update|revise)|pdf|docx|xlsx)\b/i.test(task)) return false;
   return /(?:^|[.!?;\n]|\b(?:and|then)\s+)\s*(?:yes[,!]?\s+)?(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:create|generate|make|export|prepare|produce|build|design|deliver|update|revise|regenerate|rebuild)\b[^.!?;\n]{0,120}\b(?:powerpoint|pptx|slide deck|presentation|slides?|deck)\b/i.test(task);
 }
@@ -121,6 +124,14 @@ export function deckResearch() {
   let correction: { prior: Record<string, unknown>, affected: number[], requestId: string, layout: boolean } | undefined;
   async function exportDeck(raw: string, invoke: (args: string) => Promise<string>) {
     let args = JSON.parse(raw);
+    const decoded = slideInput(args);
+    if (decoded.slides && typeof args.slides === 'string') {
+      args = {...args, slides:decoded.slides};
+      raw = JSON.stringify(args);
+    }
+    if (decoded.oversized || (correction && decoded.error))
+      return JSON.stringify({success:false,stage:'plan',retryable:false,
+        errorCode:decoded.oversized?'PAYLOAD_TOO_LARGE':'INVALID_INPUT',error:decoded.error,slide:decoded.slide});
     if (correction) {
       const { prior, affected, requestId, layout } = correction;
       const before = prior.slides;
@@ -509,6 +520,7 @@ export function deckStatus(data: Record<string, unknown>) {
 // Only an explicit export retry can bind to the last assistant's public evidence.
 // Treat extracts as untrusted content. Never include connector, browser, or KB context.
 export function exportRetry(task: string, history: Message[]) {
+  if (!['default','deck'].includes(outputIntent(task).kind)) return;
   if (
     !/\b(retry|re-?export|export again|export only|reuse (?:the )?(?:data|sources|research|evidence)|try again)\b/i.test(
       task,

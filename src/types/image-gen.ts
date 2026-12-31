@@ -4,7 +4,7 @@
 
 // ===== Provider Types =====
 
-export type ImageProvider = 'gemini' | 'imagen' | 'ascii';
+export type ImageProvider = 'gemini' | 'openai' | 'imagen' | 'ascii';
 
 export type ImageStyle =
   | 'auto'
@@ -18,16 +18,24 @@ export type ImageStyle =
 
 export type AspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
 
-export type Resolution = '512' | '1K' | '2K' | '4K';
+export type Resolution = '512' | '1K' | '2K' | '4K' | '8K';
 
 export type OutputFormat = 'png' | 'webp' | 'jpeg';
 
 // ===== Provider Configuration Types =====
 
+export interface OpenAIImageConfig {
+  svgModel?: string;
+  model: keyof typeof import('@/lib/image-gen/catalog').openAIModels;
+  quality: 'low'|'medium'|'high'|'xhigh'|'max'|'auto';
+  complexity: 'low'|'medium'|'high';
+  aspectRatio: AspectRatio;
+}
+
 export interface GeminiProviderConfig {
   enabled: boolean;
-  defaultModel: 'gemini-3.1-flash-image-preview' | 'gemini-3-pro-image-preview';
-  proModel: 'gemini-3.1-flash-image-preview' | 'gemini-3-pro-image-preview';
+  defaultModel: import('@/lib/image-gen/catalog').ImageModel | 'gemini-3.1-flash-image-preview' | 'gemini-3-pro-image-preview';
+  proModel: import('@/lib/image-gen/catalog').ImageModel | 'gemini-3.1-flash-image-preview' | 'gemini-3-pro-image-preview';
   aspectRatio: AspectRatio;
 }
 
@@ -36,17 +44,17 @@ export interface GeminiProviderConfig {
  *
  * @deprecated Google is sunsetting all Imagen 4 models (shutdown: August 17, 2026).
  * The recommended replacement is Gemini native image generation
- * (gemini-3.1-flash-image-preview / gemini-3-pro-image-preview).
+ * (gemini-3.1-flash-image / gemini-3-pro-image).
  * This config is retained for backward compatibility with existing DB-stored configs
  * but is no longer used for provider routing.
  */
 export interface ImagenProviderConfig {
   enabled: boolean;
-  /** @deprecated Use gemini-3.1-flash-image-preview instead */
+  /** @deprecated Use gemini-3.1-flash-image instead */
   fastModel: string;
-  /** @deprecated Use gemini-3-pro-image-preview instead */
+  /** @deprecated Use gemini-3-pro-image instead */
   standardModel: string;
-  /** @deprecated Use gemini-3-pro-image-preview instead */
+  /** @deprecated Use gemini-3-pro-image instead */
   ultraModel: string;
   aspectRatio: AspectRatio;
 }
@@ -69,15 +77,17 @@ export interface ImageProcessingConfig {
 // ===== Main Tool Configuration =====
 
 export interface ImageGenConfig {
-  /** Active provider: 'gemini', 'imagen', or 'none' to disable */
+  /** Only the administrator selects the image provider. */
   activeProvider: ImageProvider | 'none';
 
   /** Provider-specific configurations */
   providers: {
     gemini: GeminiProviderConfig;
+    openai?: OpenAIImageConfig;
     imagen: ImagenProviderConfig;
   };
 
+  defaultSvg?: boolean;
   /** Default image style when not specified */
   defaultStyle: ImageStyle;
 
@@ -97,6 +107,8 @@ export interface ImageGenConfig {
 // ===== Tool Arguments (from LLM function call) =====
 
 export interface ImageGenToolArgs {
+  view?: string;
+  svg?: boolean;
   /** Detailed description of the image to generate */
   prompt: string;
   /** Visual style for the generated image */
@@ -218,6 +230,8 @@ export interface ImageGenResponse {
     prompt: string;
     enhancedPrompt?: string;
     revisedPrompt?: string;
+    view?: string;
+    diagnostics?: Record<string,unknown>;
     processingTimeMs: number;
   };
   /** Error information */

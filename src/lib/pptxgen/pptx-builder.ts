@@ -104,7 +104,7 @@ export class PptxBuilder {
                   '\nRender only the standalone image. Omit page titles, logos, page numbers, overlays and borders.',
                 style: (slide.imageStyle as ImageGenToolArgs['style']) || 'infographic',
                 aspectRatio: '16:9',
-                resolution: (slide.imageResolution as ImageGenToolArgs['resolution']) || '1K',
+                resolution: slide.imageResolution as ImageGenToolArgs['resolution'],
               };
               // Embedded media is private to the draft until the deck passes.
               const raw=await generateImageBuffer(args);

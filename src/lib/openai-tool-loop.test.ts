@@ -1,3 +1,5 @@
+import { outputIntent, permitsExport } from './image-gen/intent';
+import { ImageDelivery } from './image-gen/delivery';
 import { TeamWorkspace } from './agent-registry/workspace';
 import { writerEvidence } from './agent-registry/handoff';
 import { callsRemaining, outputCeiling, reserveOutput, settleOutput, finishCode, type SpecialistMeter } from './agent-registry/output';
@@ -133,7 +135,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     getHistoryForAPI: (ctx: { history: { all: unknown[] } }) => ctx.history.all,
     formatUserMessage: (_ctx: unknown, _context: unknown, user: string) => user,
     countTokens: (text: string) => text.length,
-    architectureGuidance, architectureIntent, releasable,
+    outputIntent, permitsExport, ImageDelivery, architectureGuidance, architectureIntent, releasable,
     exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckSummary,deckStatus,presentationCheck,researchTool,providerCounts,directPdfRequest, validDocumentReceipt, TAVILY_TOOL_NAMES:['web_search','web_extract'], TERMINAL_TOOLS:new Set(['doc_gen','pptx_gen']),
     getToolDefinitions: async () => tools,
     resolveSkills: async () => ({}), resolveToolRouting: async () => ({ matches: [] }),
@@ -1880,4 +1882,87 @@ test('Chat keeps web_search available for justified calls past 50 and closes at 
   assert.equal(researchTurn.used, 100);
   assert.match(JSON.stringify(mock.requests[99].tools), /web_search/);
   assert.equal(result.content, 'done');
+});
+
+test('architecture image turn retains research, suppresses competing exports and completes only missing views',async()=>{
+  const request="Let's prepare simpler images for data, technical, deployment, application architectures. One consolidated and rest individual architecture images";
+  const keys = ['consolidated','data','technical','deployment','application'];
+  const mock=responsesMock(3);
+  const call=(id:string,view?:string)=>({type:'function_call',id:'item_'+id,call_id:'call_'+id,
+    name:view?'image_gen':'kb_read',arguments:JSON.stringify({view,prompt:view}),status:'completed'});
+  mock.outputs[0].splice(2,1,call('read'));
+  mock.outputs[1].splice(2,1,...keys.slice(0,3).map(k=>call(k,k)));
+  mock.outputs[2].splice(2,1,call('repeat','data'),...keys.slice(3).map(k=>call(k,k)));
+  const executed:string[]=[];
+  const api=harness({
+    REQUEST_CLARIFICATION_TOOL:{type:'function',function:{name:'request_clarification',parameters:{type:'object',properties:{}}}},
+    getToolDefinitions:async()=>['kb_read','image_gen','pptx_gen','diagram_gen'].map(name=>({type:'function',function:{name,parameters:{type:'object',properties:{}}}})),
+    streamOpenAICompletion:mock.stream,isModelParallelToolCapable:async()=>true,
+    isTerminalTool:async(name:string)=>name==='image_gen',
+    executeTool:async(name:string,raw:string)=>{
+      if (name==='kb_read'){executed.push('read');return JSON.stringify({success:true,text:'Authorized facts'});}
+      const {view}=JSON.parse(raw);
+      const n=executed.push(view);
+      const digest=String(n).repeat(64);
+      return JSON.stringify({success:true,digest,review:{passed:true,verified:'render',digest,format:'image'},
+        imageHint:{id:String(n),url:'/api/documents/'+n+'/download',width:1024,height:700},
+        metadata:{provider:'gemini',view}});
+    }
+  });
+  const chunks:string[]=[],images:unknown[]=[];
+  const result=await api.generateResponseWithTools('system',[],'',request,true,[],{onChunk:c=>chunks.push(c),onArtifact:(_,value)=>images.push(value)});
+  assert.deepEqual(executed,['read',...keys]);
+  assert.equal(images.length,5);
+  assert.equal(mock.requests.length,3);
+  const names=(mock.requests[0].tools as {name:string}[]).map(t=>t.name);
+  assert.deepEqual(names,['kb_read','image_gen','request_clarification']);
+  for(const content of [result.content,chunks.join('')]){
+    for(const [i,key] of keys.entries()) assert.ok(content.includes('['+key+'](/api/documents/'+(i+2)+'/download) — Verified'),content);
+    assert.doesNotMatch(content,/prepared.*presentation/i);
+  }
+});
+
+test('a requested PNG and PowerPoint require both receipts, in either delivery order', async () => {
+  for (const order of [['pptx_gen','image_gen'], ['image_gen','pptx_gen']]) {
+    const mock = responsesMock(2);
+    for (const [i,name] of order.entries()) {
+      Object.assign(mock.outputs[i][2], { name, arguments: JSON.stringify(
+        name === 'image_gen' ? {view:'image',prompt:'Network'} : {slides:[{title:'Network'}]}) });
+    }
+    const executed:string[] = [];
+    const api = harness({
+      getToolDefinitions:async()=>order.map(name=>({type:'function',function:{name,parameters:{type:'object',properties:{}}}})),
+      streamOpenAICompletion: mock.stream,
+      isTerminalTool: async () => true,
+      executeTool: async (name:string) => {
+        executed.push(name);
+        const digest='a'.repeat(64);
+        return JSON.stringify(name === 'pptx_gen' ? {
+          success:true,review:verifiedReview,
+          document:{id:3,digest:verifiedReview.digest,filename:'trial.pptx',fileSize:201,downloadUrl:'/api/documents/3/download'},
+        } : {
+          success:true,digest,review:{passed:true,verified:'render',digest,format:'image'},
+          imageHint:{id:'4',url:'/api/documents/4/download',width:1024,height:700},
+          metadata:{provider:'gemini',view:'image'},
+        });
+      }
+    });
+    const result = await api.generateResponseWithTools('system', [], '', 'Create both PNG and PPTX files', true, []);
+    assert.deepEqual(executed,order);
+    assert.match(result.content,/documents\/4\/download/);
+    assert.match(result.content,/rendering checked|passed final review/i);
+    assert.doesNotMatch(result.content,/missing|not confirmed/i);
+  }
+});
+
+test('a disabled image tool cannot be replaced by another export or a model claim', async () => {
+  const mock=responsesMock(0);
+  const api=harness({
+    getToolDefinitions:async()=>[{type:'function',function:{name:'pptx_gen',parameters:{type:'object',properties:{}}}}],
+    streamOpenAICompletion:mock.stream,
+    executeTool:async()=>assert.fail('no alternative authorized'),
+  });
+  const result=await api.generateResponseWithTools('system', [], '', 'Create an architecture image', true, []);
+  assert.match(result.content,/unavailable|not available|disabled/i);
+  assert.equal(mock.requests.length,0);
 });

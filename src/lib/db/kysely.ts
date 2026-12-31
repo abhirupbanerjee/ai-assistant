@@ -663,7 +663,6 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
 
   // Migration: Seed newly released models from other providers (disabled until an admin enables them).
   // - deepseek-flash: DeepSeek V4.1 Flash, the current API ID (Sept 2026 rename from deepseek-v4-flash).
-  // - gemini-4-argon: Gemini 4 flagship, GA Oct 13, 2026.
   const newProviderModels = [
     {
       id: 'deepseek-flash',
@@ -673,15 +672,6 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
       vision_capable: 0,
       max_input_tokens: 1048576,
       max_output_tokens: 16384,
-    },
-    {
-      id: 'gemini-4-argon',
-      provider_id: 'gemini',
-      display_name: 'Gemini 4 Argon',
-      tool_capable: 1,
-      vision_capable: 1,
-      max_input_tokens: 1048576,
-      max_output_tokens: 65536,
     },
   ];
   for (const model of newProviderModels) {
@@ -702,7 +692,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
       .onConflict(oc => oc.column('id').doNothing())
       .execute();
   }
-  console.log('[Kysely] Seeded new provider models (deepseek-flash, gemini-4-argon)');
+  console.log('[Kysely] Seeded new provider models (deepseek-flash)');
 
   // Migration: Remove retired Fireworks models.
   // - deepseek-v4-flash / deepseek-v4-pro / glm-5p2 / kimi-k2p6 / kimi-k2p7-code: removed from
@@ -1714,8 +1704,6 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
     { id: 'gpt-5.6-terra', max_input_tokens: 1050000, max_output_tokens: 128000, vision_capable: 1, parallel_tool_capable: 1, thinking_capable: 1, forced_tool_capable: 1, input_cost_per_1m: 2.50, output_cost_per_1m: 15.00 },
     { id: 'gpt-5.6-sol', max_input_tokens: 1050000, max_output_tokens: 128000, vision_capable: 1, parallel_tool_capable: 1, thinking_capable: 1, forced_tool_capable: 1, input_cost_per_1m: 5.00, output_cost_per_1m: 30.00 },
     // === Google Gemini ===
-    // Gemini 4 Argon — flagship, GA Oct 13, 2026; introductory $2/$10 until Nov 30, 2026.
-    { id: 'gemini-4-argon', max_input_tokens: 1048576, max_output_tokens: 65536, vision_capable: 1, parallel_tool_capable: 1, thinking_capable: 1, forced_tool_capable: 1, input_cost_per_1m: 2.00, output_cost_per_1m: 10.00 },
     { id: 'gemini-3.6-flash', max_input_tokens: 1048576, max_output_tokens: 65536, vision_capable: 1, parallel_tool_capable: 1, thinking_capable: 1, forced_tool_capable: 1, input_cost_per_1m: 1.50, output_cost_per_1m: 7.50 },
     { id: 'gemini-3.5-flash', max_input_tokens: 1048576, max_output_tokens: 65536, vision_capable: 1, parallel_tool_capable: 1, thinking_capable: 1, forced_tool_capable: 1, input_cost_per_1m: 1.50, output_cost_per_1m: 9.00 },
     { id: 'gemini-3.5-flash-lite', max_input_tokens: 1048576, max_output_tokens: 65536, vision_capable: 1, parallel_tool_capable: 1, thinking_capable: 1, forced_tool_capable: 1, input_cost_per_1m: 0.30, output_cost_per_1m: 2.50 },
@@ -2683,6 +2671,24 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   // guards also protect rows created or edited after this migration.
   await runMigration(database, '2026-09-26-exact-model-metadata-v1', correctPersistedModelMetadata);
   await runMigration(database, '2026-12-22-catalog-activation-v1', activateDeployedModels);
+  // Preserve historical metadata and pins. Never silently reassign an organization to Carbon.
+  await runMigration(database, '2026-12-31-retire-argon', async tx => {
+    // Keep only prior routing flags for an offline rollback or audit. Do not
+    // copy credentials, user settings or the rest of the catalog.
+    await sql`CREATE TABLE IF NOT EXISTS argon_retirement_20261231 AS
+      SELECT id AS model_id, enabled::boolean AS enabled, is_default::boolean AS is_default,
+             NULL::bigint AS deployment_id, NULL::text AS status
+      FROM enabled_models WHERE id='gemini-4-argon'
+      UNION ALL
+      SELECT catalog_id, enabled, is_default_for_capability, id, NULL
+      FROM organization_deployment WHERE catalog_id='gemini-4-argon'
+      UNION ALL
+      SELECT id, NULL, NULL, NULL, status FROM model_catalog WHERE id='gemini-4-argon'`.execute(tx);
+    await sql`UPDATE enabled_models SET enabled=0, is_default=0 WHERE id='gemini-4-argon'`.execute(tx);
+    await sql`UPDATE organization_deployment SET enabled=false, is_default_for_capability=false
+      WHERE catalog_id='gemini-4-argon'`.execute(tx);
+    await sql`UPDATE model_catalog SET status='retired' WHERE id='gemini-4-argon'`.execute(tx);
+  });
   await runMigration(database, '2026-09-27-artifact-preview-v1', migrateArtifactPreviews);
   await migrateHostedConnectors(database);
   await migrateKnowledgeReads(database);

@@ -87,7 +87,9 @@ test('presentation retries use the most recent number with descriptive wording',
     max: 10,
     pinned: [],
   });
-  assert.equal(slideBounds('For 9 regional divisions, prepare slides').max, 50);
+  const regional = 'For 9 regional divisions, prepare slides';
+  assert.deepEqual(slideBounds(regional), slideBounds('Prepare slides'));
+  assert.equal(slideBounds(regional, 50).max, 50);
 });
 test('only proven empty pages are excluded from missing coverage', () => {
   assert.equal(splitPages([{ pageNumber: 1, text: '', blank: true }]).partial, false);

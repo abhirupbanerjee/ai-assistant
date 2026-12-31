@@ -50,6 +50,7 @@ import { getToolConfig } from '../db/compat/tool-config';
 import { generatePptx } from '../pptxgen/pptx-builder';
 import { getOutputDirectory, generateDocumentFilename } from '../docgen/branding';
 import { getThreadContext } from '../db/compat/threads';
+import { slideInput } from '../pptxgen/slide-input';
 import { checkPayloadSize, checkMemoryForPptx } from '../memory-utils';
 import { isImageGenEnabled } from '../image-gen/provider-factory';
 
@@ -710,7 +711,7 @@ For image slides, provide an imagePrompt describing the visual.`,
   execute: async (args: PptxGenToolArgs): Promise<string> => inReviewTurn(async () => {
     let requestId:string=randomUUID();
     let release:(()=>Promise<void>)|undefined;
-    const submittedCount = args?.slides?.length;
+    let submittedCount = 0;
     let stage:Stage="plan";
     let hasImages=false;
     let workspace: DeckWorkspace|undefined;
@@ -742,6 +743,12 @@ For image slides, provide an imagePrompt describing the visual.`,
         } as PptxGenResponse);
       }
 
+      const decoded = slideInput(args);
+      if (!decoded.slides) return JSON.stringify({success:false,stage,requestId,
+        retryable:!decoded.oversized,errorCode:decoded.oversized?'PAYLOAD_TOO_LARGE':'INVALID_INPUT',
+        slide:decoded.slide,error:decoded.error});
+      args = {...args, slides:decoded.slides};
+      submittedCount = args.slides.length;
       const threadContext = await getThreadContext(threadId);
       const run=threadContext.isWorkspace?undefined:context.deckRun;
       if(run&&(run.thread!==threadId||run.closed||run.owner!==context.browserUserId||run.org!==(context.organizationId??null))) needs('The selected presentation is no longer available.');
@@ -1044,8 +1051,15 @@ For image slides, provide an imagePrompt describing the visual.`,
             const { generateImageBuffer } = await import('../image-gen/provider-factory');
             signal.throwIfAborted();
             attemptedDiagrams++;
-            const raw = await generateImageBuffer({prompt,style:'infographic',aspectRatio:'16:9',resolution:'1K'});
-            if (raw.success && !raw.error && raw.provider !== 'ascii') return raw.buffer;
+            const imageArgs = {prompt, style:'illustration', aspectRatio:'16:9'} as const;
+            const raw = await generateImageBuffer(imageArgs);
+            if (!raw.success || raw.error || raw.provider === 'ascii') return;
+            signal.throwIfAborted();
+            const { reviewImage } = await import('../artifact-review/media');
+            // This is already a paid diagram repair. Do not spend another slide slot.
+            const { candidate, review } = await reviewImage(raw, imageArgs, generateImageBuffer, true, false);
+            signal.throwIfAborted();
+            if (review.passed) return candidate.buffer;
           };
         }
         reviewer.requestId=requestId;

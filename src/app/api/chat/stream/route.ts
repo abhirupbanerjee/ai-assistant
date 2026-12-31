@@ -1,3 +1,4 @@
+import {outputIntent} from '@/lib/image-gen/intent';
 import {chatAuthorBrief} from '@/lib/pptxgen/workspace';
 import {enabled as revisionEnabled,loadBase,operation,startRun,type DeckRun} from '@/lib/db/compat/presentation-revisions';
 import {editRequest} from '@/lib/pptxgen/selection';
@@ -230,9 +231,19 @@ export async function POST(request: NextRequest) {
         await run.check();
 
         const target=body.presentationTarget;
-        const editing=!!target||(!requestsNoTools(message)&&editRequest(message));
+        const commandTools:string[]=[];
+        if (Array.isArray(toolHints) && toolHints.length) {
+          const {getSlashCommandByKey} = await import('@/lib/db/compat/slash-commands');
+          for (const hint of toolHints) {
+            const command = await getSlashCommandByKey(hint);
+            if (command?.enabled) commandTools.push(command.toolName);
+          }
+        }
+        const output = outputIntent(message,commandTools);
+        const canEdit = ['default','deck'].includes(output.kind);
+        const editing=!!target||(canEdit&&!requestsNoTools(message)&&editRequest(message));
         const commentsForEdit=artifactComments?.filter(c=>c.artifactType==='pptx')??[];
-        const bindComments=commentsForEdit.length>0&&/\b(?:apply|address|fix|revise|improve|edit|update)\b/i.test(message)&&!requestsNoTools(message);
+        const bindComments=canEdit&&commentsForEdit.length>0&&/\b(?:apply|address|fix|revise|improve|edit|update)\b/i.test(message)&&!requestsNoTools(message);
         if(target&&(!isSameOrigin(request)||!request.headers.get('origin')||mode!=='normal'||desktopGrant||
           requestsNoTools(message)||!validAttempt(body.submissionId)||typeof target!=='object'||!Number.isSafeInteger(target.output))){
           send({type:'error',code:'VALIDATION_ERROR',message:'Select the presentation in normal Chat and try again.',recoverable:false});return;
@@ -241,7 +252,7 @@ export async function POST(request: NextRequest) {
           send({type:'error',code:'VALIDATION_ERROR',message:'Presentation revisions are disabled.',recoverable:false});return;
         }
         if(revisionEnabled()&&mode==='normal'&&!desktopGrant&&validAttempt(body.submissionId)&&
-          (editing||bindComments||deckTask(message)||/\b(proposal|ppt|pptx_gen)\b/i.test(message))){
+          (editing||bindComments||output.kind==='deck'||output.kind==='both'||canEdit&&(deckTask(message)||/\b(proposal|ppt|pptx_gen)\b/i.test(message)))){
           try{
             const db=await getReadyDb();
             deckRun=await startRun(db,{thread:threadId,owner:commentUser.id,org:organizationId??null},body.submissionId,requestedDiagrams(message));
@@ -597,7 +608,7 @@ export async function POST(request: NextRequest) {
         }
 
         const deckAuthor = await runWithContextAsync({ organizationId: organizationId ?? undefined },
-          () => presentationAuthorForTurn(deckRun?.base?'Revise the PowerPoint':message, conversationHistory.slice(0, -1), categoryIds,
+          () => !deckRun?.base && !canEdit ? Promise.resolve(undefined) : presentationAuthorForTurn(deckRun?.base?'Revise the PowerPoint':output.kind==='deck' && commandTools.includes('pptx_gen')?'Create a PowerPoint':message, conversationHistory.slice(0, -1), categoryIds,
             !!modelChoice?.selectedModel && !autoDeckModel));
         if(deckTask(message))console.info('[Presentation] selection',{entry:'stream',auto:autoDeckModel,model:deckAuthor ?? effectiveModel});
         // Get memory and summary context
@@ -704,6 +715,7 @@ export async function POST(request: NextRequest) {
             threadId,
             messageId: assistantMessageId,
             deckRun,
+            outputIntent:output,
             generation: generation ? {
               signal: AbortSignal.any([generation.signal,turn.signal]),
               check: async () => { await generation?.check(); await turn.check(); },
@@ -805,7 +817,7 @@ export async function POST(request: NextRequest) {
               });
             }
 
-            const requestedDeck = !!deckRun?.base||directDeckRequest(message);
+            const requestedDeck = !!deckRun?.base || (canEdit && (directDeckRequest(message) || commandTools.includes('pptx_gen')));
             const modelSwitches = capabilitySwitch ? [capabilitySwitch] : [];
             // Persist an actionable outcome even when no provider returned a final message.
             const saveDeckFailure = async (error: unknown, model?: string) => {

@@ -3,6 +3,7 @@ import type { Box } from './routing';
 import type { Diagram } from './diagram';
 
 export const flowRoles = [
+  'component',
   'task',
   'decision',
   'fork',

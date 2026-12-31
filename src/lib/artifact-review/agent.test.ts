@@ -631,3 +631,28 @@ test('HTML review sends template context but keeps explicit exclusions enforceab
   assert.equal(result.review.passed, false);
   assert.match(result.review.issues.join(' '), /prohibited date/);
 });
+
+test('image reviewer switch checks identical pixels, records both models and spends no regeneration', async()=>{
+  const bytes=await (await import('sharp')).default({create:{width:80,height:45,channels:3,background:'#006688'}}).png().toBuffer();
+  const calls:string[]=[];
+  let edits=0;
+  const candidate={buffer:bytes,success:true,model:'generator',provider:'gemini' as const,enhancedPrompt:'',
+    metadata:{width:80,height:45,format:'png',sizeBytes:bytes.length}};
+  const result=await review({
+    original:candidate,format:'image',author:'generator',title:'Network',
+    inspect:async v=>imageInspection(v,{prompt:'Network'}),
+    repair:async()=>{edits++;return candidate;},
+  },{policy:{...policy,reviewers:{image:'primary'},backupPinned:true},reviewer:reviewer(async(m,input)=>{
+    calls.push(input.images[0]);
+    if(m.id==='primary')throw Object.assign(Error('rate limit'),{status:429});
+    return reply(clean);
+  })});
+  assert.equal(result.review.passed,true);
+  assert.equal(result.review.requestedReviewer,'primary');
+  assert.equal(result.review.reviewer,'backup');
+  assert.equal(result.review.backup,'rate_limit');
+  assert.equal(result.review.digest,digest(bytes));
+  assert.ok(calls[0].length>50);
+  assert.deepEqual(calls,[calls[0],calls[0]]);
+  assert.equal(edits,0);
+});

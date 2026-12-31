@@ -1,3 +1,4 @@
+import { outputIntent } from '../image-gen/intent';
 import {architectureRows} from '../design-library/architecture-patterns';
 import { requiresNative } from './workflow-fallback';
 import { connected } from './workflow-consistency';
@@ -7,6 +8,7 @@ import type { Frame } from './storyboard';
 // A format attached to a different deliverable (e.g. Excel catalogue) must
 // not change the architecture brief.
 export function architectureIntent(request: string) {
+  if (!['default','deck','both'].includes(outputIntent(request).kind)) return [];
   const brief = diagramBrief(request);
   const gallery = diagramGallery(brief);
   const clauses = brief

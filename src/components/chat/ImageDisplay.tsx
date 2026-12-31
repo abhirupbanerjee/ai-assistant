@@ -30,7 +30,7 @@ function getProviderInfo(provider?: string): { icon: React.ReactNode; label: str
     case 'openai':
       return {
         icon: <ImageIcon size={12} className="text-emerald-600" />,
-        label: 'DALL-E',
+        label: 'OpenAI',
       };
     case 'gemini':
       return {
@@ -157,8 +157,11 @@ export default function ImageDisplay({ image, onOpenCanvas }: ImageDisplayProps)
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm text-purple-700">
               <div className="flex items-center gap-1">
+                {image.view && <span className="capitalize">{image.view}</span>}
+                {image.reviewStatus && <strong className={image.reviewStatus==='Draft'?'text-amber-700':''}>{image.reviewStatus}</strong>}
                 {providerInfo.icon}
                 <span>{providerInfo.label}</span>
+                {image.format==='svg' && <span>Editable SVG</span>}
               </div>
               {image.model && (
                 <>
@@ -173,8 +176,8 @@ export default function ImageDisplay({ image, onOpenCanvas }: ImageDisplayProps)
             </div>
 
             <SaveToCloudButtons
-              filename={image.alt ? `${image.alt.replace(/\s+/g, '-').toLowerCase()}.png` : 'generated-image.png'}
-              mimeType="image/png"
+              filename={image.alt ? `${image.alt.replace(/\s+/g, '-').toLowerCase()}.${image.format ?? 'png'}` : 'generated-image.'+(image.format ?? 'png')}
+              mimeType={image.format==='svg'?'image/svg+xml':'image/'+(image.format ?? 'png')}
               getContentBase64={fetchImageBase64}
               label="Drive"
               tooltip="Save image to Google Drive"
@@ -253,6 +256,7 @@ export default function ImageDisplay({ image, onOpenCanvas }: ImageDisplayProps)
               <p className="text-white text-sm line-clamp-2">{image.alt}</p>
               <div className="flex items-center gap-2 mt-1 text-white/70 text-xs">
                 <span>{providerInfo.label}</span>
+                {image.format==='svg' && <span>Editable SVG</span>}
                 {image.model && (
                   <>
                     <span>•</span>

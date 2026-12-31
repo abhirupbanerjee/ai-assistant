@@ -290,9 +290,13 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       case 'youtube':
         result = await testYouTube(toolConfig);
         break;
-      case 'image_gen':
-        result = await testImageGenProvider();
+      case 'image_gen': {
+        const {resolveUserOrganizationId} = await import('@/lib/org-membership');
+        const {runWithContextAsync} = await import('@/lib/request-context');
+        const org = await resolveUserOrganizationId(user);
+        result = await runWithContextAsync({organizationId:org ?? undefined},testImageGenProvider);
         break;
+      }
       default:
         result = {
           success: false,

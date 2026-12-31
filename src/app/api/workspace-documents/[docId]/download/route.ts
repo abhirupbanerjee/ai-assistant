@@ -10,6 +10,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import * as fs from 'fs';
+import {imageMime} from '@/lib/image-gen/catalog';
 import * as path from 'path';
 import {
   getWorkspaceOutputById,
@@ -87,7 +88,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     await incrementWorkspaceOutputDownloadCount(docIdNum);
 
     // Determine content type
-    const contentType = getContentType(doc.file_type, filename);
+    const contentType = doc.file_type==='image' ? imageMime(fileBuffer) : getContentType(doc.file_type, filename);
+    if (!contentType) return new Response(null,{status:415});
 
     // Use inline disposition for HTML and audio (previewable in-browser);
     // attachment for downloads (zip, pdf, docx, xlsx, pptx, md, images, charts)
@@ -98,6 +100,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const response = new NextResponse(fileBuffer, {
       status: 200,
       headers: {
+        ...(contentType==='image/svg+xml'?{'Content-Security-Policy':"default-src 'none'; sandbox",'X-Content-Type-Options':'nosniff'}:{}),
         'Content-Type': contentType,
         'Content-Disposition': `${disposition}; filename="${encodeURIComponent(filename)}"`,
         'Content-Length': fileBuffer.length.toString(),

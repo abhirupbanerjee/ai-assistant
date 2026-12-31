@@ -73,6 +73,13 @@ export async function GET() {
     const toolConfigs = await getAllToolConfigs();
     const configMap = new Map(toolConfigs.map(tc => [tc.toolName, tc]));
 
+    const imageConfig=configMap.get('image_gen');
+    if(imageConfig){
+      const {resolveUserOrganizationId}=await import('@/lib/org-membership');
+      const {imageSettings}=await import('@/lib/image-gen/settings');
+      configMap.set('image_gen',{...imageConfig,config:await imageSettings(await resolveUserOrganizationId(user),imageConfig.config)});
+    }
+
     // Combine tool definitions with their configurations
     const tools = toolDefinitions.map(tool => {
       const config = configMap.get(tool.name);

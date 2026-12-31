@@ -27,7 +27,7 @@ export async function restoreFile(threadId:string, step:Step) {
     imageHint:{id:String(id),url:downloadUrl,width:meta.width,height:meta.height,
       alt:review?.passed?'Generated image':'Draft image',
       thumbnailUrl:meta.thumbnailFilename ? downloadUrl+'?thumbnail=true' : undefined},
-    metadata:{provider:meta.provider,model:meta.model}});
+    metadata:{provider:meta.provider,model:meta.model,view:meta.view,diagnostics:{...meta.diagnostics,format:meta.format}}});
   if (fileType === 'mp3' || fileType === 'wav') return JSON.stringify({success:true,
     podcastHint:{id:String(id),filename,format:fileType,duration:meta.duration,expiresAt,
       downloadUrl,streamUrl:downloadUrl}});

@@ -95,8 +95,11 @@ export function presentationReviewer(
         [previous?.id, config.reviewerModel, author, editor].filter((s): s is string => !!s).map(normalizeModelId),
       );
       const eligible = catalog.filter((m) => !excluded.has(normalizeModelId(m.id)));
+      const globalImageReviewer = stage === 'artifact-review-image'
+        ? eligible.find(m => m.id === settings.universalFallback)
+        : undefined;
       let proven;
-      if (!['artifact-review-md', 'artifact-review-chart'].includes(stage) && eligible.length) {
+      if (!globalImageReviewer && !['artifact-review-md', 'artifact-review-chart'].includes(stage) && eligible.length) {
         try {
           const { history } = await import('../artifact-review/config');
           const { getRequestContext } = await import('../request-context');
@@ -110,7 +113,9 @@ export function presentationReviewer(
           /* Optional review history cannot block the normal fallback. */
         }
       }
+      // Image review follows the administrator's global choice before a history-based alternative.
       const backup =
+        globalImageReviewer ??
         proven ??
         eligible.find((m) => m.id === settings.universalFallback) ??
         eligible.find((m) => fallbackCost(m) !== null);

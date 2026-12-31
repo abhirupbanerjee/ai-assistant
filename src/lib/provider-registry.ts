@@ -183,7 +183,7 @@ export const REGISTRY_CAPABILITIES: RegistryCapability[] = [
   { id: 'document-intelligence', name: 'Document Intelligence / OCR', description: 'OCR and document parsing', importance: 'RECOMMENDED', sortOrder: 50 },
   { id: 'speech-to-text', name: 'Speech-to-Text', description: 'Audio transcription', importance: 'RECOMMENDED', sortOrder: 60 },
   { id: 'text-to-speech', name: 'Text-to-Speech', description: 'Voice synthesis', importance: 'RECOMMENDED', sortOrder: 70 },
-  { id: 'image-generation', name: 'Image Generation', description: 'Gemini image generation', importance: 'OPTIONAL', sortOrder: 80 },
+  { id: 'image-generation', name: 'Image Generation', description: 'Gemini and OpenAI image generation', importance: 'OPTIONAL', sortOrder: 80 },
   { id: 'podcast-audio', name: 'Podcast / Audio Generation', description: 'Podcast audio generation', importance: 'OPTIONAL', sortOrder: 90 },
   { id: 'code-analysis', name: 'Code Analysis / SonarCloud', description: 'Static code quality analysis', importance: 'OPTIONAL', sortOrder: 100 },
   { id: 'load-testing', name: 'Load Testing / Grafana k6', description: 'Cloud load testing', importance: 'OPTIONAL', sortOrder: 110 },
@@ -200,10 +200,6 @@ export const REGISTRY_CAPABILITIES: RegistryCapability[] = [
  * used display strings ('LLM', 'Embeddings', 'Images', 'TTS', 'Reranker'); they
  * are translated to canonical capability ids here.
  *
- * Note: image generation now routes exclusively through Gemini in this
- * repository (see src/lib/image-gen/providers/gemini-imagen.ts), so
- * `image-generation` is mapped to `gemini` only even though the retired map
- * listed 'Images' for OpenAI too.
  */
 export const REGISTRY_PROVIDER_CAPABILITIES: RegistryProviderCapability[] = [
   { providerId: 'openai', capabilityId: 'llm', isSupported: true, modelOrServiceIds: null },
@@ -215,7 +211,8 @@ export const REGISTRY_PROVIDER_CAPABILITIES: RegistryProviderCapability[] = [
   { providerId: 'gemini', capabilityId: 'embeddings', isSupported: true, modelOrServiceIds: null },
   { providerId: 'gemini', capabilityId: 'speech-to-text', isSupported: true, modelOrServiceIds: null },
   { providerId: 'gemini', capabilityId: 'text-to-speech', isSupported: true, modelOrServiceIds: null },
-  { providerId: 'gemini', capabilityId: 'image-generation', isSupported: true, modelOrServiceIds: ['gemini-3.1-flash-image-preview', 'gemini-3-pro-image-preview'] },
+  { providerId: 'openai', capabilityId: 'image-generation', isSupported: true, modelOrServiceIds: ['gpt-image-2.6-flare','gpt-image-2.6-sunburst'] },
+  { providerId: 'gemini', capabilityId: 'image-generation', isSupported: true, modelOrServiceIds: ['gemini-3.1-flash-image', 'gemini-3-pro-image', 'gemini-nano-banana-3','gemini-nano-banana-2.1','gemini-3.1-flash-lite-image'] },
   { providerId: 'gemini', capabilityId: 'podcast-audio', isSupported: true, modelOrServiceIds: ['gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts'] },
   { providerId: 'mistral', capabilityId: 'llm', isSupported: true, modelOrServiceIds: null },
   { providerId: 'mistral', capabilityId: 'embeddings', isSupported: true, modelOrServiceIds: null },
@@ -256,7 +253,7 @@ export type DeveloperToolCapability = (typeof DEVELOPER_TOOL_CAPABILITIES)[numbe
 
 /** Repository-relative paths proving each optional integration exists. */
 const INTEGRATION_PATHS: Record<DeveloperToolCapability, string> = {
-  'image-generation': 'src/lib/image-gen/providers/gemini-imagen.ts',
+  'image-generation': 'src/lib/image-gen/provider-factory.ts',
   'podcast-audio': 'src/lib/audio/pcm-to-wav.ts',
   'code-analysis': 'src/lib/tools/sonarcloud.ts',
   'load-testing': 'src/lib/tools/loadtest.ts',

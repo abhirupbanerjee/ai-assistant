@@ -17,6 +17,8 @@ export interface RequestContext {
   teamDelivery?: Pick<import('./agent-registry/workspace').TeamWorkspace,'requirements'|'issues'> & Partial<Pick<import('./agent-registry/workspace').TeamWorkspace,'presentationSections'>>;
   specialist?: import('./agent-registry/output').SpecialistMeter;
   generation?: { signal: AbortSignal; check: () => Promise<void> };
+  outputIntent?: import('./image-gen/intent').OutputIntent;
+  imageBrief?: import('./image-gen/delivery').ImageBrief;
   exportIndex?: number;
   htmlRecovery?: import('./docgen/html/recovery').HtmlRecovery;
   htmlWriter?: Omit<import('./docgen/html/long-form').WriterOptions, 'validateDiagram'>;
@@ -107,7 +109,7 @@ export function runWithContext<T>(context: RequestContext, fn: () => T): T {
   const scope = { ...parent, ...context };
   // Share only work belonging to this request, including concurrently dispatched tools.
   if (!parent || (['organizationId','threadId','userId','messageId'] as const).some(
-    key => scope[key] !== parent[key])) { scope.teamDelivery = context.teamDelivery; scope.htmlRecovery = context.htmlRecovery; scope.exportIndex = context.exportIndex; scope.artifactTurn = undefined; scope.artifactPending = undefined; scope.artifactBatch = undefined; }
+    key => scope[key] !== parent[key])) { scope.teamDelivery = context.teamDelivery; scope.htmlRecovery = context.htmlRecovery; scope.exportIndex = context.exportIndex; scope.artifactTurn = undefined; scope.artifactPending = undefined; scope.artifactBatch = undefined; scope.imageBrief = context.imageBrief; scope.outputIntent = context.outputIntent; }
   if (!parent || scope.agentTask || scope.agentPath?.length || scope.specialist ||
     (['organizationId','threadId','userId','messageId','browserUserId'] as const).some(key=>scope[key]!==parent[key]))
     scope.deckRun=context.deckRun;

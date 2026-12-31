@@ -509,20 +509,17 @@ async function generateImageOutput(params: {
   const { content, jobId, title } = params;
   const prompt = content.substring(0, 2000);
 
-  const result = await generateImageBuffer({
-    prompt: prompt || 'A professional illustration',
-    style: 'illustration',
-  });
-
-  if (!result.success || result.error) {
-    return generateTextOutput(
-      `Image generation failed: ${result.error?.message || 'Unknown error'}\n\n${content}`
-    );
+  const args = { prompt: prompt || 'A professional illustration', style: 'illustration' as const };
+  const raw = await generateImageBuffer(args);
+  if (!raw.success || raw.error || raw.provider === 'ascii') {
+    throw Error(raw.error?.message || 'Image unavailable. No image was delivered.');
   }
+  const { reviewImage } = await import('../artifact-review/media');
+  const {candidate: result, review} = await reviewImage(raw, args, generateImageBuffer, true);
 
   const outputDir = getAgentBotOutputDirectory();
-  const ext = result.metadata.format === 'webp' ? 'webp' : 'png';
-  const filename = generateFilename(title || 'image', ext, jobId);
+  const ext = result.metadata.format;
+  const filename = generateFilename((review.passed ? '' : 'DRAFT-unverified-') + (title || 'image'), ext, jobId);
   const filepath = path.join(outputDir, filename);
 
   fs.writeFileSync(filepath, result.buffer);
@@ -532,7 +529,8 @@ async function generateImageOutput(params: {
     filename,
     filepath,
     fileSize: result.metadata.sizeBytes,
-    mimeType: ext === 'webp' ? 'image/webp' : 'image/png',
+    content: review.passed ? undefined : 'Unverified draft. ' + (review.issues[0] || 'Image review incomplete.'),
+    mimeType: ext==='svg'?'image/svg+xml':'image/' + ext,
   };
 }
 

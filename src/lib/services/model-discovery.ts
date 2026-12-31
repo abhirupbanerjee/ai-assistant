@@ -205,6 +205,7 @@ const THINKING_CAPABLE_PATTERNS = [
 
 // Models known to be deprecated or unavailable — warns on discovery
 export const DEPRECATED_MODELS = new Set([
+  'gemini-4-argon',
   'gpt-4.1-mini',
   'gpt-4.1-nano',
 ]);
@@ -301,8 +302,7 @@ const CONTEXT_WINDOWS: Record<string, number> = {
   'deepseek-v4-pro': 1048576,
   // DeepSeek V4.1 Flash — 'deepseek-flash' is the current API ID (Sept 2026 rename)
   'deepseek-flash': 1048576,
-  // Google Gemini 4 Argon (GA Oct 2026) — unified 1M context, up to 1M decode
-  'gemini-4-argon': 1048576,
+  'gemini-4-carbon': 1048576,
 
   // Fireworks serverless chat models
   'fireworks/deepseek-v4-flash': 1048576,
@@ -529,6 +529,8 @@ const EXCLUDED_PATTERNS = [
   /realtime/i,
   // Image generation
   /dall-e/i,
+  /(?:^|\/)gemini-4-argon(?:$|-)/i,
+  /nano-banana/i,
   /image/i,
   // Moderation & safety
   /text-moderation/i,

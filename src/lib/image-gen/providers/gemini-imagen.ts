@@ -1,345 +1,140 @@
-/**
- * Google Image Generation Provider
- *
- * Unified handler for Google's image generation APIs:
- * - Gemini Native Models (Nano Banana series): gemini-3.1-flash-image-preview, gemini-3-pro-image-preview
- *   Endpoint: :generateContent
- * - Imagen 4 Models (DEPRECATED): All Imagen 4 models are sunset (August 17, 2026).
- *   Calls to Imagen models are transparently redirected to Gemini native.
- *
- * Both families share the same API base URL and key.
- */
-
-import type {
-  GeminiProviderConfig,
-  ImagenProviderConfig,
-  ImageGenToolArgs,
-  AspectRatio,
-  Resolution,
-  GeminiResponse,
-  ImagenResponse,
-} from '@/types/image-gen';
-import { isProviderConfigured } from '@/lib/provider-helpers';
+import type { GeminiProviderConfig, ImageGenToolArgs, GeminiResponse } from '@/types/image-gen';
 import { resolveProviderCredentialForRequest } from '@/lib/provider-credential';
+import { getRequestContext } from '@/lib/request-context';
+import { getGoogleCost, imageMime, resolveImageModel } from '../catalog';
 
-// ===== Constants =====
-
-const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-
-// ===== API Key Management =====
-
-async function getGoogleApiKey(): Promise<string> {
+const base = 'https://generativelanguage.googleapis.com/v1beta/models/';
+async function google(path: string, body?: object, svg = false) {
   const cred = await resolveProviderCredentialForRequest('gemini');
-  if (!cred.apiKey) {
-    throw new Error('Google API key not configured');
-  }
-  return cred.apiKey;
+  if (!cred.available || !cred.apiKey) throw Error('Google image credentials unavailable.');
+  const stop = getRequestContext().generation?.signal;
+  const timeout = AbortSignal.timeout(svg ? 300000 : body ? 120000 : 15000);
+  const signal = stop ? AbortSignal.any([stop, timeout]) : timeout;
+  const r = await fetch(base + path, {
+    method: body ? 'POST' : 'GET',
+    signal,
+    redirect: 'error',
+    headers: { 'x-goog-api-key': cred.apiKey, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
+  });
+  if (!r.ok)
+    throw Error(
+      r.status === 429
+        ? 'Google image rate limit reached.'
+        : 'Google image request failed (HTTP ' + r.status + '). Check model access and configuration.',
+    );
+  return r.json();
 }
-
-// ===== Generation Result =====
-
-export interface GoogleGenerationResult {
-  buffer: Buffer;
-  enhancedPrompt?: string;
-}
-
-// ===== Unified Generation Entry Point =====
-
 export async function generateWithGoogle(
   args: ImageGenToolArgs,
-  model: string,
-  config: { aspectRatio: AspectRatio }
-): Promise<GoogleGenerationResult> {
-  const apiKey = await getGoogleApiKey();
-
-  // Imagen 4 is deprecated (shutdown: August 17, 2026).
-  // Transparently redirect Imagen model calls to Gemini native.
-  let effectiveModel = model;
-  if (model.includes('imagen')) {
-    console.warn(
-      `[ImageGen:Google] Imagen model "${model}" is deprecated — redirecting to Gemini native. ` +
-      'Update your image_gen config to use gemini-3.1-flash-image-preview or gemini-3-pro-image-preview.'
-    );
-    // Map Imagen tiers to Gemini equivalents:
-    // - fast → flash (speed-optimized)
-    // - generate/standard → pro (quality)
-    // - ultra → pro (max quality)
-    effectiveModel = model.includes('fast')
-      ? 'gemini-3.1-flash-image-preview'
-      : 'gemini-3-pro-image-preview';
-  }
-
-  console.log(
-    `[ImageGen:Google] Generating image: "${args.prompt.substring(0, 50)}..."`
-  );
-  console.log(
-    `[ImageGen:Google] Model: ${effectiveModel}${effectiveModel !== model ? ` (redirected from ${model})` : ''}, Aspect: ${args.aspectRatio || config.aspectRatio}`
-  );
-
-  const startTime = Date.now();
-
-  const result = await generateWithGeminiNative(args, effectiveModel, config.aspectRatio, apiKey);
-
-  const latency = Date.now() - startTime;
-  console.log(`[ImageGen:Google] Generation completed in ${latency}ms`);
-
-  return result;
-}
-
-// ===== Gemini Native Endpoint (:generateContent) =====
-
-async function generateWithGeminiNative(
-  args: ImageGenToolArgs,
-  model: string,
-  defaultAspectRatio: AspectRatio,
-  apiKey: string
-): Promise<GoogleGenerationResult> {
-  const aspectRatio = args.aspectRatio || defaultAspectRatio;
-  const resolution = args.resolution || '1K';
-  const promptWithAspect = buildPromptWithAspectRatio(args.prompt, aspectRatio, resolution);
-
-  const requestBody: Record<string, unknown> = {
-    contents: [
+  requestedModel: string,
+  config: Pick<GeminiProviderConfig, 'aspectRatio'>,
+) {
+  const model = resolveImageModel(requestedModel);
+  const resolution = args.resolution ?? '1K';
+  if (!model || getGoogleCost(model, resolution) == null)
+    throw Error('Unsupported image model or resolution.');
+  if (args.svg && model !== 'gemini-nano-banana-3')
+    throw Error('Unsupported image model for SVG. Select Nano Banana 3.');
+  const aspectRatio = args.aspectRatio ?? config.aspectRatio;
+  const response: GeminiResponse & { modelVersion?: string; usageMetadata?: Record<string, unknown> } =
+    await google(
+      model + ':generateContent',
       {
-        parts: [{ text: promptWithAspect }],
+        contents: [{ parts: [{ text: args.prompt }] }],
+        generationConfig: {
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { imageSize: resolution, aspectRatio, ...(args.svg ? { task: 'SVG_LAYERING' } : {}) },
+        },
       },
-    ],
-    generationConfig: {
-      responseModalities: ['TEXT', 'IMAGE'],
-    },
-  };
-
-  // Add image size configuration if supported by the model
-  if (model.includes('gemini-3.1-flash-image') || model.includes('gemini-3-pro-image')) {
-    (requestBody.generationConfig as Record<string, unknown>).imageConfig = {
-      imageSize: resolution,
-    };
-  }
-
-  const response = await fetch(
-    `${GEMINI_API_BASE}/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody),
-    }
+      args.svg,
+    );
+  const images =
+    response.candidates?.[0]?.content?.parts?.filter(
+      (p) =>
+        p.inlineData?.data &&
+        (args.svg ? p.inlineData.mimeType === 'image/svg+xml' : p.inlineData.mimeType !== 'image/svg+xml') &&
+        !('thought' in p && p.thought),
+    ) ?? [];
+  const image = images[0]?.inlineData;
+  const usage = Object.fromEntries(
+    Object.entries(response.usageMetadata ?? {}).filter(
+      ([k, v]) => /TokenCount$/.test(k) && typeof v === 'number',
+    ),
   );
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    console.error('[ImageGen:Google] Gemini API Error:', errorText);
-    throw parseApiError(response.status, errorText, 'Gemini');
-  }
-
-  const data: GeminiResponse = await response.json();
-  return extractFromGeminiResponse(data);
-}
-
-function extractFromGeminiResponse(response: GeminiResponse): GoogleGenerationResult {
-  const parts = response.candidates?.[0]?.content?.parts || [];
-
-  let imageBuffer: Buffer | null = null;
-  let textContent: string | undefined;
-
-  for (const part of parts) {
-    if (part.inlineData?.data) {
-      imageBuffer = Buffer.from(part.inlineData.data, 'base64');
-    } else if (part.text) {
-      textContent = part.text;
-    }
-  }
-
-  if (!imageBuffer) {
-    console.error('[ImageGen:Google] Gemini response structure:', JSON.stringify(response, null, 2));
-    throw new Error('Gemini returned no image data. The model may have declined to generate the image.');
-  }
-
-  return {
-    buffer: imageBuffer,
-    enhancedPrompt: textContent,
+  const [inputRate, textRate, imageRate] =
+    model === 'gemini-3-pro-image'
+      ? [2, 12, 120]
+      : model === 'gemini-3.1-flash-image'
+        ? [0.5, 3, 60]
+        : model === 'gemini-3.1-flash-lite-image'
+          ? [0.25, 1.5, 30]
+          : [1.5, 7.5, 30];
+  const details = (response.usageMetadata?.candidatesTokensDetails ?? []) as {
+    modality: string;
+    tokenCount: number;
+  }[];
+  const output =
+    Array.isArray(details) &&
+    details.length &&
+    details.every((d) => ['IMAGE', 'TEXT'].includes(d.modality) && Number.isFinite(d.tokenCount))
+      ? details.reduce((s, d) => s + d.tokenCount * (d.modality === 'IMAGE' ? imageRate : textRate), 0) / 1e6
+      : undefined;
+  const input = usage.promptTokenCount;
+  const thoughts = usage.thoughtsTokenCount;
+  const diagnostics = {
+    requestedModel,
+    model,
+    modelVersion: response.modelVersion,
+    usage,
+    aspectRatio,
+    resolution,
+    style: args.style,
+    inputEstimateUsd: typeof input === 'number' ? (input * inputRate) / 1e6 : undefined,
+    outputEstimateUsd:
+      output == null
+        ? args.svg
+          ? undefined
+          : getGoogleCost(model, resolution)
+        : output + (typeof thoughts === 'number' ? (thoughts * textRate) / 1e6 : 0),
+    ...(output == null
+      ? { additionalCost: args.svg ? 'SVG token breakdown unknown' : 'Text and reasoning excluded' }
+      : {}),
   };
+  if (images.length !== 1 || !image)
+    throw Object.assign(Error('Google returned no single image. Check the brief and provider policy.'), {
+      diagnostics: { ...diagnostics, outputEstimateUsd: output },
+    });
+  const buffer = Buffer.from(image.data, 'base64');
+  if (
+    !args.svg &&
+    (!imageMime(buffer) || imageMime(buffer) === 'image/svg+xml' || imageMime(buffer) !== image.mimeType)
+  )
+    throw Object.assign(Error('Invalid Google image or MIME type.'), { diagnostics });
+  return { buffer, model, diagnostics };
 }
 
-// ===== Imagen 4 Endpoint (:predict) — DEPRECATED =====
-//
-// Google is sunsetting all Imagen 4 models (shutdown: August 17, 2026).
-// Calls are now transparently redirected to Gemini native in generateWithGoogle().
-// These functions are retained for reference but are no longer called.
-
-/** @deprecated Use generateWithGeminiNative() instead. Calls are redirected in generateWithGoogle(). */
-async function generateWithImagen(
-  args: ImageGenToolArgs,
-  model: string,
-  defaultAspectRatio: AspectRatio,
-  apiKey: string
-): Promise<GoogleGenerationResult> {
-  console.warn(
-    `[ImageGen:Google] generateWithImagen() called directly for model "${model}" — ` +
-    'this endpoint is deprecated. Redirecting to Gemini native.'
-  );
-  // Map Imagen model to Gemini equivalent and delegate
-  const geminiModel = model.includes('fast')
-    ? 'gemini-3.1-flash-image-preview'
-    : 'gemini-3-pro-image-preview';
-  return generateWithGeminiNative(args, geminiModel, defaultAspectRatio, apiKey);
-}
-
-/** @deprecated Imagen response format is no longer used. */
-function extractFromImagenResponse(response: ImagenResponse): GoogleGenerationResult {
-  const prediction = response.predictions?.[0];
-
-  if (!prediction?.bytesBase64Encoded) {
-    console.error('[ImageGen:Google] Imagen response structure:', JSON.stringify(response, null, 2));
-    throw new Error('Imagen 4 returned no image data.');
-  }
-
-  return {
-    buffer: Buffer.from(prediction.bytesBase64Encoded, 'base64'),
-  };
-}
-
-// ===== Shared Helpers =====
-
-function parseApiError(status: number, errorText: string, providerName: string): Error {
-  if (status === 400) {
-    return new Error(`${providerName} rejected the prompt: ${errorText}`);
-  }
-  if (status === 401) {
-    return new Error(`Invalid Google API key`);
-  }
-  if (status === 429) {
-    return new Error(`${providerName} rate limit exceeded`);
-  }
-  if (status === 503) {
-    return new Error(`${providerName} service temporarily unavailable`);
-  }
-  return new Error(`${providerName} API error (${status}): ${errorText}`);
-}
-
-function buildPromptWithAspectRatio(
-  prompt: string,
-  aspectRatio: AspectRatio,
-  resolution: string
-): string {
-  const aspectGuidance = getAspectRatioGuidance(aspectRatio);
-  const resolutionGuidance = getResolutionGuidance(resolution);
-  return `${prompt}\n\nImage format: ${aspectGuidance}\n${resolutionGuidance}`;
-}
-
-function getAspectRatioGuidance(ratio: AspectRatio): string {
-  switch (ratio) {
-    case '16:9':
-      return 'Wide landscape format (16:9), suitable for presentations and displays.';
-    case '9:16':
-      return 'Tall portrait format (9:16), suitable for mobile screens and stories.';
-    case '4:3':
-      return 'Standard landscape format (4:3), suitable for documents and prints.';
-    case '3:4':
-      return 'Portrait format (3:4), suitable for posters and documents.';
-    case '1:1':
-    default:
-      return 'Square format (1:1), suitable for social media and icons.';
-  }
-}
-
-function getResolutionGuidance(resolution: string): string {
-  switch (resolution) {
-    case '512':
-      return 'Resolution: 512px preview quality.';
-    case '1K':
-      return 'Resolution: 1K (1024px) standard production quality.';
-    case '2K':
-      return 'Resolution: 2K (2048px) high-fidelity display quality.';
-    case '4K':
-      return 'Resolution: 4K (4096px) maximum print-ready quality.';
-    default:
-      return 'Resolution: 1K standard quality.';
-  }
-}
-
-// ===== Connection Tests =====
-
-export interface ConnectionTestResult {
-  success: boolean;
-  message: string;
-  latency?: number;
-  hasImageModels?: boolean;
-}
-
-export async function testGeminiConnection(): Promise<ConnectionTestResult> {
-  return testGoogleConnection('gemini', ['gemini-3.1-flash-image', 'gemini-3-pro-image']);
-}
-
-/** @deprecated Imagen 4 is deprecated. Use testGeminiConnection() instead. */
-export async function testImagenConnection(): Promise<ConnectionTestResult> {
-  return {
-    success: false,
-    message: 'Imagen 4 is deprecated (shutdown: August 17, 2026). Use Gemini native image generation instead.',
-  };
-}
-
-async function testGoogleConnection(
-  label: string,
-  modelPatterns: string[]
-): Promise<ConnectionTestResult> {
-  const startTime = Date.now();
-
+export async function testGeminiConnection(config: Pick<GeminiProviderConfig, 'defaultModel' | 'proModel'>) {
+  const start = Date.now();
   try {
-    const apiKey = await getGoogleApiKey();
-
-    const response = await fetch(
-      `${GEMINI_API_BASE}/models?key=${apiKey}`,
-      { method: 'GET' }
-    );
-
-    const latency = Date.now() - startTime;
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      if (response.status === 401) {
-        return { success: false, message: 'Invalid Google API key', latency };
-      }
-      return { success: false, message: `${label} API error: ${response.status} - ${errorText}`, latency };
+    for (const requested of new Set([config.defaultModel, config.proModel])) {
+      const id = resolveImageModel(requested);
+      if (!id) throw Error('Unsupported Google image model.');
+      // GET the exact model to avoid treating a text model or a partial list as proof.
+      const item = await google(id);
+      if (item.name !== 'models/' + id || !item.supportedGenerationMethods?.includes('generateContent'))
+        throw Error('The selected image model or method is unavailable.');
     }
-
-    const data = await response.json();
-    const models = data.models || [];
-
-    const hasImageModel = models.some(
-      (m: { name: string; supportedGenerationMethods?: string[] }) =>
-        modelPatterns.some((pattern) => m.name.includes(pattern)) ||
-        m.supportedGenerationMethods?.includes('generateContent')
-    );
-
     return {
       success: true,
-      message: hasImageModel
-        ? `${label} connection successful, image models available (${latency}ms)`
-        : `${label} connected but expected image models not visible (${latency}ms)`,
-      latency,
-      hasImageModels: hasImageModel,
+      message: 'Selected Gemini image models listed with generateContent. No image was generated.',
+      latency: Date.now() - start,
     };
-  } catch (error) {
-    const latency = Date.now() - startTime;
-    const message = error instanceof Error ? error.message : 'Unknown error occurred';
-    return { success: false, message: `Connection failed: ${message}`, latency };
+  } catch {
+    return {
+      success: false,
+      message: 'Could not verify selected Google image models. Check credentials and project access.',
+      latency: Date.now() - start,
+    };
   }
-}
-
-export async function isGoogleConfigured(): Promise<boolean> {
-  return isProviderConfigured('gemini');
-}
-
-/**
- * Get estimated cost for Google image generation
- */
-export function getGoogleCost(model: string): number {
-  if (model.includes('gemini-3.1-flash-image')) return 0.067;
-  if (model.includes('gemini-3-pro-image')) return 0.134;
-  // Imagen 4 models are deprecated — all redirected to Gemini native.
-  // Keep cost estimates for backward compatibility with DB-stored configs.
-  if (model.includes('imagen-4.0-fast')) return 0.067;   // → gemini-3.1-flash-image
-  if (model.includes('imagen-4.0-ultra')) return 0.134;   // → gemini-3-pro-image
-  if (model.includes('imagen-4.0')) return 0.134;          // → gemini-3-pro-image
-  return 0.067;
 }

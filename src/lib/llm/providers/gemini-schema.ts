@@ -21,6 +21,8 @@ export const geminiDeckSchema = {
 
 export function decodeGeminiDeck(args: Record<string, unknown>) {
   if (!('slidesJson' in args) && !('optionsJson' in args)) return args;
+  if (Buffer.byteLength(JSON.stringify(args)) > 5 * 1024 * 1024)
+    throw Object.assign(Error('Gemini presentation payload exceeds 5 MB.'), {code:'INVALID_TOOL_STREAM', recoverable:false});
   function object(value: unknown) {
     if (typeof value !== 'string') throw Error();
     const parsed = JSON.parse(value);
