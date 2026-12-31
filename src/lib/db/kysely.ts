@@ -29,6 +29,7 @@ import { Pool, types as pgTypes } from 'pg';
 import type { DB } from './db-types';
 import { assertFeatureFlagCombinations, readFeatureFlagCombinations } from '../feature-flag-combinations';
 import { activateDeployedModels } from './compat/catalog-activation-migration';
+import { activateMistral5 } from './compat/mistral5-migration';
 import { correctPersistedModelMetadata } from './compat/model-metadata-migration';
 import { migrateArtifactPreviews } from './artifact-preview-migration';
 import { migrateSiteHosting, migrateSiteReleaseCoordination, migrateSiteStorageCheckpoint, migrateSiteRevisionInventory } from './site-hosting-migration';
@@ -1680,7 +1681,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
     // GLM 5.3 / 5.3 Flash — current Fireworks serverless GLM generation (Sept 2026).
     // glm-5p2 was removed from public serverless on Sept 25, 2026.
     { id: 'fireworks/glm-5p3-flash', max_input_tokens: 1048576, max_output_tokens: 16384, vision_capable: 0, parallel_tool_capable: 1, thinking_capable: 1, forced_tool_capable: 1, input_cost_per_1m: 0.15, output_cost_per_1m: 0.50 },
-    { id: 'fireworks/glm-5p3', max_input_tokens: 1048576, max_output_tokens: 16384, vision_capable: 0, parallel_tool_capable: 1, thinking_capable: 1, forced_tool_capable: 1, input_cost_per_1m: 2.10, output_cost_per_1m: 6.60 },
+    { id: 'fireworks/glm-5p3', max_input_tokens: 1048576, max_output_tokens: 16384, vision_capable: 0, parallel_tool_capable: 1, thinking_capable: 1, forced_tool_capable: 1, input_cost_per_1m: 1.40, output_cost_per_1m: 4.40 },
     { id: 'fireworks/glm-5p2', max_input_tokens: 1048576, max_output_tokens: 16384, vision_capable: 0, parallel_tool_capable: 1, thinking_capable: 0, forced_tool_capable: 1, input_cost_per_1m: 1.40, output_cost_per_1m: 4.40 },
     { id: 'fireworks/glm-5p1', max_input_tokens: 202752, max_output_tokens: 16384, vision_capable: 0, parallel_tool_capable: 1, thinking_capable: 0, forced_tool_capable: 1, input_cost_per_1m: 1.40, output_cost_per_1m: 4.40 },
     { id: 'fireworks/kimi-k2p7-code', max_input_tokens: 262144, max_output_tokens: 16384, vision_capable: 1, parallel_tool_capable: 1, thinking_capable: 1, forced_tool_capable: 1, input_cost_per_1m: 0.95, output_cost_per_1m: 4.00 },
@@ -1844,6 +1845,20 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   `.execute(database);
   await sql`CREATE INDEX IF NOT EXISTS idx_providers_enabled ON providers(enabled)`.execute(database);
   console.log('[Kysely] Ensured providers table exists (Phase A)');
+
+  // Billing credentials must never be returned or selected by model routing.
+  await sql`
+    CREATE TABLE IF NOT EXISTS platform_billing_keys (
+      provider_id TEXT PRIMARY KEY REFERENCES providers(id),
+      revision UUID NOT NULL,
+      secret_ciphertext TEXT,
+      dek_wrapped TEXT,
+      aad TEXT,
+      kek_version INTEGER,
+      CHECK (num_nonnulls(secret_ciphertext, dek_wrapped, aad, kek_version) IN (0, 4)),
+      CHECK (secret_ciphertext LIKE 'v2:%' AND dek_wrapped LIKE 'v2:%')
+    )
+  `.execute(database);
 
   await sql`
     CREATE TABLE IF NOT EXISTS capabilities (
@@ -2671,6 +2686,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   // guards also protect rows created or edited after this migration.
   await runMigration(database, '2026-09-26-exact-model-metadata-v1', correctPersistedModelMetadata);
   await runMigration(database, '2026-12-22-catalog-activation-v1', activateDeployedModels);
+  await runMigration(database, '2026-12-31-mistral5-v1', activateMistral5);
   // Preserve historical metadata and pins. Never silently reassign an organization to Carbon.
   await runMigration(database, '2026-12-31-retire-argon', async tx => {
     // Keep only prior routing flags for an offline rollback or audit. Do not

@@ -67,7 +67,7 @@ interface DetailsResult {
   inputCostPer1M: number | null;
   outputCostPer1M: number | null;
   confidence: 'high' | 'medium' | 'low';
-  source: 'web_search' | 'llm_knowledge' | 'pattern_match';
+  source: 'fireworks' | 'web_search' | 'llm_knowledge' | 'pattern_match';
   sources: string[];
 }
 
@@ -1276,6 +1276,7 @@ const [modelProviderFilter, setModelProviderFilter] = useState<string>('all');
                             <div className="admin-toolbar flex items-start justify-between gap-4">
                               <div>
                                 <div className="flex items-center gap-2 mb-1">
+                                  {detailsPreview.data.source === 'fireworks' && <span className="text-xs font-medium text-blue-700">Fireworks standard rates · app output budget</span>}
                                   {detailsPreview.data.source === 'web_search' && (
                                     <span className="inline-flex items-center gap-1 text-xs font-medium text-purple-700 bg-purple-100 px-2 py-0.5 rounded">
                                       <Sparkles size={10} />Web search

@@ -1,3 +1,4 @@
+import { clientCredentialId } from '../../provider-client-factory';
 /**
  * OpenAI Direct Provider (Route 2)
  *
@@ -101,6 +102,7 @@ export function requiresMaxCompletionTokens(model: string): boolean {
 
 export interface OpenAIChatResult extends OpenAIResponsesStateCarrier {
   usage?: unknown;
+  credentialId?: string | null;
   content: string;
   totalTokens: number;
 }
@@ -132,7 +134,7 @@ export async function callOpenAIChat(
 
   if (shouldUseOpenAIResponses(model, messages)) {
     const result = await callOpenAIResponses(client, model, messages, options);
-    return copyOpenAIResponsesState(result, { content: result.content ?? '', totalTokens: result.totalTokens, usage: result.usage });
+    return copyOpenAIResponsesState(result, { content: result.content ?? '', totalTokens: result.totalTokens, usage: result.usage, credentialId: clientCredentialId(client) });
   }
   const compatibility = getModelCompatibility(model);
   const reasoningEffort = openAIReasoningEffort(model, options?.reasoningEffort);
@@ -180,7 +182,7 @@ export async function callOpenAIChat(
   const content = response.choices?.[0]?.message?.content?.trim() || '';
   const totalTokens = response.usage?.total_tokens || 0;
 
-  return { content, totalTokens, usage: response.usage };
+  return { content, totalTokens, usage: response.usage, credentialId: clientCredentialId(client) };
 }
 
 // ============ Streaming Chat ============

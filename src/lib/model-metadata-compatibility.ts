@@ -1,4 +1,4 @@
-import { getModelCompatibility, isGpt6GenerationModel, normalizeModelId } from './model-compatibility';
+import { getModelCompatibility, isGpt6GenerationModel, isMistral5, normalizeModelId } from './model-compatibility';
 
 // Deliberately exact: do not infer capabilities for future variants or snapshots.
 // Exception: GPT-6 generation tier IDs (gpt-6[.N]-astra/-sol/-luna) resolve via
@@ -19,6 +19,15 @@ export interface ModelMetadata {
   maxOutputTokens?: number | null;
 }
 
+// Mistral Public Preview, 2026-12-17. Standard USD per million tokens.
+// https://docs.mistral.ai/inference/pricing
+export function mistral5Rates(modelId: string) {
+  if (!isMistral5(modelId)) return;
+  return modelId.endsWith('-nano')
+    ? { inputCostPer1M: 0.105, outputCostPer1M: 0.30 }
+    : { inputCostPer1M: 0.21, outputCostPer1M: 0.60 };
+}
+
 /** Provider specifications, not administrator-selected request budgets. */
 export function getKnownModelMetadata(modelId: string): {
   toolCapable: boolean;
@@ -29,6 +38,13 @@ export function getKnownModelMetadata(modelId: string): {
   maxInputTokens: number;
   maxOutputTokens: number;
 } | undefined {
+  if (isMistral5(modelId)) {
+    return {
+      toolCapable: true, visionCapable: true, parallelToolCapable: true,
+      thinkingCapable: true, forcedToolCapable: true,
+      maxInputTokens: 1_048_576, maxOutputTokens: 262_144,
+    };
+  }
   if (!METADATA_MODELS.has(normalizeModelId(modelId)) && !isGpt6GenerationModel(modelId)) return undefined;
   const compatibility = getModelCompatibility(modelId);
   if (!compatibility) return undefined;

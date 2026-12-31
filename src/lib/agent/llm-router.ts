@@ -220,7 +220,7 @@ export async function generateWithModel(
     if(options.effort)response.effectiveEffort=prepared.requestParams;
     if (response.provider !== 'anthropic') recordTokenUsage({
       category: 'autonomous',
-      model: response.model,
+      model: modelSpec.model,
       totalTokens: response.tokens_used, usage: response.usage,
       credentialId: cred.credentialId,
     });
@@ -244,7 +244,7 @@ export async function generateWithModel(
       if(options.effort)response.effectiveEffort={};
       if (response.provider !== 'anthropic') recordTokenUsage({
         category: 'autonomous',
-        model: response.model,
+        model: modelSpec.model,
         totalTokens: response.tokens_used, usage: response.usage,
         credentialId: cred.credentialId,
       });
@@ -626,6 +626,7 @@ async function generateOllamaCloud(
   return {
     content: visible,
     tokens_used: tokensUsed,
+    usage: { prompt_eval_count: data.prompt_eval_count, eval_count: data.eval_count },
     model,
     provider: 'ollama-cloud',
     thinkingContent: thinking || undefined,

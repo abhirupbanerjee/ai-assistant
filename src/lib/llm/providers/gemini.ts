@@ -1,3 +1,4 @@
+import { clientCredentialId } from '../../provider-client-factory';
 import { getRequestContext } from '../../request-context';
 import { geminiDeckSchema, decodeGeminiDeck } from './gemini-schema';
 /**
@@ -261,6 +262,8 @@ function convertToolChoiceToGemini(toolChoice: any): any | undefined {
 // ============ Non-Streaming Chat ============
 
 export interface GeminiChatResult {
+  usage?: unknown;
+  credentialId?: string | null;
   content: string;
   totalTokens: number;
 }
@@ -324,7 +327,7 @@ export async function callGeminiChat(
   const text = response.text;
   const totalTokens = response.usageMetadata?.totalTokenCount || 0;
 
-  return { content: text, totalTokens };
+  return { content: text, totalTokens, usage: response.usageMetadata, credentialId: clientCredentialId(client) };
 }
 
 // ============ Streaming Chat ============

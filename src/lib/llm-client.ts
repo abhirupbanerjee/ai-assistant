@@ -70,7 +70,7 @@ function emitUsage(
   const counts = providerUsage(usage);
   if(opts.evaluation) {
     recordTokenUsage({category:'chat',model,usage,credentialId,userId:opts.evaluation.user,metadata:{evaluationControl:opts.evaluation.runId}});
-  } else if (isClaudeModel(model) || isOpenAIModel(model)) {
+  } else {
     recordTokenUsage({ category: 'autonomous', model, usage, credentialId, metadata: { stage: 'internal' } });
   }
   if (counts.total) opts.onUsage?.({
@@ -351,12 +351,12 @@ async function callFireworks(model: string, opts: InternalCompletionOptions): Pr
     } as OpenAI.Chat.ChatCompletionCreateParamsStreaming);
 
     let content = '';
-    let totalTokens = 0;
+    let usage: OpenAI.CompletionUsage | undefined;
     for await (const chunk of stream) {
       content += chunk.choices[0]?.delta?.content || '';
-      if (chunk.usage) totalTokens = chunk.usage.total_tokens;
+      if (chunk.usage) usage = chunk.usage;
     }
-    emitUsage(opts, { total_tokens: totalTokens } as OpenAI.CompletionUsage, model);
+    emitUsage(opts, usage, model, clientCredentialId(client));
     const visible = stripThinkTags(content.trim());
     if (visible) return visible;
     if (enabled) {
@@ -373,7 +373,7 @@ async function callFireworks(model: string, opts: InternalCompletionOptions): Pr
     max_tokens: maxTokens,
     ...requestParams,
   } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
-  emitUsage(opts, response.usage, model);
+  emitUsage(opts, response.usage, model, clientCredentialId(client));
   const message = response.choices[0]?.message;
   const visible = stripThinkTags(message?.content?.trim() || '');
   if (visible) return visible;
@@ -446,7 +446,7 @@ async function callOllama(model: string, opts: InternalCompletionOptions): Promi
     max_tokens: maxTokens,
     ...requestParams,
   } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
-  emitUsage(opts, response.usage, model);
+  emitUsage(opts, response.usage, model, clientCredentialId(client));
   const message = response.choices[0]?.message;
   const visible = stripThinkTags(message?.content?.trim() || '');
   if (visible) return visible;
@@ -472,7 +472,7 @@ async function callMoonshot(model: string, opts: InternalCompletionOptions): Pro
     max_tokens: maxTokens,
     ...requestParams,
   } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
-  emitUsage(opts, response.usage, model);
+  emitUsage(opts, response.usage, model, clientCredentialId(client));
   const message = response.choices[0]?.message;
   const visible = stripThinkTags(message?.content?.trim() || '');
   if (visible) return visible;
@@ -506,7 +506,7 @@ async function callDeepSeek(model: string, opts: InternalCompletionOptions): Pro
     max_tokens: maxTokens,
     ...requestParams,
   } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
-  emitUsage(opts, response.usage, model);
+  emitUsage(opts, response.usage, model, clientCredentialId(client));
   const message = response.choices[0]?.message;
   const visible = stripThinkTags(message?.content?.trim() || '');
   if (visible) return visible;
@@ -538,7 +538,8 @@ async function callOllamaCloudDirect(model: string, opts: InternalCompletionOpti
     throw new Error(`Ollama Cloud API error: ${response.status} ${errorText}`);
   }
 
-  const data = await response.json() as { message?: { content: string } };
+  const data = await response.json() as { message?: { content: string }; prompt_eval_count?: number; eval_count?: number };
+  emitUsage(opts, { prompt_eval_count: data.prompt_eval_count, eval_count: data.eval_count }, model);
   const visible = stripThinkTags(data.message?.content?.trim() || '');
   if (visible) return visible;
   if (enabled) {
@@ -613,6 +614,7 @@ export async function createInternalCompletion(opts: InternalCompletionOptions):
       maxTokens,
       thinkingParams: requestParams,
     });
+    emitUsage(opts, result.usage, model, result.credentialId);
     return result.content;
   }
   if (isGeminiModel(model)) {
@@ -624,6 +626,7 @@ export async function createInternalCompletion(opts: InternalCompletionOptions):
       // Gemini 2.5 uses thinkingConfig with thinkingBudget: -1 (auto) for thinking.
       thinkingConfig: requestParams.thinkingConfig as {thinkingBudget?:number;thinkingLevel?:string} | undefined,
     });
+    emitUsage(opts, result.usage, model, result.credentialId);
     return result.content;
   }
   if (isOpenAIModel(model)) {
@@ -638,7 +641,7 @@ export async function createInternalCompletion(opts: InternalCompletionOptions):
         ? { reasoningEffort: requestParams.reasoning_effort as string }
         : {}),
     });
-    emitUsage(opts, result.usage, model);
+    emitUsage(opts, result.usage, model, result.credentialId);
     return result.content;
   }
 

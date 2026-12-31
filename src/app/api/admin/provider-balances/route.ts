@@ -8,20 +8,9 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireSuperAdmin } from '@/lib/auth';
-import { getProviderBalance } from '@/lib/provider-balance';
-import { getRedisClient } from '@/lib/redis';
-
-const PROVIDER_IDS = [
-  'openai',
-  'anthropic',
-  'gemini',
-  'mistral',
-  'deepseek',
-  'fireworks',
-  'moonshot',
-  'ollama',
-  'ollama-cloud',
-];
+import { getMonthUsageByModel } from '@/lib/db/compat/token-usage';
+import { DEFAULT_PROVIDERS } from '@/lib/db/utils';
+import { externalReports, getProviderBalance, reportingProviders } from '@/lib/provider-balance';
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
@@ -29,32 +18,26 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     const nocache = request.nextUrl.searchParams.get('nocache') === '1';
 
-    // If nocache, invalidate all cached balances first
-    if (nocache) {
-      try {
-        const redis = await getRedisClient();
-        const keys = await redis.keys('provider-balance:*');
-        if (keys.length > 0) {
-          await redis.del(keys);
-        }
-      } catch {
-        // Redis failure is non-critical
+    const now = new Date();
+    const [balances, models] = await Promise.all([
+      Promise.all(reportingProviders.map(id => getProviderBalance(id, nocache, now))),
+      getMonthUsageByModel(now).catch(() => null),
+    ]);
+    const providers = new Map(DEFAULT_PROVIDERS.map(({ id, name }) => [id, name]));
+    for (const row of models ?? []) {
+      if (!providers.has(row.provider_id)) {
+        providers.set(row.provider_id, row.provider_id === 'unassigned' ? 'Unassigned models' : row.provider_id);
       }
     }
-
-    const balances = await Promise.all(
-      PROVIDER_IDS.map((id) => getProviderBalance(id))
-    );
-
-    const available = balances.filter((b) => b !== null);
-    const unavailable = PROVIDER_IDS.filter(
-      (id) => !balances.find((b) => b?.providerId === id)
-    );
-
     return NextResponse.json({
-      balances: available,
-      unavailable,
-    });
+      balances,
+      period: now.toISOString().slice(0, 7),
+      providers: Array.from(providers, ([id, name]) => ({
+        id, name, models: models?.filter(m => m.provider_id === id) ?? null,
+      })),
+      unavailable: Object.keys(externalReports),
+      externalReports,
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     if (error instanceof Error && error.message.includes('access required')) {
       return NextResponse.json({ error: error.message }, { status: 403 });

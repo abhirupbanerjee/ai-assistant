@@ -69,6 +69,7 @@ export async function GET(
     // view them, matching the admin usage dashboard's stripCostData pattern.
     if (!costVisibility.canView) {
       usage.totalCost = 0;
+      usage.costUnavailable = true;
       usage.byCredential = usage.byCredential.map((c) => ({ ...c, totalCost: 0 }));
     }
 

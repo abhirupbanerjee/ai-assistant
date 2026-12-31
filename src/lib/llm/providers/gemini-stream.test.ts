@@ -13,6 +13,7 @@ function harness(chunks: object[], signal?: AbortSignal) {
   const client = { models: { generateContentStream: () => (async function* () { yield* chunks; })() } };
   const dependencies: Record<string,unknown> = {
     './gemini-schema': schema,
+    '../../provider-client-factory': { clientCredentialId: () => 'test-credential' },
     '../../request-context': { getRequestContext: () => signal ? {generation: {signal}} : {} },
     '../../provider-credential': {
       resolveProviderCredentialForRequest: async () => ({ apiKey: 'mock' }),

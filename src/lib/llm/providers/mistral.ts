@@ -20,12 +20,12 @@ export function resetMistralClient(): void {
   // key), so there is no module-scope client to reset. Retained for API compat.
 }
 
-async function getMistralClient(effort?: unknown): Promise<Mistral> {
+async function getMistralClient(effort?: unknown) {
   const cred = await resolveProviderCredentialForRequest('mistral');
   if (!cred.apiKey) {
     throw new Error('Mistral API key not configured. Set MISTRAL_API_KEY or configure in Admin > LLM > Providers.');
   }
-  return new Mistral({ apiKey: cred.apiKey, httpClient:mistralHttp(effort) });
+  return { client: new Mistral({ apiKey: cred.apiKey, httpClient:mistralHttp(effort) }), credentialId: cred.credentialId };
 }
 
 // ============ Model Detection ============
@@ -72,8 +72,8 @@ export async function callMistralChat(
     /** Thinking request params (e.g. reasoning_effort) for Magistral/reasoning models. */
     thinkingParams?: Record<string, unknown>;
   }
-): Promise<{ content: string; totalTokens: number; usage?:unknown }> {
-  const client = await getMistralClient(options?.thinkingParams?.reasoning_effort);
+): Promise<{ content: string; totalTokens: number; usage?:unknown; credentialId?: string | null }> {
+  const { client, credentialId } = await getMistralClient(options?.thinkingParams?.reasoning_effort);
   const cleanModel = stripMistralPrefix(model);
 
   const response = await client.chat.complete({
@@ -90,6 +90,7 @@ export async function callMistralChat(
   return {
     content,
     usage: response.usage,
+    credentialId,
     totalTokens: response.usage?.totalTokens || 0,
   };
 }
@@ -126,7 +127,7 @@ export async function streamMistralCompletion(
     firstChunkTimeoutMsOverride?: number;
   }
 ): Promise<MistralStreamResult> {
-  const client = await getMistralClient(options?.thinkingParams?.reasoning_effort);
+  const { client } = await getMistralClient(options?.thinkingParams?.reasoning_effort);
   const cleanModel = stripMistralPrefix(model);
 
   const controller = new AbortController();
@@ -259,7 +260,7 @@ export async function streamMistralCompletion(
  * (policy_{slug}_1024) or keep OpenAI as primary embedding provider.
  */
 export async function createMistralEmbedding(text: string): Promise<number[]> {
-  const client = await getMistralClient();
+  const { client } = await getMistralClient();
   const response = await client.embeddings.create({
     model: 'mistral-embed',
     inputs: [text],
@@ -268,7 +269,7 @@ export async function createMistralEmbedding(text: string): Promise<number[]> {
 }
 
 export async function createMistralEmbeddings(texts: string[]): Promise<number[][]> {
-  const client = await getMistralClient();
+  const { client } = await getMistralClient();
   const response = await client.embeddings.create({
     model: 'mistral-embed',
     inputs: texts,

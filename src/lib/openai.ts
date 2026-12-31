@@ -1593,7 +1593,7 @@ export async function generateToolCompletion(
     return copyToolCompletionState(result, {
       content: result.content,
       tool_calls: result.tool_calls,
-      tokens_used: result.totalTokens,
+      tokens_used: result.totalTokens, usage: result.usage,
       thinkingContent: result.thinkingContent ?? undefined,
     });
   }
@@ -1604,7 +1604,7 @@ export async function generateToolCompletion(
       thinkingParams: thinkingProfile.requestParams, firstChunkTimeoutMsOverride,
       interChunkTimeoutMsOverride:SUBAGENT_INTER_CHUNK_TIMEOUT_MS,
     });
-    return {content:result.content,tool_calls:result.tool_calls,tokens_used:result.totalTokens};
+    return {content:result.content,tool_calls:result.tool_calls,tokens_used:result.totalTokens,usage:result.usage};
   }
 
   if (useGeminiDirect) {
@@ -1623,7 +1623,7 @@ export async function generateToolCompletion(
     return {
       content: geminiResult.content,
       tool_calls: geminiResult.tool_calls as any,
-      tokens_used: geminiResult.totalTokens,
+      tokens_used: geminiResult.totalTokens, usage: geminiResult.usage,
       thinkingContent: geminiResult.thinkingContent ?? undefined,
     };
   }
@@ -1811,6 +1811,7 @@ async function streamOllamaCloudCompletion(
   let content = '';
   let thinkingContent = '';
   let totalTokens = 0;
+  let usage: unknown;
 
   try {
     const response = await callOllamaCloud(model, messages, {
@@ -1836,11 +1837,11 @@ async function streamOllamaCloudCompletion(
 
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done && !buffer) break;
 
       resetTimeout();
 
-      buffer += decoder.decode(value, { stream: true });
+      buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() || ''; // Keep incomplete line in buffer
 
@@ -1851,7 +1852,7 @@ async function streamOllamaCloudCompletion(
         try {
           const parsed = JSON.parse(trimmed);
           if (parsed.done) {
-            // Final message with stats
+            usage = { prompt_eval_count: parsed.prompt_eval_count, eval_count: parsed.eval_count };
             totalTokens = (parsed.prompt_eval_count || 0) + (parsed.eval_count || 0);
           }
           if (parsed.message?.content) {
@@ -1886,7 +1887,7 @@ async function streamOllamaCloudCompletion(
     if (timeoutId) clearTimeout(timeoutId);
   }
 
-  return { content: content || null, tool_calls: undefined, thinkingContent: thinkingContent || null, totalTokens };
+  return { content: content || null, tool_calls: undefined, thinkingContent: thinkingContent || null, totalTokens, usage };
 }
 
 export async function generateResponseWithTools(

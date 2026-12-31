@@ -1,5 +1,5 @@
 import { resolveEffort, type EffortRequest } from './effort';
-import { getModelCompatibility, normalizeModelId } from './model-compatibility';
+import { getModelCompatibility, isMistral5, normalizeModelId } from './model-compatibility';
 
 export type ThinkingStreamField = 'reasoning_content' | 'thinking' | 'think_tags';
 
@@ -60,7 +60,7 @@ export function isClaudeAdaptiveThinkingModel(modelId: string): boolean {
 }
 
 export function isTemperatureUnsupportedModel(modelId: string): boolean {
-  if (getModelCompatibility(modelId)?.omitSampling) return true;
+  if (isMistral5(modelId) || getModelCompatibility(modelId)?.omitSampling) return true;
   const id = normalizeModelId(modelId);
   // OpenAI o-series does not accept temperature at all.
   // Temperature-locked models (kimi-k2, gpt-5, etc.) also reject custom temps.
@@ -84,7 +84,7 @@ export function getEffectiveTemperature(modelId: string, requestedTemperature: n
  * Use this instead of the isTemperatureUnsupportedModel + getEffectiveTemperature pair.
  */
 export function getTemperatureForModel(modelId: string, requestedTemperature: number | undefined): number | undefined {
-  if (getModelCompatibility(modelId)?.omitSampling) return undefined;
+  if (isMistral5(modelId) || getModelCompatibility(modelId)?.omitSampling) return undefined;
   const id = normalizeModelId(modelId);
   if (isOpenAIOFamilyModel(id) || id.startsWith('claude-') || isKimiThinkingModel(id)) {
     return undefined;
@@ -96,7 +96,7 @@ export function getTemperatureForModel(modelId: string, requestedTemperature: nu
 }
 
 export function isDefaultThinkingEnabledModel(modelId: string): boolean {
-  if (getModelCompatibility(modelId)) return true;
+  if (isMistral5(modelId) || getModelCompatibility(modelId)) return true;
   const id = normalizeModelId(modelId);
   return id.startsWith('deepseek-v4-pro') || id.startsWith('kimi-k2p6') || id.startsWith('kimi-k2.6') || id.startsWith('claude-sonnet-5');
 }
@@ -107,7 +107,7 @@ export function isKimiK26Model(modelId: string): boolean {
 }
 
 export function isLikelyThinkingCapableModel(modelId: string): boolean {
-  if (getModelCompatibility(modelId)) return true;
+  if (isMistral5(modelId) || getModelCompatibility(modelId)) return true;
   const id = normalizeModelId(modelId);
   if (isOpenAIOFamilyModel(id)) return false;
 
@@ -162,12 +162,13 @@ export function buildThinkingRequestProfile(options: {
   effort?: EffortRequest;
 }): ThinkingRequestProfile {
   const compatibility = getModelCompatibility(options.modelId);
-  if (options.effort) {
-    const resolved = resolveEffort(options.modelId, options.forcePlain ? { mode:'off' } : options.effort, options.maxTokens);
+  if (options.effort || isMistral5(options.modelId)) {
+    const effort = options.effort ?? { mode: options.thinkingEnabled ? 'standard' : 'quick' };
+    const resolved = resolveEffort(options.modelId, options.forcePlain ? { mode:'off' } : effort, options.maxTokens);
     const native = resolved.params;
     const replay = /^(kimi-|deepseek-|claude-)/.test(normalizeModelId(options.modelId)) || options.modelId.startsWith('fireworks/');
     return {
-      capable: resolved.supported, enabled: resolved.enabled, defaultEnabled: !!compatibility?.alwaysThinking,
+      capable: resolved.supported, enabled: resolved.enabled, defaultEnabled: isMistral5(options.modelId) || !!compatibility?.alwaysThinking,
       requestParams: native, streamFields: resolved.enabled ? ['thinking','reasoning_content','think_tags'] : [],
       requiresThinkingStatePreservation: resolved.enabled && replay,
     };

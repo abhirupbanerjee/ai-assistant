@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   BarChart,
   Bar,
@@ -11,13 +11,14 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts';
-import { BarChart3, RefreshCw, DollarSign, AlertTriangle, Wallet, TrendingUp, KeyRound } from 'lucide-react';
+import { BarChart3, RefreshCw, DollarSign, Wallet } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
 
 // ============ Types ============
 
-import type { TokenUsageSummary } from '@/lib/db/compat/token-usage';
+import type { ProviderBalance } from '@/lib/provider-balance';
+import type { TokenUsageByModel, TokenUsageSummary } from '@/lib/db/compat/token-usage';
 
 interface FilterOptions {
   categories: string[];
@@ -32,21 +33,8 @@ interface ActiveFilters {
   model: string | null;
 }
 
-interface ProviderBalance {
-  providerId: string;
-  providerName: string;
-  /** 'balance' = remaining wallet credit; 'spend' = consumption this period */
-  dataType: 'balance' | 'spend';
-  balance: number | null;
-  currency: string;
-  limit: number | null;
-  usageThisMonth: number | null;
-  error?: string;
-  adminKeyRequired?: boolean;
-}
-
 type Metric = 'token' | 'cost';
-type DashboardTab = 'usage' | 'pricing';
+type DashboardTab = 'usage' | 'providers';
 
 // ============ Helpers ============
 
@@ -71,21 +59,107 @@ function formatTokenCount(value: number): string {
 }
 
 function formatCost(value: number): string {
-  if (value >= 1000) return `$${(value / 1000).toFixed(1)}k`;
+  if (value >= 1000) return value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
   if (value >= 1) return `$${value.toFixed(2)}`;
   return `$${Number(value.toFixed(8)).toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 })}`;
 }
 
 function formatDate(dateStr: string): string {
   const d = new Date(dateStr);
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
-/** Safely convert a value that may be string/number/null/undefined to a number */
-function toNum(val: number | string | null | undefined): number {
-  if (val == null) return 0;
-  const n = Number(val);
-  return Number.isFinite(n) ? n : 0;
+function estimatedCost(row: { priced_calls: number; total_cost: number }) {
+  return row.priced_calls ? formatCost(row.total_cost) : '—';
+}
+
+interface ProviderUsage {
+  id: string;
+  name: string;
+  models: TokenUsageByModel[] | null;
+}
+
+interface ProviderReports {
+  balances: ProviderBalance[];
+  providers: ProviderUsage[];
+  period: string;
+  externalReports: Record<string, string>;
+}
+
+const billingPages: Record<string, string> = {
+  openai: 'https://platform.openai.com/settings/organization/billing/overview',
+  anthropic: 'https://platform.claude.com/spending/billing',
+  gemini: 'https://aistudio.google.com/billing',
+  mistral: 'https://admin.mistral.ai/',
+  fireworks: 'https://fireworks.ai/account/billing',
+  'ollama-cloud': 'https://ollama.com/settings',
+};
+
+function ProviderCard({ provider, report, note }: {
+  provider: ProviderUsage;
+  report?: ProviderBalance;
+  note?: string;
+}) {
+  const { name, id, models } = provider;
+  const sum = (key: 'call_count' | 'total_tokens' | 'priced_calls' | 'total_cost' | 'incomplete_calls') =>
+    models?.reduce((n, m) => n + m[key], 0) ?? 0;
+  const calls = sum('call_count');
+  const priced = sum('priced_calls');
+  const spend = report?.usageThisMonth;
+  const page = billingPages[id];
+  return (
+    <article className="min-w-0 rounded-lg border bg-white p-4 shadow-sm [overflow-wrap:anywhere]">
+      <h3 className="text-base font-semibold text-gray-900">{name}</h3>
+      <dl className="my-3 grid grid-cols-2 gap-3 text-sm tabular-nums">
+        <div><dt className="text-xs text-gray-600">App tokens</dt>
+          <dd className="font-semibold">{models ? sum('total_tokens').toLocaleString() : '—'}</dd></div>
+        <div><dt className="text-xs text-gray-600">App calls</dt>
+          <dd className="font-semibold">{models ? calls.toLocaleString() : '—'}</dd></div>
+        <div><dt className="text-xs text-gray-600">App estimate</dt>
+          <dd className="font-semibold">{priced ? formatCost(sum('total_cost')) : '—'}</dd></div>
+        <div><dt className="text-xs text-gray-600">Provider spend</dt>
+          <dd className="font-semibold">{spend == null ? '—' : formatCost(spend)}</dd></div>
+      </dl>
+      {report?.accountCalls != null && <p className="mb-2 text-sm text-gray-700">
+        {report.accountCalls.toLocaleString()} provider API calls · Check billing for final charges.
+      </p>}
+      {!models && <p className="mb-2 text-xs text-amber-800">App usage unavailable</p>}
+      {sum('incomplete_calls') > 0 && <p className="mb-2 text-xs text-amber-800">
+        {priced} of {calls} calls priced · {sum('incomplete_calls')} with incomplete data
+      </p>}
+      <div className="rounded-md bg-gray-50 p-3 text-sm">
+        <div className="flex items-center gap-1.5 text-xs text-gray-600"><Wallet size={14} />Available credit</div>
+        {report?.wallets?.length ? report.wallets.map(w => (
+          <div key={w.currency} className="mt-1 tabular-nums">
+            <p className="text-base font-semibold">{w.balance.toFixed(2)} {w.currency}</p>
+            <p className="flex flex-wrap gap-x-3 text-xs text-gray-600">
+              {w.credits != null && <span>Credits {w.credits.toFixed(2)}</span>}
+              {w.cash != null && <span>Cash {w.cash.toFixed(2)}</span>}
+            </p>
+          </div>
+        )) : <p className="mt-1">{id === 'ollama' ? 'Not applicable' : 'Unavailable here'}
+          {page && <a className="ml-2 inline-block font-medium text-blue-700 underline" href={page}
+            target="_blank" rel="noopener noreferrer">Open billing</a>}
+        </p>}
+      </div>
+      {report?.error && <p className="mt-2 rounded bg-amber-50 p-2 text-xs text-amber-900">{report.error}</p>}
+      {note && <p className="mt-2 text-xs text-gray-600">{note}</p>}
+      {report && <p className="mt-2 text-xs text-gray-500">Checked {report.lastUpdated.slice(0, 16).replace('T', ' ')} UTC</p>}
+      {!!models?.length && (
+        <details className="mt-3 border-t text-sm">
+          <summary className="cursor-pointer pt-3 font-medium text-blue-700">Usage by model ({models.length})</summary>
+          {models.map(m => (
+            <div key={m.model} className="mt-3 space-y-1 text-xs text-gray-600">
+              <p className="font-mono text-gray-900">{m.model}</p>
+              <p>{m.total_tokens.toLocaleString()} tokens · {m.call_count.toLocaleString()} calls · {estimatedCost(m)}</p>
+              <p>Input {m.input_tokens?.toLocaleString() ?? '—'} · Output {m.output_tokens?.toLocaleString() ?? '—'}</p>
+              <p>Cache reads {m.cache_read_tokens?.toLocaleString() ?? '—'} · Writes {m.cache_write_tokens?.toLocaleString() ?? '—'}</p>
+            </div>
+          ))}
+        </details>
+      )}
+    </article>
+  );
 }
 
 // ============ Component ============
@@ -107,17 +181,18 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Pricing tab state
+  // Providers tab state
   const [activeTab, setActiveTab] = useState<DashboardTab>('usage');
-  const [balances, setBalances] = useState<ProviderBalance[]>([]);
-  const [unavailableProviders, setUnavailableProviders] = useState<string[]>([]);
+  const [reports, setReports] = useState<ProviderReports | null>(null);
   const [balancesLoading, setBalancesLoading] = useState(false);
   const [balancesError, setBalancesError] = useState<string | null>(null);
 
   const isSuperAdmin = userRole === 'super_admin';
 
+  const requestId = useRef(0);
   const fetchData = useCallback(
     async (noCache = false) => {
+      const id = ++requestId.current;
       try {
         setLoading(true);
         setError(null);
@@ -131,11 +206,11 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
         const res = await fetch(`/api/admin/usage?${params}`);
         if (!res.ok) throw new Error('Failed to fetch usage data');
         const json = await res.json();
-        setData(json);
+        if (id === requestId.current) setData(json);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unknown error');
+        if (id === requestId.current) setError(err instanceof Error ? err.message : 'Unknown error');
       } finally {
-        setLoading(false);
+        if (id === requestId.current) setLoading(false);
       }
     },
     [filters]
@@ -153,8 +228,8 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
       }
       if (!res.ok) throw new Error('Failed to fetch provider balances');
       const json = await res.json();
-      setBalances(json.balances || []);
-      setUnavailableProviders(json.unavailable || []);
+      if (!Array.isArray(json.providers)) throw new Error('Provider reports unavailable.');
+      setReports(json);
     } catch (err) {
       setBalancesError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
@@ -177,19 +252,20 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
 
   // Force metric to 'token' for non-super_admin (defense in depth)
   useEffect(() => {
-    if (!isSuperAdmin && metric === 'cost') {
+    if (!isSuperAdmin) {
+      setActiveTab('usage');
       setMetric('token');
     }
   }, [isSuperAdmin, metric]);
 
-  // Fetch balances when pricing tab is selected
+  // Fetch balances when providers tab is selected
   useEffect(() => {
-    if (activeTab === 'pricing' && isSuperAdmin) {
+    if (activeTab === 'providers' && isSuperAdmin) {
       fetchBalances();
     }
   }, [activeTab, isSuperAdmin, fetchBalances]);
 
-  const isToken = metric === 'token';
+  const isToken = !isSuperAdmin || metric === 'token';
 
   return (
     <div className="space-y-6">
@@ -200,14 +276,14 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
           <div>
             <h1 className="text-xl font-semibold text-gray-900">Usage</h1>
             <p className="text-sm text-gray-500">
-              Monitor LLM consumption across categories, users, and models
+              {isSuperAdmin ? 'Compare app usage, provider spend and available credit.' : 'Monitor token usage across categories, users, and models.'}
             </p>
           </div>
         </div>
         <Button
           variant="secondary"
           size="sm"
-          onClick={() => activeTab === 'pricing' ? fetchBalances(true) : fetchData(true)}
+          onClick={() => activeTab === 'providers' ? fetchBalances(true) : fetchData(true)}
           loading={loading || balancesLoading}
         >
           <RefreshCw size={14} className="mr-1.5" />
@@ -215,7 +291,7 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
         </Button>
       </div>
 
-      {/* Tab Bar - Only show Pricing tab for super_admin */}
+      {/* Tab Bar - Only show Providers tab for super_admin */}
       {isSuperAdmin && (
         <div className="flex border-b">
           <button
@@ -230,31 +306,22 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
             Usage
           </button>
           <button
-            onClick={() => setActiveTab('pricing')}
+            onClick={() => setActiveTab('providers')}
             className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-              activeTab === 'pricing'
+              activeTab === 'providers'
                 ? 'border-blue-600 text-blue-600'
                 : 'border-transparent text-gray-500 hover:text-gray-700'
             }`}
           >
             <DollarSign size={14} className="inline mr-1.5" />
-            Pricing
+            Providers
           </button>
         </div>
       )}
 
-      {/* ============ PRICING TAB ============ */}
-      {isSuperAdmin && activeTab === 'pricing' && (
+      {/* ============ PROVIDERS TAB ============ */}
+      {isSuperAdmin && activeTab === 'providers' && (
         <div className="space-y-6">
-          {/* Sensitive data warning */}
-          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800 flex items-start gap-2">
-            <AlertTriangle size={16} className="mt-0.5 flex-shrink-0" />
-            <div>
-              <strong>Confidential:</strong> Provider balance and pricing data is restricted to super admins.
-              Do not share this information outside authorized personnel.
-            </div>
-          </div>
-
           {balancesLoading && (
             <div className="flex items-center justify-center py-12">
               <Spinner size="lg" />
@@ -267,197 +334,30 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
             </div>
           )}
 
-          {!balancesLoading && !balancesError && (
-            <>
-              {/* Wallet Balance Providers */}
-              {balances.filter((b) => b.dataType === 'balance').length > 0 && (
-                <div>
-                  <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
-                    <Wallet size={16} className="text-blue-600" />
-                    Wallet Balance
-                  </h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {balances
-                      .filter((b) => b.dataType === 'balance')
-                      .map((b) => (
-                        <div key={b.providerId} className="bg-white rounded-lg border shadow-sm p-5">
-                          <div className="flex items-center gap-2 mb-3">
-                            <Wallet size={18} className="text-blue-600" />
-                            <h3 className="font-semibold text-gray-900 text-sm">{b.providerName}</h3>
-                          </div>
-                          {b.error ? (
-                            <div className="space-y-2">
-                              <div className="bg-red-50 text-red-600 text-xs px-2 py-1.5 rounded border border-red-200">
-                                {b.error}
-                              </div>
-                              {b.adminKeyRequired && (
-                                <div className="flex items-start gap-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
-                                  <KeyRound size={12} className="mt-0.5 flex-shrink-0" />
-                                  <span>Requires admin API key. Set the appropriate env var and restart.</span>
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="space-y-2">
-                              <div className="flex justify-between text-sm">
-                                <span className="text-gray-500">Available Balance</span>
-                                <span className="font-medium text-gray-900">
-                                  {b.currency === 'USD' ? '$' : ''}{toNum(b.balance).toFixed(2)}
-                                  {b.currency !== 'USD' ? ` ${b.currency}` : ''}
-                                </span>
-                              </div>
-                              {b.limit !== null && (
-                                <div className="flex justify-between text-sm">
-                                  <span className="text-gray-500">Granted Credits</span>
-                                  <span className="font-medium text-gray-900">
-                                    {b.currency === 'USD' ? '$' : ''}{toNum(b.limit).toFixed(2)}
-                                    {b.currency !== 'USD' ? ` ${b.currency}` : ''}
-                                  </span>
-                                </div>
-                              )}
-                              {b.usageThisMonth !== null && (
-                                <div className="flex justify-between text-sm">
-                                  <span className="text-gray-500">Used This Month</span>
-                                  <span className="font-medium text-gray-900">
-                                    {b.currency === 'USD' ? '$' : ''}{toNum(b.usageThisMonth).toFixed(2)}
-                                    {b.currency !== 'USD' ? ` ${b.currency}` : ''}
-                                  </span>
-                                </div>
-                              )}
-                              {b.limit !== null && b.usageThisMonth !== null && b.limit > 0 && (
-                                <div className="mt-2">
-                                  <div className="flex justify-between text-xs text-gray-500 mb-1">
-                                    <span>Usage</span>
-                                    <span>{((toNum(b.usageThisMonth) / toNum(b.limit)) * 100).toFixed(1)}%</span>
-                                  </div>
-                                  <div className="w-full bg-gray-200 rounded-full h-2">
-                                    <div
-                                      className="bg-blue-600 rounded-full h-2 transition-all"
-                                      style={{
-                                        width: `${Math.min(100, (toNum(b.usageThisMonth) / toNum(b.limit)) * 100)}%`,
-                                        backgroundColor:
-                                          toNum(b.usageThisMonth) / toNum(b.limit) > 0.9
-                                            ? '#EF4444'
-                                            : toNum(b.usageThisMonth) / toNum(b.limit) > 0.7
-                                              ? '#F59E0B'
-                                              : '#3B82F6',
-                                      }}
-                                    />
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Spend Tracking Providers */}
-              {balances.filter((b) => b.dataType === 'spend').length > 0 && (
-                <div>
-                  <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
-                    <TrendingUp size={16} className="text-purple-600" />
-                    Spend This Period
-                  </h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {balances
-                      .filter((b) => b.dataType === 'spend')
-                      .map((b) => (
-                        <div key={b.providerId} className="bg-white rounded-lg border shadow-sm p-5">
-                          <div className="flex items-center gap-2 mb-3">
-                            <TrendingUp size={18} className="text-purple-600" />
-                            <h3 className="font-semibold text-gray-900 text-sm">{b.providerName}</h3>
-                          </div>
-                          {b.error ? (
-                            <div className="space-y-2">
-                              <div className="bg-red-50 text-red-600 text-xs px-2 py-1.5 rounded border border-red-200">
-                                {b.error}
-                              </div>
-                              {b.adminKeyRequired && (
-                                <div className="flex items-start gap-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
-                                  <KeyRound size={12} className="mt-0.5 flex-shrink-0" />
-                                  <span>Requires admin API key. Set the appropriate env var and restart.</span>
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="space-y-2">
-                              <div className="flex justify-between text-sm">
-                                <span className="text-gray-500">Spend This Month</span>
-                                <span className="font-medium text-gray-900">
-                                  {b.currency === 'USD' ? '$' : ''}{toNum(b.usageThisMonth ?? b.balance).toFixed(2)}
-                                  {b.currency !== 'USD' ? ` ${b.currency}` : ''}
-                                </span>
-                              </div>
-                              {b.limit !== null && (
-                                <div className="flex justify-between text-sm">
-                                  <span className="text-gray-500">Monthly Limit</span>
-                                  <span className="font-medium text-gray-900">
-                                    {b.currency === 'USD' ? '$' : ''}{toNum(b.limit).toFixed(2)}
-                                    {b.currency !== 'USD' ? ` ${b.currency}` : ''}
-                                  </span>
-                                </div>
-                              )}
-                              {b.limit !== null && (b.usageThisMonth ?? 0) > 0 && b.limit > 0 && (
-                                <div className="mt-2">
-                                  <div className="flex justify-between text-xs text-gray-500 mb-1">
-                                    <span>Usage</span>
-                                    <span>{((toNum(b.usageThisMonth) / toNum(b.limit)) * 100).toFixed(1)}%</span>
-                                  </div>
-                                  <div className="w-full bg-gray-200 rounded-full h-2">
-                                    <div
-                                      className="bg-purple-600 rounded-full h-2 transition-all"
-                                      style={{
-                                        width: `${Math.min(100, ((b.usageThisMonth ?? 0) / b.limit) * 100)}%`,
-                                        backgroundColor:
-                                          (b.usageThisMonth ?? 0) / b.limit > 0.9
-                                            ? '#EF4444'
-                                            : (b.usageThisMonth ?? 0) / b.limit > 0.7
-                                              ? '#F59E0B'
-                                              : '#7C3AED',
-                                      }}
-                                    />
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Unavailable Providers */}
-              {unavailableProviders.length > 0 && (
-                <div className="bg-white rounded-lg border shadow-sm p-5">
-                  <h3 className="font-semibold text-gray-900 text-sm mb-3">
-                    Providers Without Balance/Cost API
-                  </h3>
-                  <div className="flex flex-wrap gap-2">
-                    {unavailableProviders.map((id) => (
-                      <span
-                        key={id}
-                        className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600"
-                      >
-                        {id}
-                      </span>
-                    ))}
-                  </div>
-                  <p className="text-xs text-gray-400 mt-2">
-                    These providers do not offer a balance or cost query API (Mistral, Gemini, Ollama) or their API keys are not configured.
-                  </p>
-                </div>
-              )}
-
-              {balances.length === 0 && unavailableProviders.length === 0 && (
-                <div className="flex items-center justify-center py-12 text-gray-400">
-                  No provider balance data available. Configure platform keys in Settings → Platform Credentials.
-                </div>
-              )}
-            </>
+          {!balancesLoading && !balancesError && reports && (
+            <section>
+              <h2 className="font-semibold text-gray-900">Month to date · {reports.period} UTC</h2>
+              <p className="mt-1 mb-4 text-sm text-gray-600">
+                App totals cover all logged calls across organizations, independent of Usage filters.
+                Provider spend covers the connected account and may lag or include other apps.
+                Estimates and spend are in USD. A dash means unavailable.
+              </p>
+              <details className="mb-4 text-sm text-gray-700 [overflow-wrap:anywhere]">
+                <summary className="cursor-pointer font-medium text-blue-700">How to configure billing access</summary>
+                <p className="mt-2">Go to <a className="text-blue-700 underline" href="/admin?tab=settings&section=api-keys#billing-keys">
+                  Platform Credentials → Admin API keys</a> to test or save a billing key. Saved keys take effect immediately.</p>
+                <p className="mt-2">Server fallbacks include <code>OPENAI_ADMIN_API_KEY</code>, <code>ANTHROPIC_ADMIN_API_KEY</code>,
+                  {' '}<code>MISTRAL_ADMIN_API_KEY</code> (Enterprise) and <code>FIREWORKS_ADMIN_API_KEY</code> (optional).
+                  After editing .env, recreate the app container and select Refresh.</p>
+              </details>
+              <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {reports.providers.map(provider => (
+                  <ProviderCard key={provider.id} provider={provider}
+                    report={reports.balances.find(b => b.providerId === provider.id)}
+                    note={reports.externalReports[provider.id]} />
+                ))}
+              </div>
+            </section>
           )}
         </div>
       )}
@@ -467,13 +367,14 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
         <>
           {/* Filter Bar */}
           <div className="bg-white rounded-lg border shadow-sm p-4">
-            <div className="flex flex-wrap items-center gap-4">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5 [&>div]:min-w-0 [&_select]:w-full [&_button]:flex-1">
               {/* Category */}
               <div>
                 <label className="block text-xs font-medium text-gray-500 mb-1">
                   Category
                 </label>
                 <select
+                  aria-label="Category"
                   className="border rounded-md px-3 py-1.5 text-sm bg-white"
                   value={filters.category || ''}
                   onChange={(e) =>
@@ -498,6 +399,7 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
                   User
                 </label>
                 <select
+                  aria-label="User"
                   className="border rounded-md px-3 py-1.5 text-sm bg-white"
                   value={filters.userId || ''}
                   onChange={(e) =>
@@ -522,6 +424,7 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
                   Model
                 </label>
                 <select
+                  aria-label="Model"
                   className="border rounded-md px-3 py-1.5 text-sm bg-white"
                   value={filters.model || ''}
                   onChange={(e) =>
@@ -593,8 +496,8 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
           </div>
 
           {/* Missing Cost Disclaimer */}
-          {data && metric === 'cost' && data.modelsWithoutCost.length > 0 && (
-            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-yellow-800">
+          {data && !isToken && data.modelsWithoutCost.length > 0 && (
+            <div className="[overflow-wrap:anywhere] bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-yellow-800">
               <strong>Some costs are missing.</strong> No price was recorded for{' '}
               {data.modelsWithoutCost.join(', ')}. Unpriced calls are excluded from costs and savings. Check LLM Settings.
             </div>
@@ -619,20 +522,20 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
               <div className="admin-stats grid grid-cols-2 md:grid-cols-4 gap-4">
                 <SummaryCard
                   label={isToken ? 'Total Tokens' : 'Estimated Cost'}
-                  value={isToken ? formatTokenCount(data.total_tokens) : formatCost(data.total_cost)}
-                  detail={isToken ? `${data.total_tokens.toLocaleString()} tokens` : undefined}
+                  value={isToken ? formatTokenCount(data.total_tokens) : estimatedCost(data)}
+                  detail={isToken ? `${data.total_tokens.toLocaleString()} tokens` : `${data.priced_calls.toLocaleString()} of ${data.total_calls.toLocaleString()} calls priced`}
                 />
                 <SummaryCard
                   label="LLM Calls"
                   value={data.total_calls.toLocaleString()}
                 />
                 <SummaryCard
-                  label={isToken ? 'Avg Tokens/Call' : 'Avg Cost/Call'}
+                  label={isToken ? 'Avg Tokens/Call' : 'Avg Cost/Priced Call'}
                   value={
                     data.total_calls > 0
                       ? isToken
                         ? formatTokenCount(Math.round(data.total_tokens / data.total_calls))
-                        : formatCost(data.total_cost / data.total_calls)
+                        : data.priced_calls ? formatCost(data.total_cost / data.priced_calls) : '—'
                       : '0'
                   }
                 />
@@ -657,7 +560,7 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
                           {CATEGORY_LABELS[c.category] || c.category}
                         </span>
                         <span className="font-medium text-gray-900">
-                          {isToken ? formatTokenCount(c.total_tokens) : formatCost(c.total_cost)}
+                          {isToken ? formatTokenCount(c.total_tokens) : estimatedCost(c)}
                         </span>
                       </div>
                     ))}
@@ -668,25 +571,38 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
                 </div>
               </div>
 
+              <section aria-label="Token breakdown" className="rounded-lg border bg-white px-5 py-4 shadow-sm">
+                <dl className="admin-stats grid grid-cols-2 gap-4 tabular-nums">
+                  <div><dt className="text-xs text-gray-600">Input tokens including cache</dt>
+                    <dd className="text-lg font-semibold">{data.input_tokens?.toLocaleString() ?? '—'}</dd></div>
+                  <div><dt className="text-xs text-gray-600">Output tokens</dt>
+                    <dd className="text-lg font-semibold">{data.output_tokens?.toLocaleString() ?? '—'}</dd></div>
+                </dl>
+                {data.total_tokens > (data.input_tokens ?? 0) + (data.output_tokens ?? 0) &&
+                  <p className="mt-2 text-xs text-gray-600">
+                    {(data.total_tokens - (data.input_tokens ?? 0) - (data.output_tokens ?? 0)).toLocaleString()} additional tokens without a verified split
+                  </p>}
+              </section>
+
               <CacheUsage data={data} showCost={isSuperAdmin} />
 
               {/* Bar Chart */}
               <div className="bg-white rounded-lg border shadow-sm p-6">
                 <h2 className="font-semibold text-gray-900 mb-4">
-                  Daily {isToken ? 'Token' : 'Cost'} Usage
+                  Daily {isToken ? 'Token Usage' : 'Estimated Cost'} (UTC)
                 </h2>
-                {data.daily.length > 0 ? (
+                {(isToken || data.priced_calls > 0) && data.daily.length > 0 ? (
                   <ResponsiveContainer width="100%" height={350}>
                     <BarChart data={data.daily}>
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis dataKey="date" tickFormatter={formatDate} />
                       <YAxis tickFormatter={isToken ? formatTokenCount : formatCost} />
                       <Tooltip
-                        formatter={(value, _name) => [
+                        formatter={(value, name) => [
                           isToken
                             ? Number(value ?? 0).toLocaleString()
                             : formatCost(Number(value ?? 0)),
-                          isToken ? 'Tokens' : 'Cost',
+                          name,
                         ]}
                         labelFormatter={formatDate}
                       />
@@ -742,19 +658,19 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
                 {/* By User */}
                 <div className="bg-white rounded-lg border shadow-sm">
                   <div className="px-6 py-4 border-b">
-                    <h2 className="font-semibold text-gray-900">By User</h2>
+                    <h2 className="font-semibold text-gray-900">Top 20 Users by Tokens</h2>
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                    <table className="admin-records w-full text-sm">
                       <thead>
                         <tr className="border-b bg-gray-50">
-                          <th className="text-left px-6 py-2 font-medium text-gray-500">
+                          <th className="text-left px-3 py-2 font-medium text-gray-500">
                             User
                           </th>
-                          <th className="text-right px-6 py-2 font-medium text-gray-500">
+                          <th className="text-right px-3 py-2 font-medium text-gray-500">
                             {isToken ? 'Tokens' : 'Cost'}
                           </th>
-                          <th className="text-right px-6 py-2 font-medium text-gray-500">
+                          <th className="text-right px-3 py-2 font-medium text-gray-500">
                             Calls
                           </th>
                         </tr>
@@ -762,13 +678,13 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
                       <tbody>
                         {data.byUser.map((u) => (
                           <tr key={u.user_id} className="border-b last:border-0">
-                            <td className="px-6 py-2 text-gray-900">
+                            <td data-title className="[overflow-wrap:anywhere] px-3 py-2 text-gray-900">
                               {u.user_name || u.user_email}
                             </td>
-                            <td className="px-6 py-2 text-right font-medium text-gray-900">
-                              {isToken ? formatTokenCount(u.total_tokens) : formatCost(u.total_cost)}
+                            <td data-label={isToken ? 'Tokens' : 'Cost'} className="px-3 py-2 text-right font-medium text-gray-900">
+                              {isToken ? formatTokenCount(u.total_tokens) : estimatedCost(u)}
                             </td>
-                            <td className="px-6 py-2 text-right text-gray-500">
+                            <td data-label="Calls" className="px-3 py-2 text-right text-gray-500">
                               {u.call_count.toLocaleString()}
                             </td>
                           </tr>
@@ -794,16 +710,16 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
                     <h2 className="font-semibold text-gray-900">By Model</h2>
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                    <table className="admin-records w-full text-sm">
                       <thead>
                         <tr className="border-b bg-gray-50">
-                          <th className="text-left px-6 py-2 font-medium text-gray-500">
+                          <th className="text-left px-3 py-2 font-medium text-gray-500">
                             Model
                           </th>
-                          <th className="text-right px-6 py-2 font-medium text-gray-500">
+                          <th className="text-right px-3 py-2 font-medium text-gray-500">
                             {isToken ? 'Tokens' : 'Cost'}
                           </th>
-                          <th className="text-right px-6 py-2 font-medium text-gray-500">
+                          <th className="text-right px-3 py-2 font-medium text-gray-500">
                             Calls
                           </th>
                         </tr>
@@ -811,13 +727,13 @@ export default function TokenUsageDashboard({ userRole = 'admin' }: TokenUsageDa
                       <tbody>
                         {data.byModel.map((m) => (
                           <tr key={m.model} className="border-b last:border-0">
-                            <td className="px-6 py-2 text-gray-900 font-mono text-xs">
+                            <td data-title className="[overflow-wrap:anywhere] px-3 py-2 text-gray-900 font-mono text-xs">
                               {m.model}
                             </td>
-                            <td className="px-6 py-2 text-right font-medium text-gray-900">
-                              {isToken ? formatTokenCount(m.total_tokens) : formatCost(m.total_cost)}
+                            <td data-label={isToken ? 'Tokens' : 'Cost'} className="px-3 py-2 text-right font-medium text-gray-900">
+                              {isToken ? formatTokenCount(m.total_tokens) : estimatedCost(m)}
                             </td>
-                            <td className="px-6 py-2 text-right text-gray-500">
+                            <td data-label="Calls" className="px-3 py-2 text-right text-gray-500">
                               {m.call_count.toLocaleString()}
                             </td>
                           </tr>
@@ -888,16 +804,16 @@ function CacheUsage({ data, showCost }: { data: TokenUsageSummary; showCost: boo
         </>}
       </dl>
       {rows.length > 0 && <div className="overflow-x-auto">
-        <table className="w-full text-right text-sm tabular-nums">
+        <table className="admin-records w-full text-right text-sm tabular-nums">
           <thead className="bg-gray-50 text-xs text-gray-600"><tr>
             <th className="px-2 sm:px-5 py-2 text-left">Model</th><th className="px-2 sm:px-5 py-2">Reads</th>
             <th className="px-2 sm:px-5 py-2">Writes</th>{showCost && <th className="px-2 sm:px-5 py-2">Net savings</th>}
           </tr></thead>
           <tbody>{rows.map(m => <tr key={m.model} className="border-t">
-            <th className="px-2 sm:px-5 py-2 text-left break-all font-mono text-xs font-normal">{m.model}</th>
-            <td className="px-2 sm:px-5 py-2">{tokens(m.cache_read_tokens)}</td>
-            <td className="px-2 sm:px-5 py-2">{tokens(m.cache_write_tokens)}</td>
-            {showCost && <td className="px-2 sm:px-5 py-2">
+            <td data-title className="px-2 sm:px-5 py-2 text-left [overflow-wrap:anywhere] font-mono text-xs">{m.model}</td>
+            <td data-label="Reads" className="px-2 sm:px-5 py-2">{tokens(m.cache_read_tokens)}</td>
+            <td data-label="Writes" className="px-2 sm:px-5 py-2">{tokens(m.cache_write_tokens)}</td>
+            {showCost && <td data-label="Net savings" className="px-2 sm:px-5 py-2">
               {cacheMoney(m.cache_savings_usd)}
               {m.cache_priced_calls > 0 && m.cache_priced_calls < m.call_count && (
                 <span className="block text-xs text-gray-600">{m.cache_priced_calls} of {m.call_count} calls</span>
@@ -909,7 +825,7 @@ function CacheUsage({ data, showCost }: { data: TokenUsageSummary; showCost: boo
       <div className="space-y-1 border-t px-5 py-3 text-xs leading-5 text-gray-600">
         <p>Counts include reported tokens only. A dash means data is unavailable.</p>
         {showCost && <p>Estimates use reported reads and writes at configured rates, including write premiums.
-          Negative savings mean writes cost more than reads saved. Only calls with complete pricing and usage enter this comparison.</p>}
+          Negative savings mean writes cost more than reads saved. Only calls with complete cache pricing and usage enter this comparison.</p>}
         {showCost && data.incomplete_calls > 0 && <p className="text-amber-800">
           Overall cost is incomplete for {data.incomplete_calls.toLocaleString()} calls with missing usage or pricing.
         </p>}

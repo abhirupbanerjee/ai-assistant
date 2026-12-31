@@ -15,12 +15,12 @@ import type { TokenUsageFilters, TokenUsageSummary } from '@/lib/db/compat';
 import { hashQuery, cacheQuery, getCachedQuery } from '@/lib/redis';
 
 const CACHE_TTL = 3600; // 1 hour
-const CACHE_PREFIX = 'usage:v2:';
+const CACHE_PREFIX = 'usage:v3:';
 
 /** Strip all cost-related fields from the summary for non-super_admin users */
 function stripCostData(summary: TokenUsageSummary): TokenUsageSummary {
   const strip = <T extends { total_cost: number }>(row: T) => ({
-    ...row, total_cost: 0, cache_baseline_usd: null, cache_savings_usd: null,
+    ...row, priced_calls: 0, total_cost: 0, cache_baseline_usd: null, cache_savings_usd: null,
     cache_priced_calls: 0, incomplete_calls: 0,
   });
   return {

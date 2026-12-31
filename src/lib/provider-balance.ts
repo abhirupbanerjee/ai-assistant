@@ -1,515 +1,229 @@
-/**
- * Provider Balance API Clients
- *
- * Fetches remaining balance/credits or spend data from LLM provider APIs where available.
- *
- * Data types:
- * - 'balance': Provider returns remaining wallet credit (e.g. DeepSeek, Moonshot)
- * - 'spend':   Provider returns consumption/spend for a period (e.g. OpenAI, Anthropic)
- *
- * Providers without a public balance/cost API return null.
- *
- * Admin keys: OpenAI and Anthropic require admin-level API keys for cost endpoints.
- * Set OPENAI_ADMIN_API_KEY and ANTHROPIC_ADMIN_API_KEY env vars to enable spend tracking.
- */
-
-import { getProviderApiKey, getProviderApiBase } from './db/compat/llm-providers';
+/** Platform account reports. Never send a tenant or inference key to an admin endpoint. */
+import { z } from 'zod';
+import { resolveBillingKey } from './billing-credentials';
+import { billingProviders, type BillingProvider } from './billing-providers';
+import { getDb } from './db/kysely';
+import { resolvePlatformProviderCredential } from './provider-credential';
+import { DEFAULT_MOONSHOT_BASE_URL } from './moonshot-config';
 import { getRedisClient } from './redis';
 
-// ============ Types ============
-
-export interface ProviderBalance {
-  providerId: string;
-  providerName: string;
-  /** 'balance' = remaining wallet credit; 'spend' = consumption this period */
-  dataType: 'balance' | 'spend';
-  /** For 'balance': remaining credits. For 'spend': amount spent this period */
-  balance: number | null;
-  currency: string;
-  /** Monthly spending limit (if known) */
-  limit: number | null;
-  /** Usage/spend this month */
-  usageThisMonth: number | null;
-  lastUpdated: string;
-  error?: string;
-  /** Whether an admin-level API key is required (and may be missing) */
-  adminKeyRequired?: boolean;
-}
-
-// ============ Constants ============
-
-const PROVIDER_NAMES: Record<string, string> = {
-  openai: 'OpenAI',
-  anthropic: 'Anthropic',
-  gemini: 'Google Gemini',
-  mistral: 'Mistral AI',
-  deepseek: 'DeepSeek',
-  moonshot: 'Moonshot AI',
-  ollama: 'Ollama (Local)',
-  'ollama-cloud': 'Ollama Cloud',
+const providerNames = {
+  openai: 'OpenAI', anthropic: 'Anthropic (Claude)', fireworks: 'Fireworks AI',
+  deepseek: 'DeepSeek', moonshot: 'Moonshot AI', mistral: 'Mistral',
+};
+type Provider = keyof typeof providerNames;
+export const reportingProviders = Object.keys(providerNames) as Provider[];
+export const externalReports = {
+  gemini: 'Check AI Studio or Google Cloud Billing for account charges and credits.',
+  'ollama-cloud': 'Check usage and credits in the Ollama account.',
+  ollama: 'Infrastructure costs are outside the token log.',
 };
 
-/** Redis cache TTL in seconds — 10 minutes to avoid hammering provider APIs */
-const CACHE_TTL = 600;
-
-function cacheKey(providerId: string): string {
-  return `provider-balance:${providerId}`;
+interface Wallet {
+  currency: string;
+  balance: number;
+  credits?: number;
+  cash?: number;
 }
 
-// ============ Cache Helpers ============
+export interface ProviderBalance {
+  providerId: Provider;
+  providerName: string;
+  dataType: 'balance' | 'spend' | 'usage';
+  accountCalls?: number;
+  balance: number | null;
+  currency: string;
+  usageThisMonth: number | null;
+  wallets?: Wallet[];
+  lastUpdated: string;
+  error?: string;
+}
 
-async function getCachedBalance(providerId: string): Promise<ProviderBalance | null> {
+class ReportError extends Error {}
+
+const decimal = z.union([z.number(), z.string().regex(/^-?\d+(?:\.\d+)?$/)]).transform(Number).pipe(z.number().finite());
+const currency = z.string().regex(/^[a-z]{3}$/i).transform(v => v.toUpperCase());
+const usd = currency.refine(v => v === 'USD');
+const report = z.object({
+  data: z.array(z.object({ results: z.array(z.unknown()) })),
+  has_more: z.boolean(),
+  next_page: z.string().nullable().optional(),
+});
+const openAIAmount = z.object({ amount: z.object({ value: decimal, currency: usd }) });
+const claudeAmount = z.object({ amount: decimal, currency: usd.optional() });
+
+async function request(url: URL, headers: Record<string, string>, setting: string, signal: AbortSignal, body?: string) {
+  const res = await fetch(url, { headers, ...(body ? { method: 'POST', body } : {}), cache: 'no-store', redirect: 'error', signal });
+  // Provider error bodies may echo credentials. Only expose safe diagnostics.
+  if (res.status === 401) throw new ReportError(`Key rejected (401). Check or replace ${setting}.`);
+  if (res.status === 403) throw new ReportError(`Billing access denied (403). Check permissions for ${setting}.`);
+  if (res.status === 429) throw new ReportError('Rate limited (429). Try again later.');
+  if (!res.ok) throw new ReportError(`Provider request failed (HTTP ${res.status}).`);
+  return res.json();
+}
+
+async function organizationSpend(id: 'openai' | 'anthropic', key: string, start: Date, now: Date, signal: AbortSignal) {
+  const setting = billingProviders[id].env;
+  const url = new URL(id === 'openai' ? 'https://api.openai.com/v1/organization/costs'
+    : 'https://api.anthropic.com/v1/organizations/cost_report');
+  const headers: Record<string, string> = id === 'openai' ? { Authorization: 'Bearer ' + key }
+    : { 'x-api-key': key, 'anthropic-version': '2023-06-01' };
+  const range: Record<string, string> = id === 'openai'
+    ? { start_time: String(start.getTime() / 1000), end_time: String(Math.floor(now.getTime() / 1000)) }
+    : { starting_at: start.toISOString(), ending_at: now.toISOString() };
+  url.search = new URLSearchParams({ ...range, bucket_width: '1d', limit: '31' }).toString();
+  let total = 0;
+  const seen = new Set<string>();
+  for (;;) {
+    const page = report.parse(await request(url, headers, setting, signal));
+    for (const bucket of page.data) {
+      for (const row of bucket.results) {
+        // Anthropic reports fractional US cents. OpenAI reports dollars.
+        total += id === 'openai' ? openAIAmount.parse(row).amount.value : claudeAmount.parse(row).amount / 100;
+      }
+    }
+    if (!page.has_more) return total;
+    if (!page.next_page || seen.has(page.next_page) || seen.size >= 31)
+      throw new ReportError('Incomplete billing report. Refresh to retry.');
+    seen.add(page.next_page);
+    url.searchParams.set('page', page.next_page);
+  }
+}
+
+const fireworksReport = z.object({
+  lineItems: z.array(z.object({
+    totalCost: z.object({
+      currencyCode: usd, units: decimal.optional(), nanos: z.number().int().min(-999999999).max(999999999).optional(),
+    }).refine(v => v.units !== undefined || v.nanos !== undefined),
+  })),
+});
+
+// Mistral's detailed usage aggregates count distinct calls across the full
+// interval. Quantities may mix tokens, pages and audio. They are never USD.
+async function mistralCalls(key: string, start: Date, now: Date, signal: AbortSignal) {
+  const raw = await request(new URL('https://api.mistral.ai/v1/admin/usage/query'),
+    { 'x-api-key': key, 'Content-Type': 'application/json' }, billingProviders.mistral.env, signal,
+    JSON.stringify({ start: start.toISOString(), end: now.toISOString(),
+      include_aggregates: true, include_nb_api_calls: true, limit: 1 }));
+  return z.object({ aggregates: z.object({ total_api_calls: z.number().int().nonnegative() }) })
+    .parse(raw).aggregates.total_api_calls;
+}
+
+async function fireworksSpend(start: Date, now: Date, signal: AbortSignal, dedicated?: string) {
+  const apiKey = dedicated ?? (await resolvePlatformProviderCredential(await getDb(), 'fireworks')).apiKey;
+  if (!apiKey) throw new ReportError('Configure a Fireworks billing or platform API key.');
+  const setting = dedicated ? 'the Fireworks billing key' : 'the Fireworks platform key';
+  const headers = { Authorization: 'Bearer ' + apiKey };
+  let account = process.env.FIREWORKS_ACCOUNT_ID?.trim();
+  if (!account) {
+    const accounts = z.object({
+      accounts: z.array(z.object({ name: z.string() })), nextPageToken: z.string().optional(),
+    }).parse(await request(new URL('https://api.fireworks.ai/v1/accounts'), headers, setting, signal));
+    if (accounts.accounts.length === 1 && !accounts.nextPageToken)
+      account = /^accounts\/([\w-]+)$/.exec(accounts.accounts[0].name)?.[1];
+  }
+  if (!account || !/^[\w-]+$/.test(account)) throw new ReportError('Set FIREWORKS_ACCOUNT_ID to select a billing account.');
+  const url = new URL(`https://api.fireworks.ai/v1/accounts/${account}/billing/summary`);
+  // Only dates count and endTime is exclusive. Include today's available charges.
+  const end = new Date(now);
+  end.setUTCHours(24, 0, 0, 0);
+  url.search = new URLSearchParams({ startTime: start.toISOString(), endTime: end.toISOString() }).toString();
+  const raw = await request(url, headers, setting, signal);
+  return fireworksReport.parse(raw).lineItems.reduce((sum, { totalCost }) =>
+    sum + (totalCost.units ?? 0) + (totalCost.nanos ?? 0) / 1e9, 0);
+}
+
+const deepSeekWallets = z.object({
+  balance_infos: z.array(z.object({
+    currency, total_balance: decimal, granted_balance: decimal.optional(), topped_up_balance: decimal.optional(),
+  })).min(1),
+});
+const moonshotWallet = z.object({
+  code: z.literal(0).optional(), status: z.literal(true).optional(),
+  data: z.object({ available_balance: decimal, voucher_balance: decimal.optional(), cash_balance: decimal.optional(), currency: currency.optional() }),
+});
+
+async function wallets(id: 'deepseek' | 'moonshot', signal: AbortSignal): Promise<Wallet[]> {
+  const { apiKey, apiBase } = await resolvePlatformProviderCredential(await getDb(), id);
+  if (!apiKey) throw new ReportError(`Configure the ${providerNames[id]} platform API key.`);
+  const headers = { Authorization: 'Bearer ' + apiKey };
+  const setting = 'the ' + providerNames[id] + ' platform key';
+  if (id === 'deepseek') {
+    const raw = await request(new URL('https://api.deepseek.com/user/balance'), headers, setting, signal);
+    return deepSeekWallets.parse(raw).balance_infos.map(w => ({
+      currency: w.currency, balance: w.total_balance, credits: w.granted_balance, cash: w.topped_up_balance,
+    }));
+  }
+  const url = new URL('/v1/users/me/balance', apiBase || DEFAULT_MOONSHOT_BASE_URL);
+  if (!['https://api.moonshot.ai', 'https://api.moonshot.cn', 'https://api.kimi.ai'].includes(url.origin))
+    throw new ReportError('Wallet reports require a direct Moonshot endpoint.');
+  const { data } = moonshotWallet.parse(await request(url, headers, setting, signal));
+  return [{
+    currency: data.currency ?? (url.hostname.endsWith('.cn') ? 'CNY' : 'USD'),
+    balance: data.available_balance, credits: data.voucher_balance, cash: data.cash_balance,
+  }];
+}
+
+async function credential(id: Provider) {
+  if (id === 'deepseek' || id === 'moonshot') return { key: undefined, revision: 'platform' };
+  return resolveBillingKey(id);
+}
+
+// Test a candidate against its own provider without reading or writing the shared report cache.
+export function testBillingKey(id: BillingProvider, candidate?: string) {
+  return readProviderReport(id, new Date(), candidate ? { key: candidate } : undefined);
+}
+
+function emptyReport(id: Provider, now: Date): ProviderBalance {
+  return {
+    providerId: id, providerName: providerNames[id], lastUpdated: now.toISOString(),
+    dataType: id === 'mistral' ? 'usage' : id === 'deepseek' || id === 'moonshot' ? 'balance' : 'spend',
+    balance: null, currency: 'USD', usageThisMonth: null,
+  };
+}
+
+export async function readProviderReport(id: Provider, now: Date, active?: { key?: string }): Promise<ProviderBalance> {
+  const result = emptyReport(id, now);
+  const signal = AbortSignal.timeout(15_000);
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   try {
-    const redis = await getRedisClient();
-    const raw = await redis.get(cacheKey(providerId));
-    if (!raw) return null;
-    return JSON.parse(raw) as ProviderBalance;
-  } catch {
-    return null;
+    if (id === 'deepseek' || id === 'moonshot') {
+      result.wallets = await wallets(id, signal);
+      result.balance = result.wallets[0].balance;
+      result.currency = result.wallets[0].currency;
+    } else {
+      const { key } = active ?? await credential(id);
+      if (id === 'fireworks') result.usageThisMonth = await fireworksSpend(start, now, signal, key);
+      else if (!key) throw new ReportError(`Set ${billingProviders[id].env} or add an admin key in Platform Credentials.`);
+      else if (id === 'mistral') result.accountCalls = await mistralCalls(key, start, now, signal);
+      else result.usageThisMonth = await organizationSpend(id, key, start, now, signal);
+      result.balance = result.usageThisMonth;
+    }
+  } catch (err) {
+    result.error = err instanceof ReportError ? err.message
+      : err instanceof z.ZodError || err instanceof SyntaxError ? 'Unexpected billing response. Amount unavailable.'
+      : signal.aborted ? 'Report timed out. Refresh to retry.' : 'Could not retrieve this report. Check connectivity and configuration.';
   }
-}
-
-async function setCachedBalance(providerId: string, data: ProviderBalance): Promise<void> {
-  try {
-    const redis = await getRedisClient();
-    await redis.setEx(cacheKey(providerId), CACHE_TTL, JSON.stringify(data));
-  } catch {
-    // Cache write failure is non-critical
-  }
-}
-
-// ============ Main Entry ============
-
-export async function getProviderBalance(providerId: string): Promise<ProviderBalance | null> {
-  // Check cache first
-  const cached = await getCachedBalance(providerId);
-  if (cached) return cached;
-
-  let result: ProviderBalance | null;
-
-  switch (providerId) {
-    case 'openai':
-      result = await getOpenAIBalance();
-      break;
-    case 'anthropic':
-      result = await getAnthropicBalance();
-      break;
-    case 'deepseek':
-      result = await getDeepSeekBalance();
-      break;
-    case 'moonshot':
-      result = await getMoonshotBalance();
-      break;
-    default:
-      return null;
-  }
-
-  // Cache successful results (even those with errors, to avoid retry storms)
-  if (result) {
-    await setCachedBalance(providerId, result);
-  }
-
   return result;
 }
 
-// ============ Provider Clients ============
-
-/**
- * OpenAI — Spend tracking via /v1/organization/costs
- *
- * Requires an admin API key (sk-admin-...). The standard sk-... key will get 403.
- * Set OPENAI_ADMIN_API_KEY env var, or use the regular key if it's an admin key.
- */
-async function getOpenAIBalance(): Promise<ProviderBalance | null> {
-  // Prefer admin key from env, fall back to standard key
-  const adminKey = process.env.OPENAI_ADMIN_API_KEY;
-  const standardKey = await getProviderApiKey('openai');
-  const apiKey = adminKey || standardKey;
-
-  if (!apiKey) {
-    return {
-      providerId: 'openai',
-      providerName: PROVIDER_NAMES.openai,
-      dataType: 'spend',
-      balance: null,
-      currency: 'USD',
-      limit: null,
-      usageThisMonth: null,
-      lastUpdated: new Date().toISOString(),
-      error: 'No API key configured',
-    };
-  }
-
+export async function getProviderBalance(id: Provider, refresh = false, now = new Date()) {
+  let active;
   try {
-    // Calculate current month date range — OpenAI requires Unix seconds
-    const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const startUnix = Math.floor(startOfMonth.getTime() / 1000);
-    const endUnix = Math.floor(now.getTime() / 1000);
-
-    const res = await fetch(
-      `https://api.openai.com/v1/organization/costs?start_time=${startUnix}&end_time=${endUnix}&bucket_width=1d&limit=180`,
-      {
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    if (!res.ok) {
-      const isForbidden = res.status === 403 || res.status === 401;
-      return {
-        providerId: 'openai',
-        providerName: PROVIDER_NAMES.openai,
-        dataType: 'spend',
-        balance: null,
-        currency: 'USD',
-        limit: null,
-        usageThisMonth: null,
-        lastUpdated: new Date().toISOString(),
-        error: isForbidden
-          ? 'Admin API key required (set OPENAI_ADMIN_API_KEY)'
-          : `API error: ${res.status}`,
-        adminKeyRequired: isForbidden,
-      };
-    }
-
-    // OpenAI response: { data: [{ results: [{ amount: { value: 0.06, currency: "usd" } }] }] }
-    const data = (await res.json()) as {
-      data?: Array<{
-        results?: Array<{
-          amount?: { value?: number; currency?: string };
-        }>;
-      }>;
-    };
-
-    // Sum all cost amounts across all daily buckets and results
-    let totalSpend = 0;
-    if (data.data && Array.isArray(data.data)) {
-      for (const bucket of data.data) {
-        if (bucket.results && Array.isArray(bucket.results)) {
-          for (const result of bucket.results) {
-            totalSpend += result.amount?.value ?? 0;
-          }
-        }
-      }
-    }
-
-    return {
-      providerId: 'openai',
-      providerName: PROVIDER_NAMES.openai,
-      dataType: 'spend',
-      balance: totalSpend,
-      currency: 'USD',
-      limit: null,
-      usageThisMonth: totalSpend,
-      lastUpdated: new Date().toISOString(),
-    };
-  } catch (err) {
-    return {
-      providerId: 'openai',
-      providerName: PROVIDER_NAMES.openai,
-      dataType: 'spend',
-      balance: null,
-      currency: 'USD',
-      limit: null,
-      usageThisMonth: null,
-      lastUpdated: new Date().toISOString(),
-      error: err instanceof Error ? err.message : 'Unknown error',
-    };
+    active = await credential(id);
+  } catch {
+    return { ...emptyReport(id, now), error: 'Could not read the billing key. Check credential storage and encryption.' };
   }
-}
-
-/**
- * Anthropic — Spend tracking via /v1/organizations/cost_report
- *
- * Requires an admin API key. Set ANTHROPIC_ADMIN_API_KEY env var.
- */
-async function getAnthropicBalance(): Promise<ProviderBalance | null> {
-  const adminKey = process.env.ANTHROPIC_ADMIN_API_KEY;
-  const standardKey = await getProviderApiKey('anthropic');
-  const apiKey = adminKey || standardKey;
-
-  if (!apiKey) {
-    return {
-      providerId: 'anthropic',
-      providerName: PROVIDER_NAMES.anthropic,
-      dataType: 'spend',
-      balance: null,
-      currency: 'USD',
-      limit: null,
-      usageThisMonth: null,
-      lastUpdated: new Date().toISOString(),
-      error: 'No API key configured',
-    };
+  const key = `provider-balance:v3:${id}:${active.revision}:${now.toISOString().slice(0, 7)}`;
+  if (!refresh) {
+    try {
+      const cached = await (await getRedisClient()).get(key);
+      if (cached) return JSON.parse(cached) as ProviderBalance;
+    } catch { /* Cache is optional. */ }
   }
-
+  const result = await readProviderReport(id, now, active);
   try {
-    // Anthropic requires starting_at/ending_at in RFC 3339 format
-    const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const startingAt = startOfMonth.toISOString();
-    const endingAt = now.toISOString();
-
-    const res = await fetch(
-      `https://api.anthropic.com/v1/organizations/cost_report?starting_at=${encodeURIComponent(startingAt)}&ending_at=${encodeURIComponent(endingAt)}&bucket_width=1d&limit=31`,
-      {
-        headers: {
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    if (!res.ok) {
-      const isForbidden = res.status === 403 || res.status === 401;
-      return {
-        providerId: 'anthropic',
-        providerName: PROVIDER_NAMES.anthropic,
-        dataType: 'spend',
-        balance: null,
-        currency: 'USD',
-        limit: null,
-        usageThisMonth: null,
-        lastUpdated: new Date().toISOString(),
-        error: isForbidden
-          ? 'Admin API key required (set ANTHROPIC_ADMIN_API_KEY)'
-          : `API error: ${res.status}`,
-        adminKeyRequired: isForbidden,
-      };
-    }
-
-    // Anthropic response: { data: [{ results: [{ amount: { value: "6.00" } }] }] }
-    // Amounts are decimal strings in lowest units (cents)
-    const data = (await res.json()) as {
-      data?: Array<{
-        results?: Array<{
-          amount?: { value?: string | number };
-        }>;
-      }>;
-    };
-
-    // Sum all cost amounts across all daily buckets and results
-    // Anthropic returns amount.value as a number or string in USD (not cents)
-    let totalSpend = 0;
-    if (data.data && Array.isArray(data.data)) {
-      for (const bucket of data.data) {
-        if (bucket.results && Array.isArray(bucket.results)) {
-          for (const result of bucket.results) {
-            const val = result.amount?.value;
-            if (val !== undefined) {
-              totalSpend += Number(val);
-            }
-          }
-        }
-      }
-    }
-
-    return {
-      providerId: 'anthropic',
-      providerName: PROVIDER_NAMES.anthropic,
-      dataType: 'spend',
-      balance: totalSpend,
-      currency: 'USD',
-      limit: null,
-      usageThisMonth: totalSpend,
-      lastUpdated: new Date().toISOString(),
-    };
-  } catch (err) {
-    return {
-      providerId: 'anthropic',
-      providerName: PROVIDER_NAMES.anthropic,
-      dataType: 'spend',
-      balance: null,
-      currency: 'USD',
-      limit: null,
-      usageThisMonth: null,
-      lastUpdated: new Date().toISOString(),
-      error: err instanceof Error ? err.message : 'Unknown error',
-    };
-  }
-}
-
-/**
- * DeepSeek — Wallet balance via GET /user/balance
- *
- * Uses the standard API key. Returns remaining balance and usage.
- */
-async function getDeepSeekBalance(): Promise<ProviderBalance | null> {
-  const apiKey = await getProviderApiKey('deepseek');
-  if (!apiKey) {
-    return {
-      providerId: 'deepseek',
-      providerName: PROVIDER_NAMES.deepseek,
-      dataType: 'balance',
-      balance: null,
-      currency: 'CNY',
-      limit: null,
-      usageThisMonth: null,
-      lastUpdated: new Date().toISOString(),
-      error: 'No API key configured',
-    };
-  }
-
-  try {
-    const res = await fetch('https://api.deepseek.com/user/balance', {
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-    });
-
-    if (!res.ok) {
-      return {
-        providerId: 'deepseek',
-        providerName: PROVIDER_NAMES.deepseek,
-        dataType: 'balance',
-        balance: null,
-        currency: 'CNY',
-        limit: null,
-        usageThisMonth: null,
-        lastUpdated: new Date().toISOString(),
-        error: `API error: ${res.status}`,
-      };
-    }
-
-    const data = (await res.json()) as {
-      balance_infos?: Array<{
-        currency?: string;
-        total_balance?: string;
-        granted_balance?: string;
-        topped_up_balance?: string;
-      }>;
-    };
-
-    // DeepSeek returns an array of balance infos per currency
-    // Default currency is CNY; some accounts also have USD
-    const info = data.balance_infos?.[0];
-    const totalBalance = info?.total_balance ? parseFloat(info.total_balance) : null;
-    const granted = info?.granted_balance ? parseFloat(info.granted_balance) : null;
-    const toppedUp = info?.topped_up_balance ? parseFloat(info.topped_up_balance) : null;
-    const currency = info?.currency || 'CNY';
-
-    return {
-      providerId: 'deepseek',
-      providerName: PROVIDER_NAMES.deepseek,
-      dataType: 'balance',
-      balance: totalBalance,
-      currency,
-      limit: granted,
-      usageThisMonth: toppedUp !== null && totalBalance !== null && granted !== null
-        ? Math.max(0, granted + toppedUp - totalBalance)
-        : null,
-      lastUpdated: new Date().toISOString(),
-    };
-  } catch (err) {
-    return {
-      providerId: 'deepseek',
-      providerName: PROVIDER_NAMES.deepseek,
-      dataType: 'balance',
-      balance: null,
-      currency: 'CNY',
-      limit: null,
-      usageThisMonth: null,
-      lastUpdated: new Date().toISOString(),
-      error: err instanceof Error ? err.message : 'Unknown error',
-    };
-  }
-}
-
-/**
- * Moonshot AI — Wallet balance via GET /v1/users/me/balance
- *
- * Uses the standard API key. Returns remaining balance in CNY.
- *
- * Response format (from Kimi/Moonshot API docs):
- * { "code": 0, "data": { "available_balance": 49.59, "voucher_balance": 46.59, "cash_balance": 3.00 }, "scode": "0x0", "status": true }
- *
- * Note: The DB api_base for moonshot is typically "https://api.moonshot.ai/v1" (includes /v1).
- * We strip the trailing /v1 to avoid double /v1/v1/... in the URL.
- */
-async function getMoonshotBalance(): Promise<ProviderBalance | null> {
-  const apiKey = await getProviderApiKey('moonshot');
-  const apiBase = await getProviderApiBase('moonshot');
-  if (!apiKey) {
-    return {
-      providerId: 'moonshot',
-      providerName: PROVIDER_NAMES.moonshot,
-      dataType: 'balance',
-      balance: null,
-      currency: 'CNY',
-      limit: null,
-      usageThisMonth: null,
-      lastUpdated: new Date().toISOString(),
-      error: 'No API key configured',
-    };
-  }
-
-  try {
-    // Strip trailing /v1 from apiBase to avoid double /v1/v1/... in URL
-    // DB stores "https://api.moonshot.ai/v1" but we need "https://api.moonshot.ai"
-    const baseUrl = (apiBase || 'https://api.moonshot.ai').replace(/\/v1\/?$/, '');
-    const res = await fetch(`${baseUrl}/v1/users/me/balance`, {
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-    });
-
-    if (!res.ok) {
-      return {
-        providerId: 'moonshot',
-        providerName: PROVIDER_NAMES.moonshot,
-        dataType: 'balance',
-        balance: null,
-        currency: 'CNY',
-        limit: null,
-        usageThisMonth: null,
-        lastUpdated: new Date().toISOString(),
-        error: `API error: ${res.status}`,
-      };
-    }
-
-    const data = (await res.json()) as {
-      code?: number;
-      data?: {
-        available_balance?: number;
-        voucher_balance?: number;
-        cash_balance?: number;
-      };
-    };
-
-    // Moonshot returns balance nested in data object
-    // Fields: available_balance (total available), voucher_balance (credits/vouchers), cash_balance (topped-up cash)
-    // Currency is always CNY — no currency field in the response
-    const info = data.data;
-    const available = info?.available_balance ?? null;
-    const voucher = info?.voucher_balance ?? null;
-    const cash = info?.cash_balance ?? null;
-
-    return {
-      providerId: 'moonshot',
-      providerName: PROVIDER_NAMES.moonshot,
-      dataType: 'balance',
-      balance: available,
-      currency: 'CNY',
-      limit: voucher,
-      usageThisMonth: cash,
-      lastUpdated: new Date().toISOString(),
-    };
-  } catch (err) {
-    return {
-      providerId: 'moonshot',
-      providerName: PROVIDER_NAMES.moonshot,
-      dataType: 'balance',
-      balance: null,
-      currency: 'CNY',
-      limit: null,
-      usageThisMonth: null,
-      lastUpdated: new Date().toISOString(),
-      error: err instanceof Error ? err.message : 'Unknown error',
-    };
-  }
+    await (await getRedisClient()).setEx(key, result.error ? 60 : 600, JSON.stringify(result));
+  } catch { /* Cache is optional. */ }
+  return result;
 }

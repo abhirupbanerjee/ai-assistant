@@ -12,10 +12,11 @@
  * both paths byte-current so the flag can be toggled at any time.
  */
 
+import { fireworksDefaults } from '../../fireworks-models';
 import { getDb, sql, transaction } from '../kysely';
 import { getProvider, getProviderApiKey } from './llm-providers';
 import { requireClaudeCompatibility } from '../../services/claude-compatibility';
-import { applyPersistedModelMetadata, applyModelMetadataUpdate, getKnownModelMetadata } from '../../model-metadata-compatibility';
+import { mistral5Rates, applyPersistedModelMetadata, applyModelMetadataUpdate, getKnownModelMetadata } from '../../model-metadata-compatibility';
 
 /**
  * Convert an alias-style model ID to its transport form.
@@ -509,6 +510,13 @@ export async function createEnabledModel(input: CreateEnabledModelInput): Promis
 }
 
 async function writeEnabledModel(input: CreateEnabledModelInput): Promise<EnabledModel> {
+  const defaults = input.providerId === 'fireworks' ? fireworksDefaults(input.id)
+    : input.providerId === 'mistral' ? mistral5Rates(input.id) : undefined;
+  if (defaults) input = {
+    ...defaults, ...input,
+    inputCostPer1M: input.inputCostPer1M ?? defaults.inputCostPer1M,
+    outputCostPer1M: input.outputCostPer1M ?? defaults.outputCostPer1M,
+  };
   input = applyPersistedModelMetadata(input.id, input);
   // Validate provider exists
   const provider = await getProvider(input.providerId);

@@ -1,4 +1,4 @@
-import { getModelCompatibility, normalizeModelId } from './model-compatibility';
+import { getModelCompatibility, isMistral5, normalizeModelId } from './model-compatibility';
 
 export const effortModes = ['auto', 'quick', 'standard', 'deep', 'off'] as const;
 export type EffortMode = (typeof effortModes)[number];
@@ -54,7 +54,7 @@ export function effortControl(model: string): Control | undefined {
   const id = normalizeModelId(model);
   if (/^(?:accounts\/)?fireworks\//i.test(model)) {
     if (
-      /^(gpt-oss-(20|120)b|glm-5p[13](-flash)?|qwen3p7-plus|kimi-k2p[56]|deepseek-v4-(pro|flash)|nemotron-3-ultra-nvfp4)$/.test(
+      /^(gpt-oss-(20|120)b|glm-5p[13](-flash)?|glm-5p4|kimi-k3p2-flash|qwen3p7-plus|kimi-k2p[56]|deepseek-v4-(pro|flash)|nemotron-3-ultra-nvfp4)$/.test(
         id,
       )
     )
@@ -69,6 +69,7 @@ export function effortControl(model: string): Control | undefined {
     return;
   }
   if (/^mistral\/zai-glm-5-3(-flash)?$/.test(model)) return control('effort', sparse);
+  if (isMistral5(model)) return control('effort', sparse);
   if (/^mistral-(small-2603|medium-3[.-]5)$/.test(id)) return control('effort', ['none', 'high'], true);
   if (/^mistral-large-4[.-]0$/.test(id)) return control('effort', normal);
   if (/^deepseek-(?:flash|v4-(?:pro|flash))$/.test(id)) return control('deepseek', sparse, true);
@@ -130,6 +131,8 @@ export function resolveEffort(model: string, request: EffortRequest, maxTokens =
         : choice('high')
           ? 'high'
           : levels[tier === 'standard' ? Math.floor(levels.length / 2) : levels.length - 1];
+  // Mistral 5 exposes exactly low/high/max for Quick/Standard/Deep.
+  if (tier === 'deep' && isMistral5(model)) value = 'max';
   // Escalate only a difficult review with sufficient output allowance.
   if (tier === 'deep' && request.stage === 'critic' && maxTokens >= 16000)
     value = choice('xhigh') ? 'xhigh' : choice('max') ? 'max' : value;

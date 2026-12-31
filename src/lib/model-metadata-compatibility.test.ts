@@ -23,6 +23,7 @@ function load(file: string, dependencies: Record<string, unknown> = {}, globals:
   new Function('exports', 'require', ...Object.keys(globals), compiled)(exports, require, ...Object.values(globals));
   return exports;
 }
+const fireworks = load('./fireworks-models.ts');
 const compatibility = load('./model-compatibility.ts');
 const metadata = load('./model-metadata-compatibility.ts', { './model-compatibility': compatibility });
 const effort = load('./effort.ts', { './model-compatibility': compatibility });
@@ -88,7 +89,7 @@ function discovery(apiModels: unknown[], deployed: string[] = [], nextPage?: unk
     './claude-compatibility': claudeChecks,
     '../llm-utils': { generateDisplayName: (id: string) => id },
     '../moonshot-config': {},
-    '../model-metadata-compatibility': metadata,
+    '../fireworks-models': fireworks, '../model-metadata-compatibility': metadata,
   }, { fetch: async (url: string) => {
     requested.push(url);
     const first = !url.includes('after_id=');
@@ -98,6 +99,22 @@ function discovery(apiModels: unknown[], deployed: string[] = [], nextPage?: unk
   } });
   return { api, requested };
 }
+
+test('Fireworks discovery maps serverless IDs to their limits, capabilities and standard rates', async () => {
+  const specs = [
+    ['glm-5p4', 1048576, 1.40, 0.26, 4.40],
+    ['kimi-k3p2-flash', 1000000, 0.30, 0.006, 1.20],
+  ] as const;
+  const { api } = discovery(specs.map(([name]) => ({ id: 'accounts/fireworks/models/' + name })));
+  const result = await api.discoverModels('fireworks');
+  assert.equal(result.success, true);
+  for (const [name, context, input, cached, output] of specs) {
+    const m = result.models.find((model: Dynamic) => model.id === 'fireworks/' + name);
+    assert.deepEqual([m.maxInputTokens, m.maxOutputTokens], [context, 32768]);
+    assert.deepEqual([m.inputCostPer1M, m.cachedInputCostPer1M, m.outputCostPer1M], [input, cached, output]);
+    assert.deepEqual([m.toolCapable, m.forcedToolCapable, m.parallelToolCapable], [true, true, false]);
+  }
+});
 
 test('mocked OpenAI discovery exposes exact GPT6 tools, vision, thinking, parallel and limits', async () => {
   const { api, requested } = discovery([...ids.slice(0, 3), 'gpt-6-astra-mini'].map(id => ({ id })));
@@ -224,7 +241,7 @@ function enabledModels(catalogReads: boolean, row: Dynamic) {
   const mem = memoryDb({ enabled_models: [row] });
   const api = load('./db/compat/enabled-models.ts', {
     '../kysely': { getDb: async () => mem.db, sql: () => ({ execute: async () => ({ rows: [row] }) }) },
-    './llm-providers': {}, '../../model-metadata-compatibility': metadata, '../../services/claude-compatibility': {},
+    './llm-providers': {}, '../../fireworks-models': fireworks, '../../model-metadata-compatibility': metadata, '../../services/claude-compatibility': {},
   }, { process: { env: { MODEL_CATALOG_READS: catalogReads ? 'on' : 'off' } } });
   return api;
 }
@@ -265,7 +282,7 @@ test('get-details actual web and fallback responses cannot override exact compat
         '@/lib/tools/tavily': { isTavilyConfigured: async () => web },
         '@/lib/llm-utils': { callLLMForJson: async () => JSON.stringify({ ...stale, confidence: 'high', maxOutputTokens: 200000 }) },
         '@/lib/services/model-discovery': detection,
-        '@/lib/model-metadata-compatibility': metadata,
+        '@/lib/fireworks-models': fireworks, '@/lib/model-metadata-compatibility': metadata,
       }, { fetch: async () => ({ ok: true, json: async () => ({ answer: 'mock', results: [] }) }) });
       const result = await route.POST({ nextUrl: { searchParams: new URLSearchParams({ id }) } });
       assert.equal(result.source, web ? 'web_search' : 'pattern_match');
@@ -297,7 +314,7 @@ test('actual partial updates mirror restrictions into both stores and preserve o
           return { execute: async () => ({ rows: [catalog] }) };
         },
       },
-      './llm-providers': {}, '../../model-metadata-compatibility': metadata, '../../services/claude-compatibility': {},
+      './llm-providers': {}, '../../fireworks-models': fireworks, '../../model-metadata-compatibility': metadata, '../../services/claude-compatibility': {},
     }, { process: { env: { MODEL_CATALOG_READS: catalogReads ? 'on' : 'off' } } });
     await api.updateEnabledModel(id, { displayName: 'admin label', thinkingCapable: false, forcedToolCapable: true });
     assert.equal(legacy.thinking_capable, 1);
@@ -399,7 +416,7 @@ test('failed checks stop batch, direct and reactivation writes before a transact
         sql: () => ({ execute: async () => ({ rows: [{ mc_id: id, mc_provider_id: 'anthropic', od_enabled: false }] }) }),
       },
       './llm-providers': { getProviderApiKey: async () => 'fixture', getProvider: () => assert.fail('unexpected upsert') },
-      '../../model-metadata-compatibility': metadata, '../../services/claude-compatibility': claudeChecks,
+      '../../fireworks-models': fireworks, '../../model-metadata-compatibility': metadata, '../../services/claude-compatibility': claudeChecks,
     }, { process: { env: { MODEL_CATALOG_READS: catalog } } });
     await assert.rejects(api.createEnabledModelsBatch([{ id: 'gpt-6-sol', providerId: 'openai' }, model]), claudeChecks.ClaudeCompatibilityError);
     await assert.rejects(api.createEnabledModel(model), claudeChecks.ClaudeCompatibilityError);

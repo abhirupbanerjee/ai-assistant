@@ -1,3 +1,4 @@
+import { COST_SQL, ROW_COST } from '@/lib/db/token-cost';
 /**
  * Shared service layer for the Phase E "AI & API Setup" admin API routes.
  *
@@ -460,16 +461,6 @@ export async function listCredentialAudit(
 // Org-scoped usage / cost (Decision 9)
 // ============================================================================
 
-const ORG_COST_SQL = sql<number>`COALESCE(SUM(
-  CASE
-    WHEN t.input_tokens > 0 OR t.output_tokens > 0 THEN
-      (t.input_tokens * COALESCE(m.input_cost_per_1m, 0) / 1000000.0) +
-      (t.output_tokens * COALESCE(m.output_cost_per_1m, 0) / 1000000.0)
-    ELSE
-      (t.total_tokens * COALESCE(m.input_cost_per_1m, 0) / 1000000.0)
-  END
-), 0)`;
-
 export interface OrgUsageByCredential {
   credentialId: string | null;
   providerId: string | null;
@@ -504,7 +495,8 @@ export async function getOrgUsage(
     .select([
       sql<number>`COALESCE(SUM(t.total_tokens), 0)`.as('total_tokens'),
       db.fn.countAll().as('total_calls'),
-      ORG_COST_SQL.as('total_cost'),
+      COST_SQL.as('total_cost'),
+      sql<number>`COUNT(${ROW_COST})`.as('priced_calls'),
     ])
     .where('t.organization_id', '=', orgId)
     .where('t.created_at', '>=', since)
@@ -519,7 +511,7 @@ export async function getOrgUsage(
       'oc.provider_id',
       sql<number>`COALESCE(SUM(t.total_tokens), 0)`.as('total_tokens'),
       db.fn.countAll().as('call_count'),
-      ORG_COST_SQL.as('total_cost'),
+      COST_SQL.as('total_cost'),
     ])
     .where('t.organization_id', '=', orgId)
     .where('t.created_at', '>=', since)
@@ -538,6 +530,6 @@ export async function getOrgUsage(
       callCount: Number(r.call_count),
       totalCost: Number(r.total_cost),
     })),
-    costUnavailable: false,
+    costUnavailable: Number(totals?.priced_calls ?? 0) < Number(totals?.total_calls ?? 0),
   };
 }

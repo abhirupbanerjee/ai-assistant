@@ -11,6 +11,8 @@
  */
 
 import { getDb } from '../kysely';
+import { fireworksRates } from '../../fireworks-models';
+import { COST_SQL, ROW_COST } from '../token-cost';
 import { sql } from 'kysely';
 import type { Insertable } from 'kysely';
 import type { DB } from '../db-types';
@@ -20,6 +22,9 @@ type NewTokenUsageLog = Insertable<DB['token_usage_log']>;
 // ============ Types ============
 
 export interface CacheTotals {
+  input_tokens: number | null;
+  output_tokens: number | null;
+  priced_calls: number;
   cache_read_tokens: number | null;
   cache_write_tokens: number | null;
   cache_savings_usd: number | null;
@@ -45,6 +50,7 @@ export interface TokenUsageByUser extends CacheTotals {
 }
 
 export interface TokenUsageByModel extends CacheTotals {
+  provider_id: string;
   model: string;
   total_tokens: number;
   call_count: number;
@@ -86,17 +92,13 @@ export interface TokenUsageFilters {
 
 // ============ Cost SQL Helpers ============
 
-// Use the captured price for new rows. Only legacy rows use the old approximation.
-const ROW_COST = sql<number>`CASE
-  WHEN t.cost_incomplete IS NOT NULL THEN t.cost_usd
-  WHEN t.input_tokens > 0 OR t.output_tokens > 0 THEN
-    (coalesce(t.input_tokens,0) * m.input_cost_per_1m + coalesce(t.output_tokens,0) * m.output_cost_per_1m) / 1000000.0
-  ELSE t.total_tokens * m.input_cost_per_1m / 1000000.0 END`;
-const COST_SQL = sql<number>`COALESCE(SUM(${ROW_COST}), 0)`;
 const CATEGORY_COST_SQL = (category: string) =>
   sql<number>`COALESCE(SUM(${ROW_COST}) FILTER (WHERE t.category = ${category}), 0)`;
 
 const cacheColumns = [
+  sql<number | null>`SUM(t.input_tokens) FILTER (WHERE t.input_tokens + t.output_tokens = t.total_tokens)`.as('input_tokens'),
+  sql<number | null>`SUM(t.output_tokens) FILTER (WHERE t.input_tokens + t.output_tokens = t.total_tokens)`.as('output_tokens'),
+  sql<number>`COUNT(${ROW_COST})`.as('priced_calls'),
   sql<number | null>`SUM(t.cache_read_tokens)`.as('cache_read_tokens'),
   sql<number | null>`SUM(t.cache_write_tokens)`.as('cache_write_tokens'),
   sql<number | null>`SUM(t.cache_savings_usd)`.as('cache_savings_usd'),
@@ -108,6 +110,9 @@ const cacheColumns = [
 function cacheTotals(row?: CacheTotals): CacheTotals {
   const numberOrNull = (value?: number | null) => value == null ? null : Number(value);
   return {
+    input_tokens: numberOrNull(row?.input_tokens),
+    output_tokens: numberOrNull(row?.output_tokens),
+    priced_calls: Number(row?.priced_calls ?? 0),
     cache_read_tokens: numberOrNull(row?.cache_read_tokens),
     cache_write_tokens: numberOrNull(row?.cache_write_tokens),
     cache_savings_usd: numberOrNull(row?.cache_savings_usd),
@@ -120,28 +125,42 @@ function cacheTotals(row?: CacheTotals): CacheTotals {
 // Snapshot the active price at ingestion. Preserve counters even without rates.
 export async function logTokenUsage(entry: NewTokenUsageLog, savingsTokens: number | null = null): Promise<void> {
   const db = await getDb();
-  const model = entry.model;
+  const model = entry.model.replace(/^accounts\/fireworks\/models\//, 'fireworks/');
   const bare = model.replace(/^(anthropic|openai)\//, '');
   const alias = bare !== model ? bare : bare.startsWith('claude-') ? 'anthropic/' + bare :
     bare.startsWith('gpt-') ? 'openai/' + bare : bare;
   const source = process.env.MODEL_CATALOG_READS !== 'off' && entry.category !== 'embeddings'
     ? sql`model_catalog` : sql`enabled_models`;
-  const { rows: [price] } = await sql<{input_cost_per_1m: string | null; output_cost_per_1m: string | null}>`
+  const { rows: [stored] } = await sql<{input_cost_per_1m: string | null; output_cost_per_1m: string | null}>`
     SELECT input_cost_per_1m, output_cost_per_1m FROM ${source}
     WHERE id IN (${model}, ${alias}) ORDER BY (id = ${model}) DESC LIMIT 1`.execute(db);
+  const rates = fireworksRates(model);
+  // The embedding model need not be in the chat catalog. Prefer configured rates.
+  const embeddingRate = entry.category === 'embeddings' && bare === 'text-embedding-3-large' ? 0.13 : null;
+  const price = {
+    input_cost_per_1m: stored?.input_cost_per_1m ?? rates?.inputCostPer1M ?? embeddingRate,
+    output_cost_per_1m: stored?.output_cost_per_1m ?? rates?.outputCostPer1M,
+  };
   const input = entry.input_tokens;
   const output = entry.output_tokens;
   const split = input != null && output != null && input + output === entry.total_tokens;
   const priced = price?.input_cost_per_1m != null && (!output || price.output_cost_per_1m != null);
   const base = !priced ? null : split
-    ? (input * Number(price.input_cost_per_1m) + output * Number(price.output_cost_per_1m)) / 1e6
+    ? (input * Number(price.input_cost_per_1m) + output * Number(price.output_cost_per_1m ?? 0)) / 1e6
     : entry.total_tokens * Number(price.input_cost_per_1m) / 1e6;
+  // Standard Fireworks prompt caching has a read discount and no write premium.
+  // Do not apply standard discounts to a negotiated or manually adjusted input rate.
+  const read = entry.cache_read_tokens;
+  if (rates && split && Number(price.input_cost_per_1m) === rates.inputCostPer1M &&
+      read != null && read >= 0 && read <= input && !entry.cache_write_tokens) {
+    savingsTokens = read * (1 - rates.cachedInputCostPer1M / rates.inputCostPer1M);
+  }
   const savings = priced && split && savingsTokens != null
     ? savingsTokens * Number(price.input_cost_per_1m) / 1e6 : null;
   const missingCache = savings === null && (entry.cache_read_tokens || entry.cache_write_tokens ||
     /^(?:claude-|gpt-(?:6|5\.[6-9]))/.test(bare));
   await db.insertInto('token_usage_log').values({
-    ...entry, cache_savings_usd: savings,
+    ...entry, model, cache_savings_usd: savings,
     cost_usd: base === null ? null : base - (savings ?? 0),
     cost_incomplete: !split || !priced || !!missingCache,
   }).execute();
@@ -155,13 +174,12 @@ export async function getTokenUsageSummary(
 ): Promise<TokenUsageSummary> {
   const days = filters.days || 7;
 
-  const [totalResult, byCategory, byUser, byModel, daily, modelsWithoutCost] = await Promise.all([
+  const [totalResult, byCategory, byUser, byModel, daily] = await Promise.all([
     getTotals(filters, days),
     getByCategory(filters, days),
     getByUser(filters, days),
     getByModel(filters, days),
     getDaily(filters, days),
-    getModelsWithoutCost(filters, days),
   ]);
 
   return {
@@ -173,7 +191,7 @@ export async function getTokenUsageSummary(
     byUser,
     byModel,
     daily,
-    modelsWithoutCost,
+    modelsWithoutCost: byModel.filter(m => m.priced_calls < m.call_count).map(m => m.model),
   };
 }
 
@@ -330,22 +348,39 @@ async function getByUser(
   }));
 }
 
+// Older rows may use transport names or refer to a model no longer in the catalog.
+// Do not default an unknown model to OpenAI.
+function inferUsageProvider(model: string): string {
+  if (/^(accounts\/fireworks\/models\/|fireworks_ai\/)/.test(model)) return 'fireworks';
+  if (/^ollama-cloud\/|-cloud$|:cloud/.test(model)) return 'ollama-cloud';
+  if (/^(claude-|anthropic\/)/.test(model)) return 'anthropic';
+  if (/^(gpt-|o[134](?:-|$)|text-embedding-|openai\/)/.test(model)) return 'openai';
+  if (/^(codestral|pixtral|mistral)[/-]/.test(model)) return 'mistral';
+  return model.match(/^(gemini|fireworks|deepseek|moonshot|ollama)[/-]/)?.[1] ?? 'unassigned';
+}
+
+export function getMonthUsageByModel(now: Date) {
+  return getByModel({}, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)));
+}
+
 async function getByModel(
   filters: TokenUsageFilters,
-  days: number
+  days: number | Date
 ): Promise<TokenUsageByModel[]> {
   const db = await getDb();
 
   let query = db
     .selectFrom('token_usage_log as t')
     .leftJoin('enabled_models as m', 'm.id', 't.model')
+    .leftJoin('model_catalog as mc', 'mc.id', 't.model')
     .select([
       't.model',
+      sql<string | null>`COALESCE(mc.provider_id, m.provider_id)`.as('provider_id'),
       sql<number>`COALESCE(SUM(t.total_tokens), 0)`.as('total_tokens'),
       db.fn.countAll().as('call_count'),
       COST_SQL.as('total_cost'), ...cacheColumns,
     ])
-    .where('t.created_at', '>=', sql<string>`NOW() - MAKE_INTERVAL(days => ${days})`);
+    .where('t.created_at', '>=', days instanceof Date ? days.toISOString() : sql<string>`NOW() - MAKE_INTERVAL(days => ${days})`);
 
   if (filters.category) {
     query = query.where('t.category', '=', filters.category as any);
@@ -358,13 +393,14 @@ async function getByModel(
   }
 
   const rows = await query
-    .groupBy('t.model')
+    .groupBy(['t.model', 'mc.provider_id', 'm.provider_id'])
     .orderBy(sql`SUM(t.total_tokens)`, 'desc')
     .execute();
 
   return rows.map((r) => ({
     ...cacheTotals(r),
     model: r.model,
+    provider_id: r.provider_id ?? inferUsageProvider(r.model),
     total_tokens: Number(r.total_tokens),
     call_count: Number(r.call_count),
     total_cost: Number(r.total_cost),
@@ -381,7 +417,7 @@ async function getDaily(
     .selectFrom('token_usage_log as t')
     .leftJoin('enabled_models as m', 'm.id', 't.model')
     .select([
-      sql<string>`DATE(t.created_at)`.as('date'),
+      sql<string>`DATE(t.created_at AT TIME ZONE 'UTC')::text`.as('date'),
       COST_SQL.as('total_cost'), ...cacheColumns,
       sql<number>`COALESCE(SUM(t.total_tokens), 0)`.as('total_tokens'),
       db.fn.countAll().as('call_count'),
@@ -407,8 +443,8 @@ async function getDaily(
   }
 
   const rows = await query
-    .groupBy(sql`DATE(t.created_at)`)
-    .orderBy(sql`DATE(t.created_at)`, 'asc')
+    .groupBy(sql`DATE(t.created_at AT TIME ZONE 'UTC')`)
+    .orderBy(sql`DATE(t.created_at AT TIME ZONE 'UTC')`, 'asc')
     .execute();
 
   return rows.map((r) => ({
@@ -426,33 +462,4 @@ async function getDaily(
     embeddings_cost: Number(r.embeddings_cost),
     workspace_cost: Number(r.workspace_cost),
   }));
-}
-
-async function getModelsWithoutCost(
-  filters: TokenUsageFilters,
-  days: number
-): Promise<string[]> {
-  const db = await getDb();
-
-  let query = db
-    .selectFrom('token_usage_log as t')
-    .leftJoin('enabled_models as m', 'm.id', 't.model')
-    .select('t.model')
-    .distinct()
-    .where('t.created_at', '>=', sql<string>`NOW() - MAKE_INTERVAL(days => ${days})`)
-    .where(sql<boolean>`((t.cost_incomplete IS NOT NULL AND t.cost_usd IS NULL)
-      OR (t.cost_incomplete IS NULL AND (m.input_cost_per_1m IS NULL OR m.output_cost_per_1m IS NULL)))`);
-
-  if (filters.category) {
-    query = query.where('t.category', '=', filters.category as any);
-  }
-  if (filters.userId) {
-    query = query.where('t.user_id', '=', filters.userId);
-  }
-  if (filters.model) {
-    query = query.where('t.model', '=', filters.model as any);
-  }
-
-  const rows = await query.execute();
-  return rows.map((r) => r.model);
 }

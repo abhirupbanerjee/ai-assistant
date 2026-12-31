@@ -28,6 +28,12 @@ export function normalizeModelId(modelId: string): string {
   return id.replace(/:.*$/, '');
 }
 
+// Direct Mistral API IDs and the two versioned aliases. Other gateways
+// may expose different sampling and effort controls.
+export function isMistral5(modelId: string): boolean {
+  return /^(?:mistral\/)?mistral-5(?:-0)?-(?:flash|nano)$/.test(modelId);
+}
+
 const GPT6: ModelCompatibility = Object.freeze({
   omitSampling: true,
   alwaysThinking: false,

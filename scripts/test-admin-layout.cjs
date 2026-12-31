@@ -99,6 +99,19 @@ async function run() {
     await p.route('**/*', (route) => {
       const req = route.request(),
         path = new URL(req.url()).pathname;
+      if (path === '/api/admin/billing-keys' && req.method() === 'POST') {
+        const body = req.postDataJSON();
+        const settings = data['billing-keys'];
+        const row = settings.providers.find(r => r.id === 'mistral');
+        assert.equal(body.id, row.id);
+        if (body.action === 'test') return route.fulfill({ json: { ok: true } });
+        assert.equal(body.revision, row.revision);
+        if (body.action === 'save') assert.equal(body.key, 'fixture-only');
+        else assert.deepEqual(body, { id: 'mistral', action: 'remove', revision: 'updated' });
+        row.saved = body.action === 'save';
+        row.revision = row.saved ? 'updated' : 'removed';
+        return route.fulfill({ json: settings });
+      }
       if (req.method() !== 'GET') errors.push('Unexpected write ' + path);
       if (path === '/admin')
         return route.fulfill({
@@ -169,6 +182,39 @@ async function run() {
         if ([320, 390, 1280].includes(width)) await snap(id + '-' + width);
       }
       await size(390);
+      if (id === 'api-keys') {
+        const group = main.getByRole('group', { name: 'Mistral billing' });
+        await button(group, 'Add key').tap();
+        const field = group.getByLabel('Mistral billing key');
+        assert.equal(await field.getAttribute('type'), 'password');
+        await field.fill('fixture-only');
+        for (const width of widths) {
+          await size(width);
+          await validate('Admin key entry', width);
+          if ([320, 390, 1280].includes(width)) await snap('billing-keys-' + width);
+        }
+        await size(390);
+        await button(group, 'Test only').tap();
+        await group.getByText('Reporting access verified.').waitFor();
+        await button(group, 'Verify and save').tap();
+        await group.getByText('Saved in app').waitFor();
+        await button(group, 'Replace').tap();
+        assert.equal(await field.inputValue(), '');
+        await button(group, 'Cancel').tap();
+        p.once('dialog', d => d.accept());
+        await button(group, 'Remove').tap();
+        await group.getByText('Not configured').waitFor();
+      }
+      if (id === 'usage') {
+        await button(main, 'Cost').tap();
+        await main.getByText('24 of 24 calls priced').waitFor();
+        for (const width of widths) {
+          await size(width);
+          await validate('Usage costs', width);
+          if ([320, 390, 1280].includes(width)) await snap('usage-cost-' + width);
+        }
+        await size(390);
+      }
       const variants = {
         users: ['Superuser Settings', 'Credentials Authentication'],
         prompts: ['Category Prompts'],
@@ -179,7 +225,7 @@ async function run() {
         browser: ['Platform policy and limits'],
         tools: ['Tool Call Limits'],
         'artifact-review': ['Design Library'],
-        usage: ['Pricing'],
+        usage: ['Providers'],
       };
       for (const section of variants[id] || []) {
         await main
@@ -189,6 +235,27 @@ async function run() {
           .tap();
       }
       await settle();
+      if (id === 'usage') {
+        await main.getByText('How to configure billing access').tap();
+        await main.getByText('Usage by model (1)').tap();
+        for (const width of widths) {
+          await size(width);
+          await validate('Provider reports', width);
+          const text = await main.innerText();
+          for (const value of ['14,530', 'Input 12,000', '$12.35', '39.50 CNY', 'OPENAI_ADMIN_API_KEY', 'ANTHROPIC_ADMIN_API_KEY', 'MISTRAL_ADMIN_API_KEY', '73 provider API calls', 'AI Studio']) {
+            assert.ok(text.includes(value), value + ' missing at ' + width);
+          }
+          if ([320, 390, 1280].includes(width)) await snap('usage-providers-' + width);
+        }
+        await size(390);
+        const refresh = p.waitForRequest(r => r.url().endsWith('/provider-balances?nocache=1'));
+        await button(main, 'Refresh').tap();
+        await refresh;
+        await main.getByText('Usage by model (1)').waitFor();
+      }
+      // Chromium can reapply the last touch position when media changes,
+      // even after a mouse move. End on the non-interactive mobile title.
+      await p.locator('header h1:visible').tap();
       const palette = () =>
         main.evaluate((m) =>
           [...m.querySelectorAll('*')]

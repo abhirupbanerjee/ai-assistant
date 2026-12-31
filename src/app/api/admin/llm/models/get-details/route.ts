@@ -11,11 +11,12 @@
  * conflicts (model IDs like fireworks/minimax-m2p5 contain slashes).
  */
 
+import { fireworksDefaults } from '@/lib/fireworks-models';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getEnabledModel, getWebSearchConfig } from '@/lib/db/compat';
 import { isTavilyConfigured } from '@/lib/tools/tavily';
-import { applyModelMetadataSpecifications } from '@/lib/model-metadata-compatibility';
+import { mistral5Rates, getKnownModelMetadata, applyModelMetadataSpecifications } from '@/lib/model-metadata-compatibility';
 import { callLLMForJson } from '@/lib/llm-utils';
 import { isToolCapable, isVisionCapable, isParallelToolCapable, isThinkingCapable, isForcedToolCapable, getContextWindow } from '@/lib/services/model-discovery';
 import type { ApiError } from '@/types';
@@ -91,6 +92,18 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       );
     }
+
+    const fireworks = fireworksDefaults(id);
+    if (fireworks) return NextResponse.json({
+      found: true, ...fireworks, confidence: 'high', source: 'fireworks',
+      sources: ['https://fireworks.ai/models/' + id],
+    });
+
+    const rates = model.providerId === 'mistral' ? mistral5Rates(id) : undefined;
+    if (rates) return NextResponse.json({
+      found: true, ...getKnownModelMetadata(id), ...rates, confidence: 'high', source: 'mistral',
+      sources: ['https://docs.mistral.ai/inference/pricing', 'https://docs.mistral.ai/inference/model-features'],
+    });
 
     // ── Primary: Tavily web search + LLM extraction ──
     const tavilyAvailable = await isTavilyConfigured();

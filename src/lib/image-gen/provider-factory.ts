@@ -671,8 +671,6 @@ export async function generateImageBuffer(args: ImageGenToolArgs): Promise<Image
         category: 'autonomous',
         model: String(diagnostics.model),
         totalTokens: usage.totalTokenCount,
-        inputTokens: usage.promptTokenCount,
-        outputTokens: usage.candidatesTokenCount,
         usage,
         metadata: { operation: 'image_generation', provider: primary.provider, svg, ...diagnostics },
       });

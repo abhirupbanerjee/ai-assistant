@@ -169,6 +169,24 @@ The system supports two credential management paths that coexist during migratio
 
 The API Keys page disables all key input fields and hides the Save button for non-super-admin users. The Test button sends edited (unsaved) keys in the POST body so that super admins can verify a key before persisting it.
 
+### Platform billing credentials
+
+Super admins manage reporting access under **Admin → Settings → Platform Credentials → Admin API keys**.
+Choose **Test** to check the current credential, or enter a replacement and choose **Test only** to check it without saving.
+**Verify and save** checks the provider report before changing the stored credential. Changes take effect on the next report request.
+
+| Provider | Environment fallback | Account report |
+|---|---|---|
+| OpenAI | `OPENAI_ADMIN_API_KEY` | Organization costs |
+| Claude | `ANTHROPIC_ADMIN_API_KEY` | Organization costs |
+| Mistral Enterprise | `MISTRAL_ADMIN_API_KEY` | Distinct API calls for the month. See [Mistral billing](https://docs.mistral.ai/api/endpoint/beta/admin/billing) for usage and pricing. |
+| Fireworks | `FIREWORKS_ADMIN_API_KEY`, then the platform model key | Account spend. Set `FIREWORKS_ACCOUNT_ID` when the credential has access to multiple accounts. |
+
+The [billing API](../../src/app/api/admin/billing-keys/route.ts) stores encrypted keys in `platform_billing_keys` using the existing credential vault.
+Keep `DATA_SOURCE_ENCRYPTION_KEY` stable. An unreadable saved key blocks that report until the key is recovered, replaced or removed.
+Model routing and organization BYOK never read this table. Removing a saved key restores the fallback and leaves the credential active at the provider.
+To revoke a credential, use the provider console. Recreate the app container after editing the server environment.
+
 ## Organization-Aware Runtime Resolution
 
 Request entry points place `organizationId` in async request context. Nested request contexts merge with their parent so tools and internal services inherit the tenant unless they explicitly override it.

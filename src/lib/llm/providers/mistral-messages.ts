@@ -1,3 +1,4 @@
+import { isMistral5 } from '../../model-compatibility';
 import { HTTPClient } from '@mistralai/mistralai/lib/http';
 import type OpenAI from 'openai';
 import type { Messages } from '@mistralai/mistralai/models/components/chatcompletionrequest';
@@ -41,12 +42,20 @@ export function mistralMessages(history: OpenAI.Chat.ChatCompletionMessageParam[
 // validated setting after serialization, only on this request's HTTP client.
 export function mistralHttp(effort: unknown, fetcher?: typeof fetch) {
   const client = new HTTPClient({fetcher});
-  if (typeof effort === 'string' && ['none','low','medium','high','max'].includes(effort)) {
-    client.addHook('beforeRequest',async req=>{
-      const body = await req.clone().json();
-      return new Request(req,{body:JSON.stringify({...body, reasoning_effort:effort})});
-    });
-  }
+  client.addHook('beforeRequest', async req => {
+    if (!req.url.endsWith('/chat/completions')) return req;
+    const body = await req.clone().json();
+    if (isMistral5(body.model)) {
+      // Internal callers can pass raw temperatures, bypassing the chat helper.
+      delete body.temperature;
+      body.reasoning_effort = effort === 'max' || effort === 'high' ? effort : 'low';
+    } else if (typeof effort === 'string' && ['none', 'low', 'medium', 'high', 'max'].includes(effort)) {
+      body.reasoning_effort = effort;
+    } else {
+      return req;
+    }
+    return new Request(req, { body: JSON.stringify(body) });
+  });
   return client;
 }
 

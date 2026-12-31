@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Save, Eye, EyeOff, AlertTriangle, Info, CheckCircle, ExternalLink } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
+import BillingKeys from './BillingKeys';
 
 // ============================================================================
 // Types
@@ -709,6 +710,8 @@ export default function ApiKeysSettings({ userRole = 'admin' }: ApiKeysSettingsP
           </p>
         </div>
       )}
+
+      {isSuperAdmin && <BillingKeys />}
 
       {/* ================================================================ */}
       {/* LLM Providers */}

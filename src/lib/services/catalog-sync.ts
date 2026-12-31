@@ -15,6 +15,8 @@
  * the snapshot_hash.
  */
 
+import { fireworksDefaults } from '../fireworks-models';
+import { mistral5Rates } from '../model-metadata-compatibility';
 import { createHash } from 'crypto';
 import { getDb, sql, transaction } from '../db/kysely';
 import { discoverModels } from './model-discovery';
@@ -197,18 +199,20 @@ export async function syncProviderCatalog(providerId: string): Promise<SyncResul
       const existing = existingByTransportId.get(transportId);
 
       if (!existing) {
+        const defaults = providerId === 'fireworks' ? fireworksDefaults(discovered.id)
+          : providerId === 'mistral' ? mistral5Rates(discovered.id) : undefined;
         // 3a. New model → INSERT with status='new'
         await sql`
           INSERT INTO model_catalog (
             id, provider_id, capability_id, transport_model_id,
             max_input_tokens, max_output_tokens,
-            catalog_source, catalog_seen_at, snapshot_hash,
+            input_cost_per_1m, output_cost_per_1m, catalog_source, catalog_seen_at, snapshot_hash,
             status, pending_changes, capabilities
           ) VALUES (
             ${discovered.id}, ${providerId}, 'llm', ${transportId},
             ${discovered.maxInputTokens}, ${discovered.maxOutputTokens},
-            'discovery', NOW(), ${snapshotHash},
-            'new', false, ${JSON.stringify(providerId === 'anthropic' ? {
+            ${defaults?.inputCostPer1M ?? null}, ${defaults?.outputCostPer1M ?? null}, 'discovery', NOW(), ${snapshotHash},
+            'new', false, ${JSON.stringify(providerId === 'anthropic' || defaults ? {
               tool_capable: discovered.toolCapable, vision_capable: discovered.visionCapable,
               parallel_tool_capable: discovered.parallelToolCapable, thinking_capable: discovered.thinkingCapable,
               forced_tool_capable: discovered.forcedToolCapable,

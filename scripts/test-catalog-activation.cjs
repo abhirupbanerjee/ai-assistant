@@ -34,7 +34,7 @@ async function setup(pool) {
     'ALTER TABLE enabled_models ADD COLUMN capability_tier text, ADD COLUMN capability_scores jsonb;',
     'CREATE TABLE organizations(id integer PRIMARY KEY);',
     table(migrations, 'providers'), table(migrations, 'model_catalog'), table(migrations, 'organization_deployment'),
-    "INSERT INTO providers(id,name) VALUES ('anthropic','Claude'),('openai','OpenAI'),('gemini','Gemini');",
+    "INSERT INTO providers(id,name) VALUES ('anthropic','Claude'),('openai','OpenAI'),('gemini','Gemini'),('fireworks','Fireworks');",
     'INSERT INTO llm_providers(id,name) SELECT id,name FROM providers;',
   ].join('\n'));
 }
@@ -44,14 +44,21 @@ async function exercise(db, pool) {
   const claude = { id, providerId: 'anthropic', displayName: id, maxInputTokens: 1000000, maxOutputTokens: 32000 };
   const routes = { route2Enabled: true };
   stub('db/kysely', { getDb: async () => db, sql, transaction: fn => db.transaction().execute(fn) });
-  stub('db/compat/config', { getRoutesSettings: async () => routes });
+  stub('db/compat/config', { getRoutesSettings: async () => routes, getLlmFallbackSettings: async () => ({ universalFallback: null }) });
   stub('auth', { getCurrentUser: async () => ({ id: 1, isAdmin: true }), requireElevated: async () => true });
   stub('threads', { getThread: async () => ({}) });
   stub('db/compat', { getThreadById: async () => ({}) });
   stub('db/compat/threads', { projectDefaults: async () => null });
   stub('llm-client', { supportsInternalCompletionModel: () => true });
   stub('model-quality', { invalidateQualityCache() {} });
-  stub('services/model-discovery', { discoverModels: async () => ({ success: true, models: [claude] }) });
+  // Test catalog behavior offline. Claude request validation has its own suite.
+  stub('services/claude-compatibility', { requireClaudeCompatibility: async () => {} });
+  const hosted = ['fireworks/kimi-k3p2-flash', 'fireworks/glm-5p4'].map(id => ({
+    id, providerId: 'fireworks', displayName: id, ...require('@/lib/fireworks-models').fireworksDefaults(id),
+  }));
+  stub('services/model-discovery', { discoverModels: async provider => ({
+    success: true, models: provider === 'fireworks' ? hosted : [claude],
+  }) });
 
   const { syncProviderCatalog } = require('@/lib/services/catalog-sync');
   const { updateProvider } = require('@/lib/db/compat/llm-providers');
@@ -132,6 +139,58 @@ async function exercise(db, pool) {
       await pool.query('ROLLBACK');
     }
   }
+  assert.deepEqual((await syncProviderCatalog('fireworks')).newModels, hosted.map(m => m.id));
+  for (const m of hosted) {
+    await add({ id: m.id, providerId: m.providerId, displayName: m.id });
+    const { rows: [row] } = await pool.query(`SELECT c.transport_model_id, c.status, c.max_input_tokens,
+      c.input_cost_per_1m, c.output_cost_per_1m, e.input_cost_per_1m AS legacy_in, e.output_cost_per_1m AS legacy_out
+      FROM model_catalog c JOIN enabled_models e USING (id) WHERE c.id = $1`, [m.id]);
+    assert.equal(row.transport_model_id, m.id.replace('fireworks/', 'accounts/fireworks/models/'));
+    assert.equal(row.status, 'active');
+    assert.equal(row.max_input_tokens, m.maxInputTokens);
+    for (const price of [row.input_cost_per_1m, row.legacy_in]) assert.equal(Number(price), m.inputCostPer1M);
+    for (const price of [row.output_cost_per_1m, row.legacy_out]) assert.equal(Number(price), m.outputCostPer1M);
+  }
+  console.log('PASS Fireworks discovery, activation and pricing');
+}
+
+async function exerciseMistral5(db, pool) {
+  const { activateMistral5 } = require('@/lib/db/compat/mistral5-migration');
+  const { runVersionedMigration } = require('@/lib/db/compat/startup-migrations');
+  const { getActiveModels } = require('@/lib/db/compat/enabled-models');
+  const current = async () => (await getActiveModels()).filter(m => m.id.startsWith('mistral-5-'));
+  await pool.query(`
+    CREATE TABLE _migrations(id text PRIMARY KEY);
+    INSERT INTO providers(id,name) VALUES ('mistral','Mistral');
+    INSERT INTO llm_providers(id,name,api_key) VALUES('mistral','Mistral','fixture');
+  `);
+  await activateMistral5(db);
+  assert.deepEqual(await current(), [], 'a configured but unused provider stays inactive');
+  const { createEnabledModel } = require('@/lib/db/compat/enabled-models');
+  await createEnabledModel({id:'mistral-small-2603',providerId:'mistral',displayName:'Small',isDefault:true});
+  await pool.query(`
+    INSERT INTO model_catalog(id, provider_id, capability_id, transport_model_id, status)
+    VALUES ('mistral-5-nano','mistral','llm','mistral-5-nano','new');
+    UPDATE providers SET enabled=false WHERE id='mistral';
+  `);
+  await activateMistral5(db);
+  assert.equal((await pool.query("SELECT id FROM enabled_models WHERE id LIKE 'mistral-5-%'")).rowCount, 0);
+  await pool.query("UPDATE providers SET enabled=true WHERE id='mistral'");
+  const migrate = () => runVersionedMigration(db, 'mistral5-test', activateMistral5);
+  assert.equal(await migrate(), true);
+  for (const flag of ['on','off']) {
+    process.env.MODEL_CATALOG_READS = flag;
+    assert.deepEqual((await current()).map(m=>[m.id,m.maxInputTokens,m.maxOutputTokens,m.inputCostPer1M,m.outputCostPer1M]), [
+      ['mistral-5-nano',1048576,262144,0.105,0.3], ['mistral-5-flash',1048576,262144,0.21,0.6],
+    ]);
+    assert.equal((await getActiveModels()).find(m => m.isDefault).id,'mistral-small-2603');
+  }
+  delete process.env.MODEL_CATALOG_READS;
+  await pool.query("UPDATE organization_deployment SET enabled=false WHERE catalog_id='mistral-5-nano'");
+  assert.equal(await migrate(), false);
+  await activateMistral5(db);
+  assert.deepEqual((await current()).map(m=>m.id), ['mistral-5-flash']);
+  console.log('PASS Mistral 5 activation, pricing, default, opt-out and restart');
 }
 
 async function main() {
@@ -149,6 +208,7 @@ async function main() {
     try {
       await setup(pool);
       await exercise(db, pool);
+      await exerciseMistral5(db, pool);
     } finally {
       await db.destroy();
     }

@@ -40,6 +40,8 @@ const ranges: Record<string, unknown[]> = {
   'gemini-2.5-flash': [512, 2048, 8192, 'none'],
   'ollama-cloud/qwen3:8b': [false, true, true, 'none'],
   'ollama/gpt-oss:20b': ['low', 'medium', 'high', 'low'],
+  'fireworks/kimi-k3p2-flash': ['low', 'medium', 'high', 'low'],
+  'fireworks/glm-5p4': ['low', 'medium', 'high', 'low'],
   'fireworks/models/gpt-oss-120b': ['low', 'medium', 'high', 'low'],
 };
 for (const [model, expected] of Object.entries(ranges))

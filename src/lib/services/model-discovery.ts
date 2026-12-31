@@ -4,6 +4,7 @@
  * Discovers available models from LLM provider APIs (OpenAI, Gemini, Mistral, Ollama)
  */
 
+import { fireworksDefaults } from '../fireworks-models';
 import { checkClaudeModels, type ClaudeCheck } from './claude-compatibility';
 import { getModelCompatibility } from '../model-compatibility';
 import { getProviderApiKey, getProviderApiBase } from '../db/compat/llm-providers';
@@ -11,7 +12,7 @@ import { getEnabledModel, getDeployedModelIds } from '../db/compat/enabled-model
 import { isLikelyThinkingCapableModel, isClaudeAdaptiveThinkingModel } from '@/lib/llm-thinking';
 import { generateDisplayName, getProviderFromModelPath } from '../llm-utils';
 import { getMoonshotBaseUrl } from '../moonshot-config';
-import { applyModelMetadataSpecifications, getKnownModelMetadata } from '../model-metadata-compatibility';
+import { mistral5Rates, applyModelMetadataSpecifications, getKnownModelMetadata } from '../model-metadata-compatibility';
 
 // ============ Types ============
 
@@ -663,6 +664,7 @@ async function discoverMistralModels(apiKey: string): Promise<DiscoveredModel[]>
     forcedToolCapable: isForcedToolCapable(m.id),
     maxInputTokens: getContextWindow(m.id),
     maxOutputTokens: getDefaultOutputTokens('mistral'),
+    ...mistral5Rates(m.id),
     isEnabled: !!(await getEnabledModel(m.id)),
   })));
   return models.sort((a, b) => a.name.localeCompare(b.name));
@@ -1025,6 +1027,7 @@ async function discoverFireworksModels(apiKey: string): Promise<DiscoveredModel[
       forcedToolCapable: isForcedToolCapable(id),
       maxInputTokens: contextWindow,
       maxOutputTokens: getFireworksOutputTokens(id),
+      ...fireworksDefaults(id),
       isEnabled: false, // set below
     });
   }

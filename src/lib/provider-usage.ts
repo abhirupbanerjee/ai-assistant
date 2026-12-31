@@ -23,13 +23,13 @@ export function providerUsage(raw: unknown, reported = 0) {
     (hour !== null && short !== null ? hour + short : null);
   const reasoning = count(u.completion_tokens_details?.reasoning_tokens ??
     u.output_tokens_details?.reasoning_tokens ?? u.thoughtsTokenCount);
-  let input = count(u.input_tokens ?? u.prompt_tokens ?? u.promptTokens ?? u.promptTokenCount);
+  let input = count(u.input_tokens ?? u.prompt_tokens ?? u.promptTokens ?? u.promptTokenCount ?? u.prompt_eval_count);
   // Only Anthropic excludes both cache buckets from the base input count.
   if (input !== null && ('cache_read_input_tokens' in u || 'cache_creation_input_tokens' in u || 'cache_creation' in u)) {
     input += (writtenInput ?? 0) + (cachedInput ?? 0);
   }
   const candidates = count(u.candidatesTokenCount);
-  const output = candidates === null ? count(u.output_tokens ?? u.completion_tokens ?? u.completionTokens)
+  const output = candidates === null ? count(u.output_tokens ?? u.completion_tokens ?? u.completionTokens ?? u.eval_count)
     : candidates + (reasoning ?? 0);
   const sum = input !== null && output !== null ? input + output : null;
   const total = count(u.total_tokens ?? u.totalTokens ?? u.totalTokenCount) ?? sum ?? (count(reported) || null);

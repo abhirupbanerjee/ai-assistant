@@ -5,6 +5,8 @@
  * Uses the official @mistralai/mistralai SDK.
  */
 
+import { isMistral5 } from '../../model-compatibility';
+import { mistralHttp, mistralText } from '../../llm/providers/mistral-messages';
 import { Mistral } from '@mistralai/mistralai';
 import { toolsLogger as logger } from '../../logger';
 import type {
@@ -26,7 +28,7 @@ async function getMistralClient(): Promise<Mistral> {
   if (!cred.apiKey) {
     throw new Error('Mistral API key not configured');
   }
-  return new Mistral({ apiKey: cred.apiKey });
+  return new Mistral({ apiKey: cred.apiKey, httpClient: mistralHttp(undefined) });
 }
 
 /**
@@ -110,10 +112,11 @@ export async function translateWithMistral(
         { role: 'user', content: text },
       ],
       temperature: settings.temperature,
-      maxTokens: Math.min(text.length * 2, 4000),
+      // Allow room for mandatory reasoning even on very short translations.
+      maxTokens: Math.min(Math.max(isMistral5(settings.model) ? 1024 : 0, text.length * 2), 4000),
     });
 
-    const translatedText = response.choices?.[0]?.message?.content || '';
+    const translatedText = mistralText(response.choices?.[0]?.message?.content).text;
 
     if (!translatedText || typeof translatedText !== 'string') {
       throw new Error('No translation returned from Mistral');
