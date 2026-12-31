@@ -101,6 +101,8 @@ export async function download(report:Report,format:string) {
     'Content-Type':type,'Content-Disposition':'attachment; filename="champ-'+report.id+'.'+ext+'"',
     'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
   }});
+  if (format==='mermaid') return file(Buffer.from((await import('./champ-visuals')).mermaidReport(report)),'text/plain; charset=utf-8','mmd');
+  if (format==='infographic') return file(await (await import('./champ-infographic')).infographic(report),'image/png','png');
   if (format==='pdf') return file(await pdf(report),'application/pdf','pdf');
   if (format==='xlsx') return file(await workbook(report),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','xlsx');
   if (format==='slides') return file(await slides(report),'application/vnd.openxmlformats-officedocument.presentationml.presentation','pptx');

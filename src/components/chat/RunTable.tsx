@@ -93,7 +93,7 @@ export function RunTable({ rows, thread }: { rows: Receipt[]; thread?: string })
               <td className="p-2">{new Date(r.created_at).toLocaleString()}</td>
               <td>
                 {r.surface} · {r.name}
-                <p>{r.status}</p>
+                <p>{r.status === 'needs_input' ? 'Needs input' : r.status}</p>
                 {r.token_limit != null && (
                   <p>
                     Budget used {r.run_used?.toLocaleString() ?? '—'} / {r.token_limit.toLocaleString()}
@@ -122,7 +122,7 @@ export function RunTable({ rows, thread }: { rows: Receipt[]; thread?: string })
                 )}
                 {r.requested_action && <p>{r.requested_action.replaceAll('_', ' ')}</p>}
                 {thread && r.has_finding && <Findings thread={thread} row={r} />}
-                <p>{r.step_status}</p>
+                <p>{r.step_status === 'needs_input' ? 'Needs input' : r.step_status}</p>
                 {r.failure_code && <p className="text-amber-800">{failures[r.failure_code]}</p>}
                 {r.finish_reason && <p>{r.finish_reason}</p>}
               </td>

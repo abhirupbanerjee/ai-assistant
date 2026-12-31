@@ -101,6 +101,7 @@ export interface CreateBrowserSessionInput {
   task?: string | null;
   /** Effective domain allowlist for this session (persisted for audit/UI). */
   allowlist?: string[];
+  publicWeb?: import('../../browser/settings').PublicWebPolicy;
   /** Session TTL in ms. */
   expiresInMs?: number;
 }
@@ -128,7 +129,7 @@ export async function createBrowserSession(
         thread_id: input.threadId ?? null,
         task: input.task ?? null,
         state: 'created',
-        allowlist_json: input.allowlist?.length
+        allowlist_json: input.publicWeb ? JSON.stringify(input.publicWeb) : input.allowlist?.length
           ? JSON.stringify(input.allowlist)
           : null,
         expires_at: expiresAt,

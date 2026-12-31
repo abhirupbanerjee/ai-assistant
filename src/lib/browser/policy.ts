@@ -1,10 +1,11 @@
+import { publicWebPolicy } from './settings';
 import { liveProfile } from './profiles';
 import { browserSettings, threadRestriction } from './access';
 export { browserSettings } from './access';
 import { getReadyDb, sql } from '../db/kysely';
 import { resolveActiveOrganizationIdByUserId } from '../org-membership';
 import type { BrowserProvider, BrowserSessionInfo } from '../../types/browser';
-import { selectedSession, browserMode, BrowserPolicyError, coerceAllowlist, permittedOrigin, privateHost, webUrl } from './routing';
+import { selectedSession, browserMode, BrowserPolicyError, coerceAllowlist, permittedOrigin, publicBrowserOrigin, privateHost, webUrl } from './routing';
 
 export interface Scope {
   userId: number;
@@ -56,7 +57,8 @@ export async function policy(userId: number, threadId: string | null, provider: 
   const desktop = provider === 'desktop';
   const domains = coerceAllowlist(config.allowlist);
   const orgs = coerceAllowlist(config.desktopOrganizations);
-  if (!domains.length || (desktop ? (!threadId || config.desktopEnabled !== true ||
+  const publicWeb = desktop ? undefined : publicWebPolicy(config);
+  if ((desktop ? (!domains.length || !threadId || config.desktopEnabled !== true ||
       (orgs.length && !orgs.includes(String(organizationId)))) : config.cloudEnabled === false)) {
     return deny('Browser provider unavailable under administrator policy.');
   }
@@ -72,17 +74,18 @@ export async function policy(userId: number, threadId: string | null, provider: 
       if (provider!=='cloud') return deny('Invalid profile.');
       const profile=await liveProfile(db,userId,organizationId,session.sessionId);
       if (threadId!==profile.thread_id) return deny('Conversation unavailable.');
-      return { ...scope, domains:[new URL(profile.origin).hostname], config, revision,
+      return { ...scope, domains:[new URL(profile.origin).hostname], publicWeb:undefined, config, revision,
         images: config.screenshotEnabled!==false && next.config.screenshotEnabled!==false,
         origin: (url:string)=>{
           if (permittedOrigin(url,domains)!==profile.origin) throw new BrowserPolicyError('Stay on the approved profile site.');
           return profile.origin;
         } };
     }
-    if (provider === 'cloud' && coerceAllowlist(row.allowlist_json).some(domain => !domains.includes(domain))) return deny('Domain policy changed. Start a new session.');
+    if (publicWeb && row.allowlist_json !== JSON.stringify(publicWeb))
+      return deny('Domain policy changed. Start a new session.');
   }
-  return { ...scope, domains, config, revision, images: config.screenshotEnabled !== false && next.config.screenshotEnabled !== false,
-    origin: (url: string) => permittedOrigin(url, domains, desktop && config.desktopInternal === true) };
+  return { ...scope, domains, publicWeb, config, revision, images: config.screenshotEnabled !== false && next.config.screenshotEnabled !== false,
+    origin: (url: string) => publicWeb ? publicBrowserOrigin(url, publicWeb.blockedHosts) : permittedOrigin(url, domains, config.desktopInternal === true) };
 }
 
 // This exception is available exclusively to a reviewed Desktop snapshot.

@@ -804,7 +804,10 @@ async function champCases() {
 async function workspaceCases() {
   let calls = 0;
   mock('dev/service', {
-    review: async () => ({
+    review: async (_db,_user,input) => input.action==='review' ? {
+      head:'current', files:[{path:'private-name',change:'modified'}],
+      checks:{items:[{status:'passed',details:'private-details'}]},
+    } : ({
       head: 'current',
       path: 'private-path',
       current: 'private-source',
@@ -839,7 +842,15 @@ async function workspaceCases() {
       await job.check();
       const evidence = await job.evidence();
       assert(!evidence.includes('private-'));
-      if (job.scope.surface === 'sites') assert.equal(JSON.parse(evidence).preview, 'failed');
+      if (job.scope.surface === 'sites') {
+        assert.equal(JSON.parse(evidence).preview, 'failed');
+        assert.equal(job.gitReview,undefined);
+      } else {
+        const review=await job.gitReview();
+        assert.deepEqual(review.checks,['passed']);
+        assert.equal(review.changes.find(c=>c.change==='modified').count,1);
+        assert(!JSON.stringify(review).includes('private-'));
+      }
       calls++;
       return { cards: [] };
     },
@@ -867,6 +878,98 @@ async function workspaceCases() {
     'Dev evidence minimization, stale pins, site scope, file comparison and failed preview checks passed',
   );
 }
+const original = "Summarise yesterday's code changes. What has changed in feature list and ui";
+async function gitFixture() {
+  await query(`CREATE TABLE categories(id int,organization_id int);
+    CREATE TABLE category_prompts(category_id int,prompt_addendum text);
+    CREATE TABLE category_tool_configs(category_id int,tool_name text,is_enabled int);
+    CREATE TABLE tool_configs(tool_name text,is_enabled int);
+    CREATE TABLE function_api_configs(id text,base_url text,tools_schema text,endpoint_mappings text,is_enabled int,status text);
+    CREATE TABLE function_api_categories(api_id text,category_id int);
+    INSERT INTO categories VALUES(7,7),(8,7);
+    INSERT INTO category_prompts VALUES(7,'Check facts via GitHub connector in abhirupbanerjee/ai-assistant.'),(8,'Unrelated category instruction');
+    INSERT INTO tool_configs VALUES('function_api',1);
+    INSERT INTO function_api_categories VALUES('git',7),('api',7),('other',8);
+    INSERT INTO thread_categories VALUES('a',7)`);
+  for (const [id,base,ops] of [
+    ['git','http://github-connector:8091',['github_list_commits','github_create_issue','github_fake_read']],
+    ['api','https://api.github.com',['get_commit']],
+    ['other','http://github-connector:8091',['github_get_repo']],
+  ]) {
+    const endpoints=Object.fromEntries(ops.map(name=>[name,id==='api'?
+      {method:'GET',path:'/repos/{owner}/{repo}/commits/{ref}'}:{method:'POST',path:'/'+name}]));
+    await query("INSERT INTO function_api_configs VALUES($1,$2,$3,$4,1,'active')",
+      [id,base,JSON.stringify(ops.map(name=>({function:{name}}))),JSON.stringify(endpoints)]);
+  }
+}
+async function permissionCases(scope) {
+  await gitFixture();
+  const {migrateMediaSpecialists}=require('../src/lib/agent-registry/migrate.ts');
+  await migrateMediaSpecialists(db);
+  const messageId=(await query("SELECT id FROM messages WHERE thread_id='a' LIMIT 1")).rows[0].id;
+  const {TeamWorkspace}=require('../src/lib/agent-registry/workspace.ts');
+  const job=async id=>{
+    const selection=asSelection((await directory(db,scope)).options.find(o=>o.id===id));
+    return {scope,selection,requestId:randomUUID(),messageId,task:original,evidence:async()=>'',
+      workspace:selection.kind==='team'?new TeamWorkspace():undefined};
+  };
+  const calls=[];
+  const invoke=async (input,action='complete')=>{
+    const {specialist:meter,categoryIds}=getRequestContext();
+    calls.push(input.agentId);
+    assert.equal(input.task,original);
+    assert.deepEqual(categoryIds,[7]);
+    assert.match(input.instructions,/abhirupbanerjee\/ai-assistant/);
+    assert.doesNotMatch(input.instructions,/Unrelated category/);
+    assert(!meter.tools.some(n=>['github_create_issue','github_fake_read','github_get_repo','site_project','function_api'].includes(n)));
+    await assert.doesNotReject(meter.authorize('github_list_commits'));
+    assert.equal(meter.bindings.get('get_commit'),'api');
+    return {modelUsed:input.modelOverride,response:{
+      artifact:{type:'text',content:'Fixture review of commit data'},confidence:0.9,roleFamily:'critic',
+      suggestedNext:{action,reason:'Which branch should I check?'}}};
+  };
+  for (const id of ['tpl-code-critic','tpl-code-executor','consulting']) {
+    const spec=await job(id);
+    const res=await executeSelection(db,spec,invoke,async()=>'primary');
+    assert.equal(res.cards.length,id==='consulting'?3:1);
+  }
+  assert.equal(calls.length,5);
+  for (const id of ['tpl-code-critic','consulting']) {
+    const spec=await job(id);
+    const res=await executeSelection(db,spec,input=>invoke(input,'escalate'),async()=>'primary');
+    assert.equal(res.cards.length,0);
+    assert.match(res.clarification.content,/Which branch should I check/);
+    const rows=(await query('SELECT r.status,s.status step,s.failure_code FROM agent_runs r JOIN agent_run_steps s ON s.run_id=r.id WHERE r.id=$1',[res.runId])).rows;
+    assert.deepEqual(rows,[{status:'needs_input',step:'needs_input',failure_code:null}]);
+  }
+  for(const [id,tool] of [['tpl-podcast-executor','podcast_gen'],['tpl-infographic-executor','image_gen'],['tpl-pptx-executor','pptx_gen']]){
+    const spec=await job(id);
+    const res=await executeSelection(db,{...spec,requestedMedia:['podcast_gen','image_gen','pptx_gen'],
+      skills:async(ids,tools)=>{assert.deepEqual(tools,[tool]);return 'Test skill '+tool;}},async input=>{
+      const meter=getRequestContext().specialist;
+      assert.deepEqual(meter.authorTools,[tool]);
+      assert(input.instructions.includes('Test skill '+tool));
+      meter.proposals=[{name:tool,raw:'{}'}];
+      return invoke(input);
+    });
+    assert.deepEqual(res.exports,[{name:tool,raw:'{}'}]);
+  }
+  const spec=await job('tpl-code-critic');
+  await assert.rejects(executeSelection(db,spec,async input=>{
+    await query("INSERT INTO category_tool_configs VALUES (7,'function_api',0)");
+    await getRequestContext().specialist.authorize('github_list_commits');
+    assert.fail('dispatched after revocation');
+  }));
+  await executeSelection(db,await job('tpl-code-critic'),async input=>{
+    const meter=getRequestContext().specialist;
+    assert.equal(meter.bindings.size,0);
+    return {modelUsed:input.modelOverride,response:{artifact:{type:'text',content:'No connector available'},
+      confidence:1,roleFamily:'critic',suggestedNext:{action:'complete',reason:'done'}}};
+  });
+  await query("DELETE FROM thread_categories;DELETE FROM category_tool_configs");
+  console.log('Original prompt, Git read isolation, revocation, standalone and team clarification, media roles passed');
+}
+
 async function run() {
   await query('CREATE SCHEMA ' + schema);
   await query(`CREATE TABLE users(id integer PRIMARY KEY,email text,role text,active_organization_id int);
@@ -940,11 +1043,12 @@ async function run() {
   await migrateTeamCalls(db);
   assert((await inventory(db)).teams.every((t) => t.initial_calls === 6 && t.revision_calls === 3));
   const all = await inventory(db);
-  assert.equal(all.agents.length, 18);
+  assert.equal(all.agents.length, 20);
   assert.equal(all.teams.length, 9);
-  assert.equal((await query('SELECT count(*) FROM agent_versions')).rows[0].count, '18');
+  assert.equal((await query('SELECT count(*) FROM agent_versions')).rows[0].count, '20');
   const scope = { surface: 'chat', user: 1, thread: 'a' };
   process.env.AGENT_REGISTRY_SUGGESTIONS = 'true';
+  await permissionCases(scope);
   const initialTiers = models.map((m) => m.capabilityTier);
   process.env.AGENT_REGISTRY_CHAMP = 'true';
   for (const tier of ['unclassified', 'swarm_limited', 'swarm_full']) {

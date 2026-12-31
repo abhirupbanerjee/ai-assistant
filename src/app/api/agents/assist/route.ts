@@ -54,6 +54,17 @@ export const POST = endpoint(async (db, user, input) => {
       selection,
       check,
       evidence,
+      gitReview: target.site === undefined ? async () => {
+        const project = await review(db, user, { ...target, path: undefined, action: 'review' });
+        if (!('files' in project) || project.head !== pin.head || project.base !== pin.base) throw stale();
+        return {
+          head: project.head, base: project.base,
+          changes: ['added','modified','deleted'].map(change => ({
+            change, count: project.files.filter(file => file.change === change).length,
+          })),
+          checks: project.checks.items.map(check => check.status),
+        };
+      } : undefined,
       task: 'Assess the recorded observations on this pinned change. Cite sides and lines. Suggest tests. You cannot see source or run checks. If there are no findings, say so.',
     });
   }

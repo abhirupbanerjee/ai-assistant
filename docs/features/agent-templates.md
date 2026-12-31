@@ -1,6 +1,6 @@
 # Agent templates
 
-The [Agent Registry](agent-registry.md) starts with 18 agents. Thirteen retain their existing IDs and five add expertise in fact checking, business analysis, architecture, monitoring and testing. A specialist is an agent with a specific area of expertise.
+The [Agent Registry](agent-registry.md) starts with 20 agents, including specialists for presentations, podcasts and infographics. A specialist is an agent with a specific area of expertise.
 
 ## Template catalog
 
@@ -19,6 +19,8 @@ These defaults come from the [catalogue](../../src/lib/agent-registry/catalogue.
 | `tpl-doc-critic` | Editorial Reviewer | critic | Chat, Champ | — |
 | `tpl-data-executor` | Data & Insights Analyst | executor | Chat, Champ | xlsx_gen, aggregate_data, chart_gen |
 | `tpl-pptx-executor` | Presentation Specialist | executor | Chat | pptx_gen, image_gen, chart_gen |
+| `tpl-podcast-executor` | Podcast Specialist | executor | Chat | podcast_gen |
+| `tpl-infographic-executor` | Infographic Designer | executor | Chat | image_gen |
 | `tpl-site-executor` | Website Developer | executor | Chat, Sites | site_gen, html_gen, website_analysis, image_gen, site_project |
 | `tpl-html-executor` | Interactive Report Designer | executor | Chat, Sites | html_gen, diagram_gen, chart_gen |
 | `tpl-fact-checker` | Fact Checker | critic | Chat, Champ, Sites | — |
@@ -54,7 +56,9 @@ For a presentation, the final note summarizes what was delivered and any materia
 
 ## Tool permissions
 
-The allowlist limits what an agent can use. An empty list gives it zero tools. The [registry execution path](../../src/lib/agent-registry/execute.ts) further limits Chat steps to permitted knowledge and web reads (`kb_search`, `kb_read`, `kb_summary`, `web_search` and `web_extract`). Champ, Dev, Sites and Test lab steps use supplied evidence without tools. The Chat coordinator handles final delivery. A [command](Tools.md) such as `/slide` requests a format and leaves the chosen agent or team in place.
+Standalone Chat agents and each team member receive the active category instructions and applicable skills. Categorized chats inherit permitted knowledge and web reads and [reviewed connector operations](../../src/lib/agent-registry/permissions.ts) for GitHub, Drive, Microsoft and Notion. Each connector must be linked to a category in the chat. Disabled tools, unsupported endpoints, writes and conflicting mappings are excluded. A category name alone grants no access.
+
+Presentation, podcast and infographic specialists can submit matching generation requests for host delivery. The host checks the current tool catalog and handles the attachment once the selected run completes. In Dev, agents can check change counts and check statuses for the pinned Git revision. Source text stays local. Champ, Sites and Test lab use supplied evidence. A [command](Tools.md) such as `/slide` requests a format and leaves the chosen agent or team in place.
 
 The [Sites migration](../../src/lib/db/site-hosting-migration.ts) adds `site_project` to the Website Developer allowlist. Hosting still requires separate setup and owner approval. The registry review itself cannot publish a site.
 

@@ -7,7 +7,7 @@ import { browserSettings, threadRestriction } from './access';
 import { reserveStart } from './admission';
 import { profileWorker } from './client';
 import { BrowserPolicyError, coerceAllowlist, permittedOrigin } from './routing';
-import { settings, type Settings } from './settings';
+import { publicWebPolicy, settings, type Settings } from './settings';
 
 type Store=Kysely<DB>;
 type Profile={id:string;user_id:number;organization_id:number|null;origin:string;expires_at:string;consent_at:string|null};
@@ -205,7 +205,13 @@ export async function pruneProfiles(tx:Store,config:Settings,enabled:boolean) {
   const {rows}=await sql<Profile & {too_long:boolean}>`SELECT id,origin,
     expires_at>created_at+${config.profileHours}*interval '1 hour' AS too_long FROM browser_profiles FOR UPDATE`.execute(tx);
   const ids=rows.filter(p=>!enabled || p.too_long || !siteAllowed(config,p.origin)).map(p=>p.id);
-  if (!ids.length) return [];
-  await sql`DELETE FROM browser_profiles WHERE id=ANY(${ids}::uuid[])`.execute(tx);
-  return invalidate(tx,ids);
+  if (ids.length) await sql`DELETE FROM browser_profiles WHERE id=ANY(${ids}::uuid[])`.execute(tx);
+  // Public Cloud contexts keep their original network policy until closed.
+  const stale=await sql<{id:string}>`UPDATE browser_sessions SET state='terminated',terminated_at=now(),
+    updated_at=now(),current_url=NULL,page_title=NULL,pending_checkpoint=NULL,last_aria_json=NULL
+    WHERE provider='cloud' AND profile_id IS NULL AND allowlist_json LIKE '{%'
+      AND state NOT IN ('expired','terminated','completed','error')
+      AND (NOT ${enabled && config.cloudEnabled} OR allowlist_json IS DISTINCT FROM ${JSON.stringify(publicWebPolicy(config))})
+    RETURNING id`.execute(tx);
+  return [...stale.rows.map(r=>r.id), ...await invalidate(tx,ids)];
 }

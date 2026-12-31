@@ -57,7 +57,7 @@ export type RunEvent = {
   runId: string;
   handover?: { from: string; to: string; summary: string; revision: number; revising: boolean };
   state:
-    'started' | 'step_started' | 'revision_requested' | 'step_completed' | 'completed' | 'failed' | 'blocked';
+    'started' | 'step_started' | 'revision_requested' | 'step_completed' | 'completed' | 'needs_input' | 'failed' | 'blocked';
   name: string;
   step?: number;
   revision?: number;
@@ -146,6 +146,20 @@ export const specialists: Record<string, ReturnType<typeof profile>> = {
     'Create a slide-by-slide brief with takeaway titles, chart data and source references for the slide author.',
     'chat',
     'slide deck,powerpoint',
+  ),
+  'tpl-podcast-executor': profile(
+    'Podcast Specialist',
+    'executor',
+    'Prepare a sourced audio script with natural pacing and generate the requested podcast.',
+    'chat',
+    'podcast,audio briefing',
+  ),
+  'tpl-infographic-executor': profile(
+    'Infographic Designer',
+    'executor',
+    'Design an accurate infographic with a clear hierarchy, concise labels and verified data. Generate the requested image.',
+    'chat',
+    'infographic,visual summary',
   ),
   'tpl-site-executor': profile(
     'Website Developer',

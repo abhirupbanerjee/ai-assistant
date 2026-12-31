@@ -144,7 +144,8 @@ export function determineToolChoice(
  */
 export async function resolveSkills(
   categoryIds: number[],
-  userMessage: string
+  userMessage: string,
+  assignedTools: readonly string[] = [],
 ): Promise<ResolvedSkills> {
   const settings = await getSkillsSettings();
 
@@ -204,7 +205,7 @@ export async function resolveSkills(
     if (seenIds.has(skill.id)) continue;
 
     // Check pattern match (keyword or regex based on match_type)
-    if (!matchesPattern(skill, userMessage)) continue;
+    if (!matchesPattern(skill, userMessage) && !(skill.tool_name && assignedTools.includes(skill.tool_name))) continue;
 
     if (!(await skillInScope(skill, categoryIds))) continue;
 

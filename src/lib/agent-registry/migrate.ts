@@ -1,5 +1,6 @@
 import { sql, type Kysely } from 'kysely';
 import type { DB } from '../db/db-types';
+import { mediaRoles } from './permissions';
 import { specialists, presets } from './catalogue';
 
 export async function migrateCapabilities(db: Kysely<DB>) {
@@ -81,10 +82,18 @@ export async function migrateSpecialistOutput(db: Kysely<DB>) {
       ADD COLUMN IF NOT EXISTS failure_code text;`.execute(db);
 }
 
+export async function migrateMediaSpecialists(db: Kysely<DB>) {
+  await seedSpecialists(db, ['tpl-podcast-executor', 'tpl-infographic-executor']);
+}
+
 export async function migrateSpecialists(db: Kysely<DB>) {
+  return seedSpecialists(db);
+}
+
+async function seedSpecialists(db: Kysely<DB>, additions?: string[]) {
   const apply = async (tx: Kysely<DB>) => {
     await sql`SELECT pg_advisory_xact_lock(72824,18)`.execute(tx);
-    await sql`
+    if (!additions) await sql`
  CREATE TABLE IF NOT EXISTS agent_versions (
   version bigserial PRIMARY KEY, agent_id text NOT NULL, snapshot jsonb NOT NULL, created_at timestamptz DEFAULT now());
  CREATE INDEX IF NOT EXISTS agent_version_latest ON agent_versions(agent_id,version DESC);
@@ -135,8 +144,11 @@ export async function migrateSpecialists(db: Kysely<DB>) {
  WHERE NOT EXISTS(SELECT FROM agent_versions v WHERE v.agent_id=a.id);
  `.execute(tx);
     for (const [id, p] of Object.entries(specialists)) {
-      await sql`INSERT INTO agent(id,name,role_family,system_prompt,tool_allowlist,config,enabled)
-     VALUES(${id},${p.name},${p.role},${p.description},'[]','{}',true) ON CONFLICT DO NOTHING`.execute(tx);
+      if (additions && !additions.includes(id)) continue;
+      const tool = mediaRoles.get(id);
+      const added = await sql`INSERT INTO agent(id,name,role_family,system_prompt,tool_allowlist,config,enabled)
+     VALUES(${id},${p.name},${p.role},${p.description},${JSON.stringify(tool ? [tool] : [])}::jsonb,'{}',true) ON CONFLICT DO NOTHING`.execute(tx);
+      if (additions && !added.numAffectedRows) continue;
       await sql`INSERT INTO agent_workspace_assignments(agent_id,surfaces,description)
    VALUES(${id},${p.workspaces}::text[],${p.description}) ON CONFLICT DO NOTHING`.execute(tx);
       await sql`INSERT INTO agent_routing_rules VALUES(${'agent:' + id},${p.keywords}) ON CONFLICT DO NOTHING`.execute(
@@ -148,6 +160,7 @@ export async function migrateSpecialists(db: Kysely<DB>) {
      FROM agent_workspace_assignments w LEFT JOIN agent_routing_rules r ON r.key='agent:'||w.agent_id ON CONFLICT DO NOTHING`.execute(
       tx,
     );
+    if (additions) return;
     for (const t of presets) {
       const created = await sql`INSERT INTO agent_teams(id,name,pilot) VALUES(${t.id},${t.name},${t.pilot})
    ON CONFLICT DO NOTHING RETURNING id`.execute(tx);

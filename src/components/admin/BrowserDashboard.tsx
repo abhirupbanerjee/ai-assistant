@@ -34,7 +34,7 @@ export default function BrowserDashboard() {
   async function submit(action: 'save'|'terminate'|'revoke'|'cancelRun'|'stopSchedule'|'clearProfile', id?: string, generation?:number) {
     if (!data) return;
     const save = action === 'save';
-    if (!window.confirm(save ? 'Apply platform-wide browser policy? Existing desktop shares will need to pair again. Disabling Cloud or profiles, removing sites or reducing the sign-in lifetime clears affected sign-ins and ends linked sessions. Shortening retention deletes older records.' :
+    if (!window.confirm(save ? 'Apply platform-wide browser policy? Existing desktop shares will need to pair again. Changing blocked domains or threat protection ends active public Cloud sessions. Disabling Cloud or profiles, removing sites or reducing the sign-in lifetime clears affected sign-ins and ends linked sessions. Shortening retention deletes older records.' :
       action==='clearProfile' ? 'Permanently clear this remembered site and end all its linked sessions?' :
       action==='cancelRun' ? 'Cancel this run permanently? Its schedule will remain unchanged.' :
       action==='stopSchedule' ? 'Disable future runs? Existing runs will continue.' :
@@ -78,14 +78,10 @@ export default function BrowserDashboard() {
         </div>
       </div>
       <section className={section}>
-        <h3 className="font-semibold">Background host policy</h3>
-        {data.hostCheck ? <>
-          <p>{data.hostCheck.matched.length} saved exact hosts accepted by the browser worker. This checks policy only.</p>
-          {!!data.hostCheck.missing.length && <p className="break-words text-amber-800">
-            Background reads unavailable for {data.hostCheck.missing.join(', ')}. Check BROWSER_ALLOWLIST on the worker.
-          </p>}
-          {!!data.wildcardCount && <p>Wildcard entries require a separate check of the actual site.</p>}
-        </> : <p>Host check unavailable. Check the browser worker version and connectivity.</p>}
+        <h3 className="font-semibold">Public website access</h3>
+        <p>CHAMP, Chat comparisons and interactive Cloud browsing accept public HTTPS sites by default.
+          New sites require no configuration changes.</p>
+        <p>HaGeZi TIF Mini is {data.config.champThreatFeed ? 'on' : 'off'}. Use the policy settings below to manage blocked domains.</p>
       </section>
       <section className={section}>
         <h3 className="font-semibold">Active sessions and desktop shares</h3>
@@ -141,10 +137,10 @@ export default function BrowserDashboard() {
               <p><button type="button" className={button} onClick={() => change(pilotSettings.dev)}>Select Dev settings</button>
                 {' '}Project reviews, file changes, private websites and audits. Existing permissions stay selected.</p>
               <p><button type="button" className={button} onClick={() => change(pilotSettings.champ)}>Select Champ settings</button>
-                {' '}Background comparisons, schedules and Champ reports. Use approved public HTTPS pages.</p>
+                {' '}Background comparisons, schedules and Champ reports. CHAMP accepts public HTTPS sites by default.</p>
               {data.config.backgroundEnabled && (!data.start || !data.next || !data.config.cloudEnabled ||
-                !data.tasks?.summary.online || !data.hostCheck?.matched.length) &&
-                <p className="text-amber-800">Check both browser tools, Cloud, the task worker and matching saved hosts before starting a background run.</p>}
+                !data.tasks?.summary.online) &&
+                <p className="text-amber-800">Check both browser tools, Cloud and the task worker before starting a background run.</p>}
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               {(['start','next'] as const).map(k => <label key={k}><input type="checkbox" checked={data[k]}
@@ -152,7 +148,10 @@ export default function BrowserDashboard() {
               {(Object.keys(switches) as (keyof typeof switches)[]).map(k => <label key={k}><input type="checkbox" checked={data.config[k]}
                 onChange={e => change({[k]:e.target.checked})} /> {switches[k]}</label>)}
             </div>
-            <p>Interactive browsing requires an allowed host. Layout reviews use the isolated preview worker and its own host list, and require Cloud and screenshots. Release verification remains independent.</p>
+            <p>Block a domain and all its subdomains across CHAMP, Chat comparisons and interactive Cloud browsing.
+              The <a className="underline" href="https://github.com/hagezi/dns-blocklists#tifmini" target="_blank" rel="noreferrer">HaGeZi TIF Mini</a> subscription
+              is enabled by default. It checks domains locally and refreshes every eight hours during use.</p>
+            <p>Desktop shares, saved sign-ins and Dev references have separate host restrictions. Layout reviews use the isolated preview worker and its own host list, and require Cloud and screenshots. Release verification remains independent.</p>
             {(Object.keys(fields) as (keyof typeof fields)[]).map(k => <label className="block" key={k}>{fields[k]}
               <input className="block w-full rounded border p-2" value={data.config[k]} maxLength={8192} onChange={e => change({[k]:e.target.value})} /></label>)}
             <details><summary className="cursor-pointer">Block additional categories ({data.config.blockedCategories.length})</summary>

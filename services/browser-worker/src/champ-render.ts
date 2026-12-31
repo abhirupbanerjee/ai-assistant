@@ -1,5 +1,5 @@
 import { compareText } from './champ-text';
-import type { Browser } from 'playwright';
+import type { Browser, Request } from 'playwright';
 
 export function renderAllowed(url: URL) {
   return (process.env.CHAMP_RENDER_HOSTS || '')
@@ -10,6 +10,18 @@ export function renderAllowed(url: URL) {
 
 type Resource = 'script' | 'stylesheet' | 'data';
 type FetchResource = (url: URL, kind: Resource) => Promise<{ body: string; contentType: string } | undefined>;
+
+// Browser analytics and speculative navigation do not supply the current
+// page. Keep them offline without marking an otherwise complete read missing.
+function optionalRequest(request: Request, origin: string) {
+  if (request.method() !== 'GET' || request.isNavigationRequest()) return false;
+  const target = new URL(request.url());
+  if (request.resourceType() === 'script')
+    return target.origin === 'https://static.cloudflareinsights.com' &&
+      /^\/beacon\.min\.js(?:\/|$)/.test(target.pathname);
+  return request.resourceType() === 'fetch' && target.origin === origin &&
+    target.searchParams.has('_rsc') && request.headers()['next-router-prefetch'] === '1';
+}
 
 // Chromium stays offline. Only the worker's anonymous, DNS-pinned GET can
 // satisfy a same-origin request. No browser headers, cookies or redirects.
@@ -38,6 +50,7 @@ export async function renderPublic(
       const req = route.request();
       try {
         const target = new URL(req.url());
+        if (optionalRequest(req, url.origin)) return await route.abort();
         const type = req.resourceType();
         const required = ['script', 'stylesheet', 'xhr', 'fetch'].includes(type);
         if (
@@ -83,7 +96,7 @@ export async function renderPublic(
       incomplete = true;
     });
     page.on('requestfailed', (r) => {
-      if (['script', 'xhr', 'fetch'].includes(r.resourceType())) incomplete = true;
+      if (['script', 'xhr', 'fetch'].includes(r.resourceType()) && !optionalRequest(r, url.origin)) incomplete = true;
     });
     await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 8000 });
     await page.waitForLoadState('networkidle', { timeout: 5000 });

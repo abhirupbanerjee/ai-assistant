@@ -1,3 +1,4 @@
+import type { PublicWebPolicy } from './settings';
 import type { ViewerControl } from '@/types/browser';
 /**
  * Narrow transport interface for the browser worker.
@@ -32,7 +33,7 @@ export interface BrowserWorkerSnapshot {
 
 export interface BrowserWorkerClient {
   stream(sessionId: string, signal: AbortSignal): Promise<Response>;
-  createSession(sessionId: string, allowlist: string[], ttlMs?: number, transfers?: boolean): Promise<BrowserWorkerSnapshot>;
+  createSession(sessionId: string, allowlist: string[], ttlMs?: number, transfers?: boolean, publicWeb?: PublicWebPolicy): Promise<BrowserWorkerSnapshot>;
   observe(sessionId: string, includeScreenshot: boolean): Promise<BrowserObservation>;
   executeAction(
     sessionId: string,

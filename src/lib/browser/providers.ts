@@ -39,7 +39,7 @@ export function adapter(p: Access, session: BrowserSessionInfo): BrowserAdapter 
   const readOnly = p.config.readOnly !== false;
   return {
     capabilities: ['observe', 'navigate', ...(readOnly ? [] : ['click','fill','select','scroll','hover','wait','key','back','forward','reload','switchTab'] as const)],
-    async initialize(ttl) { return (await worker.createSession(id,p.domains,ttl,p.config.fileTransfers === true)).workerSessionId; },
+    async initialize(ttl) { return (await worker.createSession(id,p.domains,ttl,p.config.fileTransfers === true,p.publicWeb)).workerSessionId; },
     async execute(action, images) {
       if (!this.capabilities.includes(action.type)) throw new BrowserPolicyError('Action disabled by policy.');
       if (action.type === 'navigate') p.origin(action.url);

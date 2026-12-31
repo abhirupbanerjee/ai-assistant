@@ -28,6 +28,11 @@ test('a chat draft suggests a weekday briefing and never adds account permission
   const d=draft('Every weekday at 7 a.m. America/Nassau read https://example.test/news and prepare a podcast','UTC');
   assert.equal(d.cadence,'weekdays');
   assert.equal(d.output,'podcast');
+  for(const output of ['mermaid','infographic']) {
+    assert.equal(draft('Check https://example.test/podcast and make a '+output,'UTC').output,output);
+    assert.equal(prepare({...input,output},Date.now()).plan.champ?.output,output);
+  }
+  assert.throws(()=>prepare({...input,output:'constructor'},Date.now()));
   assert.equal(d.urls,'https://example.test/news');
   assert.equal(d.zone,'America/Nassau');
   assert.ok(d.start.endsWith('T07:00'));
@@ -106,6 +111,16 @@ test('Champ admission, recovery, reports, connector consent and deletion',
     assert.equal((await myDay(db,1)).activity.length,1);
     assert.equal((await badge(db,1)).unread,1);
     await assert.rejects(getReport(db,2,first.id,true));
+    const graph=await download({...first,brief:{...first.brief,objective:'Bad"]\nclick A "https://example.test" %%{init}%%'}},'mermaid');
+    assert.match(graph.headers.get('Content-Disposition')!,/\.mmd/);
+    const source=await graph.text();
+    assert.match(source,/flowchart LR/);
+    assert.doesNotMatch(source,/\nclick|%%|https:/);
+    assert.match(source,/page2/);
+    const image=await download(first,'infographic');
+    assert.equal(image.headers.get('Content-Type'),'image/png');
+    assert.equal(image.headers.get('Cache-Control'),'private, no-store');
+    assert.equal(Buffer.from(await image.arrayBuffer()).toString('hex',0,8),'89504e470d0a1a0a');
     for (const format of ['pdf','slides','xlsx']) {
       const response=await download(first,format);
       const bytes=Buffer.from(await response.arrayBuffer());

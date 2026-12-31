@@ -180,6 +180,20 @@ export function privateHost(host: string) {
   return !host.includes('.') || /^(localhost$|127\.|10\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[)|\.(local|internal|localhost)$/.test(host);
 }
 
+// Shared by anonymous Cloud sessions and background comparisons. The
+// worker additionally checks the threat feed and pins the public DNS answer.
+export function publicBrowserOrigin(value: string, blockedHosts: string[]) {
+  const url = webUrl(value);
+  const host = url.hostname;
+  if (url.protocol !== 'https:' || url.port || host.length > 253 || privateHost(host) ||
+      /\.(lan|home|localdomain|onion|arpa|intranet)$/.test(host) ||
+      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host))
+    throw new BrowserPolicyError('Use a public HTTPS website without a custom port.');
+  if (blockedHosts.some(domain => host === domain || host.endsWith('.' + domain)))
+    throw new BrowserPolicyError(host + ' is blocked by browser policy.');
+  return url.origin;
+}
+
 export function permittedOrigin(value: string, domains: string[], allowInternal = false) {
   const url = webUrl(value);
   const host = url.hostname.toLowerCase().replace(/\.$/, '');

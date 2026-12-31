@@ -352,7 +352,7 @@ export function useStreamingChat(options: UseStreamingChatOptions = {}): UseStre
         setState(prev => ({ ...prev, processingDetails: {
           ...prev.processingDetails,
           // Keep the latest handover visible when the next step starts in the same SSE batch.
-          handover: ['started', 'blocked', 'failed'].includes(event.state)
+          handover: ['started', 'blocked', 'failed', 'needs_input'].includes(event.state)
             ? undefined : event.handover ?? prev.processingDetails.handover,
           statusMessage: specialistStatus(event),
           operationLog: [...prev.processingDetails.operationLog, operation],

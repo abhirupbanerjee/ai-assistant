@@ -64,6 +64,7 @@ import { TeamWorkspace } from '@/lib/agent-registry/workspace';
 import { textIssues } from '@/lib/agent-registry/requirements';
 import { specialistSources } from '@/lib/pptxgen/research-check';
 import { writerEvidence } from '@/lib/agent-registry/handoff';
+import { resolveSkills } from '@/lib/skills/resolver';
 import { executeSelection } from '@/lib/agent-registry/execute';
 import { isSameOrigin } from '@/lib/http-origin';
 import { getReadyDb } from '@/lib/db/kysely';
@@ -867,7 +868,20 @@ export async function POST(request: NextRequest) {
             if(specialist){
               if (specialist.kind==='team') workspace=new TeamWorkspace();
               try{
+                const requestedMedia = artifactComments?.length || deckRun?.base ? [] : [
+                  ...(directDeckRequest(message) || output.kind==='deck' ? ['pptx_gen'] : []),
+                  ...(output.kind==='image' ? ['image_gen'] : []),
+                  ...(commandTools.includes('podcast_gen') || (/\b(?:create|generate|record|produce|make|prepare|turn .* into)\b.*\bpodcast\b/i.test(message) &&
+                    !/\b(?:no|never|don't|do not|script only|outline only|podcast script)\b/i.test(message)) ? ['podcast_gen'] : []),
+                ];
+                const skillPrompts = new Map<string, string>();
                 const result=await executeSelection(await getReadyDb(),{
+                  requestedMedia,
+                  skills:async (ids, tools) => {
+                    const key = tools.join();
+                    if (!skillPrompts.has(key)) skillPrompts.set(key,(await resolveSkills(ids,message,tools)).combinedPrompt);
+                    return skillPrompts.get(key)!;
+                  },
                   workspace,scope:specialistScope,selection:specialist,requestId:body.submissionId!,messageId:userMessageId,task:message,
                   evidence:async()=>[await referencesFor(message),ragResult.context,thread.messages.slice(-4).map(m=>m.content.slice(0,2500)).join('\n')].filter(Boolean).join('\n'),
                   check:async()=>{
@@ -882,6 +896,19 @@ export async function POST(request: NextRequest) {
                   event:send,
                 });
                 specialistRunId=result.runId;
+                if (result.clarification) {
+                  const {content,model} = result.clarification;
+                  await turn.check();
+                  await addMessage(user.id,threadId,{
+                    id:assistantMessageId,role:'assistant',content,timestamp:new Date(),
+                    metadata:{specialistRunId,model},
+                  },turn.publish);
+                  send({type:'chunk',content});
+                  send({type:'done',messageId:assistantMessageId,threadId,userMessageId,model,finalContent:content});
+                  await updateThreadTokenCount(threadId,countTokens(content)).catch(()=>undefined);
+                  return;
+                }
+                getRequestContext().specialistExports=result.exports;
                 // Resolve the handover on the actual writer, including each fallback.
                 const sealed = workspace;
                 writerPacket = sealed ? chars => sealed.writer(chars) : chars => writerEvidence(result.cards, chars);

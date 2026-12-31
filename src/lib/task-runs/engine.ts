@@ -49,7 +49,7 @@ async function eligible(db: Store, run: Run) {
   return authorize(db,run,plan,!!run.schedule_id);
 }
 
-export async function claim(db: Store, worker: string): Promise<(Run & {checkFragments:boolean}) | undefined> {
+export async function claim(db: Store, worker: string): Promise<(Run & {checkFragments:boolean;threatFeed:boolean}) | undefined> {
   return db.transaction().execute(async tx => {
     const {rows:[run]} = await sql<Run>`SELECT * FROM task_runs WHERE deadline>clock_timestamp()
       AND ((state IN ('queued','recovering') AND ready_at<=clock_timestamp()) OR
@@ -62,10 +62,11 @@ export async function claim(db: Store, worker: string): Promise<(Run & {checkFra
       return;
     }
     await lockPageBudget(tx,run);
-    let checkFragments=false;
+    let checkFragments=false, threatFeed=false;
     await sql`SAVEPOINT admission`.execute(tx);
     try {
       const {config,revision:policyRevision} = await eligible(tx,run);
+      threatFeed=config.champThreatFeed;
       checkFragments=plan.champ?.mode==='health' && config.handoffsEnabled && config.devEnabled;
       await admitPage(tx,run,config,policyRevision);
     } catch (e) {
@@ -80,7 +81,7 @@ export async function claim(db: Store, worker: string): Promise<(Run & {checkFra
       generation=generation+1,attempts=attempts+1,launches=launches+1,cents=cents+${plan.rate},
       updated_at=now(),reason=NULL WHERE id=${run.id} RETURNING *`.execute(tx);
     await event(tx,leased,run.state === 'running' ? 'reclaimed' : 'claimed');
-    return {...leased,checkFragments};
+    return {...leased,checkFragments,threatFeed};
   });
 }
 
@@ -154,7 +155,9 @@ export async function checkpoint(db: Store, claim: Run, result: Outcome) {
         VALUES (${run.id},${run.next_step},${JSON.stringify(brief ? {...evidence,...current} : evidence)}::jsonb)`.execute(tx);
       await event(tx,updated,updated.state === 'completed' ? 'completed' : 'verified');
     } else if (result.status === 'failed' || run.attempts >= MAX_ATTEMPTS) {
-      await release(tx,run,'failed',result.status === 'failed' ? 'unavailable' : 'attempt_limit');
+      const reason = result.status !== 'failed' ? 'attempt_limit' :
+        result.reason === 'threat' || result.reason === 'feed' ? result.reason : 'unavailable';
+      await release(tx,run,'failed',reason);
     } else if (result.status === 'waiting') {
       const pending = await release(tx,run,'waiting_for_user',result.reason);
       await sql`INSERT INTO task_run_decisions(run_id,generation,step,revision,actor,expires_at)
@@ -185,9 +188,9 @@ export async function runOne(db: Store, worker: string, read: ReadPage, stop: Ab
     if (stop.aborted || !await renew(db,run) || controller.signal.aborted) return true;
     const page=pages(run)[run.next_step];
     const brief=run.definition.champ;
-    const reader=!brief || run.handoff_parent ? undefined : page.depth ? 'linked' :
+    const reader=!brief || run.definition.surface!=='champ' ? undefined : page.depth ? 'linked' :
       readerFor(page.url,brief.mode,brief.render,!!brief.bonfire);
-    const result = await read(page.url,run.definition.term,controller.signal,!!brief?.depth,run.checkFragments,reader)
+    const result = await read(page.url,run.definition.term,controller.signal,!!brief?.depth,run.checkFragments,reader,run.threatFeed)
       .catch(():Outcome => ({status:'retry'}));
     if (!controller.signal.aborted) await checkpoint(db,run,result);
     return true;

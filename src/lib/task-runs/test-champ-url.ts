@@ -47,7 +47,7 @@ export async function testChampUrl(
   };
   const reader = readerFor(plan.urls[0], mode, plan.champ.render);
   const id = randomUUID();
-  const { scope, revision, fragments } = await db.transaction().execute(async (tx) => {
+  const { scope, revision, fragments, threatFeed } = await db.transaction().execute(async (tx) => {
     const scope = await owner(tx, user, input.threadId);
     if (input.context !== user + '/' + scope.organization_id)
       throw new BrowserPolicyError('Workspace changed. Refresh My Day.');
@@ -59,10 +59,10 @@ export async function testChampUrl(
       ON CONFLICT (user_id) DO UPDATE SET organization_id=excluded.organization_id,id=excluded.id,lease_until=excluded.lease_until`.execute(
       tx,
     );
-    return { scope, revision, fragments: mode === 'health' && config.devEnabled && config.handoffsEnabled };
+    return { scope, revision, threatFeed: config.champThreatFeed, fragments: mode === 'health' && config.devEnabled && config.handoffsEnabled };
   });
   try {
-    const result = await read(plan.urls[0], plan.term, signal, false, fragments, reader).catch(() => {
+    const result = await read(plan.urls[0], plan.term, signal, false, fragments, reader, threatFeed).catch(() => {
       throw new BrowserPolicyError('Browser worker unavailable. Check the connection and try again.');
     });
     if ((await authorize(db, scope, plan, true)).revision !== revision)

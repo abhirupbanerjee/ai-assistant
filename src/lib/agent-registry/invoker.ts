@@ -245,10 +245,8 @@ export async function invokeAgent(
   // Phase 2.2 (d2): re-routed from createInternalCompletion to
   // generateResponseWithTools with enableTools=true. The function's internal
   // isToolCapableModelFromDb check gates tool support per model (downgrades
-  // gracefully for non-tool models). The agent's toolAllowlist is enforced
-  // via excludeTools = AVAILABLE_TOOLS \ allowlist (intersection, not deny).
-  // Category skills are resolved internally by generateResponseWithTools via
-  // resolveSkills(categoryIds, userMessage) using [agent.categoryId].
+  // gracefully for non-tool models). Registry steps use the verified
+  // specialist meter and category skills passed by the coordinator.
   // After the tool loop, the model returns the contract envelope as `content`,
   // which parseAgentOutput tolerates (JSON or wrapped text).
   //
@@ -342,14 +340,8 @@ export async function invokeAgent(
  * where tool enablement and the allowed/excluded tool sets are configured for
  * agent invocations.
  *
- * Phase 2.2 (d2): `enableTools=true`. The agent's `toolAllowlist` is enforced
- * as an intersection (not a denylist): `excludeTools` = every
- * `AVAILABLE_TOOLS` key NOT in `agent.toolAllowlist`. An empty allowlist
- * excludes all static tools (the agent can still see category-scoped dynamic
- * function APIs and agent-as-tool defs, which are added by
- * `getToolDefinitions` outside the `AVAILABLE_TOOLS` catalog). Category
- * skills are resolved internally by `generateResponseWithTools` via
- * `resolveSkills([agent.categoryId], userMessage)`.
+ * Specialist steps use the coordinator's scoped read and authoring tools.
+ * Discovery, the provider request and dispatch all check that scope.
  *
  * The agent's system prompt (contract preamble + role config) is passed as
  * `systemPrompt`; the task is passed as `userMessage`; any supporting context
@@ -369,14 +361,12 @@ function buildAgentCompletionParams(input: {
 }) {
   const { agent, systemMessage, userMessage, context, modelUsed, threadId, parentCallbacks } = input;
   // A global template inherits the requesting chat's category tool restrictions.
-  const categoryIds = agent.categoryId ? [agent.categoryId] : getRequestContext().categoryIds;
+  const { specialist, categoryIds: inherited } = getRequestContext();
+  const categoryIds = specialist ? inherited : agent.categoryId ? [agent.categoryId] : inherited;
 
-  // Enforce toolAllowlist as an intersection: exclude every AVAILABLE_TOOLS
-  // key that is NOT in the agent's allowlist. An empty allowlist excludes all
-  // static tools. The allowlist only governs the built-in tool catalog;
-  // category-scoped dynamic function APIs and agent-as-tool defs are not in
-  // AVAILABLE_TOOLS and are therefore unaffected.
-  const allowSet = new Set(agent.toolAllowlist);
+  // Registry runs use the coordinator's verified category and role grants.
+  // Other invocations retain their configured allowlist.
+  const allowSet = new Set(specialist?.tools ?? agent.toolAllowlist);
   const excludeTools = Object.keys(AVAILABLE_TOOLS).filter(
     (name) => !allowSet.has(name)
   );

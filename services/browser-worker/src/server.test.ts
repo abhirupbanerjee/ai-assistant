@@ -22,6 +22,18 @@ test('health stays public, while a blank-page probe requires authentication and 
     assert.equal(response.headers.get('set-cookie'), null);
     const endpoint='http://127.0.0.1:'+address.port+'/profile-sessions';
     const headers={authorization:'Bearer '+process.env.BROWSER_WORKER_SHARED_SECRET};
+    const champ = 'http://127.0.0.1:'+address.port+'/champ-read';
+    const request = {reader:'text',term:'',url:'https://host.internal/',nonce:'a'.repeat(36),threatFeed:false};
+    assert.equal((await fetch(champ,{method:'POST',body:JSON.stringify(request)})).status,401);
+    assert.deepEqual(await (await fetch(champ,{method:'POST',headers,body:JSON.stringify(request)})).json(),
+      {nonce:request.nonce,status:'failed',reason:'host'});
+    assert.equal((await fetch(champ,{method:'POST',headers,body:JSON.stringify({...request,reader:'chat'})})).status,400);
+    for (const path of ['/comparison-read','/public-sessions']) {
+      const route = new URL(path,champ);
+      const options = {method:'POST',body:JSON.stringify(request)};
+      assert.equal((await fetch(route,options)).status,401);
+      assert.equal((await fetch(route,{...options,headers})).status,400);
+    }
     const check = 'http://127.0.0.1:' + address.port + '/public-read/hosts';
     const body = JSON.stringify({ hosts: ['preview--notes.example.test', 'other.example.test', 'localhost', '*.example.test'] });
     assert.equal((await fetch(check, {method:'POST',body})).status,401);

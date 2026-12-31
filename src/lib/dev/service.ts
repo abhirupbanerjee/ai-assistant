@@ -72,7 +72,7 @@ export async function devAccess(db:Store,user:number) {
   const reviews=config.devReviewsEnabled;
   const features={reviews,organization:org!==null,chatTransfer:reviews && config.devReviewChatEnabled,
     followUp:reviews && config.devReviewChampEnabled && config.champEnabled && config.schedulesEnabled &&
-      config.backgroundEnabled && config.cloudEnabled && !!config.allowlist.trim() && !!policy.next?.isEnabled,
+      config.backgroundEnabled && config.cloudEnabled && !!policy.next?.isEnabled,
     prototypes:websites && config.sitePrototypesEnabled};
   return {features,context,github,createOwners,sites,org,desktop,audits:config.devAuditsEnabled,changes,policyRevision:policy.revision,websites,references,git,sandbox:config.devSandboxEnabled};
 }

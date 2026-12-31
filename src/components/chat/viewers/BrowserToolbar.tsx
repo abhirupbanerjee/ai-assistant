@@ -52,7 +52,7 @@ export default function BrowserToolbar({viewer,url,suspended,disabled,zoom,setZo
           <button type="button" key={type} className={button} aria-label={type} title={type}
             onClick={()=>void run({type})}><Icon size={15}/></button>)}
         <input value={address} onChange={e=>setAddress(e.target.value)} aria-label="Cloud browser address"
-          placeholder="Enter an approved website" autoComplete="off" spellCheck={false}
+          placeholder="Enter a public HTTPS website" autoComplete="off" spellCheck={false}
           className="min-w-0 flex-1 rounded bg-slate-800 px-2 py-1.5 text-slate-100"/>
         <button className={button}>Go</button>
         <button type="button" className={button} title="Open address in new tab" aria-label="Open address in new tab"

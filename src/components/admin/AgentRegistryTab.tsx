@@ -685,7 +685,7 @@ export default function AgentRegistryTab({ readOnly = false }: { readOnly?: bool
             )}
             <p className="text-xs text-gray-500 mt-1">
               {form.toolAllowlist.length === 0
-                ? 'No tools selected — agent will have no static tools available.'
+                ? 'No role tools selected. Chat specialists can still use authorized category reads.'
                 : `${form.toolAllowlist.length} tool${form.toolAllowlist.length !== 1 ? 's' : ''} selected.`}
             </p>
             {form.toolAllowlist.some((t) => {

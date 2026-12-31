@@ -8,7 +8,7 @@
  * refuses those fields and the checkpoint machine hands control to the user.
  */
 
-import { browserHosts } from '../browser/settings';
+import { browserHosts, champBlocks } from '../browser/settings';
 import { recordEvidence } from '../browser/evidence';
 import { adapter, command, validAction } from '../browser/providers';
 import { audit, policy } from '../browser/policy';
@@ -69,7 +69,7 @@ export async function startBrowserSession(userId: number, threadId: string | nul
   }
   await expireStaleBrowserSessions();
   const record = await createBrowserSession({
-    policyRevision: p.revision, userId, threadId, task: desktop ? null : task, allowlist: p.domains, expiresInMs: ttlMs,
+    policyRevision: p.revision, userId, threadId, task: desktop ? null : task, allowlist: p.domains, publicWeb:p.publicWeb, expiresInMs: ttlMs,
     organizationId: p.organizationId, provider, grantId: desktop ? grantId : null,
     routeReason: desktop ? 'User-shared tab' : mode === 'cloud' ? 'Cloud selected' : 'Independent website task',
   }).catch(async error => {
@@ -134,7 +134,7 @@ export const browserTaskStartTool: ToolDefinition = {
           },
           startUrl: {
             type: 'string',
-            description: 'Optional URL to navigate to first. Must be on an allowed domain.',
+            description: 'Optional URL to navigate to first. Use a public HTTPS website.',
           },
         },
         required: ['task'],
@@ -160,8 +160,8 @@ export const browserTaskStartTool: ToolDefinition = {
       readOnly: { type: 'boolean', title: 'Limit cloud agent to observation and navigation', default: true },
       allowlist: {
         type: 'string',
-        title: 'Allowed domains',
-        description: 'Comma-separated list of domains (e.g., booking.com, *.booking.com). Empty = disabled.',
+        title: 'Desktop and saved sign-in hosts',
+        description: 'Comma-separated hosts for Desktop and saved sign-ins. Public Cloud browsing uses the shared blocklist.',
         default: '',
       },
       screenshotEnabled: {
@@ -186,10 +186,10 @@ export const browserTaskStartTool: ToolDefinition = {
     ) {
       errors.push('Allowed domains must be a comma-separated string or an array of strings');
     }
-    for (const key of ['profilesEnabled','backgroundEnabled','schedulesEnabled','comparisonsEnabled','champEnabled','handoffsEnabled','devEnabled','devReviewsEnabled','devReviewChatEnabled','devReviewChampEnabled','sitePrototypesEnabled','devChangesEnabled','devWebsitesEnabled','devAuditsEnabled','devGitEnabled','devDesktopEnabled','devSandboxEnabled','desktopScroll','fileTransfers','autoEnabled','cloudEnabled','desktopEnabled','desktopInternal','screenshotEnabled','readOnly']) {
+    for (const key of ['profilesEnabled','backgroundEnabled','schedulesEnabled','comparisonsEnabled','champEnabled','champThreatFeed','champDisableRendering','handoffsEnabled','devEnabled','devReviewsEnabled','devReviewChatEnabled','devReviewChampEnabled','sitePrototypesEnabled','devChangesEnabled','devWebsitesEnabled','devAuditsEnabled','devGitEnabled','devDesktopEnabled','devSandboxEnabled','desktopScroll','fileTransfers','autoEnabled','cloudEnabled','desktopEnabled','desktopInternal','screenshotEnabled','readOnly']) {
       if (config[key] !== undefined && typeof config[key] !== 'boolean') errors.push(key + ' must be a boolean');
     }
-    try { browserHosts(config.allowlist); }
+    try { browserHosts(config.allowlist); champBlocks(config.champBlockedHosts); }
     catch (error) { errors.push((error as Error).message); }
     try { timeoutMs(config.sessionTtlMinutes); }
     catch { errors.push('Session timeout must be positive and at most 35791 minutes'); }
@@ -262,7 +262,7 @@ export const browserTaskContinueTool: ToolDefinition = {
       screenshotEnabled: {
         type: 'boolean',
         title: 'Include screenshots',
-        description: 'Mask form fields and frames. Allowed domains are set when the session starts.',
+        description: 'Mask form fields and frames. Public domain restrictions are checked when the session starts.',
       },
     },
   },

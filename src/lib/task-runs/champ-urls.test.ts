@@ -79,9 +79,8 @@ test.after(() => closeWorker?.());
 test.before(async () => {
   if (!socket || (!liveBonfire && !liveTci)) return;
   process.env.BROWSER_WORKER_SHARED_SECRET = randomUUID();
-  process.env.BROWSER_ALLOWLIST = [liveBonfire && 'bahamas.bonfirehub.com', liveTci && 'www.gov.tc']
-    .filter(Boolean)
-    .join(',');
+  delete process.env.BROWSER_ALLOWLIST;
+  delete process.env.CHAMP_RENDER_HOSTS;
   const { server } = require(
     process.env.CHAMP_TEST_WORKER || '../../../services/browser-worker/src/server',
   ) as typeof import('../../../services/browser-worker/src/server');
@@ -167,9 +166,10 @@ test(
     const live = liveBonfire;
     const reader = live ? readPage : mock;
     await assert.rejects(testChampUrl(db, 2, body, signal, mock));
+    await policy({ champBlockedHosts: 'another.test' });
     await assert.rejects(
       testChampUrl(db, 1, { ...body, url: 'https://another.test/' }, signal, mock),
-      /not approved/,
+      /blocked by browser/,
     );
     await assert.rejects(testChampUrl(db, 1, { ...body, context: '1/8' }, signal, mock));
     const preview = await testChampUrl(db, 1, body, signal, reader);
@@ -438,6 +438,41 @@ const textBrief = {
   output: 'report',
 };
 
+test('public CHAMP checks work without either host list and honor current admin policy', { skip: !socket }, async t => {
+  const { db, policy, pool, run } = await setup(t, '');
+  const day = await myDay(db, 1);
+  assert.equal(day.enabled, true);
+  const url = 'https://ai.abhirup.app/';
+  const body = { ...textBrief, requestId: randomUUID(), url, urls: [url] };
+  const signal = new AbortController().signal;
+  let calls = 0;
+  const read: ReadPage = async (target, _term, _signal, _discover, _check, reader, feed) => {
+    assert.equal(target, url);
+    assert.equal(reader, 'text');
+    assert.equal(feed, calls === 0);
+    calls++;
+    return comparisonFixture('Public news');
+  };
+  await testChampUrl(db, 1, body, signal, read);
+  await responsibility(db, 1, { ...body, action: 'preview' });
+  await responsibility(db, 1, body);
+  await policy({ champThreatFeed: false, champBlockedHosts: 'other.test, notabhirup.app' });
+  await testChampUrl(db, 1, body, signal, read);
+  assert.equal((await run(read)).change, 'baseline');
+  await policy({ champBlockedHosts: 'ABHIRUP.app', allowlist: 'ai.abhirup.app' });
+  await assert.rejects(testChampUrl(db, 1, body, signal, read), /blocked by browser/);
+  await assert.rejects(responsibility(db, 1, { ...body, action: 'preview' }), /blocked by browser/);
+  await assert.rejects(responsibility(db, 1, { ...body, requestId: randomUUID() }), /blocked by browser/);
+  const next = (await myDay(db, 1)).responsibilities[0].next_at!;
+  await dispatchDue(db, Date.parse(next));
+  await runOne(db, randomUUID(), read, signal);
+  assert.equal((await myDay(db, 1)).responsibilities[0].state, 'blocked');
+  assert.equal(calls, 3);
+  assert.equal((await pool.query('SELECT starts FROM task_user_usage')).rows[0].starts, 3);
+  await policy({ champDisableRendering: true });
+  await assert.rejects(testChampUrl(db, 1, { ...body, render: true }, signal, read), /JavaScript rendering is disabled/);
+});
+
 test('the app rejects excerpt-only, wrong-reader, wrong-scope and malformed results from workers', async (t) => {
   const saved = process.env.BROWSER_WORKER_URL;
   process.env.BROWSER_WORKER_URL = 'http://127.0.0.1:12345';
@@ -448,7 +483,9 @@ test('the app rejects excerpt-only, wrong-reader, wrong-scope and malformed resu
   const result = comparisonFixture(longText);
   let response: object = result;
   t.mock.method(globalThis, 'fetch', async (_url: URL, init: RequestInit) => {
-    const { nonce } = JSON.parse(String(init.body));
+    const { nonce, reader, threatFeed } = JSON.parse(String(init.body));
+    assert.equal(_url.pathname, reader ? '/champ-read' : '/comparison-read');
+    assert.equal(threatFeed, true);
     return Response.json({ ...response, nonce });
   });
   const read = (reader: Parameters<ReadPage>[5], term = '') =>

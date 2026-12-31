@@ -15,6 +15,7 @@ import { AsyncLocalStorage } from 'async_hooks';
 export interface RequestContext {
   deckRun?: import('./db/compat/presentation-revisions').DeckRun;
   teamDelivery?: Pick<import('./agent-registry/workspace').TeamWorkspace,'requirements'|'issues'> & Partial<Pick<import('./agent-registry/workspace').TeamWorkspace,'presentationSections'>>;
+  specialistExports?: { name: string; raw: string }[];
   specialist?: import('./agent-registry/output').SpecialistMeter;
   generation?: { signal: AbortSignal; check: () => Promise<void> };
   outputIntent?: import('./image-gen/intent').OutputIntent;
@@ -111,8 +112,10 @@ export function runWithContext<T>(context: RequestContext, fn: () => T): T {
   if (!parent || (['organizationId','threadId','userId','messageId'] as const).some(
     key => scope[key] !== parent[key])) { scope.teamDelivery = context.teamDelivery; scope.htmlRecovery = context.htmlRecovery; scope.exportIndex = context.exportIndex; scope.artifactTurn = undefined; scope.artifactPending = undefined; scope.artifactBatch = undefined; scope.imageBrief = context.imageBrief; scope.outputIntent = context.outputIntent; }
   if (!parent || scope.agentTask || scope.agentPath?.length || scope.specialist ||
-    (['organizationId','threadId','userId','messageId','browserUserId'] as const).some(key=>scope[key]!==parent[key]))
+    (['organizationId','threadId','userId','messageId','browserUserId'] as const).some(key=>scope[key]!==parent[key])) {
+    scope.specialistExports = undefined;
     scope.deckRun=context.deckRun;
+  }
   scope.artifactTurn ??= { files: [], queue: Promise.resolve() };
   if (scope.userMessage) scope.researchTurn ??= new ResearchTurn(scope.userMessage);
   return requestContextStorage.run(scope, fn);

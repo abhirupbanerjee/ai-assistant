@@ -24,6 +24,7 @@ export function specialistStatus(event: RunEvent) {
     case 'step_completed': return event.name + ' finished' + revision;
     case 'revision_requested': return event.name + ' requested a revision';
     case 'completed': return 'Preparing the final response';
+    case 'needs_input': return event.name + ' needs your input';
     case 'blocked': return event.name + ' blocked';
     case 'failed': return event.name + ' stopped';
   }

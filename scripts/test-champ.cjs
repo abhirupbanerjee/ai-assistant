@@ -26,6 +26,8 @@ async function smoke() {
     const tender={reference:'TR 26/16',notice:'Updated tender closing date',url:tci+'/amendment'};
     const textComparison={version:1,reader:'static',characters:133750,matches:3,digest:'e'.repeat(64)};
     const actions=[];
+    let output='mermaid';
+    const png=await require('sharp')({create:{width:1200,height:720,channels:3,background:'#fff'}}).png().toBuffer();
     await page.route('**/*',async route=>{
       const request=route.request();
       const path=new URL(request.url());
@@ -37,11 +39,14 @@ async function smoke() {
         return respond({online:true,runs:[{...day.activity[0],generation:1,urls:['https://example.test/'],done:0,total:1,results:[]}]});
       }
       if (path.pathname!=='/api/champ') return route.fulfill({body:'<body></body>',contentType:'text/html'});
-      if (path.searchParams.has('report')) return respond({id:'two',brief:{objective:'Delivered'},coverage:'partial',expires:now,
+      if (path.searchParams.get('format')==='infographic') return route.fulfill({body:png,contentType:'image/png'});
+      if (path.searchParams.has('report')) return respond({id:'two',brief:{objective:'Delivered',output},coverage:'partial',expires:now,
         audioState:'failed',sources:[{at:now,evidence:{url:'https://example.test/',status:'missing',reason:'login',depth:0}},
           {at:now,evidence:{url:'https://example.test/news',status:'ok',depth:0,comparison:'changed',excerpt:'First notice',textComparison}},
           {at:now,evidence:{url:tci,status:'ok',depth:0,excerpt:'1 changed',tenders:[{...tender,comparison:'changed'}]}}]});
       if (body.action==='testUrl') {
+        if(body.url==='https://blocked.test/') return route.fulfill({status:409,json:{error:'Link 1 — blocked.test is blocked by browser policy.'}});
+        if(body.url==='https://listed.test/') return respond({reader:'text',result:{status:'failed',reason:'threat'}});
         if(body.url==='https://example.test/news') return respond({reader:'text',result:{status:'ok',title:'News',
           heading:'Updates',excerpt:'First notice',textComparison:{...textComparison,matches:null}}});
         if(body.url===tci) return respond({reader:'tci',result:{status:'ok',title:'TCI Government Tenders',
@@ -63,8 +68,17 @@ async function smoke() {
     await page.addScriptTag({content:script});
     const click=name=>page.getByRole('button',{name,exact:typeof name==='string'}).click();
     await click('New responsibility');
-    const urlField=page.getByLabel('Approved public HTTPS pages');
+    const format=page.getByLabel('Private output');
+    await format.selectOption({label:'Mermaid diagram'});
+    assert.equal(await format.inputValue(),'mermaid');
+    await format.selectOption({label:'Infographic'});
+    assert.equal(await format.inputValue(),'infographic');
+    const urlField=page.getByLabel('Public HTTPS pages');
     const portal='https://bahamas.bonfirehub.com/portal/?tab=openOpportunities';
+    await urlField.fill('blocked.test listed.test');
+    await click('Test all listed pages');
+    await page.getByRole('alert').filter({hasText:/blocked by browser policy/}).waitFor();
+    await page.getByText(/appears on the threat list/).waitFor();
     await urlField.fill('[Bonfire]('+portal+'&utm_source=copy)\n'+portal);
     assert.equal(await page.getByRole('button',{name:'Test URL'}).count(),1);
     await click('Test URL');
@@ -110,9 +124,15 @@ async function smoke() {
     await page.getByText(/3 phrase matches · 133,750 characters scanned/).waitFor();
     await page.getByText('TR 26/16 · Updated').waitFor();
     assert.equal(await notice.getAttribute('href'),tender.url);
+    assert.match(await page.getByRole('link',{name:/Download Mermaid/}).getAttribute('href'),/format=mermaid$/);
+    await page.locator('article svg .node').first().waitFor({timeout:15000});
+    output='infographic';
+    await click(/Delivered/);
+    assert.match(await page.getByRole('link',{name:/Download infographic/}).getAttribute('href'),/format=infographic$/);
+    await page.getByAltText(/Source changes/).evaluate(img=>img.decode());
     await click('Draft maintenance request');
     assert.match(await page.getByLabel(/Dev request/).inputValue(),/example\.test/);
-    assert.deepEqual(actions,['testUrl','testUrl','testUrl','draft','preview','preview','save','suspend','delete','retry']);
+    assert.deepEqual(actions,['testUrl','testUrl','testUrl','testUrl','testUrl','draft','preview','preview','save','suspend','delete','retry']);
     assert.deepEqual(errors,[]);
     console.log('Champ My Day editor, lifecycle, approvals and delivery smoke passed');
   } finally {await browser.close();}

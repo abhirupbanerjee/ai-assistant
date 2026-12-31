@@ -173,7 +173,9 @@ test('temporary exact Desktop access needs the owner decision and never changes 
   await assert.rejects(desktop.ownedGrant(1,'other',id));
   const cloud=await access.policy(1,'thread','cloud');
   assert.deepEqual(cloud.domains,['example.test']);
-  assert.throws(()=>cloud.origin(origin));
+  // Cloud accepts public HTTPS independently of the reviewed Desktop grant.
+  assert.equal(cloud.origin(origin),origin);
+  assert.deepEqual(cloud.publicWeb,{blockedHosts:[],threatFeed:true});
   await desktop.disconnect(1,'thread',id);
   await assert.rejects(desktop.pulse(id,secret,false));
   controls.role='user';
@@ -289,4 +291,25 @@ test('large Marketplace previews survive a read, reject overflow and keep ordina
   assert.equal(read.observation.text,text);
   await desktop.disconnect(1,'thread',grant.id);
   assert.equal(kv.size,0);
+});
+
+test('public Cloud starts and resumes with no host list and rejects stale policies',async()=>{
+  const {access,controls}=await fixture(true);
+  controls.allowlist='';
+  const session={sessionId:'sess',provider:'cloud',organizationId:3,threadId:'thread',state:'observing'} as Parameters<typeof access.policy>[4];
+  const start=()=>access.policy(1,'thread','cloud');
+  const resume=()=>access.policy(1,'thread','cloud',true,session);
+  for (const p of [await start(),await resume()]) {
+    assert.deepEqual(p.publicWeb,{blockedHosts:[],threatFeed:true});
+    assert.equal(p.origin('https://ai.abhirup.app/path'),'https://ai.abhirup.app');
+    for (const url of ['http://site.test','https://localhost','https://host.internal','https://user@site.test',
+      'https://site.test:444','https://169.254.169.254','https://127.0.0.1']) assert.throws(()=>p.origin(url));
+  }
+  await assert.rejects(access.policy(1,'thread','desktop'));
+  controls.allowlist='ai.abhirup.app';
+  controls.champBlockedHosts='abhirup.app';
+  const p=await start();
+  assert.throws(()=>p.origin('https://ai.abhirup.app'));
+  assert.equal(p.origin('https://otherabhirup.app'),'https://otherabhirup.app');
+  await assert.rejects(resume(),/policy changed/);
 });

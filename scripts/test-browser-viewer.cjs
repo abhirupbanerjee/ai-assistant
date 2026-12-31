@@ -7,7 +7,7 @@ const fixture = `
   import React from 'react';
   import {createRoot} from 'react-dom/client';
   import Viewer from './src/components/chat/viewers/BrowserSessionViewer';
-  import Controls from './src/components/chat/BrowserControls';
+  import Controls, {useDesktopShare} from './src/components/chat/BrowserControls';
 
   const session = {sessionId:'session',provider:'cloud',routeReason:'test',threadId:'thread',task:'Find price'};
   const viewer = {activeTab:'first',paused:false,tabs:[
@@ -34,6 +34,7 @@ const fixture = `
       data = {sessions:[{id:'session',origin:'example.test',provider:'cloud',createdAt:new Date().toISOString()}]};
     }
     if (path.endsWith('control')) {
+      if (body.type==='navigate') window.address=body.url;
       window.ops.push(body.type);
       if (body.type === 'pause') viewer.paused = true;
       if (body.type === 'unpause') viewer.paused = false;
@@ -56,9 +57,10 @@ const fixture = `
   };
   function App() {
     const [open,setOpen] = React.useState(true);
+    const sharing=useDesktopShare('thread');
     return open
       ? <Viewer sessionId="session" onClose={()=>setOpen(false)} onResume={()=>{window.ops.push('continue');return true}}/>
-      : <Controls threadId="thread" preferences={{}} change={()=>{}} disabled={false} onOpen={()=>setOpen(true)}/>;
+      : <Controls sharing={sharing} threadId="thread" preferences={{}} change={()=>{}} disabled={false} onOpen={()=>setOpen(true)}/>;
   }
   createRoot(document.body).render(<App/>);
 `;
@@ -78,6 +80,9 @@ async function smoke() {
     await page.setContent('<body></body>');
     await page.addScriptTag({content:script});
     const click = name => page.getByRole('button',{name,exact:true}).click();
+    await page.getByLabel('Cloud browser address').fill('new.example.test');
+    await click('Go');
+    assert.equal(await page.evaluate(()=>window.address),'https://new.example.test');
     await click('Pause automation');
     await click('Resume automation');
     await page.evaluate(()=>window.push({type:'step',id:'demo',label:'fill City',origin:'https://example.test'}));
@@ -87,7 +92,7 @@ async function smoke() {
     await page.getByText(/Reopen/).click();
     await click('End session');
     await page.getByText('Sessions').waitFor();
-    assert.deepEqual(await page.evaluate(()=>window.ops),['pause','unpause','approve','continue','end']);
+    assert.deepEqual(await page.evaluate(()=>window.ops),['navigate','pause','unpause','approve','continue','end']);
     await click('Cloud sign-ins');
     await click('Sign in privately');
     await click('Remember sign-in');
@@ -100,7 +105,7 @@ async function smoke() {
     await click('Cloud sign-ins');
     await click('Clear site');
     await page.getByRole('button',{name:'Sign in privately',exact:true}).waitFor();
-    const profileOps=await page.evaluate(()=>window.ops.slice(5));
+    const profileOps=await page.evaluate(()=>window.ops.slice(6));
     assert.deepEqual(profileOps.map(op=>op.action),['start','remember','open','clear']);
     assert.equal(profileOps[1].consent,true);
     assert.equal(profileOps[1].epoch,5);

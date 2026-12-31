@@ -4,7 +4,7 @@ import type {DB} from '../db/db-types';
 import {createBrowserSession,terminateBrowserSession} from '../db/compat/browser-sessions';
 import {audit,policy} from '../browser/policy';
 import {adapter} from '../browser/providers';
-import {BrowserPolicyError,webUrl} from '../browser/routing';
+import {BrowserPolicyError,permittedOrigin,webUrl} from '../browser/routing';
 import {SiteError} from '../site-hosting/policy';
 import {devAccess} from './service';
 import {createWebsite} from './website-storage';
@@ -18,13 +18,14 @@ async function reference(user:number,scope:Scope,value:string) {
   if (!access.images || access.organizationId!==scope.org || access.revision!==scope.policyRevision)
     throw new SiteError('Reference capture unavailable.',403);
   access.origin(url.href);
+  permittedOrigin(url.href,access.domains);
   const ttl=Math.min(60000,Number(access.config.sessionTtlMinutes??1)*60000);
   const record=await createBrowserSession({userId:user,organizationId:scope.org,policyRevision:access.revision,
     provider:'cloud',allowlist:[url.hostname],expiresInMs:ttl,routeReason:'Dev website reference'});
   let client:ReturnType<typeof adapter>|undefined;
   const started=Date.now();
   try {
-    client=adapter({...access,domains:[url.hostname],config:{...access.config,readOnly:true,fileTransfers:false}},record);
+    client=adapter({...access,publicWeb:undefined,domains:[url.hostname],config:{...access.config,readOnly:true,fileTransfers:false}},record);
     await client.initialize(ttl);
     const result=await client.execute({type:'navigate',url:url.href},true);
     const image=result.observation?.screenshotDataUrl;

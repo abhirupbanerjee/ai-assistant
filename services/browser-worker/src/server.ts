@@ -8,6 +8,7 @@
 
 import * as http from 'http';
 import * as crypto from 'crypto';
+import { parsePublicPolicy } from './public-proxy';
 import { loadConfig, WorkerConfig } from './config';
 import { logger, setLogLevel } from './logger';
 import { isValidInputEvent } from './input';
@@ -220,11 +221,11 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
       if (body.action==='remember') return sendJson(res,200,await ordered(id,()=>manager.remember(id,body.epoch)));
       return sendError(res,400,'Invalid profile action');
     }
-    if (req.method === 'POST' && url.pathname === '/public-read') {
+    if (req.method === 'POST' && (url.pathname === '/public-read' || url.pathname === '/champ-read' || url.pathname === '/comparison-read')) {
       const disconnected = new AbortController();
       res.once('close', () => disconnected.abort());
       try {
-        const result = await publicRead(await readJsonBody(req, 8192), config.defaultAllowlist, disconnected.signal);
+        const result = await publicRead(await readJsonBody(req, 8192), config.defaultAllowlist, disconnected.signal, url.pathname === '/comparison-read' ? 'chat' : url.pathname === '/champ-read');
         if (!res.destroyed) sendJson(res, 200, result);
       } catch { if (!res.destroyed) sendError(res, 400, 'Invalid read request'); }
       return;
@@ -238,13 +239,15 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
       catch { sendError(res, 400, 'Invalid smoke request'); }
       return;
     }
-    if (req.method === 'POST' && url.pathname === '/sessions') {
+    if (req.method === 'POST' && (url.pathname === '/sessions' || url.pathname === '/public-sessions')) {
       const body = await readJsonBody(req);
       const sessionId = String(body.sessionId || '');
       if (!sessionId) {
         sendError(res, 400, 'sessionId is required');
         return;
       }
+      const publicWeb = url.pathname === '/public-sessions' ? parsePublicPolicy(body.publicWeb) : undefined;
+      if (url.pathname === '/public-sessions' && !publicWeb) return sendError(res,400,'Invalid public web policy');
       const allowlist = Array.isArray(body.allowlist)
         ? (body.allowlist as unknown[]).map(String)
         : config.defaultAllowlist;
@@ -252,7 +255,7 @@ export async function handleRequest(req: http.IncomingMessage, res: http.ServerR
       if (typeof ttlMs !== 'number' || !Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > 2147483647) {
         return sendError(res, 400, 'Invalid session timeout');
       }
-      const snapshot = await ordered(sessionId, () => manager.createSession(sessionId, allowlist, ttlMs, body.transfers === true));
+      const snapshot = await ordered(sessionId, () => manager.createSession(sessionId, publicWeb ?? allowlist, ttlMs, body.transfers === true));
       sendJson(res, 201, snapshot);
       return;
     }

@@ -1966,3 +1966,52 @@ test('a disabled image tool cannot be replaced by another export or a model clai
   assert.match(result.content,/unavailable|not available|disabled/i);
   assert.equal(mock.requests.length,0);
 });
+
+test('specialists stage only requested media and the host executes each accepted batch once',async()=>{
+  for(const [name,task] of [['podcast_gen','Prepare a podcast about transport'],
+    ['image_gen','Create an infographic about transport'],['pptx_gen','Create a PowerPoint about transport']]){
+    const mock=responsesMock(1);
+    const raw=JSON.stringify(name==='pptx_gen'?{slides:[{title:'Transport'}]}:{prompt:'Transport',view:'image'});
+    Object.assign(mock.outputs[0][2],{name,arguments:raw});
+    const meter=specialistTrial(0,6);
+    meter.tools=[name];
+    meter.authorTools=[name];
+    let grants=0;
+    meter.authorize=async n=>{assert.equal(n,name);grants++;};
+    let executions=0;
+    const definitions=async()=>[name,'github_create_issue'].map(n=>({type:'function',function:{name:n,parameters:{type:'object',properties:{}}}}));
+    const step=harness({
+      getRequestContext:()=>({specialist:meter,agentTask:task,agentPath:['specialist']}),
+      getToolDefinitions:definitions, streamOpenAICompletion:mock.stream,
+      executeTool:async()=>assert.fail('specialist must not publish a file'),
+    });
+    const draft=await step.generateResponseWithTools('system',[],'',task,true,[7]);
+    assert.equal(JSON.parse(draft.content).suggestedNext.action,'complete');
+    assert.equal(grants,1);
+    assert.deepEqual(meter.proposals,[{name,raw}]);
+    assert(!JSON.stringify(mock.requests[0]).includes('github_create_issue'));
+    const context={specialistExports:meter.proposals};
+    const writer=harness({
+      getRequestContext:()=>context,getToolDefinitions:definitions,
+      streamOpenAICompletion:async()=>assert.fail('an accepted draft should be executed without regenerating it'),
+      isTerminalTool:async()=>true,
+      executeTool:async (tool:string)=>{
+        assert.equal(tool,name);
+        executions++;
+        if(name==='podcast_gen') return JSON.stringify({success:true,podcastHint:{id:'podcast'}});
+        if(name==='pptx_gen') return JSON.stringify({success:true,review:verifiedReview,
+          document:{id:3,digest:verifiedReview.digest,filename:'trial.pptx',fileSize:201,downloadUrl:'/api/documents/3/download'}});
+        const digest='b'.repeat(64);
+        return JSON.stringify({success:true,digest,review:{passed:true,verified:'render',digest,format:'image'},
+          imageHint:{id:'4',url:'/api/documents/4/download',width:1024,height:700},metadata:{provider:'gemini',view:'image'}});
+      },
+    });
+    const files:string[]=[];
+    await writer.generateResponseWithTools('system',[],'',task,true,[7],{onArtifact:t=>files.push(t)},
+      undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,
+      undefined,undefined,()=>draft.content);
+    assert.equal(executions,1,name);
+    assert.equal(files.length,1,name);
+    assert.equal(context.specialistExports,undefined);
+  }
+});

@@ -66,6 +66,17 @@ test('consent, scope, revocation and expiry on a disposable PostgreSQL cluster',
       await assert.rejects(openProfile(db,1,{...start,...patch},worker));
     await assert.rejects(openProfile(db,1,start,{...worker,ready:async()=>false}));
     assert.equal((await pool.query('SELECT * FROM browser_daily_usage')).rowCount,0);
+    const publicId=randomUUID();
+    await pool.query(`INSERT INTO browser_sessions(id,user_id,organization_id,thread_id,provider,state,allowlist_json,expires_at)
+      VALUES($1,1,7,'owned','cloud','observing',$2,now()+interval '10 minutes')`,
+      [publicId,JSON.stringify({blockedHosts:[],threatFeed:true})]);
+    await editBrowserPolicy(db,async()=>{},worker);
+    assert.equal(stopped.length,0);
+    await editBrowserPolicy(db,tx=>tx.updateTable('tool_configs')
+      .set({config_json:JSON.stringify({...config,champBlockedHosts:'blocked.test'})}).where('id','=','a').execute(),worker);
+    assert.deepEqual(stopped.splice(0),[publicId]);
+    assert.equal((await pool.query('SELECT state FROM browser_sessions WHERE id=$1',[publicId])).rows[0].state,'terminated');
+    await configure();
     const first=await create();
     const p=await liveProfile(db,1,7,first.sessionId);
     const restore={...start,action:'open',id:p.id};

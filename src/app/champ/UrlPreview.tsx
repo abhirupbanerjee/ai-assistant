@@ -70,11 +70,15 @@ export function UrlPreview({ test: { reader, result } }: { test: UrlTest }) {
       result.status === 'waiting'
         ? result.reason === 'login'
           ? 'This page requires sign-in or denied public access.'
-          : 'Redirect detected. Paste the final approved URL instead.'
+          : 'Redirect detected. Paste the final public URL instead.'
         : result.reason === 'host'
-          ? 'The browser worker does not allow this host. Check its BROWSER_ALLOWLIST.'
+          ? 'This host is restricted. Use a public HTTPS site.'
+          : result.reason === 'threat'
+            ? 'CHAMP blocked this domain because it appears on the threat list.'
+          : result.reason === 'feed'
+            ? 'CHAMP could not verify the threat list. No page was opened. Try again later.'
           : result.reason === 'render'
-            ? 'JavaScript rendering is disabled for this host. Ask your administrator to check CHAMP_RENDER_HOSTS.'
+            ? 'JavaScript rendering is disabled for this host. Try checking public HTML instead.'
             : result.reason === 'content'
               ? 'Could not verify the requested content. Check the source before saving.'
               : result.status === 'retry'
@@ -102,7 +106,7 @@ export function UrlPreview({ test: { reader, result } }: { test: UrlTest }) {
       </p>
       {result.needsScript && (
         <p className="text-amber-900">
-          The page may be missing its content. Try JavaScript rendering on an approved host and check the result.
+          The page may be missing its content. Try isolated JavaScript rendering and check the result.
         </p>
       )}
       <p>{result.heading}</p>

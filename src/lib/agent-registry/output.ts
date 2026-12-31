@@ -22,6 +22,11 @@ export type SpecialistMeter = {
   step: number;
   user: number;
   tools: string[];
+  bindings?: Map<string, string>;
+  authorize?: (name: string) => Promise<void>;
+  gitReview?: () => Promise<unknown>;
+  authorTools?: string[];
+  proposals?: { name: string; raw: string }[];
   limit: number;
   used: number;
   calls: number;

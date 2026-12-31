@@ -495,6 +495,12 @@ export async function getToolDefinitions(
     }
   }
 
+  const specialist = getRequestContext().specialist;
+  if (specialist?.gitReview) tools.push({type:'function', function:{
+    name:'dev_git_review', description:'Read the authorized Git review for the pinned revision, including change counts and checks.',
+    parameters:{type:'object', properties:{}, additionalProperties:false},
+  }});
+
   // Add dynamic function definitions from Function APIs
   if (categoryIds && categoryIds.length > 0 && (await isToolEnabled('function_api'))) {
     const functionDefinitions = await getDynamicFunctionDefinitions(categoryIds);
@@ -543,7 +549,7 @@ export async function getToolDefinitions(
     return true;
   });
 
-  return deduped;
+  return specialist ? deduped.filter(t => specialist.tools.includes(t.function.name)) : deduped;
 }
 
 /**
@@ -648,6 +654,16 @@ export async function executeTool(
   }
   if (isAgentTool(name) || (browser.specialist && !browser.specialist.tools.includes(name))) {
     return JSON.stringify({success:false,error:'This tool requires an authorized selection.'});
+  }
+
+  if (browser.specialist) {
+    const meter = browser.specialist;
+    // Author calls are collected by the tool loop for delivery after the run.
+    // They may never write from a specialist's temporary workspace.
+    if (meter.authorTools?.includes(name)) return JSON.stringify({success:false,error:'Delivery is deferred.'});
+    await meter.authorize?.(name);
+    if (name === 'dev_git_review' && meter.gitReview)
+      return JSON.stringify({success:true,data:await meter.gitReview()});
   }
 
   // MCP tool dispatch: names prefixed with `mcp_` route to the MCP client.

@@ -6,17 +6,17 @@ const {buildSync} = require('esbuild');
 const fixture = `
   import {useState} from 'react';
   import TaskCenter from './src/components/chat/TaskCenter';
-  import BrowserControls from './src/components/chat/BrowserControls';
+  import BrowserControls, {useDesktopShare} from './src/components/chat/BrowserControls';
   function Chat() {
     const [preferences,change] = useState({browserMode:'auto'});
-    return <><TaskCenter/><BrowserControls threadId="owned" disabled={false} preferences={preferences} change={change}/></>;
+    return <><TaskCenter/><BrowserControls sharing={useDesktopShare('owned')} threadId="owned" disabled={false} preferences={preferences} change={change}/></>;
   }
   import {createRoot} from 'react-dom/client';
   import RegionReview from './src/app/sites/RegionReview';
   import BrowserDashboard from './src/components/admin/BrowserDashboard';
   import {settings} from './src/lib/browser/settings';
   const data = {start:true,next:true,config:settings({}),categories:[{id:10,name:'Restricted'}],
-    hostCheck:{matched:[],missing:['example.test']},wildcardCount:0,health:{status:'Online',responsive:true},revision:'policy',shares:[],events:[],usage:[],
+    health:{status:'Online',responsive:true},revision:'policy',shares:[],events:[],usage:[],
     profiles:[{id:'sign-in',user_id:1,organization_id:2,origin:'https://example.test',expires_at:new Date().toISOString()}],
     tasks:{summary:{online:true,age:10,failures:0,queued:1,attempts:2,cents:4},audit:[],
       items:[{id:'runtest',user_id:1,organization_id:2,generation:4,state:'queued',scheduled:false}]},
@@ -28,7 +28,7 @@ const fixture = `
   window.fetch = async (path,init={}) => {
     const body = JSON.parse(init.body || '{}');
     if (body.action) window.ops.push(body);
-    if (body.action === 'settings') return Response.json({enabled:true,cloud:true,auto:true,background:true});
+    if (body.action === 'settings') return Response.json({enabled:true,cloud:true,auto:true,background:true,history:true});
     if (path.startsWith('/api/task-runs')) {
       if (path.endsWith('view=badge')) return Response.json({available:!!runs.length || !!center.schedules.length,
         unread:center.alerts.filter(a=>!a.read_at).length});
@@ -104,11 +104,13 @@ async function smoke() {
     await page.getByLabel('Desktop sharing').check();
     await page.getByLabel('Remember cloud sign-in with owner consent').check();
     await page.getByLabel('Remembered sign-in hosts',{exact:false}).fill('example.test');
-    await page.getByText(/Background reads unavailable for example/).waitFor();
+    await page.getByText(/New sites require no configuration changes/).waitFor();
+    assert.equal(await page.getByLabel('Block threats with HaGeZi TIF Mini').isChecked(),true);
+    await page.getByLabel(/Blocked public domains/).fill('blocked.test');
     await click('Select Dev settings');
     await click('Select Champ settings');
     assert.equal(await page.evaluate(()=>window.ops.length),3);
-    await page.getByText(/Check both browser tools/).waitFor();
+    assert.equal(await page.getByText(/Check both browser tools/).count(),0);
     assert.equal(await page.getByLabel('Read-only cloud sessions').isChecked(),true);
     await page.getByText('Block additional categories',{exact:false}).click();
     await page.getByLabel('Restricted').check();
@@ -117,6 +119,9 @@ async function smoke() {
     const ops = await page.evaluate(()=>window.ops);
     assert.deepEqual(ops[2],{action:'terminate',id:'session'});
     assert.equal(ops[3].config.desktopEnabled,true);
+    assert.equal(ops[3].config.champBlockedHosts,'blocked.test');
+    assert.equal(ops[3].config.champThreatFeed,true);
+    assert.equal(ops[3].config.allowlist,'');
     assert.deepEqual(ops[3].config.blockedCategories,[10]);
     for (const key of ['devEnabled','devChangesEnabled','devWebsitesEnabled','devAuditsEnabled','backgroundEnabled','champEnabled','schedulesEnabled']) {
       assert.equal(ops[3].config[key],true,key);
@@ -144,7 +149,7 @@ async function smoke() {
     await click('Resume');
     await page.getByText('Sign-in detected.',{exact:false}).waitFor();
     await click('Retry this page once');
-    await page.getByRole('combobox',{name:'Browser'}).selectOption('off');
+    await page.getByRole('combobox',{name:'Interactive browser'}).selectOption('off');
     await page.getByText('New comparisons and retries',{exact:false}).waitFor();
     assert.equal(await page.getByText('Start comparison').count(),0);
     await click('Cancel run');
@@ -154,7 +159,7 @@ async function smoke() {
     assert.equal(actions[0].threadId,'owned');
     assert.equal(actions[0].term,'Price');
     assert.equal(actions[0].rate,4);
-    await page.getByRole('combobox',{name:'Browser'}).selectOption('auto');
+    await page.getByRole('combobox',{name:'Interactive browser'}).selectOption('auto');
     await page.getByLabel('Public HTTPS pages',{exact:false}).fill('https://example.test/a\nhttps://example.test/b');
     await page.getByRole('combobox',{name:'Run',exact:true}).selectOption('weekly');
     await page.getByLabel('Time zone').fill('America/Nassau');

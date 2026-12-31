@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import * as accessChecks from './access';
+import * as settings from './settings';
 import * as routing from './routing';
 import * as encryption from '../encryption';
 
@@ -21,7 +22,7 @@ function load<T>(name: string, dependencies: Record<string,unknown>): T {
 export async function fixture(cloud = false) {
   const kv = new Map<string,string>();
   const events: unknown[][] = [];
-  const controls = { role:'user',temporaryDesktopAccess:false,temporaryDesktopHosts:'',desktopScroll:false, autoEnabled:true, version: 1, org:3, enabled:true, restricted:false, categoryDisabled:false, images:true };
+  const controls = { allowlist:'example.test',champBlockedHosts:'',role:'user',temporaryDesktopAccess:false,temporaryDesktopHosts:'',desktopScroll:false, autoEnabled:true, version: 1, org:3, enabled:true, restricted:false, categoryDisabled:false, images:true };
   const redis = {
     multi(){return this;},
     async exec(){},
@@ -48,11 +49,11 @@ export async function fixture(cloud = false) {
           assert.equal(table,'tool_configs');
           return ['browser_task_start','browser_task_continue'].map(tool_name => ({
             id:tool_name,tool_name,version:String(controls.version),is_enabled:Number(controls.enabled),
-            config_json:JSON.stringify({temporaryDesktopAccess:controls.temporaryDesktopAccess,temporaryDesktopHosts:controls.temporaryDesktopHosts,desktopScroll:controls.desktopScroll,autoEnabled:controls.autoEnabled,desktopEnabled:true,cloudEnabled:cloud,allowlist:'example.test',screenshotEnabled:controls.images}),
+            config_json:JSON.stringify({temporaryDesktopAccess:controls.temporaryDesktopAccess,temporaryDesktopHosts:controls.temporaryDesktopHosts,desktopScroll:controls.desktopScroll,autoEnabled:controls.autoEnabled,desktopEnabled:true,cloudEnabled:cloud,allowlist:controls.allowlist,champBlockedHosts:controls.champBlockedHosts,screenshotEnabled:controls.images}),
           }));
         },
         executeTakeFirst(){
-          if (table==='browser_sessions') return {state:'observing'};
+          if (table==='browser_sessions') return {state:'observing',allowlist_json:JSON.stringify({blockedHosts:[],threatFeed:true})};
           if (table==='users') return {role:controls.role};
           if (table==='threads') return {user_id:1,organization_id:3};
           if (table==='thread_source_policies' && controls.restricted) return {policy:'{"mode":"selected"}'};
@@ -61,7 +62,7 @@ export async function fixture(cloud = false) {
     },
   };
   const access = load<typeof import('./policy')>('policy',{
-    './routing':routing,'./access':accessChecks,
+    './routing':routing,'./access':accessChecks,'./settings':settings,
     './profiles':{liveProfile:()=>assert.fail('Desktop must never access Cloud sign-ins')},
     '../db/kysely': {getReadyDb:async()=>db,sql:(_parts:unknown,...values:unknown[])=>({as(){return 'version';},execute(){events.push(values);}})},
     '../org-membership':{resolveActiveOrganizationIdByUserId:()=>controls.org},

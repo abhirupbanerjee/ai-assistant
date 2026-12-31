@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Download, FileChooser, Page } from 'playwright';
 import type { ViewerControl, ViewerDetails } from './types';
-import { isAllowed } from './egress';
+import { isAllowed, type DomainPolicy } from './egress';
 
 const MAX_BYTES = 128 * 1024;
 type Review = NonNullable<ViewerDetails['review']>;
@@ -14,7 +14,7 @@ export function plainText(name: string, bytes: Buffer) {
   return text;
 }
 
-export function allowedUrl(value: string, domains: string[]) {
+export function allowedUrl(value: string, domains: DomainPolicy) {
   const url = new URL(value);
   if (!['http:','https:'].includes(url.protocol) || url.username || url.password || !isAllowed(url,domains)) {
     throw Error('Navigation outside the allowed domains');
@@ -29,7 +29,7 @@ export class Supervision {
   paused = false;
   notice?: string;
   private pending?: { review:Review; page:Page; decide:Decision; discard:()=>void; timer:NodeJS.Timeout };
-  constructor(private domains:string[], private changed:()=>void) {}
+  constructor(private domains:DomainPolicy, private changed:()=>void) {}
 
   get review() { return this.pending?.review; }
 

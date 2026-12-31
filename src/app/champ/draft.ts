@@ -18,7 +18,9 @@ export function draft(text:string,defaultZone:string) {
   const urls=Array.from(new Set((text.match(/https:\/\/[^\s<>"'”]+/gi) ?? []).map(url=>url.replace(/[.,;)]+$/,''))));
   const cadence=/weekdays?/i.test(text)?'weekdays':/weekly|every week\b/i.test(text)?'weekly':
     /daily|every day/i.test(text)?'daily':'once';
-  const output=/podcast|audio/i.test(text)?'podcast':/spreadsheet|xlsx/i.test(text)?'xlsx':/slides|presentation/i.test(text)?'slides':'report';
+  const request=text.replace(/https:\/\/\S+/gi,'');
+  const output=/\bmermaid\b/i.test(request)?'mermaid':/\binfo[- ]?graphics?\b/i.test(request)?'infographic':
+    /podcast|audio/i.test(request)?'podcast':/spreadsheet|xlsx/i.test(request)?'xlsx':/slides|presentation|powerpoint|\bpptx?\b/i.test(request)?'slides':'report';
   const mode=/health|availability|uptime/i.test(text)?'health':'research';
   const term=text.replace(/https:\/\/[^\s<>"'”]+/gi,'').match(/["“]([^"”\n]{1,80})["”]/)?.[1] ?? '';
   const clock=text.match(/\b(?:at\s+)?([01]?\d|2[0-3])(?::([0-5]\d))?\s*([ap])\.?m\.?\b/i) ??

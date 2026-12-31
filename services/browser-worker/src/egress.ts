@@ -1,12 +1,15 @@
 /**
  * Outbound egress guard for the browser worker.
  *
- * Every request issued by a page is validated against a domain allowlist and a
+ * Every request issued by a page is validated against the session domain policy and a
  * hard blocklist of localhost/private/metadata ranges before it is allowed to
  * leave the worker. This is defense-in-depth on top of the container network
  * isolation described in the Dockerfile/compose configuration.
  */
 
+import { allowedHost, type PublicPolicy } from './public-proxy';
+import { checkThreat } from './champ-threats';
+export type DomainPolicy = string[] | PublicPolicy;
 import type { Route, Request } from 'playwright';
 
 /** Normalize an allowlist entry to a bare host (optionally with `*.` prefix). */
@@ -54,7 +57,9 @@ export function isBlockedHost(host: string): boolean {
 }
 
 /** Decide whether a URL is allowed to leave the worker. */
-export function isAllowed(url: URL, allowlist: string[]): boolean {
+export function isAllowed(url: URL, allowlist: DomainPolicy): boolean {
+  if (!Array.isArray(allowlist))
+    return url.protocol === 'https:' && !url.port && !url.username && !url.password && allowedHost(url.hostname, allowlist);
   if (isBlockedHost(url.hostname)) return false;
   // Deny by default: an empty allowlist allows nothing.
   if (allowlist.length === 0) return false;
@@ -65,7 +70,7 @@ export function isAllowed(url: URL, allowlist: string[]): boolean {
  * Build a Playwright route handler that enforces the egress guard.
  * Attach to a context via `context.route('**', handler)`.
  */
-export function createEgressGuard(allowlist: string[]) {
+export function createEgressGuard(allowlist: DomainPolicy) {
   return async (route: Route, request: Request): Promise<void> => {
     let url: URL;
     try {
@@ -74,7 +79,8 @@ export function createEgressGuard(allowlist: string[]) {
       await route.abort('blockedbyclient');
       return;
     }
-    if (!isAllowed(url, allowlist)) {
+    if (!isAllowed(url, allowlist) ||
+        (!Array.isArray(allowlist) && allowlist.threatFeed && await checkThreat(url.hostname))) {
       await route.abort('blockedbyclient');
       return;
     }

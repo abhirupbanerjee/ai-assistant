@@ -1,3 +1,4 @@
+import {outputLabels} from './champ-visuals';
 import {asSelection} from '../agent-registry/catalogue';
 import { bonfirePortal } from './champ-urls';
 import {cancelHandoffs} from './handoff-worker';
@@ -28,7 +29,7 @@ export async function myDay(db:Store,user:number) {
   const policy=await browserSettings(db);
   const config=settings(policy.start?.config ?? {});
   const enabled=!!(policy.start?.isEnabled && policy.next?.isEnabled && config.champEnabled && config.backgroundEnabled &&
-    config.schedulesEnabled && config.cloudEnabled && config.allowlist.trim());
+    config.schedulesEnabled && config.cloudEnabled);
   const owned=champThread(user,org);
   const scope=sql`${owned} AND x.user_id=${user} AND x.organization_id IS NOT DISTINCT FROM ${org}::integer
     AND x.definition->>'surface'='champ'`;
@@ -80,7 +81,7 @@ export function prepare(input:Record<string,unknown>,now:number) {
   const {mode,output,cadence,ask}=input;
   const objective=short(input.objective,300);
   if (!objective || (mode!=='research' && mode!=='health') || typeof ask!=='boolean' ||
-      (output!=='report' && output!=='podcast' && output!=='xlsx' && output!=='slides') ||
+      (typeof output!=='string' || !Object.hasOwn(outputLabels,output)) ||
       (cadence!=='once' && cadence!=='weekdays' && cadence!=='daily' && cadence!=='weekly' && cadence!=='event')) throw invalid();
   const zone=short(input.zone,80);
   const start=cadence==='event'?'':short(input.start,16);
@@ -97,7 +98,7 @@ export function prepare(input:Record<string,unknown>,now:number) {
   const flex=cadence==='once'||cadence==='event'?0:integer(input.flex,0,120);
   const binding=cadence==='event'?short(input.binding,200):'';
   if (cadence==='event' && !binding) throw new BrowserPolicyError('Select an active connector binding.');
-  plan.champ={...(input.specialist?{specialist:asSelection(input.specialist)}:{}),objective,mode,output,ask,zone,depth,pages,
+  plan.champ={...(input.specialist?{specialist:asSelection(input.specialist)}:{}),objective,mode,output:output as Brief['output'],ask,zone,depth,pages,
     ...(mode==='research' && plan.urls.some(bonfirePortal)?{bonfire:true}:{}),
     ...(mode==='research' && input.render===true?{render:true}:{}),quietStart,quietEnd,flex,binding,
     bindingRevision:binding?integer(input.bindingRevision,1,2147483647):0,

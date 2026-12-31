@@ -1,3 +1,4 @@
+import { mediaTools } from './permissions';
 import { sql, type Kysely } from 'kysely';
 import { createHash } from 'node:crypto';
 import type { DB } from '../db/db-types';
@@ -166,11 +167,16 @@ export async function directory(db: Store, scope: Scope) {
     )
     .map((a) => {
       const primary = a.model_id || inherited || routed.find((m) => m.isDefault)?.id;
-      const tools = a.tools.filter((n) => !denied.has(n));
+      const configured = a.tools.filter((n) => !denied.has(n));
+      const inheritedReads = surface === 'chat' && categories.length
+        ? readTools.filter(n => !denied.has(n)) : [];
+      const tools = [...new Set([...configured, ...inheritedReads])];
+      const needsTools = surface === 'chat' &&
+        (categories.length > 0 || tools.some(n => readTools.includes(n)) || mediaTools(a.id, tools).length > 0);
       const candidates = models.filter(
         (m) =>
           (m.id === primary || a.auto_fallback || !primary || primary === 'auto') &&
-          (surface !== 'chat' || !tools.some((n) => readTools.includes(n)) || m.toolCapable),
+          (!needsTools || m.toolCapable),
       );
       const model = candidates.find((m) => m.id === primary)?.id ?? (candidates.length ? 'auto' : '');
       return { ...a, name: displayName(a), primary, model, candidates, tools };
@@ -219,6 +225,7 @@ export async function directory(db: Store, scope: Scope) {
   }
   return {
     org,
+    categories, denied, category,
     admin,
     available,
     options,

@@ -1,25 +1,14 @@
+import { checkThreat } from './champ-threats';
 import { compareText, maxVisibleText } from './champ-text';
 import { readTci, tciPortal } from './tci';
 import { bonfireFeed, bonfireListings, isBonfirePortal } from './bonfire';
 import { renderAllowed, renderPublic } from './champ-render';
 import { lookup } from 'node:dns/promises';
 import { get } from 'node:https';
-import { BlockList, isIPv4 } from 'node:net';
+import { publicAddress, publicHost } from './public-network';
+export {publicAddress} from './public-network';
 import { chromium, type Browser } from 'playwright';
 import { isAllowed } from './egress';
-
-const blocked = new BlockList();
-for (const cidr of [
-  '0.0.0.0/8','10.0.0.0/8','100.64.0.0/10','127.0.0.0/8','169.254.0.0/16','172.16.0.0/12',
-  '192.0.0.0/24','192.0.2.0/24','192.88.99.0/24','192.168.0.0/16','198.18.0.0/15',
-  '198.51.100.0/24','203.0.113.0/24','224.0.0.0/4','240.0.0.0/4','168.63.129.16/32',
-]) {
-  const [ip,bits] = cidr.split('/');
-  blocked.addSubnet(ip,Number(bits));
-}
-export function publicAddress(ip:string) {
-  return isIPv4(ip) && !blocked.check(ip);
-}
 
 // Pin the validated address while retaining normal TLS hostname verification.
 // One anonymous GET per call. Never forward cookies or follow redirects.
@@ -149,7 +138,11 @@ export function navigationQuery(search:string) {
   });
 }
 
-export async function publicRead(body:Record<string,unknown>, allowlist:string[], disconnected:AbortSignal) {
+export { publicHost as champHostAllowed } from './public-network';
+
+// Legacy requests retain their allowlist. The two new authenticated endpoints
+// share domain filtering but keep separate reader and query contracts.
+export async function publicRead(body:Record<string,unknown>, allowlist:string[], disconnected:AbortSignal, endpoint: boolean | 'chat' = false) {
   const {nonce,term,url:target}=body;
   if (typeof nonce!=='string' || !/^[\da-f-]{36}$/.test(nonce) || typeof target!=='string' ||
       typeof term!=='string' || term.length>80 || target.length>1024 || /[#@\\\s]/.test(target)) throw Error();
@@ -158,11 +151,22 @@ export async function publicRead(body:Record<string,unknown>, allowlist:string[]
   if (tci && target!==tciPortal) return {nonce,status:'failed',reason:'content'};
   const linked=body.reader==='linked';
   const champ=tci||body.reader==='text'||linked||body.reader==='static'||body.reader==='bonfire'||body.reader==='rendered';
+  if (endpoint === 'chat' && (body.reader !== undefined || body.discover || body.checkFragments)) throw Error();
   if(target.includes('?') && (linked || !champ || !url.search || !navigationQuery(url.search))) throw Error();
   if (url.protocol!=='https:' || url.port || url.href!==target ||
       process.env.DEBUG || process.env.PWDEBUG) return {nonce,status:'failed'};
-  if(!publicHostAllowed(url.hostname,allowlist)) return {nonce,status:'failed',...(champ?{reason:'host'}:{})};
-  if(body.reader==='rendered' && !renderAllowed(url)) return {nonce,status:'failed',reason:'render'};
+  if (endpoint) {
+    if ((endpoint === true && !champ) || (body.threatFeed !== undefined && typeof body.threatFeed !== 'boolean')) throw Error();
+    if (!publicHost(url.hostname)) return {nonce,status:'failed',reason:'host'};
+    if (body.threatFeed !== false) {
+      const reason = await checkThreat(url.hostname);
+      if (reason) return {nonce,status:'failed',reason};
+      disconnected.throwIfAborted();
+    }
+  } else {
+    if(!publicHostAllowed(url.hostname,allowlist)) return {nonce,status:'failed',...(champ?{reason:'host'}:{})};
+    if(body.reader==='rendered' && !renderAllowed(url)) return {nonce,status:'failed',reason:'render'};
+  }
   const signal=AbortSignal.any([disconnected,AbortSignal.timeout(20000)]);
   let browser:Browser|undefined;
   const close=()=>{ void browser?.close().catch(()=>{}); };

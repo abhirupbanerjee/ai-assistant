@@ -6,7 +6,7 @@ export const MAX_ATTEMPTS = 3;
 export const LEASE_SECONDS = 30;
 export type Brief = {
   specialist?:import('../agent-registry/catalogue').Selection;
-  objective:string; output:'report'|'xlsx'|'slides'|'podcast'; mode:'research'|'health';
+  objective:string; output:keyof typeof import('./champ-visuals').outputLabels; mode:'research'|'health';
   bonfire?:boolean; render?:boolean; pages:number; depth:number; ask:boolean; quietStart:string; quietEnd:string;
   flex:number; zone:string; binding:string; bindingRevision:number; connectionGeneration:number;
 };
@@ -89,13 +89,13 @@ function validOpportunities(items:unknown):items is Opportunity[] {
 export type Outcome =
   | ReadDetails & { status:'ok'; title:string; heading:string; excerpt:string; missingFragments?:number; links?:string[] }
   | { status:'waiting'; reason:'login'|'redirect' }
-  | { status:'failed'|'retry'; reason?:'host'|'render'|'content' };
+  | { status:'failed'|'retry'; reason?:'host'|'render'|'content'|'threat'|'feed' };
 
 export function parseOutcome(data: unknown, nonce: string): Outcome {
   const x = data as Record<string,unknown>;
   if (!x || x.nonce !== nonce) return {status:'failed'};
   if (x.status === 'waiting' && (x.reason === 'login' || x.reason === 'redirect')) return {status:'waiting',reason:x.reason};
-  if (x.status === 'failed' && (x.reason==='host'||x.reason==='render'||x.reason==='content')) return {status:'failed',reason:x.reason};
+  if (x.status === 'failed' && (x.reason==='host'||x.reason==='threat'||x.reason==='feed'||x.reason==='render'||x.reason==='content')) return {status:'failed',reason:x.reason};
   if (x.status === 'retry') return {status:'retry'};
   if (x.status === 'ok' && typeof x.title === 'string' && x.title.length <= 180 &&
       typeof x.heading === 'string' && x.heading.length <= 180 && typeof x.excerpt === 'string' && x.excerpt.length <= 400) {

@@ -11,6 +11,8 @@ export const switches = {
   schedulesEnabled: 'Allow scheduled comparisons',
   handoffsEnabled: 'Owner-reviewed Champ to Dev website handoffs',
   champEnabled: 'Champ responsibilities and private reports',
+  champThreatFeed: 'Block threats with HaGeZi TIF Mini',
+  champDisableRendering: 'CHAMP · Disable optional JavaScript rendering',
   devReviewsEnabled: 'Dev versioned design, source and cyber reviews',
   devReviewChatEnabled: 'Dev review transfers with Chat',
   devReviewChampEnabled: 'Dev review follow-up with Champ',
@@ -30,7 +32,8 @@ export const pilotSettings = {
   champ: {backgroundEnabled:true, comparisonsEnabled:true, schedulesEnabled:true, champEnabled:true},
 } as const;
 export const fields = {
-  allowlist: 'Allowed hosts (example.org, *.example.org)', desktopOrganizations: 'Desktop organization IDs (empty allows all)',
+  champBlockedHosts: 'Blocked public domains and their subdomains (comma-separated)',
+  allowlist: 'Hosts for Desktop shares and saved sign-ins (example.org, *.example.org)', desktopOrganizations: 'Desktop organization IDs (empty allows all)',
   temporaryDesktopHosts: 'Restrict temporary Desktop approvals to exact hosts (empty allows public HTTPS names)',
   profileHosts: 'Remembered sign-in hosts (exact names only)',
   browserModels: 'Allowed chat model IDs (empty allows all)',
@@ -66,20 +69,49 @@ export function browserHosts(value: unknown, strict = true): string[] {
   return [...new Set(hosts)];
 }
 
+// A block covers the named domain and all its descendants. Never accept a
+// path or an entry that cannot match a canonical CHAMP hostname.
+export function champBlocks(value: unknown) {
+  if (value === undefined) return [];
+  if (typeof value !== 'string' || value.length > 8192 || value.includes('['))
+    throw new Error('Enter blocked domains separated by commas or spaces.');
+  const hosts = browserHosts(value).map(host => host.replace(/^\*\./, ''));
+  if (hosts.some(host => !/\.[a-z]{2,}$/.test(host)))
+    throw new Error('Enter complete domains such as example.org.');
+  const unique = [...new Set(hosts)];
+  if (unique.join(', ').length > 8192) throw new Error('Public browser blocklist is too long.');
+  return unique;
+}
+
+// Retain the original config keys so existing exceptions and opt-outs survive upgrades.
+export function publicWebPolicy(config: Record<string, unknown>) {
+  return { blockedHosts: champBlocks(config.champBlockedHosts), threatFeed: config.champThreatFeed !== false };
+}
+export type PublicWebPolicy = ReturnType<typeof publicWebPolicy>;
+
 export function settings(config: Record<string, unknown>, strict = false): Settings {
   const output = {} as Settings;
   const invalid = (key: string): never => { throw new Error('Invalid browser setting — ' + key); };
   for (const key of Object.keys(switches) as (keyof typeof switches)[]) {
     const value = config[key];
-    if (strict && value===undefined && ['devReviewsEnabled','devReviewChatEnabled','devReviewChampEnabled','sitePrototypesEnabled'].includes(key)) {
+    // Older clients may omit the feed preference. Only explicit false disables it.
+    if (strict && key === 'champThreatFeed' && value === undefined) {
+      output[key] = true;
+      continue;
+    }
+    if (strict && value===undefined && ['champDisableRendering','devReviewsEnabled','devReviewChatEnabled','devReviewChampEnabled','sitePrototypesEnabled'].includes(key)) {
       output[key]=false;
       continue;
     }
     if (strict && typeof value !== 'boolean') invalid(key);
-    output[key] = ['autoEnabled','cloudEnabled','readOnly','screenshotEnabled','comparisonsEnabled'].includes(key) ? value !== false : value === true;
+    output[key] = ['autoEnabled','cloudEnabled','readOnly','screenshotEnabled','comparisonsEnabled','champThreatFeed'].includes(key) ? value !== false : value === true;
   }
   for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
     const value = config[key];
+    if (key === 'champBlockedHosts') {
+      output[key] = champBlocks(value).join(', ');
+      continue;
+    }
     if (strict && (typeof value !== 'string' || value.length > 8192)) invalid(key);
     const list = key === 'allowlist' ? browserHosts(value, strict) : coerceAllowlist(value);
     if (strict && key !== 'allowlist' && list.some(item => !({

@@ -1,3 +1,4 @@
+import type { PublicWebPolicy } from './settings';
 import type { ViewerControl } from '@/types/browser';
 /**
  * HTTP client for the browser-worker sidecar.
@@ -91,18 +92,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-// Only send the saved app hosts. An old worker or a timeout is not a policy denial.
-export async function backgroundHostCheck(hosts: string[]) {
-  if (!hosts.length) return {matched:[] as string[], missing:[] as string[]};
-  try {
-    const {allowed} = await request<{allowed:boolean[]}>('/public-read/hosts', {
-      method:'POST', body:JSON.stringify({hosts}), signal:AbortSignal.timeout(2000),
-    });
-    if (!Array.isArray(allowed) || allowed.length !== hosts.length || allowed.some(value => typeof value !== 'boolean')) return null;
-    return {matched:hosts.filter((_,i) => allowed[i]), missing:hosts.filter((_,i) => !allowed[i])};
-  } catch { return null; }
-}
-
 export const profileWorker = {
   async ready() {
     if (!process.env.BROWSER_PROFILE_SECRET || process.env.BROWSER_PROFILE_SECRET.length<32) return false;
@@ -129,10 +118,10 @@ class HttpBrowserWorkerClient implements BrowserWorkerClient {
     });
   }
 
-  createSession(sessionId: string, allowlist: string[], ttlMs?: number, transfers?: boolean): Promise<BrowserWorkerSnapshot> {
-    return request<BrowserWorkerSnapshot>('/sessions', {
+  createSession(sessionId: string, allowlist: string[], ttlMs?: number, transfers?: boolean, publicWeb?: PublicWebPolicy): Promise<BrowserWorkerSnapshot> {
+    return request<BrowserWorkerSnapshot>(publicWeb ? '/public-sessions' : '/sessions', {
       method: 'POST',
-      body: JSON.stringify({ sessionId, allowlist, ttlMs, transfers }),
+      body: JSON.stringify({ sessionId, allowlist:publicWeb ? undefined : allowlist, publicWeb, ttlMs, transfers }),
     });
   }
 

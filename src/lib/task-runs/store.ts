@@ -5,7 +5,7 @@ import type { DB } from '../db/db-types';
 import { completeReport, quietUntil } from './champ-report';
 import { activeOrganization } from '../active-membership';
 import { browserSettings, threadRestriction } from '../browser/access';
-import { BrowserPolicyError, coerceAllowlist, permittedOrigin } from '../browser/routing';
+import { BrowserPolicyError, coerceAllowlist, publicBrowserOrigin } from '../browser/routing';
 import { settings } from '../browser/settings';
 import { comparison, publicUrl, revision, uuid, type Definition, type Page } from './definition';
 
@@ -48,8 +48,7 @@ export async function authorize(db: Store, scope: Owner, plan?: Definition, sche
   if (org !== null && !await db.selectFrom('organizations').select('id')
     .where('id','=',org).where('status','=','active').executeTakeFirst()) throw denied();
   const config = settings(current.start.config);
-  const domains = coerceAllowlist(config.allowlist);
-  if (!config.backgroundEnabled || (plan?.surface==='champ' ? !config.champEnabled : !config.comparisonsEnabled) || (scheduled && !config.schedulesEnabled) || !config.cloudEnabled || !domains.length ||
+  if (!config.backgroundEnabled || (plan?.surface==='champ' ? !config.champEnabled : !config.comparisonsEnabled) || (scheduled && !config.schedulesEnabled) || !config.cloudEnabled ||
       await threadRestriction(db,user,org,thread,true,current.start.config)) throw denied();
   if (plan) {
     if (plan.kind !== 'public-comparison' || plan.version !== 1 || plan.rate !== config.cloudStartCents) throw denied();
@@ -63,13 +62,13 @@ export async function authorize(db: Store, scope: Owner, plan?: Definition, sche
           AND b.revision=${brief.bindingRevision} AND c.generation=${brief.connectionGeneration}
           AND c.status='connected'`.execute(db)).rows.length) throw denied();
     }
+    const blocked = coerceAllowlist(config.champBlockedHosts);
+    if (plan.surface==='champ' && plan.champ?.render && config.champDisableRendering)
+      throw new BrowserPolicyError('JavaScript rendering is disabled. Turn it off to check public HTML.');
     for (const [index,url] of plan.urls.entries()) {
-      if (plan.surface !== 'champ') permittedOrigin(publicUrl(url),domains);
-      else {
-        const target=champUrl(url);
-        try { permittedOrigin(target,domains); }
-        catch { throw new BrowserPolicyError('Link '+(index+1)+' — '+new URL(target).hostname+' is not approved in Browser settings.'); }
-      }
+      const target = plan.surface === 'champ' ? champUrl(url) : publicUrl(url);
+      try { publicBrowserOrigin(target, blocked); }
+      catch (e) { throw new BrowserPolicyError('Link '+(index+1)+' — '+(e as Error).message); }
     }
   }
   return { config, revision:current.revision };
@@ -248,7 +247,7 @@ export async function listRuns(db: Store, user: number, thread: unknown, selecte
   const {rows:[pulse]} = await sql<{online:boolean}>`SELECT seen_at>now()-interval '60 seconds' AS online FROM task_worker_status WHERE id=1`.execute(db);
   return { online:!!pulse?.online, rate:access?.config.cloudStartCents, schedulesEnabled:access?.config.schedulesEnabled, runs:await Promise.all(rows.map(async r => {
     let visible=!!access && (!r.schedule_id || access.config.schedulesEnabled);
-    try { for (const url of r.definition.urls) permittedOrigin(url,coerceAllowlist(access?.config.allowlist)); }
+    try { for (const url of r.definition.urls) publicBrowserOrigin(url,coerceAllowlist(access?.config.champBlockedHosts)); }
     catch { visible=false; }
     if (r.definition.surface==='champ') {
       try { await authorize(db,r,r.definition,true); visible=true; }

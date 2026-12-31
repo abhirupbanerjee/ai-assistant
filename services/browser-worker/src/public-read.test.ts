@@ -95,6 +95,22 @@ test('rendering supports bounded same-origin JSON and scripts in an offline isol
     assert.equal(result.status,'ok');
     if(result.status==='ok')assert.match(result.excerpt,/Notice 91/);
     assert.deepEqual(calls,['https://approved.test/news.js','https://approved.test/data']);
+    const passive = await renderPublic(browser, url,
+      '<h1>Public updates</h1><script defer src="https://static.cloudflareinsights.com/beacon.min.js/v1"></script>' +
+      '<script>fetch("/other?_rsc=abc",{headers:{"next-router-prefetch":"1"}}).catch(()=>{})</script>', '',
+      async u => {calls.push(u.href); return undefined;});
+    assert.equal(passive.status, 'ok');
+    if (passive.status === 'ok') assert.match(passive.excerpt, /Public updates/);
+    for (const dependency of [
+      '<script src="https://static.cloudflareinsights.com/app.js"></script>',
+      '<script>fetch("/data?_rsc=abc").catch(()=>{})</script>',
+      '<script>fetch("/data?token=abc",{headers:{"next-router-prefetch":"1"}}).catch(()=>{})</script>',
+    ]) {
+      const missing = await renderPublic(browser, url, '<h1>Public updates</h1>' + dependency, '',
+        async u => {calls.push(u.href); return undefined;});
+      assert.equal(missing.status, 'failed');
+    }
+    assert.equal(calls.length, 2);
     const blocked=await renderPublic(browser,url,'<p>Loading...</p><script>fetch("https://other.test/").catch(()=>{});fetch("/action",{method:"POST"}).catch(()=>{})</script>','',
       async u=>{calls.push(u.href);return undefined;});
     assert.equal(blocked.status,'failed');

@@ -20,6 +20,8 @@ const hints: Record<string,string> = {
   budget:'The daily limit was reached.',
   capacity:'Waiting for browser capacity.',
   attempt_limit:'No attempts remain for this page.',
+  threat:'The threat list blocked this website.',
+  feed:'The browser could not check the threat list. Try again later.',
   unavailable:'This page could not be read.',
 };
 

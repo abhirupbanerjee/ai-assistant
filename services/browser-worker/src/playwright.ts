@@ -13,7 +13,8 @@ import { allowedUrl, Supervision } from './supervision';
 import { chromium, Browser, BrowserContext, Page, type JSHandle } from 'playwright';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
-import { createEgressGuard } from './egress';
+import { publicProxy } from './public-proxy';
+import { createEgressGuard, type DomainPolicy } from './egress';
 import { logger } from './logger';
 import { browserFailure } from './readiness';
 import type {
@@ -38,7 +39,7 @@ interface Session {
   page: Page;
   state: BrowserState;
   checkpoint: Checkpoint | null;
-  allowlist: string[];
+  allowlist: DomainPolicy;
   lastUrl: string;
   lastTitle: string;
   lastActivity: number;
@@ -102,7 +103,7 @@ export class BrowserSessionManager extends EventEmitter {
       env: { HOME: process.env.HOME || '/tmp', TMPDIR: process.env.TMPDIR || '/tmp', PATH: process.env.PATH || '/usr/bin:/bin' },
       // Sandbox stays enabled. The container must provide a compatible seccomp
       // profile / user-namespace configuration (see Dockerfile note).
-      args: ['--disable-dev-shm-usage', '--disable-gpu', '--font-render-hinting=none'],
+      args: ['--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--disable-dev-shm-usage', '--disable-gpu', '--font-render-hinting=none'],
     }).catch(error => {
       logger.warn('Chromium launch failed', { reason: browserFailure(error) });
       throw error;
@@ -140,7 +141,7 @@ export class BrowserSessionManager extends EventEmitter {
     }
   }
 
-  async createSession(sessionId: string, allowlist: string[], ttlMs = this.ttlMs, transfers = false) {
+  async createSession(sessionId: string, allowlist: DomainPolicy, ttlMs = this.ttlMs, transfers = false) {
     return this.initialize(sessionId,allowlist,ttlMs,transfers);
   }
 
@@ -172,7 +173,7 @@ export class BrowserSessionManager extends EventEmitter {
     return {encrypted};
   }
 
-  private async initialize(sessionId:string, allowlist:string[], ttlMs:number, transfers:boolean,
+  private async initialize(sessionId:string, allowlist:DomainPolicy, ttlMs:number, transfers:boolean,
     profile?:Binding, cookies?:ReturnType<typeof restore>):Promise<SessionSnapshot> {
     await this.start();
     if (this.sessions.has(sessionId)) {
@@ -180,13 +181,16 @@ export class BrowserSessionManager extends EventEmitter {
     }
     if (!this.browser) throw new Error('Browser unavailable');
 
+    const tunnel = Array.isArray(allowlist) ? undefined : await publicProxy(allowlist);
     const context = await this.browser.newContext({
+      ...(tunnel ? {proxy:tunnel.proxy} : {}),
       viewport: { width: 1280, height: 800 },
       locale: 'en-US',
       serviceWorkers: 'block',
       acceptDownloads: transfers,
       ...(profile && cookies ? {storageState:{cookies,origins:[]}} : {}),
-    });
+    }).catch(error => { tunnel?.close(); throw error; });
+    if (tunnel) context.once('close', () => tunnel.close());
     let page: Page;
     try {
       if (profile) {
@@ -225,7 +229,7 @@ export class BrowserSessionManager extends EventEmitter {
       void this.terminate(sessionId,'expired');
     },Math.max(0,profile.until-Date.now()));
 
-    logger.info('Session created', { hostCount: allowlist.length });
+    logger.info('Session created', { hostCount: Array.isArray(allowlist) ? allowlist.length : undefined });
     return this.getSnapshot(sessionId);
   }
 

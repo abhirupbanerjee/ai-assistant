@@ -36,7 +36,8 @@ export function champUrl(value: unknown) {
     url.username ||
     url.password ||
     privateHost(url.hostname) ||
-    !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname)
+    url.hostname.length > 253 ||
+    !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(url.hostname)
   )
     throw new BrowserPolicyError('Use a public HTTPS host without credentials or a custom port.');
   if (!navigationQuery(url.search) || value.endsWith('?'))

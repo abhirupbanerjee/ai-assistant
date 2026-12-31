@@ -2812,6 +2812,7 @@ async function runPostgresMigrations(database: Kysely<DB>): Promise<void> {
   await runMigration(database,'2026-12-24-specialist-team-budget-v4',(await import('../agent-registry/migrate')).migrateTeamBudget);
   await runMigration(database,'2026-12-24-presentation-revisions-v1',(await import('./presentation-revisions-migration')).migratePresentationRevisions);
   await runMigration(database,'2026-12-24-specialist-team-calls-v5',(await import('../agent-registry/migrate')).migrateTeamCalls);
+  await runMigration(database,'2026-12-31-specialist-media-v1',(await import('../agent-registry/migrate')).migrateMediaSpecialists);
   console.log('[Kysely] PostgreSQL migrations completed');
 
   await runMigration(database,'2026-12-30-design-library-v2',(await import('../design-library/migrate')).migrateDesignLibrary);

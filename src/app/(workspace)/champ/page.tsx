@@ -2,7 +2,9 @@
 import {SpecialistSelect} from '@/components/chat/SpecialistPanel';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarClock, FileText, Headphones, Plus, RefreshCw } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { outputLabels, mermaidReport } from '@/lib/task-runs/champ-visuals';
+import { GitFork, ImageIcon, CalendarClock, FileText, Headphones, Plus, RefreshCw } from 'lucide-react';
 import type { MyDay, Report } from '@/lib/task-runs/champ';
 import type { Definition } from '@/lib/task-runs/definition';
 import BackgroundComparison from '@/components/chat/BackgroundComparison';
@@ -17,7 +19,8 @@ const field='mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 f
 const button='rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50';
 const primary='inline-flex items-center gap-2 rounded-lg bg-teal-800 px-4 py-2 font-semibold text-white hover:bg-teal-900 disabled:opacity-50';
 const date=(value:string,zone?:string)=>new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:zone});
-const outputs:Record<string,string>={report:'Written brief',xlsx:'Spreadsheet',slides:'Slides',podcast:'Podcast'};
+const outputs:Record<string,string>=outputLabels;
+const MermaidDiagram=dynamic(()=>import('@/components/markdown/MermaidDiagram'),{ssr:false});
 type Item=MyDay['responsibilities'][number];
 type Activity=MyDay['activity'][number];
 type Form=ReturnType<typeof draft> & {specialist?:import('@/lib/agent-registry/catalogue').Selection;render?:boolean;context:string;forget:boolean;threadId:string;ask:boolean;quietStart:string;quietEnd:string;flex:number;binding:string;
@@ -39,8 +42,9 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
   const [busy,lock]=useState(false);
   const [error,warn]=useState('');
   const [tests,setTests]=useState<Record<string,UrlTest>>({});
+  const [testErrors,setTestErrors]=useState<Record<string,string>>({});
   const [testing,setTesting]=useState('');
-  const change=(patch:Partial<Form>)=>{setTests({});set({...form,...patch}); review(undefined); warn('');};
+  const change=(patch:Partial<Form>)=>{setTests({});setTestErrors({});set({...form,...patch}); review(undefined); warn('');};
   const {urls,errors,notes,fragment}=pastedPages(form.urls);
   const invalid=!!errors.length || !urls.length;
   const hasPortal=urls.some(bonfirePortal);
@@ -53,12 +57,13 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
   const render=research && canRender && !!form.render;
   async function testUrl(url:string) {
     lock(true);setTesting(url);warn('');
+    setTestErrors(current=>({...current,[url]:''}));
     setTests(current=>Object.fromEntries(Object.entries(current).filter(([key])=>key!==url)));
     try {
       const result=await request<UrlTest>({action:'testUrl',url,threadId:form.threadId,context:day.context,
         rate:day.rate,term:form.term,mode:form.mode,render});
       setTests(current=>({...current,[url]:result}));
-    } catch(e) { warn(e instanceof Error?e.message:'URL test unavailable.'); }
+    } catch(e) { setTestErrors(current=>({...current,[url]:e instanceof Error?e.message:'URL test unavailable.'})); }
     finally {lock(false);setTesting('');}
   }
   async function submit(action:'save'|'preview'|'draft') {
@@ -99,7 +104,7 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
       }}>Suggest settings from objective</button>
       <button type="button" className={button} disabled={invalid} onClick={async()=>{for(const url of urls)await testUrl(url)}}>Test all listed pages</button>
       <div className="sm:col-span-2">
-        <label>Approved public HTTPS pages<textarea rows={3} maxLength={12500} className={field} value={form.urls}
+        <label>Public HTTPS pages<textarea rows={3} maxLength={12500} className={field} value={form.urls}
           aria-invalid={!!errors.length} aria-describedby="champ-url-hint"
           placeholder="Paste one or more links" onChange={e=>change({urls:e.target.value})}/></label>
         <p id="champ-url-hint" className="text-sm font-normal text-slate-600">Paste links or Markdown. Supports tab, page, category and lang. Each test uses one browser start ({day.rate}¢) and creates no schedule.</p>
@@ -109,12 +114,13 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
         {research && hasTci && <p className="mt-2 text-sm text-teal-800">CHAMP compares TCI notices by tender reference, including closing dates and links. Leave the phrase blank for all listed tenders.</p>}
         {research && hasPortal && <p className="mt-2 text-sm text-teal-800">Bonfire uses the public Open Opportunities feed. The phrase filters titles and reference numbers.</p>}
         {research && canRender && <label className="mt-2 block text-sm"><input type="checkbox" checked={render}
-          onChange={e=>change({render:e.target.checked,depth:0})}/> Render JavaScript on approved hosts · listed pages only</label>}
+          onChange={e=>change({render:e.target.checked,depth:0})}/> Render JavaScript in an isolated browser · listed pages only</label>}
         {urls.slice(0,10).map(url=><div className="mt-2 break-all rounded-lg border p-3" key={url}>
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="min-w-0 flex-1">{url}</span>
             <button className={button} type="button" onClick={()=>void testUrl(url)}>{testing===url?'Testing…':'Test URL'}</button>
           </div>
+          {testErrors[url] && <p role="alert" className="mt-2 text-sm text-rose-800">{testErrors[url]}</p>}
           {tests[url] && <UrlPreview test={tests[url]}/>}
         </div>)}
       </div>
@@ -145,14 +151,14 @@ function Editor({day,initial,onClose,onSaved}:{day:MyDay;initial:Form;onClose:()
       <label>Page check ceiling per run (cents)<input type="number" min={0} className={field} placeholder={String(cost)} value={form.ceiling}
         onChange={e=>change({ceiling:e.target.value})}/></label>
       <label className="self-center"><input type="checkbox" checked={form.ask} onChange={e=>change({ask:e.target.checked})}/> Ask before retrying a login or redirect</label>
-      <p className="sm:col-span-2 text-slate-600">Use Test URL before scheduling. If a host is blocked, an administrator can compare the application allowlist with the browser worker policy. A successful read confirms reachability only. Metric data comes from the approved project snapshot.</p>
-      <p className="font-normal text-slate-600 sm:col-span-2">The objective labels the brief. Only these settings control the checks. Champ reads approved public content without signing in or following redirects. Check the preview for the content you expect. Unreadable pages are marked missing. Quiet hours delay report alerts only.</p>
+      <p className="sm:col-span-2 text-slate-600">Use Test URL before scheduling. Public sites are allowed by default unless blocked by CHAMP policy. A successful read confirms reachability only. Metric data comes from the approved project snapshot.</p>
+      <p className="font-normal text-slate-600 sm:col-span-2">The objective labels the brief. Only these settings control the checks. Champ reads public content without signing in or following redirects. Check the preview for the content you expect. Unreadable pages are marked missing. Quiet hours delay report alerts only.</p>
       {form.id && <label className="sm:col-span-2"><input type="checkbox" checked={form.forget} onChange={e=>change({forget:e.target.checked})}/> Forget prior guidance and delete all past reports and activity for this responsibility</label>}
       {preview && <div className="space-y-2 rounded-xl bg-teal-50 p-4 sm:col-span-2">
         <h3 className="font-bold">Review before saving</h3>
         <p>{preview.next?date(preview.next,form.zone)+' · '+form.zone:'Next successful sync for the selected binding'} · {form.cadence} · {outputs[form.output]}</p>
         <p>{limit} pages maximum · up to {preview.plan.maxCents}¢ including retries · private for 24 hours</p>
-        <p>{research?(render?'JavaScript rendering on approved hosts':'Public page research'):'Static HTML health check'}{research && hasPortal?' · Bonfire public feed':''}{research && hasTci?' · TCI tender list':''}</p>
+        <p>{research?(render?'Isolated JavaScript rendering':'Public page research'):'Static HTML health check'}{research && hasPortal?' · Bonfire public feed':''}{research && hasTci?' · TCI tender list':''}</p>
         {preview.plan.term && <p>Exact phrase · {preview.plan.term}</p>}
         {preview.plan.urls.map(url=><div key={url} className="break-all font-normal">{url}</div>)}
         {form.id && <p className="text-amber-900">Replacing this brief cancels current work and activates the new schedule. {form.forget?'Previous reports and guidance will be deleted.':'Previous runs keep their original settings until expiry.'}</p>}
@@ -186,10 +192,14 @@ function Delivery({report}:{report:Report}) {
     <div className="flex flex-wrap gap-2">
       <a className={primary} href={url+'pdf'}>Two-page PDF</a>
       {['xlsx','slides'].includes(output) && <a className={button} href={url+output}>{outputs[output]}</a>}
+      {output==='mermaid' && <a className={button} href={url+output}>Download Mermaid source (.mmd)</a>}
+      {output==='infographic' && <a className={button} href={url+output}>Download infographic (.png)</a>}
       {report.audioState==='ready' && <a className={button} href={url+'podcast'}>Download podcast</a>}
       {report.audioState==='failed' && <p>Audio unavailable. The written brief is ready.</p>}
       {report.audioState==='pending' && <p>Preparing audio…</p>}
     </div>
+    {output==='mermaid' && <MermaidDiagram code={mermaidReport(report)} title="Sources by change" preserveDirection/>}
+    {output==='infographic' && <img src={url+output} className="w-full rounded-lg border" alt="Source changes and coverage. Findings are listed below."/>}
     {report.audioState==='ready' && <audio className="w-full" aria-label="Podcast" controls preload="none" src={url+'podcast'}/>}
     {report.sources.map(({at,evidence:e},i)=><div key={e.url} className="space-y-1 border-t pt-3">
       <a className="break-all font-semibold text-teal-800 underline" href={e.url} rel="noreferrer" target="_blank">[{i+1}] {e.url}</a>
@@ -273,7 +283,7 @@ export default function ChampPage() {
       }
     }
     const follow=new URLSearchParams(location.search).get('reviewFollowUp')==='1';
-    const initial={...draft(follow?'Weekly health check of an approved public website':'',zone),context:day.context,threadId:day.threads.find(t=>t.id===thread)?.id || day.threads[0]?.id || '',
+    const initial={...draft(follow?'Weekly health check of a public website':'',zone),context:day.context,threadId:day.threads.find(t=>t.id===thread)?.id || day.threads[0]?.id || '',
       forget:false,ask:false,quietStart:'',quietEnd:'',flex:0,binding:'',ceiling:'',requestId:crypto.randomUUID()};
     edit(r && plan?.champ ? {...initial,...plan.champ,threadId:r.thread_id,id:r.id,generation:r.generation,
       term:plan.term,urls:plan.urls.join('\n'),cadence:r.cadence,ceiling:String(plan.maxCents),
@@ -303,7 +313,7 @@ export default function ChampPage() {
       {day && <>
         {!day.enabled?<section className="rounded-xl bg-teal-50 p-4 text-teal-950">
           <h2 className="font-semibold">Champ is disabled in this workspace</h2>
-          <p className="mt-1">Past activity is listed below. To run checks or open reports, ask your administrator to review Cloud browsing, background tasks, scheduling and approved sites.</p>
+          <p className="mt-1">Past activity is listed below. To run checks or open reports, ask your administrator to review Cloud browsing, background tasks and scheduling.</p>
         </section>:
           !day.threads.length?<p>Start a private conversation in this organization to create a responsibility.</p>:
           !day.online && <p className="rounded-xl bg-amber-50 p-3">The background worker is offline. Checks will wait for it to reconnect.</p>}
@@ -349,7 +359,7 @@ export default function ChampPage() {
             {!day.activity.length && <p>No reports yet.</p>}
             {day.activity.map(a=><button key={a.id} disabled={!day.enabled || !canInspect(a)}
               className="flex w-full gap-3 border-t pt-4 text-left enabled:hover:text-teal-800 disabled:cursor-default disabled:text-slate-600" onClick={()=>inspect(a)}>
-              {a.output==='podcast'?<Headphones size={20}/>:<FileText size={20}/>}
+              {a.output==='podcast'?<Headphones size={20}/>:a.output==='mermaid'?<GitFork size={20}/>:a.output==='infographic'?<ImageIcon size={20}/>:<FileText size={20}/>}
               <span className="min-w-0 break-words"><strong>{a.objective}</strong><br/>{date(a.created_at)} · {a.cents}¢<br/>
                 {a.handoff && 'Dev · '+a.handoff+' · '}{!canInspect(a)?'Report expired':!day.enabled?'Unavailable under current policy':a.change || a.state}{a.audio_state && ' · Audio '+a.audio_state}</span>
             </button>)}

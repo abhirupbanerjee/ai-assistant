@@ -19,8 +19,10 @@ test('Dev captures only a consented public reference and closes both resources e
       terminateBrowserSession:async()=>{terminated++;},
     },
     '../browser/policy':{audit:async()=>{},policy:async()=>({images:true,organizationId:1,revision:'a',
-      config:{},origin:(url:string)=>routing.permittedOrigin(url,['example.test','127.0.0.1'])})},
-    '../browser/providers':{adapter:(access:{domains:string[];config:{readOnly:boolean;fileTransfers:boolean}})=>{
+      domains:['example.test'],publicWeb:{blockedHosts:[],threatFeed:true},
+      config:{},origin:(url:string)=>routing.publicBrowserOrigin(url,[])})},
+    '../browser/providers':{adapter:(access:{domains:string[];publicWeb?:unknown;config:{readOnly:boolean;fileTransfers:boolean}})=>{
+      assert.equal(access.publicWeb,undefined);
       assert.deepEqual(access.domains,['example.test']);
       assert.ok(access.config.readOnly && !access.config.fileTransfers);
       return {initialize:async()=>{},execute:async(action:unknown)=>{

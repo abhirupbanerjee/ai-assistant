@@ -48,3 +48,18 @@ test('strict admin settings allow only policy keys, bounded quotas, hosts and ex
     {allowlist:'https://example.test/path?secret'},{desktopEnabled:1},{schedulesEnabled:1},{champEnabled:'yes'},{handoffsEnabled:1},{devEnabled:null},{devDesktopEnabled:1},{devWebsitesEnabled:1},{devAuditsEnabled:1},{devChangesEnabled:'yes'},{devGitEnabled:1},{devSandboxEnabled:'true'},{blockedCategories:[-1]}])
     assert.throws(() => settings({...config,...patch},true));
 });
+
+test('CHAMP blocks complete domains without granting general browser access', () => {
+  const defaults = settings({});
+  assert.equal(defaults.champBlockedHosts, '');
+  assert.equal(defaults.champThreatFeed, true);
+  assert.equal(settings({...defaults, champThreatFeed:undefined},true).champThreatFeed, true);
+  assert.equal(settings({champThreatFeed:false}).champThreatFeed, false);
+  const saved = settings({...defaults, champBlockedHosts:'*.Example.Org, example.org https://second.test/', champThreatFeed:false}, true);
+  assert.equal(saved.champBlockedHosts, 'example.org, second.test');
+  assert.equal(saved.allowlist, '');
+  assert.deepEqual(settings(JSON.parse(JSON.stringify(saved))), saved);
+  for (const champBlockedHosts of ['*', 'org', 'site.test/path', 'site.test:443', 'foo..org', 'host@name.org', 4])
+    assert.throws(() => settings({...defaults, champBlockedHosts}, true));
+  assert.throws(() => settings({...defaults, champThreatFeed: 'false'}, true));
+});

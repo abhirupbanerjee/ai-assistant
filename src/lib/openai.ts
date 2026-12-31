@@ -2832,7 +2832,24 @@ export async function generateResponseWithTools(
   checkSpecialistBudget();
   // Resume exactly one locally authorised export. Never restore a partial
   // provider message or repeat research, agent calls or other side effects.
-  if (resumed) {
+  // An approved specialist draft uses the same execution, review, artifact
+  // callbacks and storage as a writer tool call. Never replay provider state.
+  const drafts = writerPacket && !resumed && !specialistMeter && !fileRequest.length &&
+    !browserContext.deckRun?.base ? browserContext.specialistExports : undefined;
+  const submitting = drafts?.length && drafts.every(d => d.name === drafts[0].name &&
+    ['image_gen','pptx_gen','podcast_gen'].includes(d.name) &&
+    tools?.some(tool => tool.function.name === d.name)) &&
+    (drafts[0].name === 'image_gen' ? intent.kind === 'image' && drafts.length === intent.views.length
+      : drafts.length === 1 && (drafts[0].name !== 'pptx_gen' || directDeck));
+  if (submitting && drafts) {
+    browserContext.specialistExports = undefined;
+    responseMessage = {
+      content:null, thinkingContent:null, totalTokens:0,
+      tool_calls:drafts.map((step,i) => ({
+        id:'specialist-export-'+i,type:'function' as const,function:{name:step.name,arguments:step.raw},
+      })),
+    };
+  } else if (resumed) {
     responseMessage = {
       content:null, thinkingContent:null, totalTokens:0,
       tool_calls:restoring ? restoring.map((step,i) => ({
@@ -2956,7 +2973,7 @@ export async function generateResponseWithTools(
     accumulatedTokens += responseMessage.totalTokens;
   }
 
-  if (!resumed) recordCall(0);
+  if (!resumed && !submitting) recordCall(0);
   // Tool call loop (max iterations to prevent runaway)
   // Load tool call limits from DB (defaults: 50 total, 10 per tool)
   const { maxTotalToolCalls, maxPerToolCalls } = await getLimitsSettings();
@@ -3160,6 +3177,23 @@ export async function generateResponseWithTools(
       batchIds.add(call.id);
     }
     await browserContext.generation?.check();
+    // A specialist proposes tool arguments, never a persisted file. A team
+    // revision can replace or discard these before the host makes a paid call.
+    const author = specialistMeter?.authorTools;
+    if (specialistMeter && author?.length && responseMessage.tool_calls.some(c => author.includes(c.function.name))) {
+      const calls = responseMessage.tool_calls;
+      if (calls.length > Math.min(maxTotalToolCalls-totalToolCalls, maxPerToolCalls) ||
+          calls.some(c => !author.includes(c.function.name) || c.function.name !== calls[0].function.name))
+        throw Object.assign(new Error('Invalid specialist export batch'), {code:'INVALID_TOOL_STREAM'});
+      await specialistMeter.authorize?.(calls[0].function.name);
+      const proposals = calls.map(c => ({ name:c.function.name,raw:c.function.arguments }));
+      specialistMeter.proposals = proposals;
+      responseMessage = {...responseMessage, tool_calls:undefined, content:JSON.stringify({
+        artifact:{type:'text',content:'Proposed '+proposals[0].name+' input for review.\n'+proposals.map(p=>p.raw).join('\n')},
+        confidence:0.9, suggestedNext:{action:'complete',reason:'Prepared for host validation and delivery.'},
+      })};
+      break;
+    }
     const batch = planArtifacts(responseMessage.tool_calls, fileRequest);
     // Only checkpoint generator inputs, never an entire model turn. In particular
     // no web, connector, agent or site administration call can enter this list.
@@ -3215,7 +3249,7 @@ export async function generateResponseWithTools(
 
     // Replay the unmodified final native content, never display thinking or a
     // text/tool reconstruction. All blocks/signatures remain in provider order.
-    if (useAnthropicDirect && !resumed) {
+    if (useAnthropicDirect && !resumed && !submitting) {
       const nativeContent = getAnthropicNativeContent(responseMessage, effectiveModel);
       if (!nativeContent) throw new Error('Missing Claude native content in active tool loop');
       anthropicMessages.push({ role: 'assistant', content: nativeContent });
@@ -3990,6 +4024,10 @@ export async function generateResponseWithTools(
       }
     }
     await browserContext.generation?.check();
+    if (submitting) {
+      if (!terminalToolSucceeded) deliveryError ||= pendingDeckError || 'The requested output could not be verified. Check attachments before retrying.';
+      break;
+    }
     if (resumed) {
       if (restoring && exportsById.size !== restoring.length)
         throw Error('Could not recover every export.');

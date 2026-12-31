@@ -5,6 +5,7 @@
  * Function API schemas. Supports multiple function definitions per API configuration.
  */
 
+import { approvedRead, commitEvidence } from '../agent-registry/permissions';
 import { createHmac, timingSafeEqual } from 'crypto';
 import type OpenAI from 'openai';
 import type { ToolDefinition, ValidationResult, ToolExecutionOptions } from '../tools';
@@ -200,6 +201,11 @@ async function executeFunction(
   }
 
   const { config, endpoint } = match;
+  if (context.specialist && (context.specialist.bindings?.get(functionName) !== config.id ||
+      !approvedRead(functionName, config.baseUrl, endpoint) ||
+      !config.toolsSchema.some(t => t.function.name === functionName))) {
+    return JSON.stringify({success:false, error:'This read is no longer available.'});
+  }
 
   // Deliberately no Function API result cache. This registry has no trusted
   // read-only/product/account/generation classification, and HTTP 200 wrappers
@@ -255,7 +261,7 @@ async function executeFunction(
     // Make the request with SSRF-guarded fetch (redirect-safe)
     const { response } = await fetchWithSsrfGuard(url, requestOptions, {
       maxRedirects: 5,
-      followRedirects: true,
+      followRedirects: !context.specialist,
       allowedHosts,
     });
 
@@ -277,7 +283,7 @@ async function executeFunction(
 
     const result: FunctionExecutionResult = {
       success: true,
-      data,
+      data: context.specialist ? commitEvidence(functionName,data) : data,
       metadata: {
         source: config.name,
         functionName,
@@ -286,7 +292,7 @@ async function executeFunction(
       },
     };
 
-    return formatResponseForLLM(result);
+    return context.specialist ? JSON.stringify(result) : formatResponseForLLM(result);
   } catch (error) {
     // Handle timeout
     if (error instanceof Error && error.name === 'TimeoutError') {

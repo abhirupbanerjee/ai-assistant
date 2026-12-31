@@ -27,7 +27,7 @@ Expand **Agents & teams → Run history** to inspect results after reload. Saved
 5. **Commands** opens the same command settings as **Admin → Settings → Commands**. Enable the command and its underlying tool.
 6. After changing an assignment or team, refresh existing selections and review scheduled briefs. Old versions stop when their permissions or membership no longer match. Use **Usage** for status, measured latency, token counts, cache reads and writes, and recorded provider cost. Missing billing data is unknown. Prices may be partial and the coordinator is billed separately. Token estimates are admission checks, not a fixed invoice guarantee.
 
-The versioned migration adds five agents to the thirteen existing templates. They are Fact Checker, Business Analyst, Solution Architect, Monitoring Analyst and QA & Test Engineer. Eight teams cover research, consulting, proposals, presentations, competitive intelligence, software, websites and tenders. Research Verification is a separate two-step admin pilot.
+The [20 templates](agent-templates.md) include Podcast Specialist and Infographic Designer. Eight teams cover research, consulting, proposals, presentations, competitive intelligence, software, websites and tenders. Research Verification is a separate two-step admin pilot.
 
 ## Team revisions and spending limits
 
@@ -39,7 +39,7 @@ A completed step advances automatically. A handoff may go only to the next assig
 
 The entire team shares the revision counter and token budget. The effective ceiling is the smaller of the team budget and the sum of the member allowances. Each agent keeps its own cumulative token limit through all revisions. Before each model call, the runner deducts estimated input from the remaining allowance and caps output accordingly. Usage includes model calls following tools. A successful call without usage consumes its full reservation. The runner stops on reported overrun. Provider tokenization can differ from the estimate. The final Chat writer, direct Test lab comparison and separate tool fees are outside this limit.
 
-Invalid targets, requests for human review and exhausted limits stop the run. **Usage** shows the requested action, revision, stop reason and budget consumed. In the original Chat, open **Agents & teams → Run history → Review findings** to inspect a validated step and its explanation, even after a later failure. Access requires the current chat owner and an eligible agent. Deleting the original message deletes these saved findings. Organization usage excludes the text. Older runs have no backfill. A new submission starts a separately billed run.
+If a specialist needs clarification, Chat saves its question as an assistant reply, marks the run **Needs input** and skips later steps. Answer in a new turn. Invalid targets and exhausted limits still fail the run. **Usage** shows the requested action, revision, stop reason and budget consumed. In the original Chat, open **Agents & teams → Run history → Review findings** to inspect a validated step and its explanation, even after a later failure. Access requires the current chat owner and an eligible agent. Deleting the original message deletes these saved findings. Organization usage excludes the text. Older runs have no backfill. A new submission starts a separately billed run.
 
 ### Model calls per specialist
 

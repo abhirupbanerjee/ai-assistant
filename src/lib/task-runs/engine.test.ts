@@ -79,8 +79,10 @@ test('durable claims, approval replay, lease loss, budgets, policy and private r
         VALUES('a','browser_task_start',1,'{}','test'),('b','browser_task_continue',1,'{}','test');
     `);
     await assert.rejects(enqueue(db,1,input()));
-    const config={allowlist:'example.test',cloudStartCents:4,backgroundEnabled:true,backgroundConcurrency:1};
+    const config={allowlist:'',cloudStartCents:4,backgroundEnabled:true,backgroundConcurrency:1};
     const set = (extra={})=>pool.query("UPDATE tool_configs SET config_json=$1 WHERE id='a'",[JSON.stringify({...config,...extra})]);
+    await set({champBlockedHosts:'example.test'});
+    await assert.rejects(enqueue(db,1,input()),/blocked by browser/);
     await set();
     assert.equal((await badge(db,1)).dev,false);
     assert.equal((await overview(db,1)).canSchedule,false);
@@ -158,18 +160,28 @@ test('durable claims, approval replay, lease loss, budgets, policy and private r
     await expire(db);
     assert.equal((await list()).state,'failed');
     assert.doesNotMatch(JSON.stringify((await pool.query('SELECT * FROM task_run_events')).rows),/price|example.test|fixture/);
+    for (const reason of ['threat','feed'] as const) {
+      await enqueue(db,1,input());
+      await runOne(db,first,async(_url,_term,_signal,_discover,_fragments,reader,feed)=>{
+        assert.equal(reader,undefined);
+        assert.equal(feed,true);
+        return {status:'failed',reason};
+      },new AbortController().signal);
+      assert.equal((await list()).reason,reason);
+    }
     const bin = process.env.TASK_WORKER_BIN;
     if (bin) await t.test('replacement process resumes the interrupted page without repeating verified work',async()=>{
       const token=randomUUID();
       const hits:string[]=[];
       const server=createServer(async(req,res)=>{
-        if (req.url!=='/public-read' || req.headers.authorization!=='Bearer '+token) {
+        if (req.url!=='/comparison-read' || req.headers.authorization!=='Bearer '+token) {
           res.writeHead(403).end();
           return;
         }
         let data='';
         for await (const part of req) data+=part;
-        const {url,nonce}=JSON.parse(data);
+        const {url,nonce,threatFeed}=JSON.parse(data);
+        assert.equal(threatFeed,true);
         hits.push(url);
         if (hits.length!==2) res.end(JSON.stringify({...result,nonce}));
       });
