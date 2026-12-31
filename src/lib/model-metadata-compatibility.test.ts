@@ -240,7 +240,8 @@ test('versioned correction patches BOTH stores, preserves smaller budgets/extens
 function enabledModels(catalogReads: boolean, row: Dynamic) {
   const mem = memoryDb({ enabled_models: [row] });
   const api = load('./db/compat/enabled-models.ts', {
-    '../kysely': { getDb: async () => mem.db, sql: () => ({ execute: async () => ({ rows: [row] }) }) },
+    '../kysely': { getDb: async () => mem.db },
+    kysely: { sql: () => ({ execute: async () => ({ rows: [row] }) }) },
     './llm-providers': {}, '../../fireworks-models': fireworks, '../../model-metadata-compatibility': metadata, '../../services/claude-compatibility': {},
   }, { process: { env: { MODEL_CATALOG_READS: catalogReads ? 'on' : 'off' } } });
   return api;
@@ -306,6 +307,8 @@ test('actual partial updates mirror restrictions into both stores and preserve o
       '../kysely': {
         getDb: async () => mem.db,
         transaction: async (callback: Dynamic) => callback(mem.db),
+      },
+      kysely: {
         sql: (parts: TemplateStringsArray, ...values: unknown[]) => {
           if (parts.join('').includes('COALESCE(capabilities')) {
             assert.match(parts.join(''), /\|\|/);
@@ -413,6 +416,8 @@ test('failed checks stop batch, direct and reactivation writes before a transact
     const api = load('./db/compat/enabled-models.ts', {
       '../kysely': {
         getDb: async () => mem.db, transaction: () => assert.fail('unexpected transaction'),
+      },
+      kysely: {
         sql: () => ({ execute: async () => ({ rows: [{ mc_id: id, mc_provider_id: 'anthropic', od_enabled: false }] }) }),
       },
       './llm-providers': { getProviderApiKey: async () => 'fixture', getProvider: () => assert.fail('unexpected upsert') },
