@@ -8,6 +8,22 @@ on:
     types: [opened, synchronize, reopened]
 
 jobs:
+  app-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check native modules in the production image
+        run: |
+          docker build -t policybot-runtime-check .
+          docker run --rm --network none --entrypoint node -i policybot-runtime-check < scripts/test-native-runtime.cjs
+
+  portal-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the isolated Alpine portal
+        run: docker build -t policybot-portal-check test-portal
+
   site-release:
     runs-on: ubuntu-latest
     steps:
@@ -27,13 +43,20 @@ jobs:
           node-version: '20'
           cache: 'npm'
 
-      # `--legacy-peer-deps` must match the Dockerfile's install step. next-auth v4
-      # declares `peer next@"^12.2.5 || ^13 || ^14 || ^15"` and so conflicts with
-      # Next.js 16. Both installs honour the lockfile, but leaving the flags divergent
-      # means CI would fail on peer resolution the first time the lockfile is
-      # regenerated, while the image build kept succeeding.
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps
+        run: npm ci --strict-peer-deps
+
+      - name: Validate resolved app dependencies
+        run: |
+          npm ls --all > /dev/null
+          node scripts/test-native-runtime.cjs
+
+      - name: Run compiled browser worker tests with its pinned Chromium
+        working-directory: services/browser-worker
+        run: |
+          npm ci --strict-peer-deps
+          npx --no-install playwright install --with-deps chromium
+          npm test
 
       - name: Bundle queue worker with its release inputs
         run: docker build --target task-builder -f Dockerfile .
@@ -47,6 +70,9 @@ jobs:
 
       - name: Verify catalog activation and chat visibility in disposable PostgreSQL
         run: PGBIN="$(pg_config --bindir)" node scripts/test-catalog-activation.cjs
+
+      - name: Verify private project isolation and model tier transactions
+        run: PGBIN="$(pg_config --bindir)" bash scripts/test-project-registry.sh
 
       # Gate 2: Classification parity test (§7.2 item 6)
       - name: Classification parity test

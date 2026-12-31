@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import { getChatModels } from '../chat-models';
+import { writeModelTier } from '../db/compat/enabled-models';
 import { deny, type Store } from './directory';
 
 const tiers = ['unclassified', 'swarm_limited', 'swarm_full'];
@@ -35,14 +36,7 @@ export async function classify(db: Store, user: number, changes: unknown) {
       if (!pair || pair.catalog !== c.catalog || pair.legacy !== c.legacy)
         throw deny('Model settings changed. Refresh and review the current tiers.');
       if ((pair.catalog ?? c.tier) === c.tier && (pair.legacy ?? c.tier) === c.tier) continue;
-      if (pair.legacy !== null)
-        await sql`UPDATE enabled_models SET capability_tier=${c.tier},updated_at=now() WHERE id=${c.id}`.execute(
-          tx,
-        );
-      if (pair.catalog !== null)
-        await sql`UPDATE model_catalog SET capability_tier=${c.tier},updated_at=now() WHERE id=${c.id} AND capability_id='llm'`.execute(
-          tx,
-        );
+      await writeModelTier(tx, c.id, c.tier, { legacy: pair.legacy !== null, catalog: pair.catalog !== null });
       await sql`INSERT INTO agent_capability_history(model_id,author,prior_catalog,prior_legacy,tier) VALUES(${c.id},${user},${pair.catalog},${pair.legacy},${c.tier})`.execute(
         tx,
       );

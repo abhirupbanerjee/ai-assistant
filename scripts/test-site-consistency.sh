@@ -17,7 +17,8 @@ cleanup() {
 trap cleanup EXIT
 cd "$root/app"
 cp -a "$src"/{src,tsconfig.json,package.json,Makefile} .
-mkdir scripts
+mkdir scripts public
+cp "$src/public/solution-engine.js" public/
 cp "$src/scripts/"{site-consistency.cjs,site-release-guards.cjs,site-backup.test.cjs,backup-sites.sh} scripts/
 ln -s "$src/node_modules" node_modules
 cat > register.cjs <<'JS'

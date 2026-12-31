@@ -5,7 +5,7 @@
  * Handles resizing, format conversion, and thumbnail generation.
  */
 
-import sharp from 'sharp';
+import sharp, { type Sharp } from 'sharp';
 import type {
   ProcessedImage,
   ProcessingOptions,
@@ -115,7 +115,7 @@ export async function processImage(
  * Convert sharp instance to specified format
  */
 async function convertToFormat(
-  image: sharp.Sharp,
+  image: Sharp,
   format: OutputFormat,
   quality: number
 ): Promise<Buffer> {

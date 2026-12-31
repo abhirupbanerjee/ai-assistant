@@ -13,10 +13,22 @@
  */
 
 import { fireworksDefaults } from '../../fireworks-models';
-import { getDb, sql, transaction } from '../kysely';
+import { getDb, transaction } from '../kysely';
+import { sql, type Transaction } from 'kysely';
+import type { DB } from '../db-types';
 import { getProvider, getProviderApiKey } from './llm-providers';
 import { requireClaudeCompatibility } from '../../services/claude-compatibility';
 import { mistral5Rates, applyPersistedModelMetadata, applyModelMetadataUpdate, getKnownModelMetadata } from '../../model-metadata-compatibility';
+
+// The caller locks both rows and records the audit entry in this same transaction.
+export async function writeModelTier(
+  tx: Transaction<DB>, id: string, tier: string, targets: { legacy: boolean; catalog: boolean },
+) {
+  if (targets.legacy)
+    await sql`UPDATE enabled_models SET capability_tier=${tier},updated_at=now() WHERE id=${id}`.execute(tx);
+  if (targets.catalog)
+    await sql`UPDATE model_catalog SET capability_tier=${tier},updated_at=now() WHERE id=${id} AND capability_id='llm'`.execute(tx);
+}
 
 /**
  * Convert an alias-style model ID to its transport form.

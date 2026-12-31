@@ -37,8 +37,8 @@ assert.match(socket || '', /^\/tmp\/[A-Za-z0-9_-]+\/socket$/);
 const schema = 'test_' + randomUUID().replaceAll('-', '');
 const pool = new Pool({
   host: socket,
-  port: 55481,
-  user: 'cbob',
+  port: Number(process.env.PROJECT_TEST_PORT || 55481),
+  user: process.env.PROJECT_TEST_USER || 'cbob',
   database: 'postgres',
   options: '-c search_path=' + schema,
 });
@@ -401,6 +401,7 @@ INSERT INTO thread_uploads VALUES(7,'a','Policy.docx',1000),(8,'a','Report.pdf',
     });
     assert.ok((await allowedSites(scope)).has('created'));
     assert.ok(!(await allowedSites(await siteContext(db, 1, 'e'))).has('created'));
+    await assert.rejects(siteContext(db, 2, 'b', p.id), /PROJECT_UNAVAILABLE/);
     await assert.rejects(
       createLinkedSite(scope, async () => ({ id: 'created' })),
       /Project changed/,

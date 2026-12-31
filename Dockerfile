@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt
 
 COPY package.json package-lock.json ./
 # Install ALL dependencies (including devDependencies needed for build)
-RUN npm ci --legacy-peer-deps
+RUN npm ci --strict-peer-deps
 
 # Optional queue consumer. Bundle only the SQL client and task code.
 FROM deps AS task-builder

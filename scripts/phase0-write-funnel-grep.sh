@@ -18,6 +18,9 @@ cd "$(dirname "$0")/.."
 ALLOWLIST=(
   'src/lib/db/compat/enabled-models.ts'
   'src/lib/db/kysely.ts'
+  # Versioned startup migrations called from kysely.ts inside its transaction.
+  'src/lib/db/compat/model-metadata-migration.ts'
+  'src/lib/db/compat/mistral5-migration.ts'
   'src/lib/db/enabled-models.ts'
   'src/lib/db/index.ts'
 )

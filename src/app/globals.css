@@ -437,8 +437,7 @@ input, textarea, select {
 }
 
 /* ============ Syntax Highlighting (highlight.js GitHub Light theme) ============
-   Token classes emitted by rehype-highlight once rehype-highlight + highlight.js
-   are installed via: npm install --legacy-peer-deps
+   Token classes are emitted by rehype-highlight using highlight.js.
    The .hljs base class is on the <code> element inside each <pre>.
    ============================================================================ */
 

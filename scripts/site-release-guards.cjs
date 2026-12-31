@@ -8,7 +8,8 @@ const {saveSiteBuild} = require('../src/lib/site-hosting/store');
 const {smokeStatus} = require('../src/lib/site-hosting/lifecycle-policy');
 
 test('owner-only versioned smoke reservation, authenticated runtime, redaction and stale completion', async () => {
-  Object.assign(process.env, {SITE_HOSTING_ENABLED:'true', SITE_BASE_URL:'https://sites.example.test', NEXTAUTH_URL:'https://app.example.test', SITE_SIGNING_SECRET:'x'.repeat(40)});
+  // This fixture mocks a standalone thread. The project continuity suite uses real project scopes.
+  Object.assign(process.env, {PRIVATE_PROJECTS_ENABLED:'false', SITE_HOSTING_ENABLED:'true', SITE_BASE_URL:'https://sites.example.test', NEXTAUTH_URL:'https://app.example.test', SITE_SIGNING_SECRET:'x'.repeat(40)});
   const id = randomUUID();
   const {manifest, revision} = await saveSiteBuild(id, {files:{'index.html':'<main>Protected</main>','about.html':'<main>About</main>'},login:true,collections:[{name:'notes',access:'private',seed:[]}]});
   db.initializeSiteDatabase(id,manifest,revision);
@@ -63,12 +64,20 @@ test('owner-only versioned smoke reservation, authenticated runtime, redaction a
   assert.equal(smokeStatus({...project,id:randomUUID()}),'not_run');
   await act('approve'); assert.equal(row.live_revision,null);
   const approvedVersion = row.version;
-  for (const change of [{run:randomUUID()},{revision:randomUUID()},{id:randomUUID()},{status:'SYNTHETIC_DO_NOT_PERSIST'}]) {
+  for (const [change, expected] of [
+    [{run:randomUUID()}, 'not_run'], [{revision:randomUUID()}, 'not_run'], [{id:randomUUID()}, 'not_run'],
+    [{status:'SYNTHETIC_DO_NOT_PERSIST'}, 'failed'], [{status:'failed'}, 'failed'],
+  ]) {
     respond = job => ({id,revision,run:job.run,status:'passed',...change});
-    await act('verify'); assert.equal(smokeStatus(row),'failed'); assert.equal(row.approved_revision,null);
+    const {check} = await act('verify');
+    assert.equal(check.status,expected);
+    assert.equal(smokeStatus(row),expected);
+    assert.equal(row.approved_revision,null);
+    assert.equal(db.siteSession(id,last.session,revision),null);
+    await assert.rejects(act('approve'),/PREVIEW_SMOKE_REQUIRED/);
   }
   respond = () => { throw Error('SYNTHETIC_DO_NOT_PERSIST'); };
-  await act('verify'); assert.equal(smokeStatus(row),'failed'); assert.ok(!row.history_json.includes('SYNTHETIC_DO_NOT_PERSIST'));
+  await act('verify'); assert.equal(smokeStatus(row),'not_run'); assert.ok(!row.history_json.includes('SYNTHETIC_DO_NOT_PERSIST'));
   await assert.rejects(act('deploy',{version:approvedVersion}),/SITE_CHANGED_RELOAD/);
   await assert.rejects(act('approve'),/PREVIEW_SMOKE_REQUIRED/);
   // A legacy approval is not evidence, even in the deploy stage.
