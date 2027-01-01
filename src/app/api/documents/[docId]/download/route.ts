@@ -93,6 +93,15 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({entries}, {headers:{'Cache-Control':'private, no-store'}});
     }
 
+    const format = request.nextUrl.searchParams.get('format');
+    if (format !== null && isImage) {
+      if (thumbnail) return new Response(null, { status: 400 });
+      const { imageDownloadResponse } = await import('@/lib/image-gen/download');
+      const response = await imageDownloadResponse(fileBuffer, doc.filename, format);
+      if (response.ok) await incrementDownloadCount(docIdNum);
+      return response;
+    }
+
     // Increment download count
     await incrementDownloadCount(docIdNum);
 

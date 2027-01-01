@@ -405,11 +405,14 @@ export async function POST(
               {
                 // Stream content tokens directly to the client as they are generated
                 onChunk: (text: string) => send({ type: 'chunk', content: text }),
+                onImageRetry: (reason: string) => send({
+                  type: 'operation_log', category: 'tool', message: 'Reason for SVG retry — ' + reason,
+                }),
                 onToolStart: (name, displayName, callId) => {
                   send({ type: 'tool_start', name, displayName, callId });
                 },
-                onToolEnd: (name, success, duration, error, callId) => {
-                  send({ type: 'tool_end', name, success, duration, error, callId });
+                onToolEnd: (name, success, duration, error, callId, outcome) => {
+                  send({ type: 'tool_end', name, success, duration, error, callId, outcome });
                 },
                 onArtifact: (type, data) => {
                   // Embed mode: TEXT ONLY - do not send visual artifacts (charts, documents, images)

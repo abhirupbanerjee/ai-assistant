@@ -19,6 +19,7 @@ export interface RequestContext {
   specialist?: import('./agent-registry/output').SpecialistMeter;
   generation?: { signal: AbortSignal; check: () => Promise<void> };
   outputIntent?: import('./image-gen/intent').OutputIntent;
+  onImageRetry?: (reason: string) => void;
   imageBrief?: import('./image-gen/delivery').ImageBrief;
   exportIndex?: number;
   htmlRecovery?: import('./docgen/html/recovery').HtmlRecovery;
@@ -110,7 +111,7 @@ export function runWithContext<T>(context: RequestContext, fn: () => T): T {
   const scope = { ...parent, ...context };
   // Share only work belonging to this request, including concurrently dispatched tools.
   if (!parent || (['organizationId','threadId','userId','messageId'] as const).some(
-    key => scope[key] !== parent[key])) { scope.teamDelivery = context.teamDelivery; scope.htmlRecovery = context.htmlRecovery; scope.exportIndex = context.exportIndex; scope.artifactTurn = undefined; scope.artifactPending = undefined; scope.artifactBatch = undefined; scope.imageBrief = context.imageBrief; scope.outputIntent = context.outputIntent; }
+    key => scope[key] !== parent[key])) { scope.teamDelivery = context.teamDelivery; scope.htmlRecovery = context.htmlRecovery; scope.exportIndex = context.exportIndex; scope.artifactTurn = undefined; scope.artifactPending = undefined; scope.artifactBatch = undefined; scope.onImageRetry = context.onImageRetry; scope.imageBrief = context.imageBrief; scope.outputIntent = context.outputIntent; }
   if (!parent || scope.agentTask || scope.agentPath?.length || scope.specialist ||
     (['organizationId','threadId','userId','messageId','browserUserId'] as const).some(key=>scope[key]!==parent[key])) {
     scope.specialistExports = undefined;

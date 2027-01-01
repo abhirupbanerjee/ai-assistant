@@ -117,6 +117,31 @@ test('legacy generated image UUID resolves an owned numeric output, not its URL'
   assert.equal(result.images.get(imageId)?.mimeType,'image/png');
   assert.ok(!result.comments[0].imageUrl?.includes('evil'));
 });
+test('generated SVG comments use the authorized output and send only a bounded raster to vision',async()=>{
+  const uuid='12345678-1234-1234-1234-123456789abc';
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 1200"><rect width="2400" height="1200"/></svg>';
+  const src={ref:{owner:1,kind:'output',id:9},row:{thread_id:'thread'},format:'svg',title:'Sample.svg',bytes:Buffer.from(svg)} as ResolvedSource;
+  const run=(artifactId:string,thread='thread')=>resolveChatComments(
+    [{commentId:'review',artifactId,artifactType:'image',commentText:'Check',imageUrl:'http://invalid'}],
+    1,thread,new Headers({origin:'https://app'}),'https://app',{
+      getArtifactComment:async()=>undefined,
+      getArtifactImageOutput:async(owner,t,id)=>{assert.equal(owner,1);assert.equal(t,'thread');assert.equal(id,uuid);return 9;},
+      resolveSource:async(owner,kind,id)=>{assert.equal(owner,1);assert.equal(kind,'output');assert.equal(id,'9');return src;},
+    });
+  for(const id of [uuid,'9']){
+    const result=await run(id);
+    const image=result.images.get(id)!;
+    assert.equal(image.filename,'Sample.png');
+    assert.equal(image.mimeType,'image/png');
+    const bytes=Buffer.from(image.base64,'base64');
+    assert.equal(imageMime(bytes),'image/png');
+    assert.equal(bytes.readUInt32BE(16),1600);
+    assert.equal(src.bytes.toString(),svg);
+  }
+  await assert.rejects(run('9','other'),{code:'ACCESS_DENIED'});
+  src.bytes=Buffer.from(svg.replace('<rect','<image href="https://example.invalid/x"/><rect'));
+  await assert.rejects(run(uuid),{code:'SOURCE_UNAVAILABLE'});
+});
 test('upload canvas item mappings preserve text, markdown, docx, and office types', () => {
   const baseUpload = { id: 10, threadId: 't-1', filename: 'notes.txt', fileType: 'text/plain', fileSize: 100, createdAt: '', uploadedAt: '' };
   assert.equal(buildUploadCanvasItem(baseUpload).artifactType, 'md');

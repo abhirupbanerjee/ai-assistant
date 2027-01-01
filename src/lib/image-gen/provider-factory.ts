@@ -7,7 +7,7 @@ import { getRequestContext } from '@/lib/request-context';
 import { generateWithGoogle } from './providers/gemini-imagen';
 import { generateWithOpenAI } from './providers/openai';
 import { imageSettings } from './settings';
-import { processSvg } from './svg';
+import { processSvg, SvgValidationError, svgTextRequirements, svgInstructions } from './svg';
 import { recordTokenUsage } from '../token-logger';
 import { imageMime, openAIDefaults } from './catalog';
 import { processImage, getFileExtension } from './image-processor';
@@ -543,10 +543,16 @@ export interface ImageBufferResult {
     format: string;
     sizeBytes: number;
   };
+  svgFailure?: SvgValidationError;
   error?: { code: string; message: string };
 }
 
-export async function generateImageBuffer(args: ImageGenToolArgs): Promise<ImageBufferResult> {
+export async function generateImageBuffer(
+  args: ImageGenToolArgs,
+  correction?: SvgValidationError,
+  generationId = uuidv4(),
+  attempt: 'initial' | 'validation' | 'review' = 'initial',
+): Promise<ImageBufferResult> {
   const config = await getImageGenConfig();
   const brief = getRequestContext().imageBrief;
   const architecture =
@@ -587,11 +593,10 @@ export async function generateImageBuffer(args: ImageGenToolArgs): Promise<Image
     resolution: args.resolution ?? config.defaultResolution,
     aspectRatio: args.aspectRatio ?? providerConfig.aspectRatio,
   };
+  const requirements = svg ? svgTextRequirements(ctx.userMessage?.trim() || args.prompt) : undefined;
   const enhancedPrompt =
-    enhancePrompt(effective, config) +
-    (svg
-      ? ' Produce editable static SVG shapes, paths, groups and text with inline presentation attributes. Avoid stylesheets, scripts, raster images, links and external resources.'
-      : '');
+    enhancePrompt(effective, config) + (requirements ? svgInstructions(requirements, correction) : '');
+  const started = Date.now();
   let diagnostics: Record<string, unknown> | undefined;
   try {
     await ctx.generation?.check();
@@ -604,16 +609,32 @@ export async function generateImageBuffer(args: ImageGenToolArgs): Promise<Image
             svg ? 'gemini-nano-banana-3' : primary.model,
             config.providers.gemini,
           );
-    diagnostics = result.diagnostics;
+    diagnostics = {
+      ...result.diagnostics,
+      ...(correction ? { svgRetryFor: correction.rule } : {}),
+    };
     await ctx.generation?.check();
     const options = { ...config.imageProcessing };
     if (ctx.imageBrief?.png) options.format = 'png';
     const disclaimer = await getDisclaimerConfigIfEnabled();
     const processed = svg
-      ? await processSvg(result.buffer, options, disclaimer)
+      ? await processSvg(result.buffer, options, disclaimer, requirements)
       : await processImage(result.buffer, options, disclaimer);
     const { originalWidth, originalHeight, width, height } = processed.metadata;
-    diagnostics = { ...result.diagnostics, originalWidth, originalHeight, width, height };
+    diagnostics = {
+      ...diagnostics,
+      format: processed.metadata.format,
+      originalWidth,
+      originalHeight,
+      width,
+      height,
+      ...(svg
+        ? {
+            textChecked: 'textChecked' in processed && processed.textChecked,
+            includePng: !!brief?.includePng,
+          }
+        : {}),
+    };
     console.info('[ImageGen] Output', diagnostics);
     return {
       success: true,
@@ -629,17 +650,30 @@ export async function generateImageBuffer(args: ImageGenToolArgs): Promise<Image
     if (!diagnostics && e instanceof Error && 'diagnostics' in e)
       diagnostics = e.diagnostics as Record<string, unknown>;
     ctx.generation?.signal.throwIfAborted();
+    if (svg && e instanceof SvgValidationError) {
+      diagnostics = { ...diagnostics, svgValidation: { rule: e.rule, message: e.message } };
+      return { ...failure(e.message), diagnostics, svgFailure: e };
+    }
     const message =
       e instanceof Error &&
-      /^(Google |OpenAI |Unsupported image |Invalid OpenAI |Invalid Google |Invalid or unsupported editable SVG)/.test(
-        e.message,
-      )
+      /^(Google |OpenAI |Unsupported image |Invalid OpenAI |Invalid Google )/.test(e.message)
         ? e.message
         : 'Image generation or processing failed. Check provider status before retrying.';
+    diagnostics ??= {
+      model: svg && primary.provider === 'gemini' ? 'gemini-nano-banana-3' : primary.model,
+      usage: {},
+    };
     return { ...failure(message), diagnostics };
   } finally {
     if (diagnostics) {
-      const usage = diagnostics.usage as {
+      const timing = {
+        generationId,
+        attempt,
+        durationMs: Date.now() - started,
+        outcome: diagnostics.width ? 'validated' : diagnostics.svgValidation ? 'rejected' : 'failed',
+      };
+      Object.assign(diagnostics, timing);
+      const usage = (diagnostics.usage ?? {}) as {
         totalTokenCount?: number;
         promptTokenCount?: number;
         candidatesTokenCount?: number;
@@ -654,6 +688,19 @@ export async function generateImageBuffer(args: ImageGenToolArgs): Promise<Image
             reasoning?: number;
           }
         | undefined;
+      // Record bounded facts even on failures with no billable usage row.
+      console.info('[ImageGen] Attempt', {
+        ...timing,
+        provider: primary.provider,
+        model: diagnostics.model,
+        svg,
+        rule: (diagnostics.svgValidation as { rule: string } | undefined)?.rule,
+        tokens: usage.totalTokenCount,
+        authorTokens: author?.total,
+        inputEstimateUsd: diagnostics.inputEstimateUsd,
+        outputEstimateUsd: diagnostics.outputEstimateUsd,
+        authorEstimateUsd: author?.estimateUsd,
+      });
       if (author?.total)
         recordTokenUsage({
           category: 'autonomous',
@@ -663,17 +710,19 @@ export async function generateImageBuffer(args: ImageGenToolArgs): Promise<Image
           outputTokens: author.outputTokens,
           metadata: {
             operation: 'svg_authoring',
+            ...timing,
             estimateUsd: author.estimateUsd,
             reasoning: author.reasoning,
           },
         });
-      recordTokenUsage({
-        category: 'autonomous',
-        model: String(diagnostics.model),
-        totalTokens: usage.totalTokenCount,
-        usage,
-        metadata: { operation: 'image_generation', provider: primary.provider, svg, ...diagnostics },
-      });
+      if (diagnostics.usage && Object.keys(usage).length)
+        recordTokenUsage({
+          category: 'autonomous',
+          model: String(diagnostics.model),
+          totalTokens: usage.totalTokenCount,
+          usage,
+          metadata: { operation: 'image_generation', provider: primary.provider, svg, ...diagnostics },
+        });
     }
   }
 }
@@ -705,31 +754,104 @@ export async function generateImage(args: ImageGenToolArgs): Promise<ImageGenRes
   args = {
     ...args,
     provider: config.activeProvider,
-    svg: brief?.png ? false : brief?.svg || args.svg || config.defaultSvg || false,
+    // A resolved chat brief owns the format. An unsolicited tool argument
+    // must not override a workspace that has opted out of SVG by default.
+    svg: brief?.png ? false : (brief ? brief.svg : args.svg) || config.defaultSvg || false,
   };
-  let rawResult = await generateImageBuffer(args);
+  const generationId = uuidv4();
+  let rawResult = await generateImageBuffer(args, undefined, generationId);
+  const attempts = [rawResult.diagnostics];
+  const failure = rawResult.svgFailure;
+  if (failure?.retryable) {
+    // A validation retry and a reviewer regeneration share one per-file budget.
+    // Never replay the whole tool, save, or an ambiguous provider failure.
+    const policy = await import('../artifact-review/config')
+      .then(({ getPolicy }) => getPolicy())
+      .catch(() => undefined);
+    if (policy?.enabled && policy.autoCorrect && policy.cycles > 0 && policy.imageRetries > 0) {
+      const ctx = getRequestContext();
+      ctx.generation?.signal.throwIfAborted();
+      ctx.onImageRetry?.(failure.message);
+      rawResult = await generateImageBuffer(args, failure, generationId, 'validation');
+      attempts.push(rawResult.diagnostics);
+    }
+  }
+  const retried = attempts.length > 1;
 
   if (!rawResult.success || rawResult.error) {
+    console.info('[ImageGen] Result', {
+      generationId,
+      outcome: 'failed',
+      attempts: attempts.length,
+      durationMs: Date.now() - startTime,
+    });
+    if (args.svg && attempts[0]) {
+      // Rejected output never reaches review. Retain only bounded attempt facts.
+      try {
+        const { recordSummary } = await import('../artifact-review/config');
+        const { imageAttemptMetrics } = await import('../artifact-review/media');
+        recordSummary({
+          at: new Date().toISOString(),
+          format: 'image',
+          passed: false,
+          calls: 0,
+          tokens: 0,
+          edits: 0,
+          checks: 0,
+          peers: 0,
+          durationMs: Date.now() - startTime,
+          author: String(attempts[0].model ?? rawResult.model),
+          verificationFailure: rawResult.svgFailure?.rule ?? 'provider or processing failure',
+          image: {
+            ...imageAttemptMetrics(attempts),
+            dimensions: 'Unavailable',
+            provider: rawResult.provider,
+            generationStatus: 'failed',
+          },
+        });
+      } catch {
+        console.warn('[ImageGen] Failed to record validation summary', generationId);
+      }
+    }
     return {
       success: false,
-      error: rawResult.error || { code: 'GENERATION_ERROR', message: 'Unknown error' },
+      error: retried
+        ? {
+            code: 'GENERATION_ERROR',
+            message:
+              'SVG retry failed. ' +
+              (rawResult.error?.message ?? 'No valid image returned.') +
+              ' No image saved. Request PNG if editability is optional.',
+          }
+        : rawResult.error || { code: 'GENERATION_ERROR', message: 'Unknown error' },
     };
   }
 
   try {
     const { reviewImage } = await import('../artifact-review/media');
-    const attempts = [rawResult.diagnostics];
     const reviewedArgs = {
       ...args,
       aspectRatio: args.aspectRatio ?? providerConfig.aspectRatio,
       resolution: args.resolution ?? config.defaultResolution,
     };
-    const { candidate, review } = await reviewImage(rawResult, reviewedArgs, async (next) => {
-      const result = await generateImageBuffer(next);
-      attempts.push(result.diagnostics);
-      return result;
-    });
-    const diagnostics = { ...candidate.diagnostics, format: candidate.metadata.format, attempts };
+    const { candidate, review } = await reviewImage(
+      rawResult,
+      reviewedArgs,
+      async (next) => {
+        const result = await generateImageBuffer(next, undefined, generationId, 'review');
+        attempts.push(result.diagnostics);
+        return result;
+      },
+      false,
+      !retried,
+      attempts.slice(0, -1),
+    );
+    const diagnostics = {
+      ...candidate.diagnostics,
+      format: candidate.metadata.format,
+      attempts,
+      ...(retried ? { svgRecovered: true } : {}),
+    };
     rawResult = candidate;
     const savedImage = await saveImage(
       rawResult.buffer,
@@ -750,6 +872,13 @@ export async function generateImage(args: ImageGenToolArgs): Promise<ImageGenRes
       },
     );
 
+    console.info('[ImageGen] Result', {
+      generationId,
+      outcome: review.passed ? 'verified' : 'draft',
+      svgRecovered: retried,
+      attempts: attempts.length,
+      durationMs: Date.now() - startTime,
+    });
     const imageHint: ImageHint = {
       id: savedImage.id,
       url: savedImage.url,
@@ -781,6 +910,12 @@ export async function generateImage(args: ImageGenToolArgs): Promise<ImageGenRes
     };
   } catch {
     getRequestContext().generation?.signal.throwIfAborted();
+    console.info('[ImageGen] Result', {
+      generationId,
+      outcome: 'save_unconfirmed',
+      attempts: attempts.length,
+      durationMs: Date.now() - startTime,
+    });
     return {
       success: false,
       error: {

@@ -50,7 +50,7 @@ export interface Summary {
   requestedAuthor?: string;
   requestedReviewer?: string;
   digest?: string;
-  image?: { dimensions:string; resolution?:string; requestedModel?:string; modelVersion?:string;
+  image?: { generationId?:string; firstRule?:string; generationStatus?:'first pass'|'recovered'|'failed'|'review retry'; generationMs?:number; retryTokens?:number; retryEstimateUsd?:number; textChecked?:boolean; dimensions:string; resolution?:string; requestedModel?:string; modelVersion?:string;
     style?:string; attempts:number; provider?:string; svgAuthor?:string; svgEstimateUsd?:number; svgTokens?:number; inputEstimateUsd?:number; additionalCost?:string; outputEstimateUsd?:number; tokens?:number };
   reviewer?: string;
   passed: boolean;

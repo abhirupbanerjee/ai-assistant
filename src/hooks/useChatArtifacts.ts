@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useEffect } from 'react';
+import { mergeImages } from '@/lib/image-gen/metadata';
 import type { Message, GeneratedDocumentInfo, GeneratedImageInfo, UrlSource, PodcastHint, ThreadOutputItem, DiagramHint, ThreadUploadItem } from '@/types';
 import type { StreamingState } from './useStreamingChat';
 
@@ -36,20 +37,6 @@ function outputToDocument(output: ThreadOutputItem): GeneratedDocumentInfo {
     fileSize: output.fileSize,
     fileSizeFormatted: formatFileSize(output.fileSize),
     downloadUrl: output.downloadUrl,
-    expiresAt: output.expiresAt,
-  };
-}
-
-/**
- * Convert thread outputs to GeneratedImageInfo.
- */
-function outputToImage(output: ThreadOutputItem): GeneratedImageInfo {
-  return {
-    id: String(output.id),
-    url: output.downloadUrl,
-    width: 0,
-    height: 0,
-    alt: output.filename,
     expiresAt: output.expiresAt,
   };
 }
@@ -100,13 +87,12 @@ export function useChatArtifacts({
 }: UseChatArtifactsOptions): ArtifactsData {
   const { generatedDocs, generatedImages, generatedPodcasts, generatedDiagrams } = useMemo(() => {
     const docs: GeneratedDocumentInfo[] = [];
-    const images: GeneratedImageInfo[] = [];
+    const images = mergeImages(threadOutputs ?? [], messages.flatMap(m => m.generatedImages ?? []), streamingState.images ?? []);
     const podcasts: PodcastHint[] = [];
     const diagrams: DiagramHint[] = [];
 
     // Track IDs to avoid duplicates
     const docIds = new Set<string>();
-    const imageIds = new Set<string>();
     const podcastIds = new Set<string>();
     const diagramIds = new Set<string>();
 
@@ -115,17 +101,12 @@ export function useChatArtifacts({
     if (threadOutputs) {
       for (const output of threadOutputs) {
         const docTypes = ['pdf', 'docx', 'xlsx', 'pptx', 'md', 'html', 'zip'];
-        const imageTypes = ['image'];
         const podcastTypes = ['mp3', 'wav'];
 
         if (docTypes.includes(output.fileType)) {
           const doc = outputToDocument(output);
           docs.push(doc);
           docIds.add(doc.id);
-        } else if (imageTypes.includes(output.fileType)) {
-          const img = outputToImage(output);
-          images.push(img);
-          imageIds.add(img.id);
         } else if (podcastTypes.includes(output.fileType)) {
           const podcast = outputToPodcast(output);
           podcasts.push(podcast);
@@ -143,14 +124,6 @@ export function useChatArtifacts({
           if (!docIds.has(doc.id)) {
             docs.push(doc);
             docIds.add(doc.id);
-          }
-        }
-      }
-      if (msg.generatedImages) {
-        for (const img of msg.generatedImages) {
-          if (!imageIds.has(img.id)) {
-            images.push(img);
-            imageIds.add(img.id);
           }
         }
       }
@@ -178,14 +151,6 @@ export function useChatArtifacts({
         if (!docIds.has(doc.id)) {
           docs.push(doc);
           docIds.add(doc.id);
-        }
-      }
-    }
-    if (streamingState.images) {
-      for (const img of streamingState.images) {
-        if (!imageIds.has(img.id)) {
-          images.push(img);
-          imageIds.add(img.id);
         }
       }
     }

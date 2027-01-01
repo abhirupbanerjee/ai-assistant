@@ -1,3 +1,4 @@
+import {storedImageDetails} from '@/lib/image-gen/metadata';
 import {labels} from '@/lib/db/compat/presentation-revisions';
 import {getReadyDb} from '@/lib/db/kysely';
 import {resolveUserOrganizationId} from '@/lib/org-membership';
@@ -64,6 +65,7 @@ export async function GET(
       messageId: output.message_id,
       filename: output.filename,
       fileType: output.file_type,
+      ...(output.file_type==='image'?{image:storedImageDetails(output.filename,output.generation_config)}:{}),
       fileSize: output.file_size,
       downloadUrl: `/api/documents/${output.id}/download`,
       expiresAt: output.expires_at ?? null,

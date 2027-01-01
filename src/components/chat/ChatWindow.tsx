@@ -500,6 +500,13 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
     onArtifactsChange,
   });
 
+  // Bring saved format and expiry back to older messages as well as the Files panel.
+  const imagesByUrl = useMemo(() => new Map(generatedImages.map(image => [image.url, image])), [generatedImages]);
+  const withImageMetadata = (message: Message) => message.generatedImages?.length ? {
+    ...message,
+    generatedImages: message.generatedImages.map(image => imagesByUrl.get(image.url) ?? image),
+  } : message;
+
   // Fetch autonomous mode admin setting on mount
   useEffect(() => {
     fetch('/api/settings/autonomous')
@@ -1341,7 +1348,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
           <MessageBubble
             key={`archived-${message.id}`}
             query={archivedMessages[idx - 1]?.role === 'user' ? archivedMessages[idx - 1].content : undefined}
-            message={message}
+            message={withImageMetadata(message)}
             threadId={threadId}
             showSources={effectiveShowSources}
             showCitationTrajectory={effectiveShowCitationTrajectory}
@@ -1372,7 +1379,7 @@ const ChatWindow = forwardRef<ChatWindowRef, ChatWindowProps>(function ChatWindo
               <div ref={newTurnAnchorRef} aria-hidden="true" />
             )}
             <MessageBubble
-              message={message}
+              message={withImageMetadata(message)}
               threadId={threadId}
               showSources={effectiveShowSources}
               showCitationTrajectory={effectiveShowCitationTrajectory}

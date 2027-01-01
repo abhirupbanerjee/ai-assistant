@@ -225,7 +225,7 @@ export function createArtifactPreviewRepository(database: () => Promise<Kysely<D
     return await previewTransaction(async db => {
       const rows = await db.selectFrom('thread_outputs as o').innerJoin('threads as t', 't.id', 'o.thread_id')
         .select('o.id').where('t.user_id', '=', owner).where('o.thread_id', '=', threadId).where('o.file_type', '=', 'image')
-        .where('o.filename', 'in', ['png', 'jpg', 'jpeg', 'webp', 'gif'].map(ext => `${imageId}.${ext}`)).limit(2).execute();
+        .where('o.filename', 'in', ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].map(ext => `${imageId}.${ext}`)).limit(2).execute();
       if (rows.length !== 1) throw new PreviewError('SOURCE_UNAVAILABLE', 404);
       return rows[0].id;
     });

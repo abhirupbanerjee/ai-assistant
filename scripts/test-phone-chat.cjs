@@ -201,7 +201,7 @@ async function run(desktopScenario, options = {}) {
         return route.fulfill({ json: responses[path] || {} });
       });
       const open = async (path) => {
-        await page.goto('https://workspace.test' + path);
+        await page.goto((options.origin ?? 'https://workspace.test') + path);
         await page.addStyleTag({
           content: css.css + readFileSync('src/components/chat/viewers/pdf-preview.css', 'utf8'),
         });

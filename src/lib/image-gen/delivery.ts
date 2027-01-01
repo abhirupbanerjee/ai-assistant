@@ -7,6 +7,7 @@ export type ImageBrief = {
   architecture: boolean;
   png: boolean;
   svg?: boolean;
+  includePng?: boolean;
   inventory: Fact[];
   links: string[];
 };
@@ -126,6 +127,9 @@ export class ImageDelivery {
       'After authorized research, call image_gen once per requested view in a single batch. Set view to each exact key in ' +
       JSON.stringify(this.missing) +
       '. Never combine views, repeat a view or substitute another format. ' +
+      (this.intent.svg
+        ? 'Generate editable SVG only. Any requested PNG copy is rendered automatically. '
+        : '') +
       (this.intent.architecture
         ? 'Use one shared inventory. Supply evidence as exact short quotes from the user, repository or retrieved sources supporting labels, directed relationships, versions and boundaries. Include evidence for all views in the first call. Do not add unsupported metrics or services.'
         : '')
@@ -167,6 +171,7 @@ export class ImageDelivery {
       architecture: this.intent.architecture,
       png: this.intent.png,
       svg: this.intent.svg,
+      includePng: this.intent.includePng,
       inventory: this.inventory,
       links: this.links,
     };
@@ -179,6 +184,7 @@ export class ImageDelivery {
     if (
       !r.success ||
       (this.intent.svg && r.metadata?.diagnostics?.format !== 'svg') ||
+      (this.intent.includePng && r.metadata?.diagnostics?.includePng !== true) ||
       !doc ||
       !hint?.id ||
       !(hint.width > 0 && hint.height > 0) ||
@@ -214,7 +220,14 @@ export class ImageDelivery {
   }
   summary() {
     return this.slots
-      .map((s) => '- ' + (s.url ? '[' + s.key + '](' + s.url + ')' : s.key) + ' — ' + s.status)
+      .map(
+        (s) =>
+          '- ' +
+          (s.url ? '[' + s.key + '](' + s.url + ')' : s.key) +
+          (s.url && this.intent.includePng ? ' · [PNG](' + s.url + '?format=png)' : '') +
+          ' — ' +
+          s.status,
+      )
       .join('\n');
   }
 }

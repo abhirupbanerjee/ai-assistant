@@ -83,6 +83,9 @@ jobs:
       - name: Verify model metadata in catalog and legacy stores
         run: node --import tsx --test src/lib/model-metadata-compatibility.test.ts
 
+      - name: Check internal model requests, URL ingestion and Qdrant readiness
+        run: node --import tsx --test src/lib/{internal-agent-integration,mistral5,url-ingestion,qdrant-health}.test.ts
+
       - name: Verify catalog activation and chat visibility in disposable PostgreSQL
         run: PGBIN="$(pg_config --bindir)" node scripts/test-catalog-activation.cjs
 

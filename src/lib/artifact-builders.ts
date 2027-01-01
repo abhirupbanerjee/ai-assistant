@@ -60,6 +60,7 @@ export function buildDocCanvasItem(doc: GeneratedDocumentInfo): ArtifactCanvasIt
 export function buildImageCanvasItem(img: GeneratedImageInfo): ArtifactCanvasItem {
   return {
     artifactId: img.id,
+    format: img.format,
     artifactType: 'image',
     title: img.alt || 'Generated image',
     downloadUrl: img.url,

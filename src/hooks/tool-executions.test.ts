@@ -1,3 +1,4 @@
+import { nextActivity } from '../lib/chat-runs/activity';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { updateToolExecutions } from './tool-executions';
@@ -38,4 +39,19 @@ test('expected tool stops keep their reason and do not report successful results
     assert.equal(end.outcome,outcome);
     assert.notEqual(end.status,'success');
   }
+});
+
+test('recovered SVG and failed parallel image keep separate Operations states after resume', () => {
+  const first = { type: 'tool_start', name: 'image_gen', displayName: 'Image', callId: 'a' } as const;
+  let state = nextActivity(undefined, first, 1);
+  state = nextActivity(state, { ...first, callId: 'b' }, 2);
+  state = nextActivity(state, { type: 'operation_log', category: 'tool', message: 'Retrying SVG once' }, 3);
+  state = nextActivity(state, { type: 'tool_end', name: first.name, callId: 'b', success: false }, 4);
+  state = nextActivity(state, {
+    type: 'tool_end', name: first.name, callId: 'a', success: true, outcome: 'recovered', duration: 123,
+  }, 5);
+  assert.deepEqual(state?.toolsExecuted.map(t => [t.status, t.outcome]), [
+    ['success', 'recovered'], ['error', undefined],
+  ]);
+  assert.equal(state?.operationLog[0].message, 'Retrying SVG once');
 });

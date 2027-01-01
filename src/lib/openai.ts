@@ -1,3 +1,4 @@
+import { imageDetails } from '@/lib/image-gen/metadata';
 import { outputIntent, permitsExport } from './image-gen/intent';
 import { ImageDelivery } from './image-gen/delivery';
 import { reviewNotices } from './artifact-review/notices';
@@ -3385,6 +3386,8 @@ export async function generateResponseWithTools(
             (toolName === 'knowledge_extract' && parsed.errorCode === 'DISABLED') ||
             (toolName === 'kb_search' && parsed.errorCode === 'NOT_FOUND' && parsed.availableDocs?.length === 0)) outcome = 'skipped';
         const hasError = parsed.error || parsed.errorCode || parsed.success === false || emptyExtraction;
+        if (toolName === 'image_gen' && success && !hasError && parsed.success && parsed.imageHint?.url &&
+            parsed.metadata?.diagnostics?.svgRecovered === true) outcome = 'recovered';
         const errorValue = emptyExtraction ? 'No pages could be extracted.' : parsed.error;
         if (sharedSources && success && !hasError && (toolName === 'web_search' || toolName === 'web_extract')) {
           sharedSources.collect(result);
@@ -3480,17 +3483,13 @@ export async function generateResponseWithTools(
               if (parsed.success && parsed.imageHint) {
                 const img: GeneratedImageInfo = {
                   id: parsed.imageHint.id,
-                  format: parsed.metadata?.diagnostics?.format,
-                  view: parsed.metadata?.view,
-                  reviewStatus: parsed.review?.passed ? 'Verified' : 'Draft',
+                  ...imageDetails(parsed.metadata, parsed.review),
                   url: parsed.imageHint.url,
                   thumbnailUrl: parsed.imageHint.thumbnailUrl,
                   width: parsed.imageHint.width,
                   height: parsed.imageHint.height,
                   alt: parsed.imageHint.alt || 'Generated image',
-                  provider: parsed.metadata?.provider,
-                  model: parsed.metadata?.model,
-                  expiresAt: null,
+                  expiresAt: parsed.imageHint.expiresAt ?? null,
                 };
                 callbacks.onArtifact('image', img);
               }
@@ -3759,7 +3758,9 @@ export async function generateResponseWithTools(
         browserContext.generation?.signal.throwIfAborted();
         const brief = callId && imageBriefs.get(callId);
         const run = () => executeTool(name, args, toolConfigOverrides.get(name), threadId);
-        const generate = () => brief ? runWithContextAsync({imageBrief:brief},run) : run();
+        const generate = () => name === 'image_gen'
+          ? runWithContextAsync({ ...(brief ? { imageBrief: brief } : {}), onImageRetry: callbacks?.onImageRetry }, run)
+          : run();
         const index = callId && exportsById.get(callId);
         const dispatch = () => typeof index === 'number' && recovery
           ? recovery.execute(index, name, args, () => runWithContextAsync({exportIndex:index},generate))

@@ -54,6 +54,18 @@ test('artifact preview PostgreSQL integration (isolated schema, two independent 
       }
       throw new Error('unreachable');
     }
+    await t.test('generated SVG requires an owned, unexpired output in the same thread',async()=>{
+      await reset();
+      const id=randomUUID();
+      await sql`INSERT INTO thread_outputs VALUES (8,'owned',${id+'.svg'},'/unused',4,'image',NULL)`.execute(db);
+      assert.equal(await repo.getArtifactImageOutput(1,'owned',id),8);
+      await assert.rejects(repo.getArtifactImageOutput(2,'owned',id),{code:'SOURCE_UNAVAILABLE'});
+      await assert.rejects(repo.getArtifactImageOutput(1,'other',id),{code:'SOURCE_UNAVAILABLE'});
+      const output={kind:'output' as const,id:8,owner:1};
+      assert.equal((await repo.getArtifactSource(output)).filename,id+'.svg');
+      await sql`UPDATE thread_outputs SET expires_at=clock_timestamp()-interval '1 second' WHERE id=8`.execute(db);
+      await assert.rejects(repo.getArtifactSource(output),{code:'SOURCE_UNAVAILABLE'});
+    });
     await t.test('repeat-safe migration preserves unrelated tables and string timestamps',async()=>{
       await reset();const reserved=await repo.reserveArtifactPreview(ref(),fields());
       assert.equal(typeof reserved.row.created_at,'string');assert.equal(typeof reserved.row.lease_until,'string');

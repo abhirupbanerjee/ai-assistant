@@ -128,7 +128,7 @@ export const PHASE_MESSAGES: Record<string, string> = {
 /**
  * Tool execution state for UI tracking
  */
-export type ToolOutcome = 'skipped' | 'limited' | 'quota';
+export type ToolOutcome = 'skipped' | 'limited' | 'quota' | 'recovered';
 export interface ToolExecutionState {
   outcome?: ToolOutcome;
   callId?: string;
@@ -564,6 +564,7 @@ export interface StreamingCallbacks {
   onChunk?: (text: string) => void;
   /** Called with reasoning/thinking content from think-tag models (<think>…</think> blocks) */
   onThinkingChunk?: (text: string) => void;
+  onImageRetry?: (reason: string) => void;
   onToolStart?: (name: string, displayName: string, callId?: string) => void;
   onToolEnd?: (name: string, success: boolean, duration: number, error?: string, callId?: string, outcome?: ToolOutcome) => void;
   onArtifact?: (type: 'visualization' | 'document' | 'image' | 'diagram' | 'podcast' | 'agent', data: MessageVisualization | GeneratedDocumentInfo | GeneratedImageInfo | DiagramHint | PodcastHint | AgentResponseInfo) => void;

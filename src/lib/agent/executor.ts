@@ -1,3 +1,5 @@
+import { outputIntent } from '../image-gen/intent';
+import { imageDetails } from '@/lib/image-gen/metadata';
 import { diagramIntent } from '../diagram-gen/catalog';
 import { reviewNotices } from '../artifact-review/notices';
 import { presentationCheck, providerCounts } from '../pptxgen/turn';
@@ -177,7 +179,7 @@ type TaskExecutionPayload = {
 
 const TOOL_REGISTRY: Record<ExecutorToolType, { explicitTypes: string[]; keywords: string[] }> = {
   doc_gen:     { explicitTypes: ['document', 'doc_gen', 'generate_document'], keywords: ['document', 'report', 'word', 'docx', 'pdf', 'memo', 'letter', 'brief'] },
-  image_gen:   { explicitTypes: ['image', 'image_gen', 'generate_image'], keywords: ['image', 'infographic', 'visual', 'picture', 'graphic', 'illustration', 'draw'] },
+  image_gen:   { explicitTypes: ['image', 'image_gen', 'generate_image'], keywords: ['image', 'infographic', 'visual', 'picture', 'graphic', 'illustration', 'draw', 'svg'] },
   chart_gen:   { explicitTypes: ['chart', 'chart_gen', 'generate_chart'], keywords: ['chart', 'graph', 'bar chart', 'line chart', 'pie chart', 'plot'] },
   xlsx_gen:    { explicitTypes: ['xlsx', 'xlsx_gen', 'spreadsheet'], keywords: ['spreadsheet', 'excel', 'xlsx', 'data export', 'table export'] },
   pptx_gen:    { explicitTypes: ['pptx', 'pptx_gen', 'presentation'], keywords: ['presentation', 'slides', 'powerpoint', 'pptx', 'deck'] },
@@ -963,11 +965,17 @@ async function executeImageGenTool(
   else if (descLower.includes('illustration')) style = 'illustration';
 
   // Execute image generation
-  const result = await imageGenTool.execute({
-    prompt: imagePrompt,
-    style,
-    aspectRatio: '16:9',
-  });
+  const ctx = getRequestContext();
+  const request = plan.original_request || ctx.userMessage || task.description;
+  const intent = outputIntent(request, ['image_gen']);
+  if (intent.kind === 'clarify') return 'Image request needs clarification before generation.';
+  const imageBrief = ctx.imageBrief ?? (intent.svg || intent.png ? {
+    key: intent.views.length === 1 ? intent.views[0] : task.description.slice(0, 100), architecture: intent.architecture,
+    png: intent.png, svg: intent.svg, includePng: intent.includePng, inventory: [], links: [],
+  } : undefined);
+  const result = await runWithContextAsync({ imageBrief, userMessage: request }, () =>
+    imageGenTool.execute({ prompt: imagePrompt, style, aspectRatio: '16:9', svg: imageBrief?.svg === true }),
+  );
 
   // Parse result and emit artifact event
   try {
@@ -979,11 +987,10 @@ async function executeImageGenTool(
         url: parsed.imageHint.url,
         thumbnailUrl: parsed.imageHint.thumbnailUrl,
         alt: parsed.imageHint.alt || `${style} visualization: ${task.description.substring(0, 100)}`,
-        provider: parsed.metadata?.provider || 'gemini',
-        model: parsed.metadata?.model || 'unknown',
+        ...imageDetails(parsed.metadata, parsed.review),
         width: parsed.imageHint.width || 1024,
         height: parsed.imageHint.height || 1024,
-        expiresAt: null,
+        expiresAt: parsed.imageHint.expiresAt ?? null,
       };
 
       callbacks?.onArtifact?.({
@@ -992,7 +999,13 @@ async function executeImageGenTool(
         data: imageInfo,
       });
 
-      return JSON.stringify({success:true,imageHint:imageInfo,digest:parsed.digest,review:parsed.review});
+      return JSON.stringify({
+        success: true, imageHint: imageInfo, digest: parsed.digest, review: parsed.review,
+        metadata: {
+          provider: imageInfo.provider, model: imageInfo.model, view: imageInfo.view,
+          diagnostics: { format: imageInfo.format, textChecked: imageInfo.textChecked, includePng: imageBrief?.includePng },
+        },
+      });
     } else {
       return `Image generation failed: ${parsed.error?.message || parsed.error || 'Unknown error'}`;
     }

@@ -563,8 +563,11 @@ const MessageBubble = memo(function MessageBubble({ message, isStreaming = false
               <CollapsibleArtifactCard
                 key={image.id}
                 kind="image"
-                title={image.alt || 'Generated image'}
-                subtitle={`${image.width}×${image.height}${image.provider ? ` · ${image.provider}` : ''}`}
+                title={image.alt?.replace(/^Generated [a-z-]+:\s*/i, '') || 'Generated image'}
+                subtitle={[
+                  image.format === 'svg' ? 'Editable SVG' : image.format?.toUpperCase(),
+                  image.width && image.height ? `${image.width}×${image.height}` : '',
+                ].filter(Boolean).join(' · ')}
                 index={i}
                 total={message.generatedImages!.length}
                 defaultCollapsed={message.generatedImages!.length > 1}
