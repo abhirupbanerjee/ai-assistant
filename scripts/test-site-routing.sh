@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 src=$(cd "$(dirname "$0")/.." && pwd -P)
-node=${NODE20:-/home/ab/.nvm/versions/node/v20.20.2/bin/node}
+node=$(command -v "${NODE_BIN:-node}")
 root=$(mktemp -d /tmp/site-routing.XXXXXXXX)
 trap 'rm -rf -- "$root"' EXIT
 mkdir -p "$root"/{home,tmp,cache,config,bin,data,app}
@@ -12,7 +12,7 @@ clean=(env -i HOME="$root/home" TMPDIR="$root/tmp" XDG_CACHE_HOME="$root/cache" 
 cd "$root/app"
 cp -a "$src"/{node_modules,tsconfig.json,package.json,package-lock.json} .
 run() { "${clean[@]}" node "$@"; }
-run -e 'if(process.version!=="v20.20.2") throw Error("need Node 20.20.2"); const db=require("better-sqlite3")(":memory:"); console.log(process.version,"ABI",process.versions.modules,"SQLite",db.prepare("select sqlite_version() v").get().v);db.close()'
+run -e 'if(process.versions.node.split(".")[0]!=="24") throw Error("Node 24 required"); const db=require("better-sqlite3")(":memory:"); console.log(process.version,"ABI",process.versions.modules,"SQLite",db.prepare("select sqlite_version() v").get().v);db.close()'
 cat > register.cjs <<'JS'
 require('tsconfig-paths').register({baseUrl:process.cwd(),paths:require('./tsconfig.json').compilerOptions.paths});
 const ts = require('typescript');

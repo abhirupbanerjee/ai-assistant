@@ -1,5 +1,7 @@
+ARG NODE_IMAGE=node:24.24.0-bookworm-slim
+
 # Stage 1: Dependencies
-FROM node:20-slim AS deps
+FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
 
 # Install build dependencies for better-sqlite3 and native modules
@@ -7,16 +9,16 @@ RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt
 
 COPY package.json package-lock.json ./
 # Install ALL dependencies (including devDependencies needed for build)
-RUN npm ci --strict-peer-deps
+RUN npm ci --strict-peer-deps --engine-strict
 
 # Optional queue consumer. Bundle only the SQL client and task code.
 FROM deps AS task-builder
 COPY src/lib ./src/lib
 # The CHAMP worker uses the same calculations as the dashboard.
 COPY public/solution-engine.js ./public/solution-engine.js
-RUN node_modules/.bin/esbuild src/lib/task-runs/worker.ts --bundle --platform=node --target=node20 --external:pg-native --outfile=/app/task-worker.cjs
+RUN node_modules/.bin/esbuild src/lib/task-runs/worker.ts --bundle --platform=node --target=node24 --external:pg-native --outfile=/app/task-worker.cjs
 
-FROM node:20-slim AS task-worker
+FROM ${NODE_IMAGE} AS task-worker
 RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=task-builder /app/task-worker.cjs ./
@@ -24,7 +26,7 @@ USER node
 CMD ["node", "task-worker.cjs"]
 
 # Stage 2: Builder
-FROM node:20-slim AS builder
+FROM ${NODE_IMAGE} AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -62,7 +64,7 @@ RUN --mount=type=cache,id=policybot-next-build,target=/app/.next/cache,sharing=l
     npm run build
 
 # Stage 3: Runner
-FROM node:20-slim AS runner
+FROM ${NODE_IMAGE} AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production

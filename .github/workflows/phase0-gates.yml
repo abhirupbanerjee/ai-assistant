@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - 'release/**'
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -40,29 +41,40 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version-file: '.nvmrc'
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci --strict-peer-deps
+        run: npm ci --strict-peer-deps --engine-strict
 
       - name: Validate resolved app dependencies
         run: |
           npm ls --all > /dev/null
           node scripts/test-native-runtime.cjs
+          node --import tsx --test src/lib/task-runs/worker-bundle.test.ts
 
       - name: Run compiled browser worker tests with its pinned Chromium
         working-directory: services/browser-worker
         run: |
-          npm ci --strict-peer-deps
+          npm ci --strict-peer-deps --engine-strict
           npx --no-install playwright install --with-deps chromium
+          npm ls --all > /dev/null
           npm test
 
-      - name: Bundle queue worker with its release inputs
-        run: docker build --target task-builder -f Dockerfile .
+      - name: Verify the queue and browser worker images
+        run: |
+          docker build --target task-worker -t policybot-task-check .
+          docker run --rm --network none policybot-task-check node --check task-worker.cjs
+          docker build -t policybot-browser-check services/browser-worker
+          docker run --rm --network none policybot-browser-check node -e '
+            const fs = require("node:fs");
+            const chromium = require("playwright").chromium;
+            fs.accessSync(chromium.executablePath(), fs.constants.X_OK);
+            require("node:assert/strict").equal(process.versions.node.split(".")[0], "24");
+          '
 
       - name: Verify site registry consistency, backup and restore in a disposable cluster
-        run: NODE20="$(command -v node)" PGBIN="$(pg_config --bindir)" bash scripts/test-site-consistency.sh
+        run: PGBIN="$(pg_config --bindir)" bash scripts/test-site-consistency.sh
 
       # Gate 1: Golden-master parity harness (§7.3 item 6)
       - name: Golden-master parity harness

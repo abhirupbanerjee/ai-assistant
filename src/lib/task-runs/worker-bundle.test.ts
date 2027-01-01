@@ -8,7 +8,7 @@ test('the standalone task worker bundles without app aliases or the agent regist
     entryPoints: ['src/lib/task-runs/worker.ts'],
     bundle: true,
     platform: 'node',
-    target: 'node20',
+    target: 'node24',
     external: ['pg-native'],
     tsconfigRaw: {},
     write: false,

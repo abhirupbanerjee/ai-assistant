@@ -209,7 +209,7 @@ Assumptions: one durable local site volume, PostgreSQL with normal commit durabi
 
 ## Validation
 
-Run the following **sequentially** from the checkout (each makes its own disposable copy). The offline harness expects Node 20.20.2, the matching SQLite binding and installed dependencies; `NODE20` can select the executable without changing NVM.
+Run the following **sequentially** from the checkout (each makes its own disposable copy). The offline harness expects Node 24, the matching SQLite binding and installed dependencies. `NODE_BIN` can select the executable without changing NVM.
 
 ```bash
 PGBIN=/path/to/postgresql/bin bash scripts/test-site-consistency.sh # new private Unix-socket cluster, no TCP or default DB

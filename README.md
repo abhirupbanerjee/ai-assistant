@@ -16,9 +16,9 @@ Access depends on the installation, organization, category and user. For integra
 
 ## Run locally
 
-Use Node.js 20 as in the [Dockerfile](Dockerfile), npm, Docker Compose v2 and an isolated development machine. The [local stack](docker-compose.local.yml) publishes database and cache ports on the host. Keep them off public networks.
+Use Node.js 24 and npm 11. Run `nvm install && nvm use` to match the [Dockerfile](Dockerfile). Use Docker Compose v2 and an isolated development machine. The [local stack](docker-compose.local.yml) publishes database and cache ports on the host. Keep them off public networks.
 
-1. From the repository root, run `npm ci --strict-peer-deps` as in the Docker build. Run `node scripts/test-native-runtime.cjs` to check the installed native modules. For a new checkout, copy `.env.example` to `.env.local`. Keep existing settings if the file already exists.
+1. From the repository root, run `npm ci --strict-peer-deps --engine-strict` as in the Docker build. Run `node scripts/test-native-runtime.cjs` to check the installed native modules. For a new checkout, copy `.env.example` to `.env.local`. Keep existing settings if the file already exists.
 2. Edit the following entries in [the example configuration](.env.example). Replace the placeholders in your local copy. Generate a separate value with `openssl rand -hex 32` for each secret. Use the same database password in both locations.
 
    ```dotenv

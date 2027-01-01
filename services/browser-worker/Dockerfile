@@ -13,12 +13,12 @@
 # =============================================================================
 
 # --- Build stage -------------------------------------------------------------
-FROM node:20-bookworm-slim AS build
+FROM node:24.24.0-bookworm-slim AS build
 
 WORKDIR /build
 
-COPY package.json package-lock.json* ./
-RUN npm install --legacy-peer-deps
+COPY package.json package-lock.json ./
+RUN npm ci --strict-peer-deps --engine-strict
 
 COPY tsconfig.json ./
 COPY src ./src

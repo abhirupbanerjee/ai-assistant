@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 src=$(cd "$(dirname "$0")/.." && pwd -P)
-node=${NODE20:-/home/ab/.nvm/versions/node/v20.20.2/bin/node}
+node=$(command -v "${NODE_BIN:-node}")
 pg=${PGBIN:?Set PGBIN to the directory containing initdb and pg_ctl}
 root=$(mktemp -d /tmp/site-consistency-test.XXXXXXXX)
 mkdir -p "$root"/{app,home,tmp,data,socket}
@@ -26,7 +26,7 @@ require('tsconfig-paths').register({baseUrl:process.cwd(),paths:require('./tscon
 const ts = require('typescript');
 require.extensions['.ts'] = (mod,file) => mod._compile(ts.transpileModule(require('node:fs').readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,file);
 JS
-"${clean[@]}" "$node" -e 'if(process.versions.node.split(".")[0]!=="20") throw Error("Node 20 required");const db=require("better-sqlite3") (":memory:");console.log(process.version, db.prepare("select sqlite_version() as sqlite").get());db.close()'
+"${clean[@]}" "$node" -e 'if(process.versions.node.split(".")[0]!=="24") throw Error("Node 24 required");const db=require("better-sqlite3") (":memory:");console.log(process.version, db.prepare("select sqlite_version() as sqlite").get());db.close()'
 "${clean[@]}" "$pg/initdb" -D "$root/cluster" -U site_fixture --auth=trust --no-locale >/dev/null
 "${clean[@]}" "$pg/pg_ctl" -D "$root/cluster" -l "$root/postgres.log" -o "-h '' -k $root/socket -p 55439" -w start >/dev/null
 "${clean[@]}" "$pg/createdb" -h "$root/socket" -p 55439 -U site_fixture consistency_fixture

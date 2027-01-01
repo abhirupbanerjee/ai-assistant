@@ -90,9 +90,8 @@ Measure query latency, waiting clients, disk and memory, Qdrant search time, Red
 
 ### Test environment
 
-- Use Node 20, matching the application container, when running tests against an
-  installed SQLite native module compiled for Node 20. Do not rebuild production
-  dependencies just to accommodate a different terminal runtime.
+- Use the Node 24 toolchain from `.nvmrc`. Run `npm ci` in a clean checkout before
+  running the SQLite tests. Keep native modules isolated by Node ABI, architecture and libc.
 - The optional real PostgreSQL regression requires an explicitly dedicated test
   database configured through `STARTUP_MIGRATION_TEST_DATABASE_URL`. It creates and
   removes a uniquely named schema. It never reads the application connection URL or
