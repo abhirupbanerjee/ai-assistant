@@ -45,7 +45,8 @@ async function run() {
       } = await produceBriefing(s, source, head, readFileSync(base + '-1280.jpg'), purpose, { convert });
       console.log(test, purpose, review);
       assert.equal(review.verified, 'render');
-      assert.equal((await evaluateRender(s, bytes, pdf, source, head, purpose)).passed, true);
+      const replay = await evaluateRender(s, bytes, pdf, source, head, purpose);
+      assert.equal(replay.passed, true, replay.issues.join('\n'));
       assert.equal((await evaluateRender(s, bytes, pdf, source, 'incorrect-version', purpose)).passed, false);
       const slides = readSlides(bytes).map((slide) => slide.text.split('\nNotes\n')[0]);
       const zip = openPackage(bytes);
@@ -80,6 +81,14 @@ async function run() {
       writeFileSync(output + '.pptx', bytes);
       writeFileSync(output + '.pdf', pdf);
       if (test === 'pilot' && purpose === 'pitch') {
+        const moved = openPackage(bytes);
+        const pageKey = 'ppt/slides/slide2.xml';
+        const diagram = moved.readAsText(pageKey);
+        const displaced = diagram.replace(/(<p:grpSp>.*?<a:off x=")\d+"/s, (_, prefix) => prefix + '0"');
+        assert.notEqual(displaced, diagram);
+        moved.updateFile(pageKey, Buffer.from(displaced));
+        const rejected = await evaluateRender(s, moved.toBuffer(), pdf, source, head, purpose);
+        assert.ok(rejected.issues.some(issue => issue.includes('incorrect layout for Step 1')));
         const chart = 'ppt/charts/chart1.xml';
         zip.updateFile(
           chart,

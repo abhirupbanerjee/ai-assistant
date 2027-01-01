@@ -45,7 +45,9 @@ async function run(name,preference,expected,{rejectImage=false,disabled=false,re
         const issues = actual.length >= expected.length ? [] : [rejectImage && mode==='image' ?
           {page:1,kind:'accuracy',message:'The diagram introduced an extra agency.'} :
           {page:1,kind:'format',message:'Diagram arrows overlap and labels are unreadable.'}];
-        return {content:JSON.stringify({checkedPages:[1],issues,edits:[]}),tokens_used:10};
+        const acceptedAlternatives = !issues.length && input.system.includes('For alternatives on physical pages 1,')
+          ? [1] : [];
+        return {content:JSON.stringify({checkedPages:[1],issues,acceptedAlternatives,edits:[]}),tokens_used:10};
       },
     },
   });
@@ -54,6 +56,7 @@ async function run(name,preference,expected,{rejectImage=false,disabled=false,re
   assert.equal(generations,expected.includes('image')?1:0);
   assert.equal(out.plan.pages[0].workflowFallback ?? 'native',expected.at(-1));
   assert.equal(out.review.finalReview.status,'passed');
+  if (['table','vector'].includes(expected.at(-1))) assert.deepEqual(out.review.finalReview.acceptedAlternatives,[1]);
   assert.deepEqual(out.revisedSlides[0].exhibit.blocks[0].edges,graph.edges);
   const xml = openPackage(out.buffer).readAsText('ppt/slides/slide1.xml');
   const widths = Array.from(xml.matchAll(/<a:ext cx="(\d+)"/g),m=>Number(m[1]));

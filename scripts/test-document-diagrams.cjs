@@ -14,6 +14,7 @@ const { DEFAULT_BRANDING } = require('../src/lib/docgen/branding');
 const { DIAGRAM_TEMPLATES } = require('../src/lib/diagram-gen/templates');
 const { closeBrowser } = require('../src/lib/docgen/html/server-renderer');
 const { produce } = require('../src/lib/pptxgen/produce');
+const { nativeEquivalent } = require('../src/lib/pptxgen/mermaid');
 const { storyboard } = require('../src/lib/pptxgen/storyboard');
 const { validatePresentationArguments } = require('../src/lib/tools/pptx-gen');
 const out = path.resolve(
@@ -463,10 +464,35 @@ async function referenceSlides() {
       deck.readAsText('ppt/slides/slide' + (i + 1) + '.xml'),
       'application/xml',
     );
-    assert.equal(all(doc, 'p:grpSp').length, i ? 11 : 12);
-    for (const tag of ['p:cxnSp', 'a:stCxn', 'a:endCxn']) assert.equal(all(doc, tag).length, i ? 10 : 13);
+    // Decision paths can repeat a step. Match every connector to the
+    // source graph by its attached group labels, independent of layout.
+    const { steps, edges } = nativeEquivalent(flow).processData;
+    assert.equal(steps.length, i ? 11 : 12);
+    assert.equal(edges.length, i ? 10 : 13);
+    const groups = new Map();
+    const fills = new Map();
+    for (const shape of all(doc, 'p:grpSp')) {
+      const id = all(shape, 'p:cNvPr')[0].getAttribute('id');
+      const label = all(shape, 'a:t').map(t => t.textContent).join(' ').replace(/\s+/g, ' ').trim();
+      assert.ok(id && !groups.has(id));
+      groups.set(id, label);
+      fills.set(label, all(shape, 'a:srgbClr')[0].getAttribute('val'));
+    }
+    const names = new Map(steps.map(step => [step.number, step.title]));
+    assert.deepEqual(new Set(groups.values()), new Set(names.values()));
+    const connections = all(doc, 'p:cxnSp').map(connector =>
+      ['a:stCxn', 'a:endCxn'].map(tag => {
+        const endpoints = all(connector, tag);
+        assert.equal(endpoints.length, 1);
+        return groups.get(endpoints[0].getAttribute('id'));
+      }));
+    assert.deepEqual(connections.sort(), edges.map(e => [names.get(e.from), names.get(e.to)]).sort());
     assert.equal(all(doc, 'p:pic').length, 0);
-    assert.equal(all(doc, 'a:srgbClr').filter((x) => x.getAttribute('val') === 'FFE5E2').length, i ? 3 : 0);
+    if (i) {
+      const failures = steps.slice(-3).map(step => fills.get(step.title));
+      assert.equal(new Set(failures).size, 1);
+      assert.notEqual(failures[0], fills.get(steps[0].title));
+    }
     const notes = new DOMParser().parseFromString(
       deck.readAsText('ppt/notesSlides/notesSlide' + (i + 1) + '.xml'),
       'application/xml',

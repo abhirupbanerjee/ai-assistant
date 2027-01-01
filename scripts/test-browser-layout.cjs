@@ -5,6 +5,9 @@ const assert = require('node:assert/strict');
 
 async function smoke() {
   const mocks = {
+    '@/hooks/useChatRun':'export const rememberThread=()=>{}, returningThread=()=>null;',
+    '@/components/chat/DesktopChat':'export const useDesktopChat=()=>false;',
+    '@/components/mobile/PhoneChat':'export const usePhoneChat=()=>false;',
     'next/navigation':'export const useSearchParams=()=>new URLSearchParams();',
     'next-auth/react':'export const useSession=()=>({});',
     '@/hooks/useMediaQuery':'export const useIsMobile=()=>false;',

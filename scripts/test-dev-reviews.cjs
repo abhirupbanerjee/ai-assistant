@@ -15,6 +15,9 @@ async function main(){
   const schema='review_ui_'+randomUUID().replaceAll('-','');
   const pool=new Pool({host:socket,port:5432,user:'pilot',database:'postgres',options:'-c search_path='+schema});
   const db=new Kysely({dialect:new PostgresDialect({pool})});
+  const css=process.env.REVIEW_CSS ? readFileSync(process.env.REVIEW_CSS,'utf8') :
+    (await require('postcss')([require('tailwindcss')('./tailwind.config.ts')])
+      .process(readFileSync('src/app/globals.css','utf8'),{from:'src/app/globals.css'})).css;
   const script=buildSync({stdin:{contents:`
     import {createRoot} from 'react-dom/client';
     import Dev from './src/app/(workspace)/dev/page';
@@ -49,6 +52,7 @@ async function main(){
         const req=route.request(),url=new URL(req.url());
         assert.equal(url.origin,'https://fixture.test');
         try{
+          if(url.pathname==='/api/config/disclaimer' && req.method()==='GET')return await route.fulfill({json:{enabled:false}});
           if(url.pathname==='/api/dev')return await route.fulfill({json:{...await catalog(db,actor),prototypes:true}});
           if(url.pathname==='/api/dev/reviews')return await route.fulfill({json:await reviews(db,actor,req.postDataJSON())});
           assert.ok(!url.pathname.startsWith('/api/'),url.pathname);
@@ -60,13 +64,13 @@ async function main(){
       });
       const go=async path=>{
         await page.goto('https://fixture.test'+path);
-        if(process.env.REVIEW_CSS)await page.addStyleTag({path:process.env.REVIEW_CSS});
+        await page.addStyleTag({content:css});
         await page.addScriptTag({content:script});
       };
       const button=name=>page.getByRole('button',{name,exact:typeof name==='string'});
       const click=name=>button(name).click();
       const fit=async name=>{
-        if(process.env.REVIEW_CSS)assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width,name);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width,name);
         if(process.env.REVIEW_CAPTURES)await page.screenshot({path:process.env.REVIEW_CAPTURES+'/'+name+width+'.png'});
       };
       await go('/dev');
@@ -85,18 +89,21 @@ async function main(){
         for(const mode of ['Preview','Split']){
           if(mode==='Split')await click(mode);
           // Wait for the mounted preview, bypassing Mermaid's temporary render surface.
-          const diagram=page.locator('div.max-w-full > svg[id^="mermaid-canvas"]').first();
-          await diagram.waitFor({state:'visible',timeout:15000});
           await page.evaluate(()=>document.fonts.ready);
-          const reachable=await diagram.evaluate(el=>{
-            const panel=el.parentElement.parentElement;
+          // Switching modes can remount the SVG. Resolve it and measure its labels
+          // in the same frame, after the new scroll panel has acquired dimensions.
+          await page.waitForFunction(()=>{
+            const el=document.querySelector('.diagram-viewer div.max-w-full > svg[id^="mermaid-canvas"]');
+            const panel=el?.parentElement?.parentElement;
+            if(!panel)return false;
             const box=panel.getBoundingClientRect();
             const labels=[...el.querySelectorAll('text,foreignObject')].map(n=>n.getBoundingClientRect()).filter(b=>b.width&&b.height);
             return panel.clientWidth>0 && panel.clientHeight>0 && labels.length>0 && labels.every(b=>
               b.top-box.top+panel.scrollTop>=-1 && b.bottom-box.top+panel.scrollTop<=panel.scrollHeight+1 &&
               b.left-box.left+panel.scrollLeft>=-1 && b.right-box.left+panel.scrollLeft<=panel.scrollWidth+1);
+          },null,{timeout:15000}).catch(cause=>{
+            throw new Error(view+' '+mode+' has unreachable labels at '+width,{cause});
           });
-          assert.ok(reachable,view+' '+mode+' has unreachable labels at '+width);
           console.log('Reachable diagram labels',view,mode,width);
           await fit(view.replaceAll(' ','-')+'-'+mode);
         }

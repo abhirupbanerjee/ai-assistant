@@ -21,7 +21,6 @@
  */
 
 import { createHmac, timingSafeEqual } from 'crypto';
-import { createEmbeddings } from './openai';
 import { getVectorStore } from './vector-store';
 import type { ChunkMetadata } from '@/types';
 import {
@@ -82,6 +81,8 @@ export async function indexUploadSections(
     await store.createCollection(collection);
   }
 
+  // The model client initializes the tool registry, which also imports these upload readers.
+  const { createEmbeddings } = await import('./openai');
   for (let i = 0; i < sections.length; i += INDEX_BATCH_SIZE) {
     const batch = sections.slice(i, i + INDEX_BATCH_SIZE);
     const texts = batch.map((s) => s.text);

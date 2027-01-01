@@ -51,7 +51,10 @@ jobs:
         run: |
           npm ls --all > /dev/null
           node scripts/test-native-runtime.cjs
-          node --import tsx --test src/lib/task-runs/worker-bundle.test.ts
+          node --import tsx --test src/lib/task-runs/worker-bundle.test.ts src/lib/tools/kb-imports.test.ts
+          node --import tsx scripts/test-kb-ladder.ts
+          npm run build:tokens
+          node --import tsx --test src/lib/site-hosting/assemble.test.ts
 
       - name: Run compiled browser worker tests with its pinned Chromium
         working-directory: services/browser-worker

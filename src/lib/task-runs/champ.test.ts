@@ -178,11 +178,32 @@ test('Champ admission, recovery, reports, connector consent and deletion',
     await assert.rejects(getReport(db,1,first.id));
     await pool.query(`INSERT INTO knowledge_runs(id,binding_id,owner_id,organization_id,submission_id,contract,status)
       VALUES('e','b',1,7,'s','{}','succeeded')`);
-    assert.equal((await Promise.all([dispatchEvent(db),dispatchEvent(db)])).filter(Boolean).length,1);
+    const schedule=await current();
+    const dispatchers=async()=>(
+      await Promise.all(Array.from({length:8},()=>dispatchEvent(db)))
+    ).filter(Boolean).length;
+    const receipts=async()=>(await pool.query(
+      'SELECT event_id FROM champ_events WHERE schedule_id=$1 ORDER BY event_id',[schedule.id]
+    )).rows.map(row=>row.event_id);
+    assert.equal(await dispatchers(),1);
+    assert.deepEqual(await receipts(),['e']);
+    assert.equal((await current()).generation,schedule.generation+1);
     const trigger=await claim(db,randomUUID());
     assert.ok(trigger);
+    // A new sync must wait for the current run, then be consumed exactly once.
+    await pool.query(`INSERT INTO knowledge_runs(id,binding_id,owner_id,organization_id,submission_id,contract,status)
+      VALUES('e2','b',1,7,'s2','{}','succeeded')`);
+    assert.equal(await dispatchers(),0);
+    assert.deepEqual(await receipts(),['e']);
     await checkpoint(db,trigger,ok);
-    assert.equal(await dispatchEvent(db),false);
+    assert.equal(await dispatchers(),1);
+    const nextTrigger=await claim(db,randomUUID());
+    assert.ok(nextTrigger);
+    assert.notEqual(nextTrigger.id,trigger.id);
+    await checkpoint(db,nextTrigger,ok);
+    assert.equal(await dispatchers(),0);
+    assert.deepEqual(await receipts(),['e','e2']);
+    assert.equal((await current()).generation,schedule.generation+2);
     await pool.query("UPDATE mcp_connections SET status='disconnected'");
     await dispatchEvent(db);
     assert.equal((await current()).state,'blocked');

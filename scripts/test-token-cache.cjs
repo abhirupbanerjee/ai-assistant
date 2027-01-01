@@ -34,10 +34,10 @@ async function check() {
       metadata_json text, organization_id int, credential_id text, created_at timestamptz default now());
     CREATE TEMP TABLE users(id int, email text, name text);
     INSERT INTO users VALUES(5,'test@example.com','Test');
-    CREATE TEMP TABLE enabled_models(id text, input_cost_per_1m numeric, output_cost_per_1m numeric);
-    INSERT INTO enabled_models VALUES ('claude-opus-5-6',4,20),('claude-sonnet-5-6',2,10);
+    CREATE TEMP TABLE enabled_models(id text, provider_id text, input_cost_per_1m numeric, output_cost_per_1m numeric);
+    INSERT INTO enabled_models VALUES ('claude-opus-5-6','anthropic',4,20),('claude-sonnet-5-6','anthropic',2,10);
     CREATE TEMP TABLE model_catalog AS SELECT * FROM enabled_models;
-    INSERT INTO model_catalog VALUES ('gpt-6.3-astra',1,5);
+    INSERT INTO model_catalog VALUES ('gpt-6.3-astra','openai',1,5);
     INSERT INTO token_usage_log(model,total_tokens,category) VALUES ('legacy',123,'chat');
   `);
   for (const first of [true, false]) {
@@ -59,6 +59,7 @@ async function check() {
   await pool.query('UPDATE model_catalog SET input_cost_per_1m = 99');
   const detail = await usage.getTokenUsageSummary({ model: opus, userId: 5, category: 'chat', days: 1 });
   assert.equal(detail.total_calls, 1);
+  assert.equal(detail.byModel[0].provider_id, 'anthropic');
   assert.deepEqual(detail.modelsWithoutCost, []);
   assert.equal(detail.total_tokens, 3020);
   for (const group of [detail, detail.daily[0], detail.byModel[0], detail.byUser[0], detail.byCategory[0]]) {

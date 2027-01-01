@@ -109,9 +109,9 @@ export async function dispatchDue(db:Store, clock?:number) {
 // Only the successful sync ID crosses this boundary. Never read connector
 // contracts, credentials or source content. Deduplication and admission commit together.
 export async function dispatchEvent(db:Store) {
-  return db.transaction().execute(async tx=>{
+  return db.transaction().setIsolationLevel('read committed').execute(async tx=>{
     if (!(await sql`SELECT 1 FROM task_schedules WHERE cadence='event' AND state='active' LIMIT 1`.execute(tx)).rows.length) return false;
-    const {rows:[item]}=await sql<Schedule & {event_id:string|null}>`SELECT s.*,e.event_id FROM task_schedules s
+    const eligible=sql`FROM task_schedules s
       LEFT JOIN knowledge_bindings b ON b.id=s.definition->'champ'->>'binding'
         AND b.owner_id=s.user_id AND b.organization_id=s.organization_id AND b.revision::text=s.definition->'champ'->>'bindingRevision'
       LEFT JOIN mcp_connections c ON c.id=b.connection_id AND c.owner_id=b.owner_id AND c.organization_id=b.organization_id
@@ -122,7 +122,15 @@ export async function dispatchEvent(db:Store) {
         ORDER BY k.created_at,k.id LIMIT 1) e ON true
       WHERE s.cadence='event' AND s.state='active' AND (c.id IS NULL OR e.event_id IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM task_runs WHERE schedule_id=s.id AND state NOT IN ('completed','failed','cancelled'))
-      ORDER BY s.updated_at LIMIT 1 FOR UPDATE OF s SKIP LOCKED`.execute(tx);
+    `;
+    // SKIP LOCKED can find a row just after another dispatcher commits. Its
+    // statement snapshot still predates that dispatcher's run and event receipt.
+    const {rows:[locked]}=await sql<{id:string}>`SELECT s.id ${eligible}
+      ORDER BY s.updated_at,s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED`.execute(tx);
+    if (!locked) return false;
+    // Recheck eligibility with a fresh READ COMMITTED snapshot under the schedule lock.
+    const {rows:[item]}=await sql<Schedule & {event_id:string|null}>`SELECT s.*,e.event_id
+      ${eligible} AND s.id=${locked.id}`.execute(tx);
     if (!item) return false;
     try {
       if (!item.event_id || !item.definition.champ?.binding || revision(item.definition)!==item.revision) throw invalid();

@@ -11,6 +11,8 @@ const db=new Kysely({dialect:new PostgresDialect({pool})});
 Object.assign(process.env,{DATA_DIR:mkdtempSync(socket+'/site-data-'),SITE_HOSTING_ENABLED:'true',SITE_SIGNING_SECRET:'x'.repeat(40),SITE_BASE_URL:'https://sites.test',NEXTAUTH_URL:'https://app.test'});
 const dbmodule=require.resolve('../src/lib/db/kysely');
 require.cache[dbmodule]={exports:{sql,getReadyDb:async()=>db,getDb:async()=>db}};
+const {migrateProjectDelivery}=require('../src/lib/db/project-search-migration');
+const {migrateProjects}=require('../src/lib/db/projects-migration');
 const {migrateTaskRuns}=require('../src/lib/db/task-run-migration');
 const {migrateSiteHosting,migrateSiteReleaseCoordination,migrateSiteStorageCheckpoint,migrateSiteRevisionInventory}=require('../src/lib/db/site-hosting-migration');
 const {catalog}=require('../src/lib/dev/service');
@@ -22,7 +24,7 @@ async function main(){
   await pool.query('CREATE SCHEMA '+schema);
   await pool.query(readFileSync('src/lib/db/schema/postgres.sql','utf8'));
   await pool.query('CREATE TABLE IF NOT EXISTS agent(id text PRIMARY KEY,tool_allowlist jsonb)');
-  for(const migrate of [migrateTaskRuns,migrateSiteHosting,migrateSiteReleaseCoordination,migrateSiteStorageCheckpoint,migrateSiteRevisionInventory])await migrate(db);
+  for(const migrate of [migrateTaskRuns,migrateSiteHosting,migrateSiteReleaseCoordination,migrateSiteStorageCheckpoint,migrateSiteRevisionInventory,migrateProjects,migrateProjectDelivery])await migrate(db);
   await pool.query(`INSERT INTO organizations(id,name) VALUES(7,'Example');
     INSERT INTO users(id,email,role,active_organization_id) VALUES(1,'a@test','user',7),(2,'b@test','user',7);
     INSERT INTO organization_memberships(user_id,organization_id) VALUES (1,7),(2,7);

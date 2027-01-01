@@ -17,5 +17,8 @@ trap cleanup EXIT
 "${clean[@]}" initdb -D "$root/cluster" -U pilot -A trust --no-locale -E UTF8 >/dev/null
 "${clean[@]}" pg_ctl -D "$root/cluster" -l "$root/pg.log" -o "-h '' -k $root/socket -p 5432" -w start
 "${clean[@]}" TASK_TEST_SOCKET="$root/socket" node -r tsx/cjs scripts/test-agent-registry.cjs
+"${clean[@]}" TASK_TEST_SOCKET="$root/socket" node --import tsx --test src/lib/task-runs/champ.test.ts
+"${clean[@]}" PGUSER=pilot PGDATABASE=postgres PGPORT=5432 CACHE_TEST_SOCKET="$root/socket" node --import tsx scripts/test-token-cache.cjs
+"${clean[@]}" PRIVATE_PROJECTS_ENABLED=true TASK_TEST_SOCKET="$root/socket" node --import tsx scripts/test-dev-review-sites.cjs
 "${clean[@]}" PRIVATE_PROJECTS_ENABLED=true PROJECT_TEST_SOCKET="$root/socket" \
   PROJECT_TEST_PORT=5432 PROJECT_TEST_USER=pilot node --import tsx scripts/test-project-continuity.cjs

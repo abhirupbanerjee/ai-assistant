@@ -8,6 +8,7 @@ const fs = require('node:fs'),
 const { pathToFileURL } = require('node:url');
 const { produce } = require('../src/lib/pptxgen/produce');
 const { layouts } = require('../src/lib/pptxgen/layouts');
+const { extractPdfPages } = require('../src/lib/artifact-preview/validation');
 const { critique } = require('../src/lib/pptxgen/critic');
 const { openPackage } = require('../src/lib/projects/office');
 const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
@@ -343,6 +344,7 @@ async function main() {
     { title: 'Layout QA', slides: all, decisionData: yellowstone.decisionData },
     'layouts',
   );
+  const rendered = await extractPdfPages(output.pdf, true);
   const z = openPackage(output.buffer);
   const spill = openPackage(output.buffer);
   for (const [index, frame] of output.plan.pages.entries()) {
@@ -351,13 +353,33 @@ async function main() {
     const objects = get(xml, 'p:sp');
     const byName = (name) => objects.find((o) => get(o, 'p:cNvPr')[0].getAttribute('name') === name);
     const header = byName('Headline');
-    const rule = objects.find((o) => get(o, 'a:solidFill').length && !get(o, 'a:t').length);
     const offset = get(header, 'a:off')[0],
       size = get(header, 'a:ext')[0];
-    const y = Number(offset.getAttribute('y')) + Number(size.getAttribute('cy')) / 2;
-    // Strike the lower half of a two-line title and the middle of a single line.
-    const lines = get(header, 'a:p').length;
-    get(rule, 'a:off')[0].setAttribute('y', String(Math.round(y + (lines === 2 ? 0.19 : 0) * 914400)));
+    // A two-line box may contain just one line of ink. Strike the last
+    // rendered title line even when this theme has no decorative rule.
+    const { boxes, height } = rendered[index].layout;
+    const top = Number(offset.getAttribute('y')) / 12700;
+    const bottom = top + Number(size.getAttribute('cy')) / 12700;
+    const titleLines = boxes.filter(b => {
+      const baseline = height - b.y;
+      return b.text.trim() && baseline >= top && baseline <= bottom;
+    });
+    assert.ok(titleLines.length, 'Missing rendered title on slide ' + (index + 1));
+    const line = titleLines.at(-1);
+    const strike = Math.round((height - line.y - line.height / 3) * 12700);
+    const id = 1 + Math.max(...get(xml, 'p:cNvPr').map((n) => Number(n.getAttribute('id'))));
+    const rule = new DOMParser().parseFromString(`
+      <p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+        <p:nvSpPr><p:cNvPr id="${id}" name="Test strike"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="${offset.getAttribute('x')}" y="${strike}"/>
+            <a:ext cx="${size.getAttribute('cx')}" cy="12700"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="BB0000"/></a:solidFill><a:ln><a:noFill/></a:ln>
+        </p:spPr>
+      </p:sp>`, 'application/xml');
+    get(xml, 'p:spTree')[0].appendChild(xml.importNode(rule.documentElement, true));
     z.updateFile(key, Buffer.from(new XMLSerializer().serializeToString(xml)));
     const tight = new DOMParser().parseFromString(spill.readAsText(key), 'application/xml');
     const title = get(tight, 'p:sp').find((o) => get(o, 'p:cNvPr')[0].getAttribute('name') === 'Headline');
@@ -371,7 +393,7 @@ async function main() {
     broken.issues.some((v) => v.startsWith('Slide ' + (i + 1) + ' · Line or underline')),
   );
   console.log('Underline collisions detected', detected.filter(Boolean).length, 'of', all.length);
-  assert.ok(detected.every(Boolean));
+  assert.deepEqual(detected.flatMap((ok, i) => ok ? [] : [i + 1]), [], 'Missed collisions');
   const tight = spill.toBuffer();
   const report = await critique(tight, output.plan.pages, await render('spill', tight));
   const spills = output.plan.pages.filter((p, i) =>
