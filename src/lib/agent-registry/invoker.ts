@@ -381,6 +381,7 @@ function buildAgentCompletionParams(input: {
     // Phase 6 (Fix 8): Forward parent callbacks for sub-agent tool progress visibility.
     // Tool names are prefixed with '↳' so the UI can render nested tool activity.
     callbacks: parentCallbacks ? {
+      onImageRetry: parentCallbacks.onImageRetry,
       onToolStart: (name: string, displayName: string, callId?: string) => {
         parentCallbacks?.onToolStart?.(`↳ ${name}`, `[${agent.name}] ${displayName}`, callId);
       },

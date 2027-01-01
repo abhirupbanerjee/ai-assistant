@@ -1,11 +1,14 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
-import { Download, Maximize2, X, ImageIcon, Sparkles, Cpu, Eye } from 'lucide-react';
+import ImageDownload from './ImageDownload';
+import { BadgeCheck, Eye, ImageIcon, Maximize2, X } from 'lucide-react';
 import type { ArtifactCanvasItem, GeneratedImageInfo } from '@/types';
 import { buildImageCanvasItem } from '@/lib/artifact-builders';
+import { models, openAIModels, resolveImageModel } from '@/lib/image-gen/catalog';
+import ImageViewer from './viewers/ImageViewer';
 
 const SaveToCloudButtons = dynamic(() => import('./SaveToDriveButton').then((m) => m.SaveToCloudButtons), {
   ssr: false,
@@ -13,62 +16,77 @@ const SaveToCloudButtons = dynamic(() => import('./SaveToDriveButton').then((m) 
 
 interface ImageDisplayProps {
   image: GeneratedImageInfo;
-  /**
-   * Open this image in the Artifact Canvas side panel. When provided, the
-   * primary action button becomes "Open" (Eye icon) instead of "Download" —
-   * the user can download locally from the Canvas toolbar after previewing.
-   * Falls back to a direct download when omitted (e.g. workspace cards).
-   */
   onOpenCanvas?: (item: ArtifactCanvasItem) => void;
 }
 
-/**
- * Get provider icon and label
- */
-function getProviderInfo(provider?: string): { icon: React.ReactNode; label: string } {
-  switch (provider) {
-    case 'openai':
-      return {
-        icon: <ImageIcon size={12} className="text-emerald-600" />,
-        label: 'OpenAI',
-      };
-    case 'gemini':
-      return {
-        icon: <Sparkles size={12} className="text-purple-600" />,
-        label: 'Gemini',
-      };
-    default:
-      return {
-        icon: <Cpu size={12} className="text-gray-600" />,
-        label: 'AI Generated',
-      };
-  }
+function modelLabel(id?: string) {
+  if (!id) return '';
+  const gemini = resolveImageModel(id);
+  if (gemini) return models[gemini];
+  return Object.hasOwn(openAIModels, id) ? openAIModels[id as keyof typeof openAIModels] : id;
+}
+
+function downloadName(image: GeneratedImageInfo) {
+  const name = (image.view || image.alt || '')
+    .replace(/^Generated [^:]+:\s*/i, '')
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .slice(0, 64)
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+  return (name || 'generated-image') + '.' + (image.format ?? 'png');
+}
+
+function ExpandedImage({ image, close }: { image: GeneratedImageInfo; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const current = dialog.current!;
+    current.showModal();
+    return () => current.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      aria-label="Full size image"
+      onCancel={close}
+      className="fixed inset-0 m-0 h-[100dvh] max-h-none w-full max-w-none bg-gray-100 p-0 backdrop:bg-black/75"
+    >
+      <div className="flex h-full flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+        <div className="flex shrink-0 items-center gap-2 border-b bg-white px-3 py-1.5">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-800">
+            {image.alt || 'Image'}
+          </span>
+          <ImageDownload url={image.url} format={image.format} variant="viewer" />
+          <button
+            type="button"
+            className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-gray-100"
+            aria-label="Close image"
+            onClick={close}
+          >
+            <X size={21} />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1">
+          <ImageViewer artifact={buildImageCanvasItem(image)} />
+        </div>
+      </div>
+    </dialog>
+  );
 }
 
 export default function ImageDisplay({ image, onOpenCanvas }: ImageDisplayProps) {
   const [isExpanded, setIsExpanded] = useState(false);
-  const [imageError, setImageError] = useState(false);
-  const [modalImageError, setModalImageError] = useState(false);
-
-  const providerInfo = getProviderInfo(image.provider);
-
-  // Use thumbnail for preview, full URL for expanded view
-  const previewUrl = image.thumbnailUrl || image.url;
+  const [failedUrls, setFailedUrls] = useState<string[]>([]);
   const fullUrl = image.url;
-
-  const handleDownload = () => {
-    // Open download URL in new tab
-    window.open(fullUrl, '_blank');
-  };
-
-  const handleOpen = () => {
-    if (onOpenCanvas) {
-      onOpenCanvas(buildImageCanvasItem(image));
-    } else {
-      // No canvas wiring (e.g. workspace card) — fall back to a direct open.
-      window.open(fullUrl, '_blank');
-    }
-  };
+  // Render vectors in an image context, never as inline markup. A 400px
+  // thumbnail loses small labels on high-density screens.
+  const sources = image.format === 'svg' ? [fullUrl, image.thumbnailUrl] : [image.thumbnailUrl, fullUrl];
+  const previewUrl = sources.find((url) => url && !failedUrls.includes(url));
+  const provider =
+    image.provider === 'gemini' ? 'Gemini' : image.provider === 'openai' ? 'OpenAI' : image.provider;
+  const model = modelLabel(image.model);
+  const format = image.format;
+  const stored = !format && fullUrl.match(/^\/api\/(workspace-)?documents\/(\d+)\/download$/);
+  const draft = image.reviewStatus === 'Draft';
 
   // Lazy byte capture for Save-to-Drive — only fetches when the user saves.
   const fetchImageBase64 = useCallback(async (): Promise<string | null> => {
@@ -89,198 +107,86 @@ export default function ImageDisplay({ image, onOpenCanvas }: ImageDisplayProps)
     }
   }, [fullUrl]);
 
-  const handleExpand = () => {
-    setModalImageError(false); // Reset modal error state when opening
-    setIsExpanded(true);
-  };
-
-  const handleClose = () => {
-    setIsExpanded(false);
-  };
-
-  // Calculate display dimensions while maintaining aspect ratio
-  const maxPreviewWidth = 400;
-  const aspectRatio = image.width / image.height;
-  const displayWidth = Math.min(maxPreviewWidth, image.width);
-  const displayHeight = displayWidth / aspectRatio;
-
   return (
-    <>
-      {/* Preview Card */}
-      <div className="bg-purple-50 rounded-lg border border-purple-200 p-4 mt-3">
-        <div className="flex flex-col gap-3">
-          {/* Image Preview */}
-          <div
-            className="relative group cursor-pointer rounded-lg overflow-hidden bg-white"
-            onClick={handleExpand}
-            style={{
-              maxWidth: `${displayWidth}px`,
-            }}
+    <div className="min-w-0">
+      <button
+        type="button"
+        onClick={() => setIsExpanded(true)}
+        aria-label="Enlarge image"
+        className="relative block w-full overflow-hidden bg-gray-50 focus-visible:outline-offset-[-3px]"
+      >
+        {!previewUrl ? (
+          <span className="flex min-h-32 items-center justify-center gap-2 text-sm text-gray-500">
+            <ImageIcon size={20} /> Image unavailable
+          </span>
+        ) : (
+          <Image
+            src={previewUrl}
+            alt={image.alt}
+            width={image.width || 400}
+            height={image.height || 225}
+            className="mx-auto h-auto max-h-[55dvh] w-full object-contain"
+            unoptimized
+            onError={() => setFailedUrls((prev) => [...prev, previewUrl])}
+          />
+        )}
+      </button>
+
+      <div className="space-y-3 border-t border-gray-100 p-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-gray-600">
+          {image.reviewStatus && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 font-medium ${
+                draft ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'
+              }`}
+            >
+              {!draft && <BadgeCheck size={14} />} {image.reviewStatus}
+            </span>
+          )}
+          {image.textChecked && image.format === 'svg' && <span>Editable text checked</span>}
+          {image.view && !/^image$/i.test(image.view) && (
+            <span className="min-w-0 capitalize [overflow-wrap:anywhere]">{image.view}</span>
+          )}
+          {(provider || model) && (
+            <span className="min-w-0 [overflow-wrap:anywhere]" title={image.model}>
+              {[provider, model].filter(Boolean).join(' · ')}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 [&>div:empty]:hidden [&>div]:flex-wrap [&>div_button]:min-h-11">
+          <button
+            type="button"
+            onClick={() => setIsExpanded(true)}
+            className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"
           >
-            {imageError ? (
-              <div
-                className="flex items-center justify-center bg-gray-100"
-                style={{
-                  width: `${displayWidth}px`,
-                  height: `${displayHeight}px`,
-                }}
-              >
-                <div className="text-center text-gray-500">
-                  <ImageIcon size={32} className="mx-auto mb-2" />
-                  <p className="text-sm">Image unavailable</p>
-                </div>
-              </div>
-            ) : (
-              <>
-                <Image
-                  src={previewUrl}
-                  alt={image.alt}
-                  width={displayWidth}
-                  height={displayHeight}
-                  className="w-full h-auto"
-                  onError={() => setImageError(true)}
-                  unoptimized // Since these are dynamically generated
-                />
-                {/* Hover overlay */}
-                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center">
-                  <div className="opacity-0 group-hover:opacity-100 transition-opacity">
-                    <div className="bg-white/90 rounded-full p-2 shadow-lg">
-                      <Maximize2 size={20} className="text-gray-700" />
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* Info and Actions */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-sm text-purple-700">
-              <div className="flex items-center gap-1">
-                {image.view && <span className="capitalize">{image.view}</span>}
-                {image.reviewStatus && <strong className={image.reviewStatus==='Draft'?'text-amber-700':''}>{image.reviewStatus}</strong>}
-                {providerInfo.icon}
-                <span>{providerInfo.label}</span>
-                {image.format==='svg' && <span>Editable SVG</span>}
-              </div>
-              {image.model && (
-                <>
-                  <span className="text-purple-400">•</span>
-                  <span className="text-xs text-purple-600">{image.model}</span>
-                </>
-              )}
-              <span className="text-purple-400">•</span>
-              <span className="text-xs">
-                {image.width}×{image.height}
-              </span>
-            </div>
-
-            <SaveToCloudButtons
-              filename={image.alt ? `${image.alt.replace(/\s+/g, '-').toLowerCase()}.${image.format ?? 'png'}` : 'generated-image.'+(image.format ?? 'png')}
-              mimeType={image.format==='svg'?'image/svg+xml':'image/'+(image.format ?? 'png')}
-              getContentBase64={fetchImageBase64}
-              label="Drive"
-              tooltip="Save image to Google Drive"
-            />
-            {onOpenCanvas ? (
-              <button
-                onClick={handleOpen}
-                title="Open in canvas"
-                aria-label="Open in canvas"
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors text-sm font-medium"
-              >
-                <Eye size={14} />
-                Open
-              </button>
-            ) : (
-              <button
-                onClick={handleDownload}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors text-sm font-medium"
-              >
-                <Download size={14} />
-                Download
-              </button>
-            )}
-          </div>
+            <Maximize2 size={16} /> Enlarge
+          </button>
+          {onOpenCanvas && (
+            <button
+              type="button"
+              onClick={() => onOpenCanvas(buildImageCanvasItem(image))}
+              aria-label="Open in canvas"
+              title="Open in canvas"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-gray-200 px-3 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            >
+              <Eye size={17} /> Canvas
+            </button>
+          )}
+          <ImageDownload url={image.url} format={image.format} variant="card" />
+          {stored ? (
+            <SaveToCloudButtons outputId={Number(stored[2])} context={stored[1] ? 'workspace' : 'thread'} />
+          ) : (
+            format && (
+              <SaveToCloudButtons
+                filename={downloadName(image)}
+                mimeType={format === 'svg' ? 'image/svg+xml' : 'image/' + format}
+                getContentBase64={fetchImageBase64}
+              />
+            )
+          )}
         </div>
       </div>
-
-      {/* Expanded Modal */}
-      {isExpanded && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
-          onClick={handleClose}
-        >
-          <div
-            className="relative max-w-[90vw] max-h-[90vh]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Close button */}
-            <button
-              onClick={handleClose}
-              className="absolute -top-10 right-0 p-2 text-white/80 hover:text-white transition-colors"
-            >
-              <X size={24} />
-            </button>
-
-            {/* Full size image */}
-            {modalImageError ? (
-              <div
-                className="flex items-center justify-center bg-gray-800 rounded-lg"
-                style={{
-                  width: Math.min(image.width, window.innerWidth * 0.9),
-                  height: Math.min(image.height, window.innerHeight * 0.85),
-                  maxWidth: '90vw',
-                  maxHeight: '85vh',
-                }}
-              >
-                <div className="text-center text-gray-400">
-                  <ImageIcon size={48} className="mx-auto mb-3" />
-                  <p>Image no longer available</p>
-                </div>
-              </div>
-            ) : (
-              <Image
-                src={fullUrl}
-                alt={image.alt}
-                width={image.width}
-                height={image.height}
-                className="max-w-[90vw] max-h-[85vh] object-contain rounded-lg shadow-2xl"
-                unoptimized
-                onError={() => setModalImageError(true)}
-              />
-            )}
-
-            {/* Caption */}
-            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-4 rounded-b-lg">
-              <p className="text-white text-sm line-clamp-2">{image.alt}</p>
-              <div className="flex items-center gap-2 mt-1 text-white/70 text-xs">
-                <span>{providerInfo.label}</span>
-                {image.format==='svg' && <span>Editable SVG</span>}
-                {image.model && (
-                  <>
-                    <span>•</span>
-                    <span>{image.model}</span>
-                  </>
-                )}
-                <span>•</span>
-                <span>
-                  {image.width}×{image.height}
-                </span>
-              </div>
-            </div>
-
-            {/* Download button */}
-            <button
-              onClick={handleDownload}
-              className="absolute top-4 right-4 flex items-center gap-2 px-3 py-2 bg-white/90 text-gray-800 rounded-lg hover:bg-white transition-colors text-sm font-medium shadow-lg"
-            >
-              <Download size={16} />
-              Download
-            </button>
-          </div>
-        </div>
-      )}
-    </>
+      {isExpanded && <ExpandedImage image={image} close={() => setIsExpanded(false)} />}
+    </div>
   );
 }

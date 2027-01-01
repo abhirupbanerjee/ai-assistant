@@ -24,7 +24,7 @@ export async function restoreFile(threadId:string, step:Step) {
   const review = meta.review;
   const receipt = {success:true,review,digest:review?.digest};
   if (fileType === 'image') return JSON.stringify({...receipt,
-    imageHint:{id:String(id),url:downloadUrl,width:meta.width,height:meta.height,
+    imageHint:{id:String(id),url:downloadUrl,expiresAt,width:meta.width,height:meta.height,
       alt:review?.passed?'Generated image':'Draft image',
       thumbnailUrl:meta.thumbnailFilename ? downloadUrl+'?thumbnail=true' : undefined},
     metadata:{provider:meta.provider,model:meta.model,view:meta.view,diagnostics:{...meta.diagnostics,format:meta.format}}});

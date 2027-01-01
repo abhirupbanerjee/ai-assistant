@@ -181,6 +181,7 @@ export interface GeneratedDocumentInfo {
  * Represents a durable artifact from thread_outputs table.
  */
 export interface ThreadOutputItem {
+  image?: ReturnType<typeof import('../lib/image-gen/metadata').storedImageDetails>;
   presentation?: import('../lib/pptxgen/selection').DeckLabel;
   id: number;
   threadId: string;
@@ -195,6 +196,7 @@ export interface ThreadOutputItem {
 
 // Generated image info returned by image_gen tool
 export interface GeneratedImageInfo {
+  textChecked?: boolean;
   format?: 'webp'|'png'|'jpeg'|'svg';
   view?: string;
   reviewStatus?: 'Verified' | 'Draft';

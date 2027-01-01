@@ -134,6 +134,7 @@ test('configured family, native size, MIME, storage, diagnostics and listing use
   assert.equal(catalog.imageMime(fs.readFileSync(path.join(dir, meta.thumbnailFilename))), 'image/webp');
   assert.equal(result.imageHint!.url, '/api/documents/1/download');
   let ownsThread = true;
+  let expiresAt: string | null = null;
   const download = load<typeof import('../../app/api/documents/[docId]/download/route')>(
     '../app/api/documents/[docId]/download/route',
     {
@@ -143,12 +144,14 @@ test('configured family, native size, MIME, storage, diagnostics and listing use
       '@/lib/users': { getUserId: async () => 123 },
       '@/lib/db/compat/threads': { userOwnsThread: async () => ownsThread },
       '@/lib/image-gen/catalog': catalog,
+      '@/lib/image-gen/download': downloadLib,
       '@/lib/docgen/document-generator': {
         getDocument: async () => ({
           threadId: 'thread',
           fileType: 'image',
           filepath: result.imageHint!.filepath,
           filename: 'sample.png',
+          expiresAt,
         }),
         incrementDownloadCount: async () => {},
       },
@@ -170,7 +173,14 @@ test('configured family, native size, MIME, storage, diagnostics and listing use
     assert.equal(response.headers.get('content-type'), mime);
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), fs.readFileSync(file));
   }
+  assert.equal((await get('?format=svg')).status, 415);
+  assert.equal((await get('?format=png&thumbnail=true')).status, 400);
+  assert.equal((await get('?format=jpg')).headers.get('content-type'), 'image/jpeg');
+  expiresAt = new Date(0).toISOString();
+  assert.equal((await get('?format=jpg')).status, 410);
+  expiresAt = null;
   ownsThread = false;
+  assert.equal((await get('?format=jpg')).status, 404);
   assert.equal((await get()).status, 404);
   assert.equal((await get('?thumbnail=true')).status, 404);
   await adapter.generateWithGoogle(
@@ -209,6 +219,7 @@ test('interrupted image dispatch reconciles the stored digest without another pa
     file_type: 'image',
     filepath,
     file_size: bytes.length,
+    expires_at: new Date(Date.now() + 60000).toISOString(),
     generation_config: JSON.stringify({
       view: 'data',
       width: 20,
@@ -259,6 +270,7 @@ test('interrupted image dispatch reconciles the stored digest without another pa
   assert.equal(restored.digest, digest);
   assert.equal(restored.imageHint.url, '/api/documents/7/download');
   assert.equal(restored.metadata.view, 'data');
+  assert.equal(restored.imageHint.expiresAt, row.expires_at);
   fs.writeFileSync(filepath, Buffer.alloc(bytes.length));
   await assert.rejects(run, /unavailable/);
   assert.equal(calls, 1);
@@ -273,6 +285,11 @@ const svgLib = load<typeof import('./svg')>('image-gen/svg', {
   '@xmldom/xmldom': xml,
   sharp,
   '../disclaimer': { getDisclaimerText: () => 'AI & review' },
+});
+const downloadLib = load<typeof import('./download')>('image-gen/download', {
+  sharp,
+  './catalog': catalog,
+  './svg': svgLib,
 });
 const drawing =
   '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><g id="components"><rect width="1600" height="900" style="fill:#eef"/><text x="64" y="100" font-size="32">API</text></g></svg>';
@@ -308,6 +325,79 @@ test('editable SVG preserves shapes and text, rejects active or external content
   assert.equal(outputIntent('Review this SVG').kind, 'review');
 });
 
+test('renders local arrows, mask, shadow and flattened CSS in editable output', async () => {
+  const options = {
+    format: 'png' as const,
+    maxDimension: 1600,
+    quality: 90,
+    generateThumbnail: true,
+    thumbnailSize: 80,
+  };
+  const source = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90">
+    <defs>
+      <style type="text/css">.card, .label {fill: #00ff00} .link { stroke: #112233; marker-end: url(#a) }</style>
+      <marker id="a" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+        <path d="M0 0 L10 5 L0 10 Z" fill="#112233"/>
+      </marker>
+      <mask id="m"><rect width="40" height="40" fill="white"/></mask>
+      <filter id="s" x="-50%" y="-50%" width="200%" height="200%">
+        <feDropShadow dx="8" dy="8" stdDeviation="1" flood-opacity="0.8" flood-color="#000"/>
+      </filter>
+    </defs>
+    <rect class="card" width="70" height="40" mask="url(#m)" fill="#ff0000"/>
+    <rect class="card" x="90" y="10" width="40" height="40" style="fill:#ff0000" filter="url(#s)"/>
+    <path class="link" d="M45 20 H85" stroke-width="2"/>
+    <text x="10" y="75" class="label">Editable</text>
+  </svg>`;
+  const result = await svgLib.processSvg(Buffer.from(source), options);
+  assert.doesNotMatch(result.main.toString(), /<style|class=|style=/);
+  assert.match(result.main.toString(), />Editable<\/text>/);
+  assert.equal((await sharp(result.thumbnail!).metadata()).width, 80);
+  const pixels = await sharp(result.main).ensureAlpha().raw().toBuffer();
+  const pixel = (x: number, y: number) => [...pixels.subarray((y * 160 + x) * 4, (y * 160 + x + 1) * 4)];
+  assert.deepEqual(pixel(20, 20), [0, 255, 0, 255]);
+  assert.equal(pixel(55, 12)[3], 0, 'mask cuts out the right half');
+  assert.deepEqual(pixel(100, 25), [255, 0, 0, 255]);
+  assert.ok(pixel(134, 54)[3] > 100, 'shadow is rendered');
+  assert.ok(pixel(77, 22)[3] > 100, 'arrowhead extends outside the line');
+});
+
+test('SVG validation reports precise safe rules and blocks unsafe or excessive effects', async () => {
+  const options = {
+    format: 'png' as const,
+    maxDimension: 1600,
+    quality: 90,
+    generateThumbnail: false,
+    thumbnailSize: 80,
+  };
+  for (const [fragment, rule] of [
+    ['<filter id="s"><feGaussianBlur stdDeviation="500"/></filter>', 'blur_radius'],
+    ['<filter id="s"><feImage href="private"/></filter>', 'filter'],
+    ['<style>.c{fill:url(https://private.test)}</style>', 'unsafe_value'],
+    ['<style>@import "private";</style>', 'stylesheet'],
+    ['<mask id="m"><g mask="url(#m)"/></mask>', 'nested_reference'],
+    ['<marker id="m"><path marker-end="url(#m)"/></marker>', 'nested_reference'],
+    ['<path marker-end="url(#private)"/>', 'reference'],
+    ['<rect filter="url(#components)"/>', 'reference'],
+    ['<path id="components"/>', 'id'],
+    ['<path onclick="private"/>', 'attribute'],
+    ['<script>private</script>', 'element'],
+    ['<unknown-private/>', 'element'],
+    ['<rect width=private />', 'xml'],
+    ['<g>'.repeat(50) + '</g>'.repeat(50), 'complexity'],
+  ]) {
+    await assert.rejects(
+      svgLib.processSvg(Buffer.from(drawing.replace('<g ', fragment + '<g ')), options),
+      (e: unknown) => {
+        assert.ok(e instanceof svgLib.SvgValidationError);
+        assert.equal(e.rule, rule, fragment);
+        assert.doesNotMatch(e.message, /private/);
+        return true;
+      },
+    );
+  }
+});
+
 test('organization routing, reviewer fallback, same bytes, SVG and usage in both provider paths', async (t) => {
   const dir = fs.mkdtempSync(path.join(tmpdir(), 'vector-generation-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -315,7 +405,10 @@ test('organization routing, reviewer fallback, same bytes, SVG and usage in both
   const requests: { url: string; body?: Record<string, unknown> }[] = [];
   let status = 200;
   let repair = 0;
+  const failures: unknown[] = [];
   let rejectSVG = false;
+  let badDimensions = 0;
+  let imageRetries = 1;
   const credentials = {
     resolveProviderCredentialForRequest: async (id: string) => ({ available: true, apiKey: 'dummy-' + id }),
   };
@@ -344,14 +437,18 @@ test('organization routing, reviewer fallback, same bytes, SVG and usage in both
         );
       if (status !== 200) return Response.json({ error: { code: 'unavailable' } }, { status });
       const raster = { inlineData: { data: png.toString('base64'), mimeType: 'image/png' } };
+      const invalidViewBox = badDimensions > 0;
+      if (invalidViewBox) badDimensions--;
       const vector = {
         inlineData: {
           data: Buffer.from(
-            rejectSVG
-              ? '<svg><script/></svg>'
-              : repair === 2
-                ? drawing.replace('>API<', '>API Layer<')
-                : drawing,
+            invalidViewBox
+              ? drawing.replace('viewBox="0 0 1600 900"', 'viewBox="0 0 0 0"')
+              : rejectSVG
+                ? '<svg><script/></svg>'
+                : repair === 2
+                  ? drawing.replace('>API<', '>API Layer<')
+                  : drawing,
           ).toString('base64'),
           mimeType: 'image/svg+xml',
         },
@@ -469,6 +566,10 @@ test('organization routing, reviewer fallback, same bytes, SVG and usage in both
     './image-processor': load('image-gen/image-processor', { sharp, '../disclaimer': {} }),
     '../disclaimer': { getDisclaimerConfigIfEnabled: async () => null },
     '../artifact-review/media': media,
+    '../artifact-review/config': {
+      getPolicy: async () => policySchema.parse({ imageRetries }),
+      recordSummary: (v: unknown) => failures.push(v),
+    },
     '@/lib/db/compat': {
       getToolConfigAsync: async () => ({ isEnabled: true, config: {} }),
       getThreadContext: async () => ({ exists: true }),
@@ -591,6 +692,7 @@ test('organization routing, reviewer fallback, same bytes, SVG and usage in both
         '@/lib/users': { getUserId: async () => 123 },
         '@/lib/db/compat/threads': { userOwnsThread: async () => true },
         '@/lib/image-gen/catalog': catalog,
+        '@/lib/image-gen/download': downloadLib,
         '@/lib/docgen/document-generator': {
           getDocument: async () => ({
             threadId: 'sample',
@@ -612,11 +714,160 @@ test('organization routing, reviewer fallback, same bytes, SVG and usage in both
     assert.match(response.headers.get('content-disposition')!, /attachment.*\.svg/);
     assert.match(response.headers.get('content-security-policy')!, /sandbox/);
     assert.match(await response.text(), />API Layer<\/text>/);
+    const original = fs.readFileSync(file);
+    for (const [format, mime] of [
+      ['svg', 'image/svg+xml'],
+      ['png', 'image/png'],
+      ['jpg', 'image/jpeg'],
+    ]) {
+      const out = await api.GET(
+        {
+          nextUrl: new URL('https://example.invalid' + result.imageHint!.url + '?format=' + format),
+        } as Parameters<typeof api.GET>[0],
+        { params: Promise.resolve({ docId: '5' }) },
+      );
+      assert.equal(out.status, 200);
+      assert.equal(out.headers.get('content-type'), mime);
+      assert.ok(out.headers.get('content-disposition')?.endsWith('.' + format + '"'));
+      assert.match(out.headers.get('cache-control')!, /no-store/);
+      const bytes = Buffer.from(await out.arrayBuffer());
+      assert.equal(catalog.imageMime(bytes), mime);
+      if (format === 'svg') assert.deepEqual(bytes, original);
+      const meta = await sharp(bytes).metadata();
+      assert.equal(meta.width, result.imageHint!.width);
+      assert.equal(meta.height, result.imageHint!.height);
+    }
+    assert.deepEqual(fs.readFileSync(file), original);
     rejectSVG = true;
     assert.equal((await factory.generateImage({ prompt: 'invalid', svg: true })).success, false);
     assert.equal(usage.length, 9);
     assert.equal(saved.length, 5);
   });
+  rejectSVG = false;
+  for (const organizationId of [11, 12]) {
+    const notices: string[] = [];
+    await context.runWithContextAsync(
+      {
+        organizationId,
+        threadId: 'sample',
+        onImageRetry: (reason) => notices.push(reason),
+      },
+      async () => {
+        const before = requests.length,
+          files = saved.length,
+          meter = usage.length;
+        const args = { prompt: 'Preserve API icon', svg: true };
+        badDimensions = 1;
+        const recovered = await factory.generateImage(args);
+        assert.equal(recovered.success, true, JSON.stringify(recovered.error));
+        assert.equal(recovered.review?.passed, true);
+        assert.equal(recovered.review?.image?.attempts, 2);
+        assert.equal(recovered.review?.image?.tokens, 2200);
+        assert.equal(requests.length, before + 2);
+        assert.equal(requests.at(-1)?.url, requests.at(-2)?.url);
+        assert.equal(saved.length, files + 1);
+        assert.equal(usage.length, meter + 2);
+        assert.equal(notices.length, 1);
+        assert.match(notices[0], /viewBox/);
+        assert.match(JSON.stringify(requests.at(-1)?.body), /Preserve API icon.*viewBox/);
+        assert.match(JSON.stringify(requests.at(-1)?.body), /Correct the previous SVG validation failure/);
+        assert.match(JSON.stringify(usage[meter]), /svgValidation.*viewBox/);
+        assert.doesNotMatch(JSON.stringify(usage[meter]), /Preserve API icon/);
+        const receipt = JSON.parse(saved.at(-1)!);
+        assert.equal(receipt.format, 'svg');
+        assert.equal(receipt.diagnostics.svgRecovered, true);
+        const [first, retry] = receipt.diagnostics.attempts;
+        assert.equal(first.generationId, retry.generationId);
+        assert.equal(first.attempt, 'initial');
+        assert.equal(first.outcome, 'rejected');
+        assert.equal(retry.attempt, 'validation');
+        assert.equal(retry.outcome, 'validated');
+        assert.ok(first.durationMs >= 0 && retry.durationMs >= 0);
+        assert.equal(recovered.review?.image?.generationStatus, 'recovered');
+        assert.equal(recovered.review?.image?.firstRule, 'viewBox');
+        assert.equal(receipt.diagnostics.attempts[0].svgValidation.rule, 'viewBox');
+        assert.equal(receipt.diagnostics.attempts[1].svgRetryFor, 'viewBox');
+        assert.equal(recovered.metadata?.diagnostics?.svgRecovered, true);
+        badDimensions = 2;
+        const failed = await factory.generateImage(args);
+        assert.equal(failed.success, false);
+        assert.match(JSON.stringify(failures.at(-1)), /generationStatus":"failed/);
+        assert.doesNotMatch(JSON.stringify(failures.at(-1)), /Preserve API icon/);
+        assert.match(failed.error!.message, /SVG retry failed.*viewBox/);
+        assert.equal(requests.length, before + 4);
+        assert.equal(saved.length, files + 1);
+        imageRetries = 0;
+        badDimensions = 1;
+        const refused = await factory.generateImage(args);
+        assert.equal(refused.success, false);
+        assert.match(refused.error!.message, /viewBox/);
+        assert.equal(requests.length, before + 5);
+        assert.equal(notices.length, 2);
+        imageRetries = 1;
+        // Explicit PNG takes priority over both an SVG default and a stray tool argument.
+        const config = await factory.getImageGenConfig();
+        await settings.saveImageSettings(organizationId, { ...config, defaultSvg: true }, 'admin');
+        const bitmap = await context.runWithContextAsync(
+          {
+            imageBrief: { key: 'image', png: true, architecture: false, links: [], inventory: [] },
+          },
+          () => factory.generateImage(args),
+        );
+        assert.equal(bitmap.metadata?.diagnostics?.format, 'png');
+        assert.equal(catalog.imageMime(fs.readFileSync(bitmap.imageHint!.filepath)), 'image/png');
+        await settings.saveImageSettings(
+          organizationId,
+          {
+            ...config,
+            defaultSvg: false,
+            imageProcessing: { ...config.imageProcessing, format: 'png' },
+          },
+          'admin',
+        );
+        const ordinary = await context.runWithContextAsync(
+          { imageBrief: { key: 'image', png: false, architecture: false, links: [], inventory: [] } },
+          () => factory.generateImage(args),
+        );
+        assert.equal(ordinary.metadata?.diagnostics?.format, 'png');
+        const explicit = await context.runWithContextAsync(
+          {
+            imageBrief: {
+              key: 'image',
+              png: false,
+              svg: true,
+              architecture: false,
+              links: [],
+              inventory: [],
+            },
+          },
+          () => factory.generateImage({ prompt: args.prompt }),
+        );
+        assert.equal(explicit.metadata?.diagnostics?.format, 'svg');
+        assert.equal(requests.length, before + 8);
+        const stop = new AbortController();
+        badDimensions = 1;
+        await assert.rejects(
+          context.runWithContextAsync(
+            {
+              generation: { signal: stop.signal, check: async () => stop.signal.throwIfAborted() },
+              onImageRetry: () => stop.abort(),
+            },
+            () => factory.generateImage(args),
+          ),
+          { name: 'AbortError' },
+        );
+        assert.equal(requests.length, before + 9, 'no second dispatch after cancellation');
+        // A review that still wants edits cannot spend another regeneration after the SVG retry.
+        repair = 1;
+        badDimensions = 1;
+        const draft = await factory.generateImage(args);
+        assert.equal(draft.success, true);
+        assert.equal(draft.review?.passed, false);
+        assert.equal(requests.length, before + 11);
+        repair = 0;
+      },
+    );
+  }
   assert.equal(catalog.getGoogleCost('gemini-nano-banana-3', '8K'), 0.3402);
   assert.equal(catalog.getGoogleCost('gemini-3.1-flash-lite-image', '2K'), undefined);
   for (const r of ['1K', '2K', '4K'] as const)
@@ -721,4 +972,83 @@ test('admin saves provider and SVG per organization, checks model access and rej
   admin = false;
   assert.equal(await write(choice), 403);
   assert.deepEqual(scopes, [7, 8]);
+});
+
+test('visible art must precede any watermark, and only requested text is mandatory', async () => {
+  const options = {
+    format: 'png' as const,
+    maxDimension: 640,
+    quality: 90,
+    generateThumbnail: false,
+    thumbnailSize: 80,
+  };
+  const wrap = (body: string) =>
+    Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 80">' + body + '</svg>');
+  const path = '<path fill="blue" d="M5 5H20V20H5Z"/>';
+  const watermark = {
+    enabled: true,
+    fullText: 'Sample',
+    abbreviatedText: 'AI',
+    fontSize: 9,
+    color: '#666',
+    smallImageThreshold: 400,
+    imageWatermark: { enabled: true, position: 'bottomRight' as const, opacity: 0.7 },
+  };
+  for (const body of [
+    '<g opacity="0">' + path + '</g>',
+    '<rect x="220" width="10" height="10"/>',
+    '<path d="M0 0"/>',
+  ]) {
+    await assert.rejects(svgLib.processSvg(wrap(body), options, watermark), { rule: 'blank' });
+  }
+  assert.equal((await svgLib.processSvg(wrap(path), options)).textChecked, false);
+  const needs = svgLib.svgTextRequirements('Create an SVG with editable labels "API" and “Data”.');
+  assert.deepEqual(needs, { required: true, labels: ['API', 'Data'] });
+  assert.equal(svgLib.svgTextRequirements('Make a path-only logo without text').required, false);
+  await assert.rejects(svgLib.processSvg(wrap(path), options, watermark, needs), { rule: 'missing_text' });
+  const labels = '<text x="25" y="44" font-size="20">API <tspan>Data</tspan></text>';
+  assert.equal((await svgLib.processSvg(wrap(path + labels), options, null, needs)).textChecked, true);
+  for (const body of [
+    labels.replace('<tspan>', '<tspan opacity="0">'),
+    labels.replace('y="44"', 'y="450"'),
+    labels + '<rect width="200" height="80"/>',
+  ]) {
+    await assert.rejects(svgLib.processSvg(wrap(path + body), options, null, needs), {
+      rule: 'invisible_text',
+    });
+  }
+  await assert.rejects(svgLib.processSvg(Buffer.alloc(5 * 1024 * 1024 + 1), options), {
+    rule: 'size',
+    retryable: true,
+  });
+});
+
+test('conversions preserve saved pixel dimensions and transparency or flatten to white', async () => {
+  const options = {
+    format: 'png' as const,
+    maxDimension: 320,
+    quality: 90,
+    generateThumbnail: false,
+    thumbnailSize: 80,
+  };
+  const src = await svgLib.processSvg(
+    Buffer.from(drawing.replace('width="1600" height="900" style', 'width="50" height="50" style')),
+    options,
+  );
+  const png = await downloadLib.imageDownload(src.main, 'sample.svg', 'png');
+  const jpg = await downloadLib.imageDownload(src.main, 'sample.svg', 'jpeg');
+  assert.equal(png?.filename, 'sample.png');
+  assert.equal(jpg?.filename, 'sample.jpg');
+  for (const file of [png!, jpg!]) {
+    const { data, info } = await sharp(file.bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    assert.equal(info.width, 320);
+    assert.equal(info.height, 180);
+    assert.deepEqual([...data.subarray(-4)], file === jpg ? [255, 255, 255, 255] : [0, 0, 0, 0]);
+  }
+  assert.equal(await downloadLib.imageDownload(jpg!.bytes, 'test.jpg', 'svg'), undefined);
+  assert.equal(await downloadLib.imageDownload(src.main, 'test.svg', 'pdf'), undefined);
+  assert.deepEqual((await downloadLib.imageDownload(png!.bytes, 'file.png', 'png'))?.bytes, png!.bytes);
+  await assert.rejects(
+    downloadLib.imageDownload(Buffer.from(drawing.replace('<g ', '<script/><g ')), 'file.svg', 'png'),
+  );
 });

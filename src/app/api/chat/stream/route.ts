@@ -1035,6 +1035,9 @@ export async function POST(request: NextRequest) {
                 if (text) fallbackSafe = false;
                 send({ type: 'thinking_chunk', content: text });
               },
+              onImageRetry: (reason: string) => send({
+                type: 'operation_log', category: 'tool', message: 'Reason for SVG retry — ' + reason,
+              }),
               onToolStart: (name: string, displayName: string, callId?: string) => {
                 fallbackSafe = false;
                 send({ type: 'tool_start', name, displayName, callId });

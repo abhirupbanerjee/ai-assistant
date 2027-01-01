@@ -84,6 +84,15 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     // Read file contents
     const fileBuffer = fs.readFileSync(filepath);
 
+    const format = request.nextUrl.searchParams.get('format');
+    if (format !== null && doc.file_type === 'image') {
+      if (thumbnail) return new Response(null, { status: 400 });
+      const { imageDownloadResponse } = await import('@/lib/image-gen/download');
+      const response = await imageDownloadResponse(fileBuffer, doc.filename, format);
+      if (response.ok) await incrementWorkspaceOutputDownloadCount(docIdNum);
+      return response;
+    }
+
     // Increment download count
     await incrementWorkspaceOutputDownloadCount(docIdNum);
 

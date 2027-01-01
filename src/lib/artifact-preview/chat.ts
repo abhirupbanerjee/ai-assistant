@@ -58,7 +58,7 @@ export async function resolveChatComments(input: unknown, owner: number, threadI
       } else if (type === 'image' && /^[a-f0-9]{8}-[a-f0-9-]{27}$/i.test(artifactId)) {
         const outputId = await (dependencies.getArtifactImageOutput ?? getArtifactImageOutput)(owner, threadId, artifactId);
         src = await dependencies.resolveSource(owner, 'output', String(outputId));
-        if (src.row.thread_id !== threadId || !imageMime(src.bytes)) throw new PreviewError('ACCESS_DENIED', 403);
+        if (src.row.thread_id !== threadId || (src.format!=='svg' && !imageMime(src.bytes))) throw new PreviewError('ACCESS_DENIED', 403);
       } else if (!['chart', 'diagram', 'image', 'html'].includes(type)) {
         throw new PreviewError('PERSISTED_COMMENT_REQUIRED', 400);
       }
@@ -68,12 +68,22 @@ export async function resolveChatComments(input: unknown, owner: number, threadI
         createdAt: Date.now() };
       if (typeof item.pageNumber === 'number' && Number.isInteger(item.pageNumber) && item.pageNumber > 0 && item.pageNumber <= 200) snapshot.pageNumber = item.pageNumber;
     }
-    const mime = src && imageMime(src.bytes);
-    if (mime) {
-      if (src!.bytes.length > 5 * 1024 * 1024 || (!images.has(snapshot.artifactId) && images.size >= 5)) throw new PreviewError('IMAGE_LIMIT', 413);
-      // Marker only, never fetched. Genuine images come from authorized bytes.
-      snapshot.imageUrl = `/api/artifact-image/${src!.ref.kind}/${src!.ref.id}`;
-      images.set(snapshot.artifactId, { base64: src!.bytes.toString('base64'), mimeType: mime, filename: src!.title });
+    if (src && (imageMime(src.bytes) || (src.ref.kind==='output' && src.format==='svg'))) {
+      if (src.bytes.length > 5*1024*1024 || (!images.has(snapshot.artifactId) && images.size>=5)) throw new PreviewError('IMAGE_LIMIT',413);
+      snapshot.imageUrl = `/api/artifact-image/${src.ref.kind}/${src.ref.id}`;
+      if (!images.has(snapshot.artifactId)) {
+        let bytes:Buffer=src.bytes, filename=src.title;
+        if (src.format==='svg') {
+          const {svgPng}=await import('../image-gen/svg');
+          try { bytes=await svgPng(bytes,1600); }
+          catch { throw new PreviewError('SOURCE_UNAVAILABLE',404); }
+          filename=filename.replace(/\.svg$/i,'.png');
+        }
+        const mimeType=imageMime(bytes);
+        if (!mimeType) throw new PreviewError('SOURCE_UNAVAILABLE',404);
+        if (bytes.length>5*1024*1024) throw new PreviewError('IMAGE_LIMIT',413);
+        images.set(snapshot.artifactId,{base64:bytes.toString('base64'),mimeType,filename});
+      }
     }
     comments.push(snapshot);
   }

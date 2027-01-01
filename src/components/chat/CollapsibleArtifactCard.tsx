@@ -94,7 +94,7 @@ export default function CollapsibleArtifactCard({
         )}
       </button>
       {!collapsed && (
-        <div className="border-t border-gray-100 px-3 py-3">
+        <div className={kind === 'image' ? 'border-t border-gray-100' : 'border-t border-gray-100 px-3 py-3'}>
           {children}
         </div>
       )}

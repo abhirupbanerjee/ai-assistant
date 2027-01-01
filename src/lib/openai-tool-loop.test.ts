@@ -1,3 +1,4 @@
+import {imageDetails} from '@/lib/image-gen/metadata';
 import { outputIntent, permitsExport } from './image-gen/intent';
 import { ImageDelivery } from './image-gen/delivery';
 import { TeamWorkspace } from './agent-registry/workspace';
@@ -13,7 +14,7 @@ import { withClaudeCache } from './anthropic-cache';
 import { providerUsage } from './provider-usage';
 import { CitationHealth } from './tools/citation-health';
 import { ResearchEvidence, ResearchTurn, readEvidenceTool } from './tools/research-turn';
-import { runWithContextAsync } from './request-context';
+import { getRequestContext, runWithContextAsync } from './request-context';
 import { releasable } from './pptxgen/policy';
 import { architectureGuidance, architectureIntent } from './pptxgen/architecture';
 import {exportRetry,deckResearchLimit,exportRetryEvidence,directDeckRequest,deckTask,deckResearch,deckSummary,deckStatus,presentationCheck,researchTool,providerCounts} from './pptxgen/turn';
@@ -97,6 +98,7 @@ const compiled = ts.transpileModule([evictionDeclaration.getText(parsed),
 
 function harness(overrides: Record<string, unknown> = {}) {
   const dependencies = {
+    imageDetails,
     callsRemaining, outputCeiling, reserveOutput, settleOutput, finishCode, longHtmlKind, outlineGuide, EXPAND_CHAT_TOOLS, requestsNoTools, selectChatTools,
     reviewNotices, artifactFormat, planArtifacts, requestedFiles, checkDeliveredSet, CitationHealth, ResearchEvidence, ResearchTurn, readEvidenceTool, runWithContextAsync,
     ...native, ...thinking, withClaudeCache, providerUsage, recordTokenUsage: noop, clientCredentialId: () => null, getModelCompatibility, copyToolCompletionState, guardFallbackAfterOutput,
@@ -2013,5 +2015,40 @@ test('specialists stage only requested media and the host executes each accepted
     assert.equal(executions,1,name);
     assert.equal(files.length,1,name);
     assert.equal(context.specialistExports,undefined);
+  }
+});
+
+test('SVG recovery stays on the original tool call and requires a valid editable receipt', async () => {
+  for (const format of ['svg', 'png']) {
+    const mock = responsesMock(1);
+    Object.assign(mock.outputs[0][2], {
+      name: 'image_gen', arguments: JSON.stringify({ view: 'image', prompt: 'Network', svg: true }),
+    });
+    const notices: string[] = [];
+    const outcomes: unknown[] = [];
+    const api = harness({
+      getToolDefinitions: async () => [
+        { type: 'function', function: { name: 'image_gen', parameters: { type: 'object', properties: {} } } },
+      ],
+      streamOpenAICompletion: mock.stream,
+      isTerminalTool: async () => true,
+      executeTool: async () => {
+        const ctx = getRequestContext();
+        assert.equal(ctx.imageBrief?.svg, true);
+        ctx.onImageRetry?.('Invalid viewBox');
+        const digest = 'a'.repeat(64);
+        return JSON.stringify({
+          success: true, digest, review: { passed: true, verified: 'render', digest, format: 'image' },
+          imageHint: { id: '4', url: '/api/documents/4/download', width: 1600, height: 900 },
+          metadata: { provider: 'gemini', view: 'image', diagnostics: { format, svgRecovered: true } },
+        });
+      },
+    });
+    await api.generateResponseWithTools('system', [], '', 'Create an editable SVG of a network', true, [], {
+      onImageRetry: reason => notices.push(reason),
+      onToolEnd: (name, success, _duration, _error, _id, outcome) => outcomes.push([name, success, outcome]),
+    });
+    assert.deepEqual(notices, ['Invalid viewBox']);
+    assert.deepEqual(outcomes, [['image_gen', format === 'svg', format === 'svg' ? 'recovered' : undefined]]);
   }
 });

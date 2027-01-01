@@ -45,53 +45,74 @@ export async function imageInspection(item: ImageBufferResult, args: ImageGenToo
     images: [preview.toString('base64')],
   };
 }
+export function imageAttemptMetrics(attempts: ImageBufferResult['diagnostics'][]) {
+  const authors = attempts.map(
+    (a) => a?.svgUsage as { model: string; total?: number; estimateUsd?: number } | undefined,
+  );
+  const svgCosts = authors.map((a) => a?.estimateUsd);
+  const svgCounts = authors.map((a) => a?.total);
+  const inputs = attempts.map((a) => a?.inputEstimateUsd);
+  const estimates = attempts.map((a) => a?.outputEstimateUsd);
+  const tokens = attempts.map((a) => (a?.usage as { totalTokenCount?: number })?.totalTokenCount);
+  return {
+    generationId: typeof attempts[0]?.generationId === 'string' ? attempts[0].generationId : undefined,
+    attempts: attempts.length,
+    firstRule: (attempts[0]?.svgValidation as { rule?: string } | undefined)?.rule,
+    generationMs: attempts.reduce((ms, a) => ms + Number(a?.durationMs ?? 0), 0),
+    retryTokens: tokens[1],
+    retryEstimateUsd:
+      typeof inputs[1] === 'number' &&
+      typeof estimates[1] === 'number' &&
+      (!authors[1] || typeof svgCosts[1] === 'number')
+        ? inputs[1] + estimates[1] + (svgCosts[1] ?? 0)
+        : undefined,
+    svgAuthor: [...new Set(authors.map((a) => a?.model).filter(Boolean))].join(', ') || undefined,
+    svgEstimateUsd: svgCosts.every((v) => typeof v === 'number')
+      ? svgCosts.reduce((a, b) => a + b, 0)
+      : undefined,
+    svgTokens: svgCounts.every((v) => typeof v === 'number')
+      ? svgCounts.reduce((a, b) => a + b, 0)
+      : undefined,
+    additionalCost: attempts.map((a) => a?.additionalCost).find((v): v is string => typeof v === 'string'),
+    inputEstimateUsd: inputs.every((v) => typeof v === 'number')
+      ? inputs.reduce((a, b) => a + b, 0)
+      : undefined,
+    outputEstimateUsd: estimates.every((v) => typeof v === 'number')
+      ? estimates.reduce((a, b) => a + b, 0)
+      : undefined,
+    tokens: tokens.every((v) => typeof v === 'number') ? tokens.reduce((a, b) => a + b, 0) : undefined,
+  };
+}
+
 export async function reviewImage(
   original: ImageBufferResult,
   args: ImageGenToolArgs,
   generate: (a: ImageGenToolArgs) => Promise<ImageBufferResult>,
   embedded = false,
   allowRepair = true,
+  priorAttempts: ImageBufferResult['diagnostics'][] = [],
 ) {
-  const attempts = [original.diagnostics];
+  const attempts = [...priorAttempts, original.diagnostics];
   return review({
     format: 'image',
     diagnostics: (item) => {
       const d = item.diagnostics;
       if (!d) return;
-      const authors = attempts.map(
-        (a) => a?.svgUsage as { model: string; total?: number; estimateUsd?: number } | undefined,
-      );
-      const svgCosts = authors.map((a) => a?.estimateUsd);
-      const svgCounts = authors.map((a) => a?.total);
-      const inputs = attempts.map((a) => a?.inputEstimateUsd);
-      const estimates = attempts.map((a) => a?.outputEstimateUsd);
-      const tokens = attempts.map((a) => (a?.usage as { totalTokenCount?: number })?.totalTokenCount);
       return {
+        ...imageAttemptMetrics(attempts),
+        generationStatus: priorAttempts.length
+          ? 'recovered'
+          : attempts.length > 1
+            ? 'review retry'
+            : 'first pass',
+        textChecked: d.textChecked === true,
         dimensions:
           d.originalWidth + '×' + d.originalHeight + ' → ' + item.metadata.width + '×' + item.metadata.height,
         resolution: String(d.resolution),
         requestedModel: String(d.requestedModel),
         style: String(d.style),
         modelVersion: typeof d.modelVersion === 'string' ? d.modelVersion : undefined,
-        attempts: attempts.length,
         provider: item.provider,
-        svgAuthor: [...new Set(authors.map((a) => a?.model).filter(Boolean))].join(', ') || undefined,
-        svgEstimateUsd: svgCosts.every((v) => typeof v === 'number')
-          ? svgCosts.reduce((a, b) => a + b, 0)
-          : undefined,
-        svgTokens: svgCounts.every((v) => typeof v === 'number')
-          ? svgCounts.reduce((a, b) => a + b, 0)
-          : undefined,
-        additionalCost: attempts
-          .map((a) => a?.additionalCost)
-          .find((v): v is string => typeof v === 'string'),
-        inputEstimateUsd: inputs.every((v) => typeof v === 'number')
-          ? inputs.reduce((a, b) => a + b, 0)
-          : undefined,
-        outputEstimateUsd: estimates.every((v) => typeof v === 'number')
-          ? estimates.reduce((a, b) => a + b, 0)
-          : undefined,
-        tokens: tokens.every((v) => typeof v === 'number') ? tokens.reduce((a, b) => a + b, 0) : undefined,
       };
     },
     original,

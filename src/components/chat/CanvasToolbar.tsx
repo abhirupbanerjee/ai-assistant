@@ -1,4 +1,5 @@
 'use client';
+import ImageDownload from './ImageDownload';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, Maximize2, Minimize2, Copy, Check, MessageSquarePlus, MessageSquare } from 'lucide-react';
@@ -197,7 +198,9 @@ export default function CanvasToolbar({
           </button>
         )}
 
-        {downloadUrl ? (
+        {downloadUrl && artifact?.artifactType==='image' && /^\/api\/(?:workspace-)?documents\/\d+\/download$/.test(downloadUrl) ? (
+          <ImageDownload url={downloadUrl} format={artifact.format} variant="canvas"/>
+        ) : downloadUrl ? (
           <a
             href={downloadUrl}
             download

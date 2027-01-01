@@ -120,3 +120,51 @@ test('architecture checks use exact evidence and reject reversed arrows and cont
   ])
     assert.ok(architectureIssues(brief, bad).length);
 });
+
+test('format exclusions, editable vectors and dual exports resolve before generation', () => {
+  for (const prompt of [
+    'create an image without an SVG',
+    'make a PNG image instead of SVG',
+    'generate a PNG, not an editable vector image',
+  ]) {
+    const intent = outputIntent(prompt);
+    assert.equal(intent.kind, 'image', prompt);
+    assert.equal(intent.png, true);
+    assert.ok(!intent.svg);
+  }
+  assert.equal(outputIntent('Generate an editable vector image').svg, true);
+  assert.equal(outputIntent('Generate an image of a vector database').svg, undefined);
+  assert.equal(outputIntent('Make an SVG or PNG image').kind, 'clarify');
+  const prompt = 'Generate SVG and PNG versions of the image';
+  const delivery = new ImageDelivery(outputIntent(prompt), prompt);
+  assert.equal(delivery.slots.length, 1);
+  const brief = delivery.reserve('first', JSON.stringify({ prompt }));
+  assert.equal(brief?.svg, true);
+  assert.equal(brief?.includePng, true);
+  assert.equal(delivery.reserve('second', JSON.stringify({ prompt })), undefined);
+  const response: ImageGenResponse = {
+    success: true,
+    digest: 'digest',
+    review: { digest: 'digest', passed: true, verified: 'render' } as ImageGenResponse['review'],
+    metadata: {
+      provider: 'gemini',
+      model: 'test',
+      view: 'image',
+      prompt,
+      processingTimeMs: 1,
+      diagnostics: { format: 'svg' },
+    },
+    imageHint: {
+      id: 'i',
+      url: '/api/documents/42/download',
+      width: 300,
+      height: 200,
+      alt: 'view',
+      filepath: 'test',
+    },
+  };
+  assert.equal(delivery.receipt('first', response), false);
+  response.metadata!.diagnostics!.includePng = true;
+  assert.equal(delivery.receipt('first', response), true);
+  assert.ok(delivery.summary().includes('/api/documents/42/download?format=png'));
+});

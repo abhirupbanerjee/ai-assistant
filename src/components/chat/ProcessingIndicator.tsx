@@ -437,7 +437,13 @@ export default function ProcessingIndicator({
                         </span>
                         {tool && !limited && !skipped && getToolStatusIcon(tool.status)}
                         <span className="min-w-0">{item._kind === 'tool' ? item.displayName : item.message}</span>
+                        {tool?.status === 'success' && tool.outcome === 'recovered' && (
+                          <span className="text-green-700">Recovered after retry</span>
+                        )}
                         {tool?.duration !== undefined && <span className="text-gray-500">{formatDuration(tool.duration)}</span>}
+                        {failed && tool?.name === 'image_gen' && !tool.error && (
+                          <span>Image generation failed</span>
+                        )}
                         {tool?.error && <span className="min-w-0 basis-full">{tool.error}</span>}
                       </div>
                     );

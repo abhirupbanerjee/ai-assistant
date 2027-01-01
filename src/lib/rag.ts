@@ -1,3 +1,4 @@
+import { imageDetails } from '@/lib/image-gen/metadata';
 import { webRows } from './tools/research-turn';
 import {deckTask} from './pptxgen/turn';
 /**
@@ -1610,9 +1611,8 @@ function extractGeneratedImagesFromHistory(
             width: hint.width,
             height: hint.height,
             alt: hint.alt || 'Generated image',
-            provider: metadata?.provider,
-            model: metadata?.model,
-            expiresAt: null,
+            ...imageDetails(metadata, toolResult.review),
+            expiresAt: hint.expiresAt ?? null,
           });
         }
       } catch {

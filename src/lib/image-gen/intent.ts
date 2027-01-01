@@ -9,21 +9,38 @@ export type OutputIntent = {
   architecture: boolean;
   png: boolean;
   svg?: boolean;
+  includePng?: boolean;
 };
 export function outputIntent(text: string, tools: string[] = []): OutputIntent {
   const raw = text
     .replace(/\x60{3,}[\s\S]*?\x60{3,}/g, '')
     .trim()
     .toLowerCase();
-  const svg = /\bsvgs?\b/.test(raw.replace(/\b(?:no|without|not|exclude)\s+svgs?\b/g, ''));
-  const request = raw.replace(/\bsvg(s?)\b/g, 'png$1');
+  // Resolve exclusions before normalizing format words for the existing image heuristics.
+  const formats = raw.replace(
+    /\b(?:editable\s+)?vector(?:\s+(?:images?|graphics?|illustrations?|artwork|files?))?\b/g,
+    (term) => (/\s/.test(term) ? 'svg' : term),
+  );
+  let excludeSvg = false,
+    excludePng = false;
+  const requested = formats.replace(
+    /\b(?:without|no|not|exclude|skip|avoid|instead of|rather than|do not (?:use|create|generate)|don't (?:use|create|generate))\s+(?:(?:any|a|an|the|editable|raster|format)\s+)*(svgs?|pngs?)\b/g,
+    (_, format: string) => {
+      if (format.startsWith('svg')) excludeSvg = true;
+      else excludePng = true;
+      return '';
+    },
+  );
+  const svg = /\bsvgs?\b/.test(requested);
+  const png = /\bpngs?\b/.test(requested);
+  const request = requested.replace(/\bsvg(s?)\b/g, 'png$1');
   const architecture = /\b(?:architectures?|solution designs?|system topology)\b/.test(request);
-  const png = /\bpngs?\b/.test(request);
   const result = (kind: OutputIntent['kind'], views: string[] = []): OutputIntent => ({
     kind,
     views,
     architecture,
-    png: png && !svg,
+    png: !svg && (png || (excludeSvg && !excludePng)),
+    ...(svg && png ? { includePng: true } : {}),
     svg: svg || undefined,
   });
   const command = request.match(/^\/(\w+)\b/)?.[1];
@@ -39,7 +56,12 @@ export function outputIntent(text: string, tools: string[] = []): OutputIntent {
     /\b(?:no|without|exclude|skip|not|instead of|rather than)\s+(?:any |a |the )?(?:powerpoint|pptx?|slides?|deck|presentation|images?|pngs?|illustrations?|mermaid|c4)\b/gi,
     '',
   );
-  if (svg && /\bpngs?\b/.test(raw.replace(/\b(?:no|without|not|exclude)\s+pngs?\b/g, '')))
+  if (
+    (excludeSvg && excludePng) ||
+    (svg && excludeSvg) ||
+    (png && excludePng) ||
+    (svg && png && /\b(?:svgs?|pngs?)\s+(?:files?\s+)?or\s+(?:an?\s+)?(?:svgs?|pngs?)\b/.test(requested))
+  )
     return result('clarify');
   const deck = slides.test(positive);
   if (
@@ -108,7 +130,8 @@ export function outputIntent(text: string, tools: string[] = []): OutputIntent {
       positive,
     ) &&
     !architecture &&
-    !png
+    !png &&
+    !svg
   )
     return result('default');
   const countText = positive.match(
