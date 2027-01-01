@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Kysely, PostgresDialect } from 'kysely';
@@ -44,6 +45,41 @@ test('a chat draft suggests a weekday briefing and never adds account permission
   for (const patch of [{ceiling:23},{pages:11},{depth:3},{flex:121},{cookies:[]},{quietStart:'23:00'},
     {urls:['https://localhost/']},{cadence:'event'},{mode:'publish'}]) assert.throws(()=>prepare({...input,...patch},Date.now()));
 });
+
+// Hold one worker inside the candidate scan until another has committed.
+// A view in this test's private schema supplies the barrier without production hooks.
+async function staleDispatch(db:Kysely<DB>, pool:Pool, schema:string) {
+  const gate=await pool.connect();
+  const {rows:[{pid}]}=await gate.query<{pid:number}>('SELECT pg_backend_pid() AS pid');
+  const worker=new Kysely<DB>({dialect:new PostgresDialect({pool:new Pool({
+    host:socket,port:5432,database:'postgres',user:'pilot',options:'-c search_path='+schema,
+    application_name:'paused_'+pid,
+  })})});
+  try {
+    await gate.query(`ALTER TABLE knowledge_runs RENAME TO sync_input;
+      CREATE VIEW knowledge_runs AS SELECT * FROM sync_input
+        WHERE CASE WHEN current_setting('application_name')='paused_${pid}'
+          THEN pg_advisory_xact_lock(84427,${pid}) IS NOT NULL ELSE true END`);
+    await gate.query('SELECT pg_advisory_lock(84427,$1)',[pid]);
+    const pending=dispatchEvent(worker);
+    try {
+      const deadline=Date.now()+15000;
+      while (!(await gate.query(`SELECT 1 FROM pg_locks WHERE locktype='advisory'
+        AND classid=84427 AND objid=$1 AND NOT granted`,[pid])).rowCount) {
+        assert.ok(Date.now()<deadline,'Worker did not reach the candidate scan');
+        await delay(10);
+      }
+      assert.equal(await dispatchEvent(db),true);
+    } finally {
+      await gate.query('SELECT pg_advisory_unlock(84427,$1)',[pid]);
+      assert.equal(await pending,false);
+    }
+    await gate.query('DROP VIEW knowledge_runs; ALTER TABLE sync_input RENAME TO knowledge_runs');
+  } finally {
+    gate.release();
+    await worker.destroy();
+  }
+}
 
 const socket=process.env.TASK_TEST_SOCKET;
 test('Champ admission, recovery, reports, connector consent and deletion',
@@ -185,7 +221,7 @@ test('Champ admission, recovery, reports, connector consent and deletion',
     const receipts=async()=>(await pool.query(
       'SELECT event_id FROM champ_events WHERE schedule_id=$1 ORDER BY event_id',[schedule.id]
     )).rows.map(row=>row.event_id);
-    assert.equal(await dispatchers(),1);
+    await staleDispatch(db,pool,schema);
     assert.deepEqual(await receipts(),['e']);
     assert.equal((await current()).generation,schedule.generation+1);
     const trigger=await claim(db,randomUUID());
