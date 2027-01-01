@@ -5,7 +5,7 @@
  *   sanitize → validate (regex/structural) → mermaid.parse() → server render
  *
  * Usage:
- *   npx tsx eval/mermaid-render.ts               # validate + parse only (CI-safe, no Playwright)
+ *   npx tsx eval/mermaid-render.ts               # validate + parse (local Chromium for DOM-dependent syntax)
  *   npx tsx eval/mermaid-render.ts --render      # also run server-side Playwright render
  *   npx tsx eval/mermaid-render.ts --update-baseline
  *
@@ -13,8 +13,8 @@
  * Target: >95% success for flowcharts ≤30 nodes; C4 nested boundaries render;
  *         zero silent ASCII fallbacks.
  *
- * Dependencies: requires DB (config tables) for generator path; the
- * validate/parse path is pure and needs no DB. Run with `--no-render` in CI.
+ * Install the local parser browser with npx playwright install --only-shell chromium.
+ * Both modes use local assets and require no application database.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -35,7 +35,7 @@ interface CaseResult {
   type: string;
   sanitizeOk: boolean;
   validateOk: boolean;
-  parseOk: boolean | null; // null = parse not run (no DB / mermaid import failed)
+  parseOk: boolean;
   renderOk: boolean | null; // null = render not run (--no-render)
   errors: string[];
   passed: boolean;
@@ -166,16 +166,16 @@ const CASES: EvalCase[] = [
     code: `C4Container
   title Banking System
   Person(customer, "Customer", "A user of the system")
-  System_Boundary(bank, "Banking System") {
+  Container_Boundary(bank, "Banking System") {
     Container(web, "Web App", "React", "Provides UI")
     Container(api, "API", "Spring Boot", "Business logic")
     ContainerDb(db, "Database", "PostgreSQL", "Stores data")
   }
   System_Ext(email, "Email Provider", "Sends notifications")
-  customer --> web : uses
-  web --> api : calls
-  api --> db : reads/writes
-  api --> email : sends`,
+  Rel(customer, web, "uses")
+  Rel(web, api, "calls")
+  Rel(api, db, "reads/writes")
+  Rel(api, email, "sends")`,
   },
   {
     id: 'arch-beta',
@@ -184,14 +184,14 @@ const CASES: EvalCase[] = [
     expectPass: true,
     code: `architecture-beta
   group frontend(cloud)[Frontend]
-    service web(server)[Web App]
+    service web(server)[Web App] in frontend
   group backend(cloud)[Backend]
-    service api(server)[API]
-    service db(database)[Postgres]
-    service cache(disk)[Redis]
-  web:R -- api:L
-  api:R -- db:L
-  api:T -- cache:B`,
+    service api(server)[API] in backend
+    service db(database)[Postgres] in backend
+    service cache(disk)[Redis] in backend
+  web:R -- L:api
+  api:R -- L:db
+  api:T -- B:cache`,
   },
   {
     id: 'c4-context',
@@ -203,8 +203,8 @@ const CASES: EvalCase[] = [
   Person(user, "Support Agent", "Handles tickets")
   System(helpdesk, "Helpdesk", "Ticket management")
   System_Ext(crm, "CRM", "Customer data")
-  user --> helpdesk : uses
-  helpdesk --> crm : syncs`,
+  Rel(user, helpdesk, "uses")
+  Rel(helpdesk, crm, "syncs")`,
   },
 ];
 
@@ -212,16 +212,19 @@ const BASELINE_PATH = path.join(__dirname, 'mermaid-render-baseline.json');
 
 async function runParse(code: string): Promise<string | null> {
   try {
-    // Lazy import — mermaid is ESM and needs DOM globals in Node; this may
-    // fail in pure CI without jsdom. We catch and report null (skipped).
-    const mermaidModule: any = await import('mermaid');
-    const mermaid = mermaidModule.default || mermaidModule;
-    const { MERMAID_INIT_CONFIG } = await import('../src/lib/diagram-gen/mermaid-config');
-    try { mermaid.initialize(MERMAID_INIT_CONFIG); } catch { /* already initialized */ }
+    const { default: mermaid } = await import('mermaid');
+    const { MERMAID_PARSE_CONFIG } = await import('../src/lib/diagram-gen/mermaid-config');
+    mermaid.initialize(MERMAID_PARSE_CONFIG);
     await mermaid.parse(code);
     return null;
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
+    const message = err instanceof Error ? err.message : String(err);
+    // Follow the generator's offline parser path when Node lacks a DOM.
+    if (/DOMPurify|addHook|(?:document|window|Element) is not defined/i.test(message)) {
+      const { parseDiagramOffline } = await import('../src/lib/artifact-review/render');
+      return parseDiagramOffline(code);
+    }
+    return message;
   }
 }
 
@@ -229,7 +232,7 @@ async function runRender(code: string): Promise<string | null> {
   try {
     const { renderMermaidToSvg } = await import('../src/lib/docgen/html/server-renderer');
     const svg = await renderMermaidToSvg(code);
-    return svg ? null : 'render returned empty (Playwright unavailable)';
+    return svg && /<svg\b/i.test(svg) ? null : 'renderer returned no SVG';
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
   }
@@ -258,17 +261,9 @@ async function main(): Promise<void> {
     }
     const validateFinal = validation.valid && validateOk;
 
-    let parseOk: boolean | null = null;
     const parseError = await runParse(sanitized);
-    if (parseError === null) {
-      parseOk = true;
-    } else if (parseError.includes('Cannot find module') || parseError.includes('jsdom') || parseError.includes('document is not defined')) {
-      // Parse path unavailable in this environment — skip, not a failure.
-      parseOk = null;
-    } else {
-      parseOk = false;
-      errors.push(`parse: ${parseError.substring(0, 150)}`);
-    }
+    const parseOk = parseError === null;
+    if (parseError !== null) errors.push(`parse: ${parseError.substring(0, 150)}`);
 
     let renderOk: boolean | null = null;
     if (doRender) {
@@ -283,10 +278,7 @@ async function main(): Promise<void> {
       renderOk = null;
     }
 
-    // passed = validate ok AND (parse ok OR parse skipped) AND (render ok OR render skipped).
-    // errors[] only ever receives entries when validate/parse/render fail, so once the three
-    // checks above are satisfied errors is guaranteed empty — no separate errors guard needed.
-    const passed = validateFinal && parseOk !== false && renderOk !== false;
+    const passed = sanitizeOk && validateFinal && parseOk && renderOk !== false;
 
     results.push({
       id: c.id,
@@ -333,7 +325,7 @@ async function main(): Promise<void> {
     if (regressions.length > 0) {
       console.error(`REGRESSION: ${regressions.length} previously-passing case(s) now failing:`);
       for (const r of regressions) console.error(`  - ${r.id}: ${r.label}`);
-      process.exit(1);
+      process.exitCode = 1;
     } else {
       console.log('No regressions vs baseline.');
     }
@@ -341,15 +333,15 @@ async function main(): Promise<void> {
     console.log('No baseline file found. Run with --update-baseline to create one.');
   }
 
-  // Exit non-zero if success rate below target (only when parse path was available)
-  const parseRun = results.some((r) => r.parseOk !== null);
-  if (parseRun && passedCount / total < 0.95) {
-    console.error(`Success rate ${successRate} below 95% target.`);
-    process.exit(1);
-  }
+  if (failedCount > 0) process.exitCode = 1;
 }
 
-main().catch((err) => {
+main().finally(async () => {
+  if (process.argv.includes('--render')) {
+    const { closeBrowser } = await import('../src/lib/docgen/html/server-renderer');
+    await closeBrowser();
+  }
+}).catch((err) => {
   console.error('Eval harness crashed:', err);
-  process.exit(2);
+  process.exitCode = 2;
 });

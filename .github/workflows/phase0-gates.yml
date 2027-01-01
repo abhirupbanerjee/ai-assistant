@@ -64,6 +64,11 @@ jobs:
           npm ls --all > /dev/null
           npm test
 
+      - name: Check Mermaid parsing and SVG output with the app's pinned Chromium
+        run: |
+          npx --no-install playwright install --only-shell chromium
+          npm run eval:mermaid:render
+
       - name: Verify the queue and browser worker images
         run: |
           docker build --target task-worker -t policybot-task-check .
