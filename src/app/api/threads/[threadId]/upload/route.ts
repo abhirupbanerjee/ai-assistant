@@ -126,7 +126,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         }
       } else {
         // Handle Web URL
-        if (!isTavilyConfigured()) {
+        if (!(await isTavilyConfigured())) {
           return NextResponse.json<ApiError>(
             { error: 'Web extraction not configured. Contact admin.', code: 'NOT_CONFIGURED' },
             { status: 400 }

@@ -158,7 +158,7 @@ export async function POST(request: NextRequest) {
 
     // Handle unified entries (new websites mode)
     if (entries && Array.isArray(entries) && entries.length > 0) {
-      if (!isTavilyConfigured()) {
+      if (!(await isTavilyConfigured())) {
         return NextResponse.json<ApiError>(
           { error: 'Web ingestion requires Tavily API key. Configure in Settings > Web Search.', code: 'NOT_CONFIGURED' },
           { status: 400 }
@@ -299,7 +299,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Check if Tavily is configured
-      if (!isTavilyConfigured()) {
+      if (!(await isTavilyConfigured())) {
         return NextResponse.json<ApiError>(
           { error: 'Website crawling requires Tavily API key. Configure in Settings > Web Search.', code: 'NOT_CONFIGURED' },
           { status: 400 }
@@ -409,7 +409,7 @@ export async function POST(request: NextRequest) {
 
     // Check if web URLs are present but Tavily not configured
     const hasWebUrls = urls.some(url => !isYouTubeUrl(url));
-    if (hasWebUrls && !isTavilyConfigured()) {
+    if (hasWebUrls && !(await isTavilyConfigured())) {
       return NextResponse.json<ApiError>(
         { error: 'Web URL extraction requires Tavily API key. Configure in Settings > Web Search.', code: 'NOT_CONFIGURED' },
         { status: 400 }
@@ -469,7 +469,7 @@ export async function GET() {
       );
     }
 
-    const status = getUrlIngestionStatus();
+    const status = await getUrlIngestionStatus();
     return NextResponse.json(status);
   } catch {
     return NextResponse.json<ApiError>(

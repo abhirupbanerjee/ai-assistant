@@ -1103,7 +1103,7 @@ export interface UrlIngestionResult {
  */
 export async function getUrlIngestionStatus(): Promise<UrlIngestionStatus> {
   const webEnabled = await isTavilyConfigured();
-  const crawlEnabled = await isTavilyConfigured(); // Crawl uses same Tavily API key
+  const crawlEnabled = webEnabled; // Both use the same request-scoped Tavily credential.
   const youtubeSupadataEnabled = await isYouTubeApiConfigured(); // Now checks Supadata config
 
   const messages: string[] = [];
@@ -1162,7 +1162,7 @@ export async function ingestWebUrls(
     isGlobal?: boolean;
   }
 ): Promise<UrlIngestionResult[]> {
-  if (!isTavilyConfigured()) {
+  if (!(await isTavilyConfigured())) {
     throw new Error('Web URL extraction requires Tavily API key. Configure in Settings > Web Search.');
   }
 
@@ -1325,7 +1325,7 @@ export async function ingestCrawledSite(
   uploadedBy: string,
   options?: CrawlIngestionOptions
 ): Promise<CrawlIngestionResult> {
-  if (!isTavilyConfigured()) {
+  if (!(await isTavilyConfigured())) {
     return {
       baseUrl: url,
       success: false,

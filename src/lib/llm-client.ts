@@ -24,7 +24,7 @@ import { isGeminiModel, stripGeminiPrefix, callGeminiChat } from './llm/provider
 import { isOpenAIModel, stripOpenAIPrefix, callOpenAIChat } from './llm/providers/openai';
 import { getTemperatureForModel, buildThinkingRequestProfile, isClaudeAdaptiveThinkingModel, isKimiK26Model } from './llm-thinking';
 import { getModelOutputLimit } from './agent/llm-router';
-import { getModelCompatibility } from './model-compatibility';
+import { getModelCompatibility, isMistral5 } from './model-compatibility';
 import { applyAnthropicRequestPolicy, ANTHROPIC_REFUSAL_MESSAGE } from './anthropic-native-state';
 
 
@@ -594,7 +594,9 @@ export async function createInternalCompletion(opts: InternalCompletionOptions):
   // Internal utilities append an assistant prefix to steer JSON generation.
   // Remove only that trailing prefix for incompatible models, never historical
   // assistant turns followed by a user message. Do not mutate caller history.
-  if (getModelCompatibility(model)?.supportsPrefill === false && opts.messages.at(-1)?.role === 'assistant') {
+  // Direct Mistral 5 rejects an unmarked assistant prefix with error 3230.
+  if (opts.messages.at(-1)?.role === 'assistant' &&
+      (isMistral5(model) || getModelCompatibility(model)?.supportsPrefill === false)) {
     opts = { ...opts, messages: opts.messages.slice(0, -1) };
   }
 

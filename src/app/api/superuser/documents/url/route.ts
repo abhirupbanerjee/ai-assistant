@@ -176,7 +176,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Check if Tavily is configured
-      if (!isTavilyConfigured()) {
+      if (!(await isTavilyConfigured())) {
         return NextResponse.json(
           { error: 'Website crawling is not available. Contact administrator.' },
           { status: 400 }
@@ -286,7 +286,7 @@ export async function POST(request: NextRequest) {
 
     // Check if web URLs are present but Tavily not configured
     const hasWebUrls = urls.some(url => !isYouTubeUrl(url));
-    if (hasWebUrls && !isTavilyConfigured()) {
+    if (hasWebUrls && !(await isTavilyConfigured())) {
       return NextResponse.json(
         { error: 'Web URL extraction is not available. Contact administrator.' },
         { status: 400 }
@@ -343,7 +343,7 @@ export async function GET() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const status = getUrlIngestionStatus();
+    const status = await getUrlIngestionStatus();
     return NextResponse.json(status);
   } catch {
     return NextResponse.json(

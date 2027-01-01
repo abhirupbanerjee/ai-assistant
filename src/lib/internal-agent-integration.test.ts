@@ -12,7 +12,7 @@ import type OpenAI from 'openai';
 import * as native from './anthropic-native-state';
 import * as thinking from './llm-thinking';
 import * as responses from './llm/providers/openai-responses';
-import { getModelCompatibility } from './model-compatibility';
+import { getModelCompatibility, isMistral5 } from './model-compatibility';
 import { copyToolCompletionState } from './tool-completion-state';
 import { guardFallbackAfterOutput, classifyFallbackError } from './llm-fallback-policy';
 
@@ -52,7 +52,7 @@ function claudeMessage(turn: number, tool = false): Anthropic.Message {
 function internal(overrides: Record<string, unknown> = {}) {
   return loadFunctions('./llm-client.ts', ['getThinkingCompletionParams', 'isClaudeModelId', 'isGeminiModelId',
     'callAnthropic', 'emitUsage', 'stripThinkTags', 'logEmptyThinkingResponse', 'createInternalCompletion', 'isClaudeModel'], {
-    ...base, REASONING_RATIO: 3, ADAPTIVE_RATIO: 2, FLOOR_REASONING: 2048,
+    ...base, isMistral5, REASONING_RATIO: 3, ADAPTIVE_RATIO: 2, FLOOR_REASONING: 2048,
     MAX_THINKING_BUDGET_ANTHROPIC_LEGACY: 40960,
     getModelOutputLimit: async () => 128000,
     isFireworksModel: () => false, isMoonshotModel: () => false, isDeepSeekModel: () => false,
@@ -76,6 +76,33 @@ test('internal optional none survives disabled profiles; mandatory thinking keep
     assert.equal(params.enabled, true);
     assert.ok(params.maxTokens >= 2148);
     assert.ok((await api.getThinkingCompletionParams(model, 128000, 'disabled')).maxTokens <= 128000);
+  }
+});
+
+test('Mistral 5 internal rewrites drop only the final prefill and preserve the caller history', async () => {
+  const history = [
+    { role: 'system' as const, content: 'Return JSON' },
+    { role: 'user' as const, content: 'old' },
+    { role: 'assistant' as const, content: 'real answer' },
+    { role: 'user' as const, content: 'Generate alternative queries' },
+  ];
+  const messages = [...history, { role: 'assistant' as const, content: '[' }];
+  const sent: unknown[] = [];
+  const api = internal({
+    isMistralModel: () => true,
+    callMistralChat: async (_model: string, turns: unknown) => {
+      sent.push(turns);
+      return { content: '["alternative"]' };
+    },
+  });
+  for (const variant of ['flash', 'nano']) {
+    for (const model of ['mistral-5-' + variant, 'mistral/mistral-5-0-' + variant]) {
+      assert.equal(await api.createInternalCompletion({ model, messages }), '["alternative"]');
+      assert.deepEqual(sent.pop(), history);
+      assert.equal(messages.at(-1)?.content, '[');
+      await api.createInternalCompletion({ model, messages: history });
+      assert.deepEqual(sent.pop(), history);
+    }
   }
 });
 
