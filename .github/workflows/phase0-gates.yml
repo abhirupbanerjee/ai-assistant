@@ -52,10 +52,16 @@ jobs:
         run: |
           npm ls --all > /dev/null
           node scripts/test-native-runtime.cjs
+          node --import tsx --test scripts/test-document-dependencies.cjs
           node --import tsx --test src/lib/task-runs/worker-bundle.test.ts src/lib/tools/kb-imports.test.ts
           node --import tsx scripts/test-kb-ladder.ts
           npm run build:tokens
           node --import tsx --test src/lib/site-hosting/assemble.test.ts
+
+      - name: Verify Google and Microsoft callback recovery with local provider fixtures
+        run: |
+          node --import tsx --test src/lib/oauth-callback.test.ts
+          node --import tsx scripts/test-oauth-flow.cjs
 
       - name: Run compiled browser worker tests with its pinned Chromium
         working-directory: services/browser-worker
@@ -69,6 +75,9 @@ jobs:
         run: |
           npx --no-install playwright install --only-shell chromium
           npm run eval:mermaid:render
+
+      - name: Verify desktop and mobile sign-in recovery
+        run: node scripts/test-oauth-signin.cjs
 
       - name: Verify the queue and browser worker images
         run: |

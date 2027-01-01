@@ -213,7 +213,7 @@ test('native Claude budget includes system prompt and tool schemas even when nat
 
 function claudeMessage(turn: number, stop: Anthropic.Message['stop_reason'] = 'tool_use'): Anthropic.Message {
   return { id: `msg_${turn}`, model: 'claude-fable-5-1', type: 'message', role: 'assistant',
-    stop_reason: stop, stop_sequence: null, container: null,
+    stop_reason: stop, stop_sequence: null, stop_details: null, container: null,
     content: stop === 'refusal' ? [] : [
       { type: 'thinking', thinking: `thought-${turn}`, signature: `signature-${turn}` },
       { type: 'redacted_thinking', data: `redacted-${turn}` },

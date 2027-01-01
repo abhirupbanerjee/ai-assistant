@@ -15,7 +15,7 @@ const model = 'claude-fable-5-1';
 function finalMessage(turn: number, overrides: Partial<Anthropic.Message> = {}): Anthropic.Message {
   return {
     id: `msg_${turn}`, type: 'message', role: 'assistant', model, container: null,
-    stop_reason: 'tool_use', stop_sequence: null,
+    stop_reason: 'tool_use', stop_sequence: null, stop_details: null,
     content: [
       { type: 'thinking', thinking: `thinking-${turn}`, signature: `unaltered-signature-${turn}` },
       { type: 'redacted_thinking', data: `opaque-${turn}` },
