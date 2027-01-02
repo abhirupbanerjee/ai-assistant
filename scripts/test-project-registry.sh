@@ -23,6 +23,8 @@ if [[ ${1:-} == --coverage ]]; then
     --test-reporter=spec --test-reporter-destination=stdout \
     --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \
     --test src/lib/task-runs/champ.test.ts src/lib/projects/render-review.test.ts \
+    src/lib/artifact-review/admin.test.ts src/lib/data-sources/csv-handler.test.ts \
+    src/lib/llm/providers/mistral-messages.test.ts \
     src/lib/tools/kb-imports.test.ts src/lib/upload-processing.test.ts \
     src/lib/oauth-callback.test.ts scripts/test-oauth-flow.cjs
   test -s coverage/lcov.info

@@ -24,7 +24,7 @@ export const policySchema = z
     // Empty keeps the author selected for this request.
     pptxAuthor: z.string().max(256).refine((s) => s === s.trim()).default(''),
     reviewers: z
-      .record(
+      .partialRecord(
         z.enum(formats),
         z
           .string()

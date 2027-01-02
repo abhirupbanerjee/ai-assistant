@@ -123,7 +123,10 @@ function inferColumnTypes(
   samples: Record<string, string>[]
 ): CSVColumn[] {
   return columnNames.map(name => {
-    const values = samples.map(row => row[name]).filter(v => v !== '' && v !== null && v !== undefined);
+    const values = samples
+      .filter(row => Object.hasOwn(row, name))
+      .map(row => row[name])
+      .filter(v => v !== '');
     const type = inferTypeFromValues(values);
 
     return {
@@ -194,10 +197,11 @@ function convertRecordTypes(
   record: Record<string, string>,
   columns: CSVColumn[]
 ): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
+  // Preserve the parser's own data properties even for headers shared with Object.prototype.
+  const result: Record<string, unknown> = Object.create(null);
 
   for (const column of columns) {
-    const value = record[column.name];
+    const value = Object.hasOwn(record, column.name) ? record[column.name] : undefined;
 
     if (value === '' || value === null || value === undefined) {
       result[column.name] = null;
@@ -227,7 +231,7 @@ function convertRecordTypes(
     }
   }
 
-  return result;
+  return { ...result };
 }
 
 // ===== Querying =====

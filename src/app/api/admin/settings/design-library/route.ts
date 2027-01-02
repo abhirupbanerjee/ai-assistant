@@ -28,7 +28,7 @@ const command = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('approve'),
     slot: key,
-    votes: z.record(z.enum(['a', 'b', 'tie'])),
+    votes: z.record(z.string(), z.enum(['a', 'b', 'tie'])),
     confirmed: z.literal(true),
   }),
   z.object({
