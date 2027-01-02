@@ -2266,9 +2266,7 @@ export default function DocumentsManagement({ documentsSection: initialSection }
                         <span className="text-xs text-gray-400 mt-1">All files in subfolders will be included</span>
                         <input
                           type="file"
-                          // @ts-expect-error webkitdirectory is a valid HTML attribute
                           webkitdirectory=""
-                          directory=""
                           multiple
                           onChange={handleFolderSelect}
                           className="hidden"

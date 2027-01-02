@@ -12,7 +12,7 @@ jobs:
   app-runtime:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check native modules in the production image
         run: |
           docker build -t policybot-runtime-check .
@@ -23,14 +23,26 @@ jobs:
   portal-runtime:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build and test the isolated Alpine portal
         run: docker build -t policybot-portal-check test-portal
+
+  connector-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and validate all connector images on their production Node version
+        run: |
+          for service in drive github notion; do
+            image="${service}-connector-check"
+            docker build -t "$image" "services/${service}-connector"
+            docker run --rm --network none --entrypoint node "$image" --check dist/server.js
+          done
 
   site-release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Validate site release including real Compose render
         run: REQUIRE_REAL_COMPOSE=1 python3 scripts/test-site-release.py
 
@@ -39,10 +51,10 @@ jobs:
     # The app's locked Playwright version ships Chromium for Ubuntu 24.04.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
           cache: 'npm'
@@ -81,6 +93,9 @@ jobs:
 
       - name: Verify desktop and mobile sign-in recovery
         run: node scripts/test-oauth-signin.cjs
+
+      - name: Verify admin and superuser folder uploads in Chromium
+        run: node scripts/test-folder-upload.cjs
 
       - name: Verify the queue and browser worker images
         run: |

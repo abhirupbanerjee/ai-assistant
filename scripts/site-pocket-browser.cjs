@@ -13,7 +13,7 @@ assert.match(root, /^\/tmp\/site-routing\.[a-zA-Z0-9]+$/);
 assert.equal(process.env.DATA_DIR, join(root,'data'));
 assert.deepEqual(fs.readdirSync(process.env.DATA_DIR), []);
 const { NextRequest } = require('next/server');
-const middleware = require('./src/middleware').default;
+const proxy = require('./src/proxy').default;
 const route = require('./src/app/api/site-runtime/[subdomain]/route');
 const { initializeSiteDatabase, provisionSiteUser } = require('./src/lib/db/compat');
 const { saveSiteBuild } = require('./src/lib/site-hosting/store');
@@ -91,7 +91,7 @@ async function main() {
       if (![app.origin,app.live].includes(origin)) {res.writeHead(404).end(); return;}
       const chunks = []; for await (const chunk of req) chunks.push(chunk);
       const init = {method:req.method,headers:req.headers,...(chunks.length && {body:Buffer.concat(chunks)})};
-      const url = new URL(req.url,origin); const rewrite = await middleware(new NextRequest(url,init));
+      const url = new URL(req.url,origin); const rewrite = await proxy(new NextRequest(url,init));
       assert.ok(rewrite.headers.has('x-middleware-rewrite'));
       const headers = new Headers(req.headers);
       for (const k of rewrite.headers.get('x-middleware-override-headers').split(',')) headers.set(k,rewrite.headers.get('x-middleware-request-'+k));
