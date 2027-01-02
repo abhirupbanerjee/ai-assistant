@@ -27,6 +27,16 @@ test('proxy isolates every site path before app public-route exemptions and reje
     assert.equal((await proxy(request('ai.example.test', '/api/agent-bots/public/invoke', 'POST', 'https://external-portal.test'))).headers.get('x-middleware-next'), '1');
     assert.equal((await proxy(request('ai.example.test', '/api/auth/callback/azure-ad', 'POST', 'https://login.microsoftonline.com'))).headers.get('x-middleware-next'), '1');
     assert.equal((await proxy(request('ai.example.test', '/api/auth/session'))).headers.get('x-middleware-next'), '1');
+    for (const path of ['/api/ready', '/api/branding', '/api/settings/display', '/api/settings/autonomous',
+      '/api/share-target', '/api/connectors/google/start', '/api/csp-report', '/auth/signin', '/auth/error',
+      '/privacy-policy', '/service-terms', '/_next/static/app.js', '/favicon.ico', '/manifest.webmanifest',
+      '/sw.js', '/icons/icon.png', '/e/widget']) {
+      assert.equal((await proxy(request('ai.example.test', path))).headers.get('x-middleware-next'), '1', path);
+    }
+    for (const path of ['/admin', '/api/admin/documents', '/api/settings', '/chat', '/api/user/sites']) {
+      assert.equal((await proxy(request('ai.example.test', path))).status, 307, path);
+    }
+    assert.equal((await proxy(request('ai.example.test', '/api/ready', 'POST'))).status, 307);
     const agent=(host:string)=>new NextRequest('https://'+host+'/api/dev/agent',
       {method:'POST',headers:{host,authorization:'Bearer '+'c'.repeat(64)}});
     assert.equal((await proxy(agent('ai.example.test'))).headers.get('x-middleware-next'),'1');
