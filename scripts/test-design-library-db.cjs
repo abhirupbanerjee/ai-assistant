@@ -151,6 +151,7 @@ async function main() {
     confirmed: true,
     votes: Object.fromEntries(Object.entries(answers).map(([k, a]) => [k, a ? 'a' : 'b'])),
   };
+  assert.equal((await run({ ...approve, votes: { sample: 'invalid' } })).status, 400);
   assert.equal((await run({ ...approve, slot: 'stale' })).status, 409);
   assert.equal((await run(approve)).status, 200);
   assert.equal((await run(approve)).status, 409);

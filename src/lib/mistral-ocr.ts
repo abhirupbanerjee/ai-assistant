@@ -1,4 +1,5 @@
 import { Mistral } from '@mistralai/mistralai';
+import type { OCRRequest } from '@mistralai/mistralai/models/components/ocrrequest';
 import { resolveProviderCredentialForRequest } from '@/lib/provider-credential';
 
 /**
@@ -30,11 +31,18 @@ export interface MistralPageText {
   text: string;
 }
 
-/**
- * Check if the MIME type is an image type supported by Mistral OCR
- */
-function isImageMimeType(mimeType: string): boolean {
-  return mimeType.startsWith('image/');
+// The extractor reads only page.markdown. Keep tables, headers and footers
+// inline instead of requesting separate fields that would be discarded.
+export function mistralOcrRequest(buffer: Buffer, mimeType: string): OCRRequest {
+  const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`;
+  const isImage = mimeType.startsWith('image/');
+  return {
+    model: 'mistral-ocr-latest',
+    document: isImage
+      ? { type: 'image_url', imageUrl: dataUrl }
+      : { type: 'document_url', documentUrl: dataUrl },
+    includeImageBase64: isImage || undefined,
+  };
 }
 
 /**
@@ -43,7 +51,6 @@ function isImageMimeType(mimeType: string): boolean {
  * Supports OCR 4 with:
  * - PDF, DOC, PPT, ODF documents (type: document_url)
  * - Images: PNG, JPG, WEBP, GIF (type: image_url)
- * - Block extraction, table formatting, header/footer extraction
  */
 export async function extractTextWithMistral(
   buffer: Buffer,
@@ -51,32 +58,7 @@ export async function extractTextWithMistral(
 ): Promise<{ text: string; numPages: number; pages: MistralPageText[] }> {
   const client = await getMistralClient();
 
-  // Convert buffer to base64 data URL
-  const base64Data = buffer.toString('base64');
-  const dataUrl = `data:${mimeType};base64,${base64Data}`;
-
-  // Determine document type based on MIME type
-  // Images use image_url, PDFs use document_url
-  const isImage = isImageMimeType(mimeType);
-
-  // Call Mistral OCR API with appropriate document type
-  const response = await client.ocr.process({
-    model: 'mistral-ocr-latest',
-    document: isImage
-      ? {
-          type: 'image_url',
-          imageUrl: dataUrl,
-        }
-      : {
-          type: 'document_url',
-          documentUrl: dataUrl,
-        },
-    includeImageBase64: isImage || undefined,
-    tableFormat: 'html',
-    extractHeader: true,
-    extractFooter: true,
-    includeBlocks: true,
-  } as any);
+  const response = await client.ocr.process(mistralOcrRequest(buffer, mimeType));
 
   // Extract text from each page
   const pages: MistralPageText[] = response.pages.map((page, index) => ({

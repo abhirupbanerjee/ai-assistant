@@ -7,6 +7,14 @@ import { readPolicy } from './config';
 import { policySchema } from './settings';
 import { getRequestContext, runWithContextAsync } from '../request-context';
 
+test('reviewer settings allow sparse format overrides and validate both keys and values', () => {
+  const reviewers = { pptx: '', html: 'reviewer' };
+  assert.deepEqual(policySchema.parse({ reviewers }).reviewers, reviewers);
+  assert.deepEqual(policySchema.parse({}).reviewers, {});
+  assert.equal(policySchema.safeParse({ reviewers: { unknown: 'reviewer' } }).success, false);
+  assert.equal(policySchema.safeParse({ reviewers: { html: 'x'.repeat(257) } }).success, false);
+});
+
 test('admin controls verify organization eligibility, reject incomplete saves and reload per-format overrides', async () => {
   let saved = policySchema.parse({}),
     role = 'admin';
