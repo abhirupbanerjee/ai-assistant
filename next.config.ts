@@ -107,6 +107,12 @@ const nextConfig: NextConfig = {
           buildCsp(defaultFrameAncestors),
         ],
       },
+      // Place this after the global policy. Next.js keeps existing single-value
+      // headers when sending the route handler response.
+      {
+        source: '/api/auth/callback/:provider(google|azure-ad)',
+        headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }],
+      },
     ];
   },
   serverExternalPackages: [

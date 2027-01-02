@@ -18,12 +18,12 @@ async function check() {
   const next = createRequire(app.resolve('next/package.json'));
   assert.equal(next.resolve('sharp'), app.resolve('sharp'), 'Next and app should share Sharp');
   const transformers = createRequire(app.resolve('@xenova/transformers'));
-  for (const load of [app, transformers]) {
-    const sharp = load('sharp');
-    const image = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'green' } })
-      .resize(4).png().toBuffer();
-    assert.equal((await sharp(image).metadata()).width, 4);
-  }
+  assert.equal(transformers.resolve('sharp'), app.resolve('sharp'), 'Transformers must use the patched Sharp');
+  const sharp = app('sharp');
+  const image = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'green' } })
+    .resize(4).png().toBuffer();
+  assert.equal((await sharp(image).metadata()).width, 4);
+
   const canvas = app('@napi-rs/canvas').createCanvas(4, 4);
   assert.ok(canvas.toBuffer('image/png').length > 0);
   const pdf = await import(pathToFileURL(app.resolve('pdfjs-dist/legacy/build/pdf.mjs')).href);
