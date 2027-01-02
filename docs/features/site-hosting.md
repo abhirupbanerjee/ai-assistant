@@ -105,7 +105,7 @@ Hosting is disabled by default. The control-plane project registry uses PostgreS
 4. Provision a wildcard TLS certificate using DNS-01 validation. The existing HTTP-01 resolver cannot issue wildcard certificates. Preserve the original Host header when proxying to the app and do not expose its origin port publicly.
 5. An **opt-in Cloudflare DNS-01 Traefik example** is provided in [`deploy/site-hosting.compose.yml`](../../deploy/site-hosting.compose.yml). It merges with the root production compose file, preserves the existing HTTP resolver for the assistant, and adds a separate wildcard resolver/router for websites. Set the hosting hostname, regex and least-privilege DNS API token consistently with the base URL. Adapt the DNS provider if the zone is not on Cloudflare. Validate the merged compose configuration before applying it.
 6. Enable **Website Projects** in the admin Tools settings and allow it for the intended chat categories. The environment feature gate and tool gate are both opt-in. The owner UI requires the environment gate; chat additionally requires its tool/category permission.
-7. On first startup, the project schema and site-executor tool allowlist migrate automatically. Enabling hosting in production changes the assistant session cookie to a host-prefix cookie: existing users must sign in again. Deploy the server and middleware together.
+7. On first startup, the project schema and site-executor tool allowlist migrate automatically. Enabling hosting in production changes the assistant session cookie to a host-prefix cookie: existing users must sign in again. Deploy the server and Next.js proxy together.
 
 A separate registrable domain for untrusted user websites is recommended. Hosting under the assistant's own parent domain relies on strict-origin mutation checks, host-prefix cookies and route isolation; subdomains alone are not a complete isolation boundary. In production, website and preview cookies are host-prefix cookies too. Forwarded tenant headers are never trusted.
 
@@ -214,7 +214,7 @@ Run the following **sequentially** from the checkout (each makes its own disposa
 ```bash
 PGBIN=/path/to/postgresql/bin bash scripts/test-site-consistency.sh # new private Unix-socket cluster, no TCP or default DB
 bash scripts/test-site-routing.sh --full   # hosting + owner tests, type-check, full production build
-bash scripts/test-site-routing.sh          # built Next middleware/route, HTTP assertions, hosting on and off
+bash scripts/test-site-routing.sh          # built Next proxy/route, HTTP assertions, hosting on and off
 CHROME_BIN=/usr/bin/chromium bash scripts/test-site-routing.sh --browser
 python3 scripts/test-site-release.py       # Make release selector, preflight, diagnostic: temp files + stub Docker
 ```

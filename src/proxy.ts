@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { hostingConfig, resolveSiteHost } from './lib/site-hosting/policy';
 import { sessionTokenCookieName } from './lib/auth-cookie';
 
-export default async function middleware(req: NextRequest) {
+export default async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
   // Exact extension endpoint uses one-use pairing / grant credentials, never a session cookie.
   const companion = path === '/api/browser-sessions/companion' && req.method === 'POST'

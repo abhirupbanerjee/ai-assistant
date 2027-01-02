@@ -36,7 +36,7 @@ if [[ ${1:-} == --full ]]; then
   exit "$rc"
 fi
 mkdir -p src/{lib/db/compat,app/api}
-cp "$src/src/middleware.ts" src/
+cp "$src/src/proxy.ts" src/
 cp "$src/src/lib/auth-cookie.ts" src/lib/
 cp -a "$src/src/lib/site-hosting" src/lib/
 cp "$src/src/lib/db/compat/site-runtime.ts" src/lib/db/compat/
@@ -62,7 +62,7 @@ if [[ ${1:-} == --browser ]]; then
   "${clean[@]}" NODE_ENV=test CHROME_BIN="$CHROME_BIN" node site-review-browser.cjs
   exit
 fi
-run --require ./register.cjs --test src/lib/site-hosting/{middleware,runtime}.test.ts
+run --require ./register.cjs --test src/lib/site-hosting/{proxy,runtime}.test.ts
 printf '%s\n' 'export default function Layout({children}:{children:React.ReactNode}) {return <html><body>{children}</body></html>}' > src/app/layout.tsx
 printf '%s\n' "module.exports={serverExternalPackages:['better-sqlite3'],experimental:{cpus:2}}" > next.config.js
 # Keep unrelated site management modules out of the fixture type-check.

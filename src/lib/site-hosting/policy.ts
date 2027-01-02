@@ -1,4 +1,4 @@
-/** Pure hosting policy: imported by middleware, routes and database-free tests. */
+/** Pure hosting policy: imported by the Next.js proxy, routes and database-free tests. */
 export const SITE_STAGES = ['plan', 'design', 'build', 'preview', 'deploy', 'maintain'] as const;
 export type SiteStage = typeof SITE_STAGES[number];
 export class SiteError extends Error {
