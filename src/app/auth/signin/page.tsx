@@ -1,7 +1,7 @@
 'use client';
 
 import { signIn, getProviders } from 'next-auth/react';
-import { useEffect, useState, Suspense, FormEvent } from 'react';
+import { useEffect, useRef, useState, Suspense, FormEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 type Provider = {
@@ -10,12 +10,30 @@ type Provider = {
   type: string;
 };
 
+function signInError(error: string | null) {
+  switch (error) {
+    case 'AccessDenied':
+      return 'Access denied. Your account is not authorized to use this application.';
+    case 'CredentialsSignin':
+      return 'Invalid email or password.';
+    case 'OAuthSessionExpired':
+      return 'Your sign-in expired or was interrupted. Choose your provider again and finish in this browser tab.';
+    case 'OAuthProviderError':
+      return 'Your provider did not complete sign-in. Choose a sign-in method to try again.';
+    case 'OAuthCallback':
+      return 'We could not verify your sign-in. Start again in this tab and allow cookies for this site.';
+    default:
+      return 'An error occurred during sign in. Please try again.';
+  }
+}
+
 function SignInContent() {
   const [providers, setProviders] = useState<Record<string, Provider> | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [credentialsError, setCredentialsError] = useState('');
+  const pending = useRef(false);
+  const [activeProvider, setActiveProvider] = useState<string | null>(null);
+  const [localError, setLocalError] = useState('');
   const searchParams = useSearchParams();
   const callbackUrl = searchParams.get('callbackUrl') || '/chat';
   const error = searchParams.get('error');
@@ -23,6 +41,39 @@ function SignInContent() {
   useEffect(() => {
     getProviders().then(setProviders);
   }, []);
+
+  function resetPending() {
+    pending.current = false;
+    setActiveProvider(null);
+  }
+
+  useEffect(() => {
+    // Back from the provider can restore this page from the browser cache.
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) resetPending();
+    }
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+
+  function begin(provider: string) {
+    if (pending.current) return false;
+    pending.current = true;
+    setActiveProvider(provider);
+    setLocalError('');
+    return true;
+  }
+
+  async function handleOAuth(provider: string) {
+    if (!begin(provider)) return;
+    try {
+      // signIn resolves before navigation. Keep both buttons locked until we leave.
+      await signIn(provider, { callbackUrl });
+    } catch {
+      resetPending();
+      setLocalError('Could not start sign-in. Please try again.');
+    }
+  }
 
   // Check if credentials provider is available
   const hasCredentials = providers && 'credentials' in providers;
@@ -34,8 +85,7 @@ function SignInContent() {
 
   const handleCredentialsSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setIsLoading(true);
-    setCredentialsError('');
+    if (!begin('credentials')) return;
 
     try {
       const result = await signIn('credentials', {
@@ -46,14 +96,14 @@ function SignInContent() {
       });
 
       if (result?.error) {
-        setCredentialsError('Invalid email or password');
+        setLocalError('Invalid email or password');
       } else if (result?.url) {
         window.location.href = result.url;
       }
     } catch {
-      setCredentialsError('An error occurred. Please try again.');
+      setLocalError('An error occurred. Please try again.');
     } finally {
-      setIsLoading(false);
+      resetPending();
     }
   };
 
@@ -131,15 +181,10 @@ function SignInContent() {
           </div>
 
           {/* Error Message */}
-          {(error || credentialsError) && (
-            <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg">
+          {(error || localError) && (
+            <div role="alert" className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg">
               <p className="text-sm text-red-600">
-                {credentialsError ||
-                  (error === 'AccessDenied'
-                    ? 'Access denied. Your account is not authorized to use this application.'
-                    : error === 'CredentialsSignin'
-                      ? 'Invalid email or password.'
-                      : 'An error occurred during sign in. Please try again.')}
+                {localError || signInError(error)}
               </p>
             </div>
           )}
@@ -184,10 +229,10 @@ function SignInContent() {
               </div>
               <button
                 type="submit"
-                disabled={isLoading}
+                disabled={activeProvider !== null}
                 className="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-4 rounded-lg transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
               >
-                {isLoading ? (
+                {activeProvider === 'credentials' ? (
                   <>
                     <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div>
                     Signing in...
@@ -217,11 +262,12 @@ function SignInContent() {
               {oauthProviders.map((provider) => (
                 <button
                   key={provider.id}
-                  onClick={() => signIn(provider.id, { callbackUrl })}
-                  className={`w-full flex items-center justify-center px-4 py-3 rounded-lg font-medium transition-all duration-200 ${getProviderButtonStyle(provider.id)}`}
+                  disabled={activeProvider !== null}
+                  onClick={() => handleOAuth(provider.id)}
+                  className={`w-full flex items-center justify-center px-4 py-3 rounded-lg font-medium transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed ${getProviderButtonStyle(provider.id)}`}
                 >
                   {getProviderIcon(provider.id)}
-                  Continue with{' '}
+                  {activeProvider === provider.id ? 'Opening ' : 'Continue with '}
                   {provider.name === 'Azure Active Directory' ? 'Microsoft' : provider.name}
                 </button>
               ))}

@@ -225,7 +225,7 @@ test('real Claude request/native-state guards remain terminal', async () => {
   const native = h.native();
   const completion = native.anthropicCompletionFromFinalMessage({
     id: 'msg_offline', type: 'message', role: 'assistant', model: 'claude-fable-5-1',
-    stop_reason: 'end_turn', stop_sequence: null, content: [], container: null,
+    stop_reason: 'end_turn', stop_sequence: null, stop_details: null, content: [], container: null,
     usage: { input_tokens: 1, output_tokens: 0, cache_creation: null,
       cache_creation_input_tokens: null, cache_read_input_tokens: null,
       inference_geo: null, server_tool_use: null, service_tier: null },
