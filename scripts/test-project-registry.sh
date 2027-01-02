@@ -26,7 +26,8 @@ if [[ ${1:-} == --coverage ]]; then
     src/lib/artifact-review/admin.test.ts src/lib/data-sources/csv-handler.test.ts \
     src/lib/llm/providers/mistral-messages.test.ts src/lib/mistral-ocr.test.ts \
     src/lib/tools/kb-imports.test.ts src/lib/upload-processing.test.ts \
-    src/lib/site-hosting/proxy.test.ts src/lib/oauth-callback.test.ts scripts/test-oauth-flow.cjs
+    src/lib/site-hosting/proxy.test.ts src/lib/oauth-callback.test.ts scripts/test-oauth-flow.cjs \
+    src/hooks/useOnlineStatus.test.ts
   test -s coverage/lcov.info
   exit
 fi

@@ -94,6 +94,9 @@ jobs:
       - name: Verify desktop and mobile sign-in recovery
         run: node scripts/test-oauth-signin.cjs
 
+      - name: Verify offline banner hydration, reconnection and reload on mobile and desktop
+        run: node scripts/test-offline-banner.cjs
+
       - name: Verify admin and superuser folder uploads in Chromium
         run: node scripts/test-folder-upload.cjs
 
