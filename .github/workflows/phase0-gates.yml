@@ -17,6 +17,8 @@ jobs:
         run: |
           docker build -t policybot-runtime-check .
           docker run --rm --network none --entrypoint node -i policybot-runtime-check < scripts/test-native-runtime.cjs
+      - name: Verify OAuth response headers through the production Next.js server
+        run: docker run --rm --network none --entrypoint node -i policybot-runtime-check - server.js < scripts/test-oauth-production.cjs
 
   portal-runtime:
     runs-on: ubuntu-latest
@@ -53,6 +55,7 @@ jobs:
           npm ls --all > /dev/null
           node scripts/test-native-runtime.cjs
           node --import tsx --test scripts/test-document-dependencies.cjs
+          node --test scripts/test-transitive-dependencies.cjs
           node --import tsx --test src/lib/task-runs/worker-bundle.test.ts src/lib/tools/kb-imports.test.ts
           node --import tsx scripts/test-kb-ladder.ts
           npm run build:tokens
