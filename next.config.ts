@@ -124,6 +124,9 @@ const nextConfig: NextConfig = {
     'pdf-parse',
     '@xenova/transformers',
     'onnxruntime-node',
+    // ExcelJS loads unzipper's optional S3 adapter only for S3 input.
+    // Keep local XLSX reads on Node so Turbopack doesn't require the AWS SDK.
+    'exceljs',
     'pdfkit',
     'playwright',
     'tiktoken',
